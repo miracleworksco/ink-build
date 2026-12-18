@@ -1,0 +1,327 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Local slicer executables and temporary artifacts.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+import * as NodeCrypto from "node:crypto";
+import * as Schema from "effect/Schema";
+import * as zip from "yauzl";
+import { refusal, type Printer } from "./printersStore.ts";
+import { isRecord } from "./inkUtil.ts";
+
+export function detectSlicers(env: NodeJS.ProcessEnv = process.env) {
+  const dirs = (env.PATH ?? "").split(NodePath.delimiter).filter(NodePath.isAbsolute);
+  const find = (name: string, extra: (string | undefined)[] = []) =>
+    [...extra, ...dirs.map((dir) => NodePath.join(dir, name))].find((file) => {
+      if (!file) return false;
+      try {
+        NodeFS.accessSync(file, NodeFS.constants.X_OK);
+        return NodeFS.statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
+  return {
+    ink: find("ink-slicer", [
+      env.INK_SLICER_BIN,
+      ...[env.INK_SOURCE, process.cwd()].flatMap((root) =>
+        root
+          ? ["release", "debug"].map((mode) =>
+              NodePath.join(root, "research/slicer/target", mode, "ink-slicer"),
+            )
+          : [],
+      ),
+    ]),
+    studio: find("bambu-studio") ?? find("orca-slicer"),
+  };
+}
+/** A slice that did not finish, with Ink Slicer's reasons when it gave them. */
+export class SliceFailed extends Schema.TaggedError<SliceFailed>()("SliceFailed", {
+  message: Schema.String,
+}) {}
+const sliceFailed = (reasons: readonly string[] | undefined) =>
+  new SliceFailed({
+    message: reasons?.length ? reasons.join("; ") : "The slicer did not finish.",
+  });
+
+/**
+ * The project file to slice, resolved through links. Refuses, in words a bot can act on, a path
+ * that is missing, leaves the project, or is not a .ink or .stl file. Never names the real path.
+ */
+export function projectInput(root: string, file: string) {
+  const real = NodeFS.realpathSync(root);
+  const named = JSON.stringify(file.length > 200 ? `${file.slice(0, 200)}…` : file);
+  const inside = (path: string) => path === real || path.startsWith(real + NodePath.sep);
+  const outside = () => refusal(`${named} is outside the project. Give a path inside it.`);
+  const asked = NodePath.resolve(real, file);
+  const missing = () => refusal(`No file at ${named} in this project.`);
+  let input: string;
+  try {
+    input = NodeFS.realpathSync(asked);
+  } catch {
+    throw inside(asked) ? missing() : outside();
+  }
+  // A link inside the project can lead out of it. Such a target reads as missing, so the answer
+  // never tells whether a file exists outside the project.
+  if (!inside(input)) throw inside(asked) ? missing() : outside();
+  if (!NodeFS.statSync(input).isFile() || !/[.](ink|stl)$/i.test(input))
+    throw refusal(`${named} is not a .ink or .stl file.`);
+  return input;
+}
+/** What a slice is expected to take. Null where the slicer did not say. */
+export interface SliceStats {
+  readonly slicer: "ink-slicer" | "bambu-studio" | "orca-slicer";
+  readonly minutes: number | null;
+  readonly grams: number | null;
+  readonly layers: number | null;
+  /** Ink Slicer's independent G-code check against the part; null when not run. */
+  readonly verified: boolean | null;
+  /** Print risks the slicer found, in plain words. */
+  readonly warnings: readonly string[];
+}
+
+const RISKS = [
+  ["overhangs", "overhang", "overhangs"],
+  ["floating_islands", "floating island", "floating islands"],
+  ["thin_walls", "thin wall", "thin walls"],
+  ["thermal_hotspots", "thermal hotspot", "thermal hotspots"],
+] as const;
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** Reads `ink-slicer --json` output: layers, time, filament and risk counts. */
+function inkSlicerStats(stdout: string): Omit<SliceStats, "slicer"> | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!isRecord(data)) return null;
+  const summary = isRecord(data.summary) ? data.summary : {};
+  const risks = isRecord(data.risk_counts) ? data.risk_counts : {};
+  const seconds = finite(summary.estimated_time_s);
+  const grams = finite(summary.filament_mass_g);
+  const layers = finite(summary.layer_count);
+  const warnings: string[] = [];
+  for (const [key, one, many] of RISKS) {
+    const count = finite(risks[key]);
+    if (count) warnings.push(`${count} ${count === 1 ? one : many}`);
+  }
+  if (data.passed === false)
+    warnings.push(
+      typeof data.error === "string" ? data.error.slice(0, 300) : "G-code verification failed",
+    );
+  return {
+    minutes: seconds === null ? null : Math.max(1, Math.round(seconds / 60)),
+    grams: grams === null ? null : Math.round(grams * 10) / 10,
+    layers: layers === null ? null : Math.round(layers),
+    verified: data.verification == null ? null : data.passed === true,
+    warnings,
+  };
+}
+
+/** `Metadata/slice_info.config` from a Bambu print package: seconds and grams for plate 1. */
+function packageStats(config: string): { minutes: number | null; grams: number | null } {
+  const value = (key: string) => {
+    const match = new RegExp(`<metadata key="${key}" value="([0-9.]+)"`).exec(config);
+    return match ? finite(Number(match[1])) : null;
+  };
+  const seconds = value("prediction");
+  const grams = value("weight");
+  return {
+    minutes: seconds === null ? null : Math.max(1, Math.round(seconds / 60)),
+    grams: grams === null ? null : Math.round(grams * 10) / 10,
+  };
+}
+
+function inspectPackage(file: string, model: Printer["model"] | undefined) {
+  return new Promise<{
+    matches: boolean;
+    preview?: string;
+    minutes: number | null;
+    grams: number | null;
+  }>((resolve, reject) => {
+    zip.open(file, { lazyEntries: true }, (err, archive) => {
+      if (err || !archive) {
+        reject(Error());
+        return;
+      }
+      let plate = false,
+        profile = false;
+      let preview: string | undefined;
+      let stats: { minutes: number | null; grams: number | null } = {
+        minutes: null,
+        grams: null,
+      };
+      archive.on("error", reject);
+      archive.on("end", () =>
+        resolve({ matches: plate && profile, ...(preview ? { preview } : {}), ...stats }),
+      );
+      archive.on("entry", (entry: zip.Entry) => {
+        if (entry.fileName === "Metadata/plate_1.gcode" && entry.uncompressedSize > 0) plate = true;
+        if (
+          ![
+            "Metadata/project_settings.config",
+            "Metadata/plate_1.png",
+            "Metadata/slice_info.config",
+          ].includes(entry.fileName) ||
+          entry.uncompressedSize > 1024 * 1024
+        ) {
+          archive.readEntry();
+          return;
+        }
+        archive.openReadStream(entry, (error, stream) => {
+          if (error || !stream) {
+            archive.close();
+            reject(Error());
+            return;
+          }
+          const bytes: Buffer[] = [];
+          stream
+            .on("error", reject)
+            .on("data", (b: Buffer) => bytes.push(b))
+            .on("end", () => {
+              const content = Buffer.concat(bytes);
+              if (entry.fileName.endsWith(".png"))
+                preview = "data:image/png;base64," + content.toString("base64");
+              else if (entry.fileName.endsWith("slice_info.config"))
+                stats = packageStats(content.toString());
+              else
+                try {
+                  const settings: unknown = JSON.parse(content.toString());
+                  profile =
+                    model !== undefined &&
+                    isRecord(settings) &&
+                    String(settings.printer_model)
+                      .replace(/^Bambu Lab /i, "")
+                      .replace("X1 Carbon", "X1C")
+                      .toLowerCase() === model?.toLowerCase();
+                } catch {
+                  profile = false;
+                }
+              archive.readEntry();
+            });
+        });
+      });
+      archive.readEntry();
+    });
+  });
+}
+/** The printer a slice targets: a configured printer, or only its model for a dry run. */
+export type SliceTarget = Pick<Printer, "model"> & { readonly id?: string | undefined };
+
+export async function slice(
+  root: string,
+  file: string,
+  printer?: SliceTarget,
+  material: unknown = "pla",
+) {
+  if (material !== "pla" && material !== "petg" && material !== "abs") throw Error();
+  const input = projectInput(root, file);
+  const { ink, studio } = detectSlicers();
+  const direct = input.toLowerCase().endsWith(".ink");
+  const bin = direct ? ink : studio;
+  if (!bin)
+    throw refusal(
+      direct
+        ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
+        : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here.",
+    );
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-slice-"));
+  const dispose = () => NodeFS.rmSync(dir, { recursive: true, force: true });
+  try {
+    const packaged = !direct || printer?.model === "X2D";
+    const id = NodeCrypto.randomUUID();
+    const filename = "ink-" + id + (packaged ? ".gcode.3mf" : ".gcode");
+    const output = NodePath.join(dir, filename);
+    const machine = printer?.model === "X2D" ? "x2d" : printer?.model === "A1" ? "a1" : "bambu";
+    const profiles = process.env.INK_STUDIO_SETTINGS;
+    const args = direct
+      ? [
+          input,
+          "--machine",
+          machine,
+          "--material",
+          material,
+          "--verify",
+          "--json",
+          packaged ? "--gcode-3mf" : "--gcode",
+          output,
+        ]
+      : [
+          "--slice",
+          "0",
+          "--export-3mf",
+          output,
+          ...(profiles ? ["--load-settings", profiles] : []),
+          input,
+        ];
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = NodeChildProcess.spawn(bin, args, {
+        cwd: dir,
+        stdio: ["ignore", direct ? "pipe" : "ignore", "pipe"],
+        timeout: 180000,
+        killSignal: "SIGKILL",
+      });
+      const chunks: Buffer[] = [];
+      // The slicer's own last words, kept short: why a slice failed.
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString()).slice(-4096);
+      });
+      let size = 0;
+      child.stdout?.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size <= 8 * 1024 * 1024) chunks.push(chunk);
+      });
+      child.once("error", reject).once("close", (code) => {
+        const text = Buffer.concat(chunks).toString();
+        if (code === 0) resolve(text);
+        else {
+          const said = stderr
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => /error|fail/i.test(line))
+            .slice(-2)
+            .map((line) => line.slice(0, 300));
+          reject(sliceFailed([...said, ...((direct && inkSlicerStats(text)?.warnings) || [])]));
+        }
+      });
+    });
+    const size = NodeFS.statSync(output).size;
+    if (!size || size > 512 * 1024 * 1024) throw Error();
+    const info = packaged
+      ? await inspectPackage(output, printer?.model)
+      : { matches: false, minutes: null, grams: null };
+    const reported = direct ? inkSlicerStats(stdout) : null;
+    const tool = NodePath.basename(bin).replace(/[.]exe$/i, "");
+    const stats: SliceStats = {
+      slicer: direct ? "ink-slicer" : tool === "orca-slicer" ? "orca-slicer" : "bambu-studio",
+      minutes: reported?.minutes ?? info.minutes,
+      grams: reported?.grams ?? info.grams,
+      layers: reported?.layers ?? null,
+      verified: reported?.verified ?? null,
+      warnings: reported?.warnings ?? [],
+    };
+    const hash = NodeCrypto.createHash("md5");
+    for await (const chunk of NodeFS.createReadStream(output)) hash.update(chunk);
+    return {
+      id,
+      printer: printer?.id,
+      filename,
+      output,
+      dispose,
+      md5: hash.digest("hex").toUpperCase(),
+      name: NodePath.basename(input),
+      matches: Boolean(printer?.id) && info.matches,
+      ...(info.preview ? { preview: info.preview } : {}),
+      stats,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}

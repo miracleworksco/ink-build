@@ -1,0 +1,647 @@
+import { part, plural, useGT } from "gt-react";
+import { ArrowUpRightIcon, CheckIcon, EllipsisIcon } from "lucide-react";
+import { type MouseEvent, type ReactElement } from "react";
+
+import { Button, InlineButton } from "../components/ui/button";
+import { cn } from "../lib/utils";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { Spinner } from "../components/ui/spinner";
+import { toastManager } from "../components/ui/toast";
+import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { useFormattingLocale } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
+import { downloadText, openExternalUrl, openVendorLink, useCopied } from "./inkBuyHelpers";
+import { canGetQuote, vendorActions, type VendorAction } from "./inkProcurement.actions";
+import { buildOrderView, type OrderGroup, type OrderLine } from "./inkProcurement.logic";
+import { formatMoney, summarizeBom } from "./inkProcurement.money";
+import { formatQuoteDay } from "./inkProcurement.quote";
+import { InkVendorLogo } from "./InkVendorLogo";
+import {
+  bomReportOf,
+  planStateOf,
+  useInkProcurementStore,
+  type LiveState,
+} from "./useInkProcurement";
+
+/**
+ * Order controls for the Parts tab's By vendor and Spreadsheet layouts: the order itself, each
+ * vendor's checkout button and overflow, and the whole-order menu and status.
+ */
+
+export function linePrice(line: OrderLine): string | null {
+  return line.cost === null ? null : formatMoney(line.cost, line.currency);
+}
+
+export interface ActionContext {
+  readonly live: LiveState;
+  readonly copied: string | null;
+  readonly copy: (key: string, text: string, after?: () => void) => void;
+  /** Asks one vendor live for a quote and a private draft cart. Its own button is the go-ahead. */
+  readonly runLive: (options: { vendor: string; refresh?: boolean }) => void;
+}
+
+/** Prices the whole order live, asking first when that uploads part files to outside shops. */
+function useAskLive(view: { readonly sendsPartFiles: boolean }) {
+  const gt = useGT();
+  const runLive = useInkProcurementStore((state) => state.runLive);
+  const title = gt`Get live quotes for the whole order?`;
+  const uploads = gt`Ink Build can send fabrication files to outside shops for quotes and check store prices for the whole order.`;
+  const safe = gt`It only makes draft carts: nothing is ordered or paid.`;
+  const confirmUpload = async () => {
+    const body = [uploads, safe].join(" ");
+    return (
+      (await readLocalApi()?.dialogs.confirm(`${title}\n${body}`, { initialFocus: "confirm" })) ===
+      true
+    );
+  };
+  return (options: { readonly refresh?: boolean } = {}) =>
+    runLive(view.sendsPartFiles ? { ...options, confirmUpload } : options);
+}
+
+/** The order for the open model, kept on screen while a refresh runs, plus how far it got. */
+export function useInkOrder() {
+  const revision = useInkProcurementStore((state) => state.revision);
+  const bom = useInkProcurementStore((state) => state.bom);
+  const plan = useInkProcurementStore((state) => state.plan);
+  const live = useInkProcurementStore((state) => state.live);
+  const retryLoad = useInkProcurementStore((state) => state.retryLoad);
+  const runLive = useInkProcurementStore((state) => state.runLive);
+
+  const { copied, copy } = useCopied();
+
+  const nowMinute = useNowMinute();
+  const report = bomReportOf(bom);
+  const planState = planStateOf(plan);
+  const packet = planState?.packet ?? null;
+  const view = buildOrderView(report, packet, revision, undefined, {
+    live: planState?.mode === "quotes",
+    // Follows the clock so a quote left on screen past its valid-until time stops reading as live.
+    now: Date.parse(`${nowMinute}Z`),
+  });
+  const askLive = useAskLive(view);
+  const bench = report ? summarizeBom(report).onBench : null;
+  const everyLine = [
+    ...view.groups.flatMap((group) => group.lines),
+    ...(view.unsourced?.lines ?? []),
+  ];
+
+  const planPending = !packet && (plan.status === "idle" || plan.status === "loading");
+  const loading = !report && (planPending || bom.status === "loading");
+  const bomFailed = !report && bom.status === "error";
+  const failed = !packet && !report && (bomFailed || plan.status === "error");
+
+  const actions: ActionContext = {
+    live,
+    copied,
+    copy,
+    runLive: (options) => void runLive(options),
+  };
+
+  return {
+    view,
+    bomState: bom,
+    planState: plan,
+    sourceFile: report?.source_file,
+    askLive: (options?: { readonly refresh?: boolean }) => void askLive(options),
+
+    bench,
+    everyLine,
+    canAct: packet !== null,
+    loading,
+    failed,
+    retryLoad: () => void retryLoad(),
+    actions,
+  };
+}
+
+/**
+ * Where a live check stands for one vendor's section: `running` while it is being asked (or the
+ * whole order is), `failed` with the reason when its own ask failed, and `stale` after a failed
+ * whole-order check left every vendor's prices behind.
+ */
+export function vendorLive(
+  group: OrderGroup,
+  live: LiveState,
+):
+  | { readonly status: "running" }
+  | { readonly status: "failed"; readonly error: string }
+  | { readonly status: "stale" }
+  | null {
+  if (live.status === "idle") return null;
+  if (live.vendor === null) return live.status === "running" ? live : { status: "stale" };
+  if (live.vendor !== group.vendor) return null;
+  return live.status === "running" ? live : { status: "failed", error: live.error };
+}
+
+/**
+ * A vendor's one button and overflow, and whether its section needs a button row at all. Only a
+ * check that is asking this vendor right now takes them away: after a failed one, the cart and
+ * files the vendor already gave still work.
+ */
+export function vendorCheckout(group: OrderGroup, live: LiveState) {
+  const asking = vendorLive(group, live)?.status === "running";
+  if (asking) return { primary: null, menu: [], shown: false };
+  const { primary, menu } = vendorActions(group);
+  const shown = group.vendor !== null && (primary !== null || menu.length > 0);
+  return { primary, menu, shown };
+}
+
+/** Clipboard permission can take long enough for a refresh or model switch. */
+function afterCopy(url: string) {
+  const { plan, live } = useInkProcurementStore.getState();
+  return () => {
+    const current = useInkProcurementStore.getState();
+    if (current.plan === plan && current.live === live) openExternalUrl(url);
+  };
+}
+
+/** The single button a vendor gets, as words in its section or as its logo in the checkout bar. */
+export function VendorButton({
+  group,
+  action,
+  ctx,
+  asLogo = false,
+}: {
+  readonly group: OrderGroup;
+  readonly action: VendorAction;
+  readonly ctx: ActionContext;
+  readonly asLogo?: boolean;
+}) {
+  const gt = useGT();
+  const vendor = group.vendor ?? "";
+  const key = `${group.key}:${action.id}`;
+  const done = ctx.copied === key;
+  const exportPacket = useInkProcurementStore((state) => state.exportPacket);
+  const face = asLogo ? <InkVendorLogo vendor={vendor} size="button" /> : action.label;
+  const size = asLogo ? ("lg" as const) : ("sm" as const);
+  const hint = action.privateLink
+    ? gt`Open the ${{ vendor }} draft cart. The link is private: anyone who has it can edit the cart.`
+    : gt`${{ action: action.label }} at ${{ vendor }}`;
+  let button: ReactElement;
+  if (action.id === "download-files") {
+    button = (
+      <Button variant="outline" size={size} onClick={() => void exportPacket("vendor-files")}>
+        {face}
+      </Button>
+    );
+  } else if (action.url) {
+    const url = action.url;
+    const copyText = action.copyText;
+    button = (
+      <Button
+        // A draft cart waiting at the vendor is the next step, so it reads as one.
+        variant={action.privateLink && !asLogo ? "default" : "outline"}
+        size={size}
+        {...(!copyText
+          ? { render: <a href={url} target="_blank" rel="noopener noreferrer" /> }
+          : {})}
+        onClick={(event: MouseEvent) => {
+          if (copyText) {
+            event.preventDefault();
+            ctx.copy(key, copyText, afterCopy(url));
+            return;
+          }
+          openVendorLink(url)(event);
+        }}
+      >
+        {face}
+        {done ? <CheckIcon className="text-success" /> : <ArrowUpRightIcon />}
+      </Button>
+    );
+  } else if (action.copyText) {
+    const copyText = action.copyText;
+    button = (
+      <Button variant="outline" size={size} onClick={() => ctx.copy(key, copyText)}>
+        {done && !asLogo ? gt`Copied` : face}
+        {done ? <CheckIcon className="text-success" /> : null}
+      </Button>
+    );
+  } else {
+    return null;
+  }
+  const showTooltip = asLogo || action.privateLink;
+  if (!showTooltip) return button;
+  return <SharedTooltipTrigger render={button} label={hint} side="top" />;
+}
+
+export function VendorMenu({
+  group,
+  actions,
+  ctx,
+}: {
+  readonly group: OrderGroup;
+  readonly actions: readonly VendorAction[];
+  readonly ctx: ActionContext;
+}) {
+  const gt = useGT();
+  const vendor = group.vendor ?? "";
+  if (actions.length === 0) return null;
+  // The menu closes on pick, so a copy says so in a toast rather than on its row.
+  const copyFromMenu = (text: string) => {
+    const failed = () =>
+      toastManager.add({ type: "error", title: gt`Couldn’t copy for ${{ vendor }}` });
+    void writeTextToClipboard(text).then(
+      (copied) =>
+        copied ? toastManager.add({ type: "info", title: gt`Copied for ${{ vendor }}` }) : failed(),
+      failed,
+    );
+  };
+  const run = (action: VendorAction) => {
+    if (action.download) {
+      downloadText(action.download.filename, action.download.text, "text/csv");
+    } else {
+      if (action.copyText?.trim()) {
+        if (action.url) ctx.copy(group.key, action.copyText, afterCopy(action.url));
+        else copyFromMenu(action.copyText);
+        return;
+      }
+      if (action.url) openExternalUrl(action.url);
+    }
+  };
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button variant="ghost-muted" size="icon-sm" aria-label={gt`More for ${{ vendor }}`} />
+        }
+      >
+        <EllipsisIcon />
+      </MenuTrigger>
+      <MenuPopup align="end" width="content">
+        {actions.map((action) => (
+          <MenuItem key={`${action.id}:${action.url ?? ""}`} onClick={() => run(action)}>
+            <MenuItemLabel>{action.label}</MenuItemLabel>
+            {action.url ? <ArrowUpRightIcon className="ms-auto" /> : null}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/**
+ * A vendor that quotes live gets one Get quote, across from its name. It asks that vendor alone;
+ * every other section stays as it is and keeps working while it runs.
+ */
+export function VendorGetQuote({
+  group,
+  ctx,
+}: {
+  readonly group: OrderGroup;
+  readonly ctx: ActionContext;
+}) {
+  const gt = useGT();
+  const state = vendorLive(group, ctx.live);
+  const vendor = group.vendor;
+  if (vendor === null) return null;
+  if (ctx.live.status === "running" && ctx.live.vendor === vendor) {
+    return (
+      <span
+        role="status"
+        data-ink-vendor-quoting
+        className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+      >
+        <Spinner size="sm" />
+        {gt`Getting quote…`}
+      </span>
+    );
+  }
+  // A failed whole-order check leaves this vendor's own Get quote as a way back to a live price.
+  if ((state && state.status !== "stale") || !canGetQuote(group)) return null;
+  // One live ask runs at a time; the server would turn a second one away.
+  const busy = ctx.live.status === "running";
+  return (
+    <SharedTooltipTrigger
+      label={gt`Gets live pricing and builds a private draft cart. Nothing is ordered.`}
+      side="top"
+      render={
+        <Button
+          size="sm"
+          data-ink-get-quote
+          disabled={busy}
+          onClick={() => ctx.runLive({ vendor })}
+        />
+      }
+    >
+      {gt`Get quote`}
+    </SharedTooltipTrigger>
+  );
+}
+
+/** A vendor's own failed quote, word for word, with a way to ask again. */
+export function VendorQuoteFailure({
+  group,
+  ctx,
+}: {
+  readonly group: OrderGroup;
+  readonly ctx: ActionContext;
+}) {
+  const gt = useGT();
+  const state = vendorLive(group, ctx.live);
+  const vendor = group.vendor;
+  if (state?.status !== "failed" || vendor === null) return null;
+  return (
+    <div
+      role="alert"
+      data-ink-vendor-quote-failed
+      className="mx-2 mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs"
+    >
+      <OrderNotice label={gt`Quote failed`} reason={state.error} className="text-destructive" />
+      <InlineButton
+        tone="muted"
+        disabled={ctx.live.status === "running"}
+        onClick={() => ctx.runLive({ vendor, refresh: true })}
+      >
+        {gt`Retry`}
+      </InlineButton>
+    </div>
+  );
+}
+
+/** Keep brief vendor messages inline. Long reports and internal codes remain accessible on touch. */
+export function OrderNotice({
+  label,
+  reason,
+  className,
+}: {
+  readonly label: string;
+  readonly reason: string | null;
+  readonly className?: string;
+}) {
+  if (
+    reason &&
+    (reason.length > 90 || /[\n|]|\bE[A-Z]{3,}\b|\w_\w|\bink (buy|bom)\b/.test(reason))
+  ) {
+    return (
+      <details className={cn("min-w-0 max-h-36 overflow-auto wrap-anywhere", className)}>
+        <summary className="cursor-pointer">{label}</summary>
+        <div className="mt-1 whitespace-pre-wrap">{reason}</div>
+      </details>
+    );
+  }
+  return (
+    <span className={cn(className, "whitespace-normal wrap-anywhere")}>{reason || label}</span>
+  );
+}
+
+/**
+ * Where a vendor's price stands once it has been asked: how fresh the quote is, what each lead
+ * time costs, and which of them the order's total uses.
+ */
+export function VendorQuote({
+  group,
+  ctx,
+}: {
+  readonly group: OrderGroup;
+  readonly ctx: ActionContext;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const quote = group.quote;
+  if (!quote || group.vendor === null) return null;
+  const vendor = group.vendor;
+  const until =
+    quote.validUntil === null
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          timeZoneName: "short",
+        }).format(quote.validUntil);
+  const parts = quote.cartPartCount;
+  const refresh = (
+    <InlineButton
+      tone="muted"
+      disabled={ctx.live.status === "running"}
+      onClick={() => ctx.runLive({ vendor, refresh: true })}
+    >
+      {gt`Refresh quote`}
+    </InlineButton>
+  );
+  let status: ReactElement;
+  switch (quote.state) {
+    case "live":
+      status = (
+        <>
+          <span className="font-medium text-success-foreground">{gt`Live quote`}</span>
+          {until ? (
+            <span className="text-muted-foreground">{gt`Valid until ${{ date: until }}`}</span>
+          ) : null}
+        </>
+      );
+      break;
+    case "expired":
+      status = (
+        <>
+          <span className="font-medium text-warning-foreground">
+            {until ? gt`Quote expired ${{ date: until }}` : gt`Quote expired`}
+          </span>
+          {refresh}
+        </>
+      );
+      break;
+    case "pending":
+      status = <span className="text-muted-foreground">{gt`Pricing pending`}</span>;
+      break;
+    case "blocked":
+      return null;
+    case "at-vendor":
+      status = (
+        <span className="text-muted-foreground">
+          {gt`Upload files to ${{ vendor }} for a quote`}
+        </span>
+      );
+      break;
+  }
+  return (
+    <div data-ink-vendor-quote={quote.state} className="mx-2 mt-1.5 flex flex-col gap-1.5 text-xs">
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">{status}</p>
+      {quote.leadTimes.length > 0 ? (
+        <ul aria-label={gt`Lead time options`} className="flex flex-col tabular-nums">
+          {quote.leadTimes.map((option) => {
+            const ships = option.shipDate ? formatQuoteDay(option.shipDate, locale) : null;
+            const days = option.businessDays;
+            return (
+              <li
+                key={option.label}
+                data-in-total={option.inTotal || undefined}
+                className={cn(
+                  "flex min-w-0 items-baseline gap-2 py-0.5",
+                  option.inTotal ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span className={cn("shrink-0", option.inTotal && "font-medium")}>
+                  {option.label}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {days !== null
+                    ? gt`${plural(
+                        { count: days },
+                        {
+                          one: part`${{ count: days }} business day`,
+                          other: part`${{ count: days }} business days`,
+                        },
+                      )}`
+                    : null}
+                  {ships ? (
+                    <span className="hidden @sm/parts:inline">
+                      {days !== null ? " · " : null}
+                      {gt`ships ${{ date: ships }}`}
+                    </span>
+                  ) : null}
+                </span>
+                {option.inTotal ? (
+                  <span className="shrink-0 rounded-full border border-border px-1.5 text-3xs font-medium text-foreground/80">
+                    {gt`In total`}
+                  </span>
+                ) : null}
+                <span className={cn("shrink-0", option.inTotal && "font-medium")}>
+                  {formatMoney(option.total, option.currency)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {(quote.state === "live" || quote.state === "expired") &&
+      (parts > 1 || quote.leadTimes.length > 1) ? (
+        <p className="text-muted-foreground">
+          {[
+            parts > 1 ? gt`Total for ${{ parts }} parts` : null,
+            quote.leadTimes.length > 1 ? gt`Choose lead time in cart` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Whole-order actions that are not a vendor's: live prices and the saved packet. */
+export function OrderMenu({
+  canAct,
+  onLive,
+}: {
+  readonly canAct: boolean;
+  readonly onLive: (options?: { readonly refresh?: boolean }) => void;
+}) {
+  const gt = useGT();
+  const plan = useInkProcurementStore((state) => state.plan);
+  const live = useInkProcurementStore((state) => state.live);
+  const exported = useInkProcurementStore((state) => state.exported);
+  const exportPacket = useInkProcurementStore((state) => state.exportPacket);
+  // One vendor's quote leaves the rest at catalog prices, so the whole order is still unchecked.
+  const checked =
+    plan.status === "ready" && (plan.value.mode === "prices" || plan.value.mode === "quotes");
+  // A failed whole-order check leaves prices stale; the store refuses to save them until a
+  // refresh, so offer that refresh (in the status line) instead of a Save that cannot work.
+  const stale = live.status === "failed" && live.vendor === null;
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button variant="ghost-muted" size="icon-sm" aria-label={gt`More for this order`} />
+        }
+      >
+        <EllipsisIcon />
+      </MenuTrigger>
+      <MenuPopup align="end" side="top" width="content">
+        <MenuItem
+          disabled={!canAct || live.status === "running"}
+          onClick={() => onLive({ refresh: checked })}
+        >
+          <MenuItemLabel>{checked ? gt`Refresh live prices` : gt`Check live prices`}</MenuItemLabel>
+        </MenuItem>
+        <MenuItem
+          disabled={!canAct || stale || exported.status === "saving"}
+          onClick={() => void exportPacket()}
+        >
+          <MenuItemLabel>{gt`Save order packet`}</MenuItemLabel>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/**
+ * Says something only while a whole-order job runs, fails or has just finished. Starting either
+ * job clears the other's outcome in the store, so the latest one is what shows here.
+ */
+export function OrderStatus({
+  onLive,
+}: {
+  readonly onLive: (options?: { readonly refresh?: boolean }) => void;
+}) {
+  const gt = useGT();
+  const live = useInkProcurementStore((state) => state.live);
+  const exported = useInkProcurementStore((state) => state.exported);
+  const exportPacket = useInkProcurementStore((state) => state.exportPacket);
+
+  const { copied, copy } = useCopied();
+  // One vendor's quote spins and fails in its own section; only the whole order's shows here.
+  if (live.status === "running" && live.vendor === null) {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Spinner size="sm" />
+        <span className="truncate">{gt`Checking the whole order…`}</span>
+      </span>
+    );
+  }
+  if (exported.status === "saving") {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Spinner size="sm" />
+        <span className="truncate">{gt`Saving…`}</span>
+      </span>
+    );
+  }
+  if (exported.status === "error") {
+    return (
+      <div className="flex min-w-0 items-center gap-2 text-xs">
+        <OrderNotice label={gt`Save failed`} reason={exported.error} className="text-destructive" />
+        <InlineButton tone="muted" onClick={() => void exportPacket(exported.purpose)}>
+          {gt`Retry`}
+        </InlineButton>
+      </div>
+    );
+  }
+  if (exported.status === "saved") {
+    return (
+      <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        {exported.omissions?.length ? (
+          <details className="max-h-36 overflow-auto text-warning-foreground">
+            <summary>{gt`Saved with missing files (${{ count: exported.omissions.length }})`}</summary>
+            {exported.omissions.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </details>
+        ) : (
+          <span>{gt`Saved`}</span>
+        )}
+        <InlineButton tone="muted" onClick={() => copy("export", exported.dir)}>
+          {copied === "export" ? gt`Copied` : gt`Copy path`}
+        </InlineButton>
+      </span>
+    );
+  }
+  if (live.status === "failed" && live.vendor === null) {
+    return (
+      <div className="flex min-w-0 items-center gap-2 text-xs">
+        <OrderNotice
+          label={gt`Refresh failed · Prices stale`}
+          reason={gt`Prices are stale. ${{ reason: live.error }}`}
+          className="text-destructive"
+        />
+        <InlineButton tone="muted" onClick={() => onLive({ refresh: true })}>
+          {gt`Retry`}
+        </InlineButton>
+      </div>
+    );
+  }
+  return null;
+}

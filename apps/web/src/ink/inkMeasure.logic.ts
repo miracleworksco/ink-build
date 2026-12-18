@@ -1,0 +1,56 @@
+import { cameraBasis } from "./inkViewCube.logic";
+import type { PickResult, ViewportHandle } from "./vendor/ink-viewport.js";
+import type { InkSelectionSummary } from "./viewer/types";
+
+export type Point = PickResult["point"];
+type Camera = ReturnType<ViewportHandle["player"]["getCameraState"]>;
+
+export function distance(a: Point, b: Point) {
+  const delta: Point = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  return { total: Math.hypot(...delta), delta };
+}
+
+export function mm(value: number) {
+  return Number(value.toFixed(3)) + " mm";
+}
+
+// Inverse of ink-viewport's pick ray: Z up, angles in degrees, 30° vertical field of view.
+export function projectPoint(point: Point, camera: Camera, width: number, height: number) {
+  const { right, up, toEye } = cameraBasis(camera.yaw, camera.pitch);
+  const along = (axis: readonly [number, number, number]) =>
+    (point[0] - camera.eye[0]) * axis[0] +
+    (point[1] - camera.eye[1]) * axis[1] +
+    (point[2] - camera.eye[2]) * axis[2];
+  const depth = -along(toEye);
+  if (depth <= 0 || !width || !height) return null;
+  const scale = height / (2 * Math.tan(Math.PI / 12) * depth);
+  return {
+    x: width / 2 + scale * along(right),
+    y: height / 2 - scale * along(up),
+  };
+}
+
+export function selectHit(
+  previous: readonly InkSelectionSummary[],
+  hit: PickResult | null,
+  extend: boolean,
+): readonly InkSelectionSummary[] {
+  if (!hit) return [];
+  const picked = {
+    part: hit.path,
+    instance: hit.instance,
+    point: hit.fromPreviousScene ? null : hit.point,
+  };
+  if (!extend) return [picked];
+  const retained = previous.filter((part) => part.instance !== hit.instance);
+  return retained.length === previous.length ? [...previous, picked] : retained;
+}
+
+export function selectedIndices(
+  player: ViewportHandle["player"],
+  parts: readonly InkSelectionSummary[],
+) {
+  return parts.flatMap((part) =>
+    part.instance == null ? player.matchParts(part.part) : [part.instance],
+  );
+}

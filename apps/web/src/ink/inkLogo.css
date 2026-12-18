@@ -1,0 +1,105 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-ink-opening] [data-ink-welcome] h1 svg {
+    overflow: visible;
+  }
+  [data-ink-opening] [data-ink-welcome] [data-pen-track] {
+    transform: none;
+    offset-path: var(--signature);
+    offset-anchor: 0 0;
+    offset-rotate: 0deg;
+    offset-distance: 100%;
+    animation:
+      ink-swoop 240ms 300ms cubic-bezier(0.18, 0.68, 0.32, 1) backwards,
+      ink-trace 840ms 540ms cubic-bezier(0.42, 0, 0.32, 1) backwards;
+  }
+  [data-ink-opening] [data-ink-welcome] [data-ink-signature] {
+    stroke-dasharray: 1;
+    animation: ink-sign 840ms 540ms cubic-bezier(0.42, 0, 0.32, 1) backwards;
+  }
+}
+
+@keyframes ink-swoop {
+  from {
+    opacity: 0;
+    transform: translate(-850px, -120px) rotate(-24deg);
+  }
+  24% {
+    opacity: 1;
+  }
+  70% {
+    transform: translate(-28px, -24px) rotate(-8deg);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ink-trace {
+  from {
+    offset-distance: 0%;
+  }
+}
+@keyframes ink-sign {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-ink-opening] [data-ink-welcome] {
+    --pen-lift: 1380ms;
+    [data-pen-eyes] {
+      animation: ink-look-up 170ms var(--pen-lift) ease-out backwards;
+    }
+    [data-pen-smile] {
+      transform-origin: 0 12px;
+      animation: ink-smile 190ms var(--pen-lift) cubic-bezier(0.2, 0.8, 0.4, 1.3) backwards;
+    }
+  }
+  [data-ink-opening] [data-ink-welcome] [data-signing-nib] {
+    transform-origin: 70px 119px;
+    animation: ink-sign-off 460ms var(--pen-lift) ease-in-out;
+  }
+  [data-ink-opening] [data-ink-welcome] [data-wave] {
+    transform-origin: -8px 5px;
+    animation: ink-wave 440ms calc(var(--pen-lift) + 50ms) ease-in-out;
+  }
+}
+@keyframes ink-sign-off {
+  45% {
+    rotate: 9deg;
+  }
+  80% {
+    rotate: -3deg;
+  }
+}
+@keyframes ink-wave {
+  25%,
+  75% {
+    rotate: -26deg;
+  }
+  50% {
+    rotate: 8deg;
+  }
+}
+
+@keyframes ink-look-up {
+  from {
+    transform: translate(0, 3px) scaleY(0.72);
+  }
+  60% {
+    transform: translate(0, -0.5px) scaleY(1.08);
+  }
+}
+@keyframes ink-smile {
+  from {
+    transform: scale(0.48, 0.32);
+  }
+}

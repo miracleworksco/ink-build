@@ -1,0 +1,297 @@
+/** Projects Home routes: starter examples, managed project discovery/creation, reveal, and model thumbnails. */
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+
+import { INK_THUMBNAIL_STALE_HEADER } from "../../httpCors.ts";
+import * as ProcessRunner from "../../processRunner.ts";
+import { viewerEngineMissing } from "../engine/spawn.ts";
+import { bridgeFailure, formatInkError, isDir, isRecord, type BridgeAnswer } from "../inkUtil.ts";
+import {
+  discoverManagedProjects,
+  listStarterExamples,
+  parseEngineExamples,
+  parseProjectRoots,
+  parseRevealPath,
+  resolveExampleDirs,
+  summarizeProject,
+} from "../projectsHome.ts";
+import {
+  appImageStarterExamples,
+  copyExampleToProject,
+  createProjectFolder,
+  defaultProjectsParent,
+} from "../projectsHomeCreate.ts";
+import {
+  NO_STORE,
+  etagMatches,
+  homeHandler,
+  queryParams,
+  requireSignedAssetParam,
+  type InkHttpDeps,
+  type Request,
+} from "./shared.ts";
+
+/**
+ * Collects Home card model paths on server startup in display priority order:
+ * active registered projects (newest first), discovered managed projects (newest first), then
+ * bundled starter examples (flagships first).
+ */
+export function collectStartupThumbnailModels(input: {
+  readonly registeredProjectRoots: readonly string[];
+  readonly stateDir: string;
+  readonly homeDir: string;
+  readonly near: ReadonlyArray<string | null | undefined>;
+  readonly inkCli: string | null;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): string[] {
+  const env = input.env ?? process.env;
+  const seen = new Set<string>();
+  const models: string[] = [];
+  const push = (modelPath: string | null | undefined) => {
+    if (!modelPath || seen.has(modelPath)) return;
+    seen.add(modelPath);
+    models.push(modelPath);
+  };
+
+  for (const root of input.registeredProjectRoots) {
+    push(summarizeProject(root).primaryModelPath);
+  }
+  const managedDir = defaultProjectsParent(input.homeDir, env);
+  for (const project of discoverManagedProjects(managedDir)) {
+    push(project.primaryModelPath);
+  }
+  const examples = listStarterExamples({
+    engineExamples: [],
+    exampleDirs: resolveExampleDirs({
+      env,
+      near: input.near,
+      inkCli: input.inkCli,
+      homeDir: input.homeDir,
+    }),
+  });
+  for (const example of appImageStarterExamples(examples, input.stateDir, env)) {
+    push(example.modelPath);
+  }
+  return models;
+}
+
+export function makeProjectRoutes(deps: InkHttpDeps) {
+  const { auth, engine, config, homeDir, externalLauncher, thumbnails, processRunner } = deps;
+  const withGit = Effect.provideService(ProcessRunner.ProcessRunner, processRunner);
+
+  /** Bundled examples: the engine's list (newer engines) plus the example folders found here. */
+  const starterExamples = Effect.fn("ink.http.starterExamples")(function* () {
+    const status = engine.status();
+    const fromEngine = status.available ? yield* engine.proxyJson("GET", "/examples") : null;
+    return listStarterExamples({
+      engineExamples:
+        fromEngine?.status === 200
+          ? parseEngineExamples(new TextDecoder().decode(fromEngine.body))
+          : [],
+      exampleDirs: resolveExampleDirs({
+        env: process.env,
+        near: [status.project, config.cwd],
+        inkCli: status.inkCli,
+        homeDir,
+      }),
+    });
+  });
+
+  const reveal = Effect.fn("ink.http.reveal")(function* (body: unknown) {
+    const parsed = parseRevealPath(body);
+    if (!parsed) return bridgeFailure(400, "Expected an absolute folder path.");
+    if (!isDir(parsed.path)) return bridgeFailure(404, "That project folder does not exist.");
+    if (Option.isNone(externalLauncher)) {
+      return {
+        status: 200,
+        body: {
+          revealed: false,
+          path: parsed.path,
+          reason: "File manager launcher is unavailable in this server environment.",
+        },
+      };
+    }
+    return yield* externalLauncher.value
+      .launchEditor({ editor: "file-manager", cwd: parsed.path, reveal: true })
+      .pipe(
+        Effect.as<BridgeAnswer>({
+          status: 200,
+          body: { revealed: true, path: parsed.path },
+        }),
+        Effect.catch((error) =>
+          Effect.succeed<BridgeAnswer>({
+            status: 200,
+            body: {
+              revealed: false,
+              path: parsed.path,
+              reason: formatInkError(error),
+            },
+          }),
+        ),
+      );
+  });
+
+  /** Queues background renders of missing Home card thumbnails so cards rarely see a 202; returns at once. */
+  const prewarmThumbnails = (modelPaths: ReadonlyArray<string | null>, prioritize = false) =>
+    thumbnails.prewarm(
+      modelPaths.filter((path): path is string => path !== null),
+      engine.status().inkCli,
+      prioritize ? { prioritize: true } : undefined,
+    );
+
+  const modelThumbnail = Effect.fn("ink.http.modelThumbnail")(function* (request: Request) {
+    const path = yield* requireSignedAssetParam(deps, request, {
+      param: "path",
+      scope: "model-thumbnail",
+      projectId: null,
+    });
+    if (typeof path !== "string") return path;
+    // Never wait on a render here: a held request would block the browser's few connections to
+    // this host, so cards already cached on disk would queue behind cold renders.
+    const answer = thumbnails.lookup(path, engine.status().inkCli);
+    if (answer.state === "rendering") {
+      return HttpServerResponse.empty({
+        status: 202,
+        headers: { ...NO_STORE, "retry-after": "1" },
+      });
+    }
+    if (answer.state === "unavailable")
+      return HttpServerResponse.empty({ status: 404, headers: NO_STORE });
+    if (answer.state === "stale") {
+      if (answer.rendering && etagMatches(request, answer.etag)) {
+        return HttpServerResponse.empty({
+          status: 202,
+          headers: { ...NO_STORE, "retry-after": "1" },
+        });
+      }
+      // The model's last render while the edit renders: shown at once, never cached as this version.
+      return HttpServerResponse.uint8Array(answer.png, {
+        status: 200,
+        contentType: "image/png",
+        headers: {
+          ...NO_STORE,
+          etag: answer.etag,
+          // A failed render still leaves the previous PNG stale. Never persist it as this edit.
+          [INK_THUMBNAIL_STALE_HEADER]: answer.rendering ? "1" : "paused",
+        },
+      });
+    }
+    const headers = {
+      etag: answer.etag,
+      // `v` is the project's newest file time, so an edit asks for a new URL instead of revalidating.
+      "cache-control": queryParams(request).has("v")
+        ? "private, max-age=86400, immutable"
+        : "private, no-cache",
+    };
+    if (etagMatches(request, answer.etag)) {
+      return HttpServerResponse.empty({ status: 304, headers });
+    }
+    return HttpServerResponse.uint8Array(answer.png, {
+      status: 200,
+      contentType: "image/png",
+      headers,
+    });
+  });
+
+  return HttpRouter.addAll([
+    HttpRouter.route(
+      "GET",
+      "/api/ink/examples",
+      homeHandler(auth, () =>
+        starterExamples().pipe(
+          Effect.map((sources) => {
+            let examples;
+            try {
+              examples = appImageStarterExamples(sources, config.stateDir, process.env);
+            } catch (error) {
+              return bridgeFailure(500, formatInkError(error));
+            }
+            prewarmThumbnails(examples.map((example) => example.modelPath));
+            // A source build without Ink has no starters and no viewer; Home says how to get both.
+            const viewerMissing = viewerEngineMissing(engine.status());
+            return { status: 200, body: { examples, viewerMissing } };
+          }),
+        ),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/ink/home/defaults",
+      homeHandler(auth, () =>
+        Effect.sync(() => {
+          const managedDir = defaultProjectsParent(homeDir, process.env);
+          return { status: 200, body: { defaultParentDir: managedDir, managedDir, homeDir } };
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/ink/home/discovered",
+      homeHandler(auth, () =>
+        Effect.sync(() => {
+          const managedDir = defaultProjectsParent(homeDir, process.env);
+          const projects = discoverManagedProjects(managedDir);
+          prewarmThumbnails(
+            projects.map((project) => project.primaryModelPath),
+            true,
+          );
+          return { status: 200, body: { managedDir, projects } };
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/ink/home/projects",
+      homeHandler(auth, (body) =>
+        Effect.sync(() => {
+          const roots = parseProjectRoots(body);
+          if (!roots) return bridgeFailure(400, "Expected { roots: string[] }");
+          const projects = roots.map(summarizeProject);
+          prewarmThumbnails(
+            projects.map((project) => project.primaryModelPath),
+            true,
+          );
+          return { status: 200, body: { projects } };
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/ink/home/create-project",
+      homeHandler(auth, (body) =>
+        createProjectFolder(body, homeDir, { env: process.env }).pipe(withGit),
+      ),
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/ink/home/copy-example",
+      homeHandler(auth, (body) =>
+        Effect.gen(function* () {
+          const examples = yield* starterExamples();
+          const answer = yield* copyExampleToProject(body, examples, homeDir, {
+            env: process.env,
+          }).pipe(withGit);
+          if (answer.status === 200 && isRecord(answer.body)) {
+            const targetModel =
+              typeof answer.body.primaryModelPath === "string"
+                ? answer.body.primaryModelPath
+                : null;
+            const exampleId =
+              isRecord(body) && typeof body.exampleId === "string" ? body.exampleId.trim() : null;
+            const sourceExample = exampleId
+              ? examples.find((candidate) => candidate.id === exampleId)
+              : undefined;
+            if (targetModel && sourceExample) {
+              thumbnails.seedLatest(targetModel, sourceExample.modelPath);
+            }
+            if (targetModel) prewarmThumbnails([targetModel], true);
+          }
+          return answer;
+        }),
+      ),
+    ),
+    HttpRouter.route("POST", "/api/ink/home/reveal", homeHandler(auth, reveal)),
+    HttpRouter.route("GET", "/api/ink/model-thumbnail", modelThumbnail),
+  ]);
+}

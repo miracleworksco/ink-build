@@ -1,0 +1,19 @@
+Ink Build
+Copyright (c) 2026 Miracle Works, PBC. Miracle Works' changes are released
+under the same MIT terms as the upstream code in LICENSE.
+
+Ink Build is an unofficial fork based on T3 Code (https://github.com/pingdotgg/t3code).
+Copyright (c) 2026 T3 Tools Inc. See LICENSE for the original MIT terms.
+Ink Build is independent of T3 Tools, Inc. and is not affiliated with,
+endorsed by, or maintained by it. See TRADEMARK.md for upstream marks.
+
+Third-party materials retain their own licenses. Preserve adjacent license
+files, third-party-licenses, and the attribution data in
+third-party-licenses.config.json. The web build generates dependency notices.
+The MIT license does not relicense dependencies, fonts, SDKs, vendor marks,
+Bambu Lab printer images, Apple device models or the third-party package code
+that the files in patches/ modify.
+
+Supplier, printer and app names and logos shown in the interface belong to
+their owners. They appear only to identify those products and services and do
+not imply sponsorship, endorsement or affiliation. See TRADEMARKS.md.

@@ -1,0 +1,676 @@
+import { useEffect } from "react";
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
+import { create } from "zustand";
+
+import {
+  formatInkError,
+  inkAnswerError,
+  inkApiTarget,
+  inkJsonRequest,
+  sameInkApiTarget,
+  type InkApiTarget,
+  type InkJsonAnswer,
+} from "./inkApi";
+import { isInkBuildReady } from "./inkEvidence.logic";
+import {
+  decodeBomReport,
+  decodeOrderPacket,
+  decodeShopSummary,
+  type ShopSummary,
+} from "./inkProcurement.decode";
+import { summarizeBom } from "./inkProcurement.money";
+import type {
+  BomReport,
+  ExportResponse,
+  OrderPacket,
+  ProcurementUnavailable,
+} from "./inkProcurement.types";
+import { useInkViewerStore } from "./viewer/viewerStore";
+
+type Load<T> =
+  | { readonly status: "idle" }
+  | { readonly status: "loading"; readonly previous: T | null }
+  | { readonly status: "ready"; readonly value: T }
+  | { readonly status: "unavailable"; readonly unavailable: ProcurementUnavailable }
+  | { readonly status: "error"; readonly error: string };
+
+export interface PlanState {
+  readonly planId?: string;
+  readonly packet: OrderPacket;
+  /**
+   * `prices` and `quotes`: the whole order was checked live, with or without part uploads.
+   * `vendor`: one or more vendors were asked live on their own; the rest are catalog prices.
+   */
+  readonly mode: "catalog" | "prices" | "quotes" | "vendor";
+}
+
+/**
+ * One live check runs at a time. `vendor` names the one vendor it asks, so only that vendor's
+ * section spins or shows the failure while every other section stays usable; null is the whole
+ * order, which the order bar reports.
+ */
+export type LiveState =
+  | { readonly status: "idle" }
+  | { readonly status: "running"; readonly vendor: string | null }
+  | { readonly status: "failed"; readonly error: string; readonly vendor: string | null };
+
+type ExportPurpose = "vendor-files" | "order";
+
+export type ExportState =
+  | { readonly status: "idle" }
+  | { readonly status: "saving" }
+  | {
+      readonly status: "saved";
+      readonly omissions?: readonly string[];
+      readonly relativeDir: string;
+      readonly dir: string;
+    }
+  | { readonly status: "error"; readonly error: string; readonly purpose?: ExportPurpose };
+
+/** The Parts surface's layouts: one section per vendor, or one table of every part. */
+export type InkOrderLayout = "vendor" | "sheet";
+
+interface InkProcurementStore {
+  readonly target: InkApiTarget | null;
+  readonly revision: number | null;
+  readonly bom: Load<BomReport>;
+  readonly plan: Load<PlanState>;
+  readonly live: LiveState;
+  readonly exported: ExportState;
+  /** Null until loaded, or when the server has no Shop Profile route. */
+  readonly shop: ShopSummary | null;
+  /** Remembered for the session, so the Parts surface reopens the way it was left. */
+  readonly layout: InkOrderLayout;
+  /** The part the Parts surface shows on its own, or null for the whole order. */
+  readonly partKey: string | null;
+  /** The buyer agreed to send this model revision to outside shops for quotes. */
+  readonly liveAgreed: boolean;
+  readonly setLayout: (layout: InkOrderLayout) => void;
+  readonly setPartKey: (key: string | null) => void;
+  readonly setTarget: (target: InkApiTarget | null) => void;
+  /** Loads whatever the order still lacks (BOM, catalog plan) so Parts opens on warm data. */
+  readonly warm: () => void;
+  readonly setRevision: (revision: number | null) => void;
+  readonly loadBom: () => Promise<void>;
+  readonly loadShop: () => Promise<void>;
+  /**
+   * Re-reads the Shop Profile and the order it shapes (on-hand stock, in-house capabilities).
+   * `keysChanged`: a vendor key was saved or removed, so every live price, cart and refusal on
+   * screen is stale too and the order is planned again from the catalog.
+   */
+  readonly refreshShop: (options?: { readonly keysChanged?: boolean }) => Promise<void>;
+  /** Retries whatever failed to load (the BOM, then the plan) for the model still open. */
+  readonly retryLoad: () => Promise<void>;
+  readonly loadPlan: (options?: { readonly refresh?: boolean }) => Promise<void>;
+  /**
+   * With `vendor`, asks only that vendor live (a quote and a draft cart) and keeps other vendors'
+   * earlier live quotes. Without it, prices the whole order live, asking first when that uploads.
+   */
+  readonly runLive: (options?: {
+    readonly vendor?: string;
+    readonly confirmUpload?: () => Promise<boolean>;
+    readonly refresh?: boolean;
+  }) => Promise<void>;
+  readonly exportPacket: (purpose?: ExportPurpose) => Promise<void>;
+}
+
+function unavailableOf(answer: InkJsonAnswer): ProcurementUnavailable | null {
+  return answer.ok && answer.body?.available === false
+    ? (answer.body as unknown as ProcurementUnavailable)
+    : null;
+}
+
+/** A model revision's order state before anything has loaded for it. */
+const FRESH_ORDER = {
+  liveAgreed: false,
+  plan: { status: "idle" },
+  live: { status: "idle" },
+  exported: { status: "idle" },
+} as const;
+
+// Latest-wins tokens per request kind, so an older fetch of the same kind never lands.
+let bomSeq = 0;
+let planSeq = 0;
+let shopSeq = 0;
+let shopIdentity: string | undefined;
+/** Bumped whenever the project or model revision changes; work from an older scope is dropped. */
+let orderScope = 0;
+/** The refresh in flight for this scope; a second call while it runs queues one follow-up pass. */
+let refreshing: { readonly scope: number; readonly work: Promise<void>; pending: boolean } | null =
+  null;
+
+/**
+ * The model on screen, as the engine named it. A live check sends part files out, and the server
+ * may already show a newer model than this client has heard of, so the server checks these first.
+ */
+function shownModel(): Record<string, unknown> {
+  const state = useInkViewerStore.getState().engineState;
+  return {
+    ...(state?.fileAbs ? { expectedFileAbs: state.fileAbs } : {}),
+    ...(typeof state?.bundleRevision === "number"
+      ? { expectedRevision: state.bundleRevision }
+      : {}),
+    ...(state?.instanceId ? { expectedInstanceId: state.instanceId } : {}),
+    ...(state?.sourceFingerprint ? { expectedSourceFingerprint: state.sourceFingerprint } : {}),
+  };
+}
+
+export const useInkProcurementStore = create<InkProcurementStore>((set, get) => {
+  let confirmingScope: number | null = null;
+  // A model conflict can beat the viewer update. Retire the entire packet, including private
+  // cart links, and prevent a concurrent catalog read or save from restoring it.
+  const retirePlan = (answer: InkJsonAnswer) => {
+    if (answer.status !== 409 || answer.body?.stalePlan !== true) return false;
+    orderScope++;
+    planSeq++;
+    set({ ...FRESH_ORDER, plan: { status: "error", error: inkAnswerError(answer) } });
+    return true;
+  };
+  /** Drops the order on screen, and any request for it, so the next load plans it again. */
+  const retireOrder = () => {
+    const { plan, live, liveAgreed } = get();
+    if (plan.status === "idle" && live.status === "idle" && !liveAgreed) return;
+    orderScope++;
+    planSeq++;
+    set({
+      plan: { status: "idle" },
+      live: { status: "idle" },
+      liveAgreed: false,
+      exported: { status: "idle" },
+    });
+  };
+  /** Shows parts instantly from pre-warmed state; fetches only what is not already loaded. */
+  const warm = () => {
+    const { bom, plan, revision } = get();
+    if (revision === null) return;
+    void get().loadShop();
+    if (bom.status === "idle" || bom.status === "error") void get().loadBom();
+    if (plan.status === "idle" || plan.status === "error") void get().loadPlan();
+  };
+  return {
+    target: null,
+    revision: null,
+    bom: { status: "idle" },
+    ...FRESH_ORDER,
+    shop: null,
+    layout: "vendor",
+    partKey: null,
+
+    setLayout: (layout) => set({ layout }),
+    setPartKey: (partKey) => set({ partKey }),
+    setTarget: (target) => {
+      if (sameInkApiTarget(get().target, target)) return;
+      bomSeq += 1;
+      planSeq += 1;
+      shopSeq += 1;
+      shopIdentity = undefined;
+      orderScope += 1;
+      set({
+        target,
+        revision: null,
+        bom: { status: "idle" },
+        ...FRESH_ORDER,
+        shop: null,
+        partKey: null,
+      });
+    },
+    warm,
+
+    setRevision: (revision) => {
+      const current = get();
+      if (revision === null) {
+        if (
+          current.revision === null &&
+          current.partKey === null &&
+          current.bom.status === "idle" &&
+          current.plan.status === "idle" &&
+          current.live.status === "idle" &&
+          !current.liveAgreed &&
+          current.exported.status === "idle"
+        ) {
+          return;
+        }
+        // No model revision to order from: drop any in-flight or shown parts and fetch nothing,
+        // since the engine may still answer for the model being left.
+        bomSeq += 1;
+        planSeq += 1;
+        orderScope += 1;
+        return set({ revision: null, partKey: null, bom: { status: "idle" }, ...FRESH_ORDER });
+      }
+      if (current.revision === revision) return;
+      planSeq += 1;
+      const scope = ++orderScope;
+      set({ revision, ...FRESH_ORDER });
+      // Pre-warm both BOM and live-catalog plan so opening Order parts is instant.
+      void get().loadShop();
+      void get()
+        .loadBom()
+        .then(() => {
+          if (scope === orderScope) return get().loadPlan();
+        });
+    },
+
+    loadBom: async () => {
+      const seq = ++bomSeq;
+      set({ bom: { status: "loading", previous: bomReportOf(get().bom) } });
+      try {
+        const answer = await inkJsonRequest(
+          "/api/ink/bom?bench=1&volume=1",
+          undefined,
+          get().target,
+          { timeoutMs: 90_000 },
+        );
+        if (seq !== bomSeq) return;
+        const unavailable = unavailableOf(answer);
+        if (unavailable) return set({ bom: { status: "unavailable", unavailable } });
+        const report = answer.ok ? decodeBomReport(answer.body?.report) : null;
+        set({
+          bom: report
+            ? { status: "ready", value: report }
+            : { status: "error", error: inkAnswerError(answer) },
+        });
+        const token = answer.body?.trustToken;
+        if (report && typeof token === "string" && seq === bomSeq) {
+          // The order plan starts as soon as the BOM arrives, even while catalog models load.
+          void inkJsonRequest(
+            `/api/ink/bom?bench=1&volume=1&trust=${encodeURIComponent(token)}`,
+            undefined,
+            get().target,
+            { timeoutMs: 90_000 },
+          )
+            .then((graded) => {
+              if (seq !== bomSeq || !graded.ok) return;
+              const enriched = decodeBomReport(graded.body?.report);
+              if (enriched) set({ bom: { status: "ready", value: enriched } });
+            })
+            .catch(() => {
+              // Optional evidence never invalidates the loaded BOM.
+            });
+        }
+      } catch (error) {
+        if (seq === bomSeq) set({ bom: { status: "error", error: formatInkError(error) } });
+      }
+    },
+
+    loadShop: async () => {
+      const seq = ++shopSeq;
+      const target = get().target;
+      const projectId = target?.projectId?.trim();
+      try {
+        const answer = await inkJsonRequest(
+          projectId
+            ? `/api/ink/shop-profile?projectId=${encodeURIComponent(projectId)}`
+            : "/api/ink/shop-profile",
+          undefined,
+          target,
+          { timeoutMs: 30_000 },
+        );
+        // Older servers lack the route; the order then keeps the vendors `ink buy` chose.
+        if (seq === shopSeq && answer.ok) {
+          const next = JSON.stringify(answer.body);
+          if (shopIdentity !== undefined && shopIdentity !== next) retireOrder();
+          shopIdentity = next;
+          set({ shop: decodeShopSummary(answer.body) });
+        }
+      } catch {
+        if (seq === shopSeq) set({ shop: null });
+      }
+    },
+
+    refreshShop: (options = {}) => {
+      // The shop profile carries no keys, so its change check cannot see a key change.
+      if (options.keysChanged) retireOrder();
+      const { revision, target } = get();
+      const scope = orderScope;
+      if (refreshing?.scope === scope) {
+        // A save right after an earlier refresh started must still re-read the updated profile.
+        refreshing.pending = true;
+        return refreshing.work;
+      }
+      const entry = { scope, work: Promise.resolve(), pending: false };
+      const run = async () => {
+        do {
+          entry.pending = false;
+          const shop = get().loadShop();
+          if (get().bom.status === "idle") {
+            await shop;
+          } else {
+            await Promise.all([shop, get().loadBom()]);
+            if (
+              scope === orderScope ||
+              (get().plan.status === "idle" &&
+                get().revision === revision &&
+                get().target === target)
+            )
+              await get().loadPlan();
+          }
+        } while (entry.pending && scope === orderScope);
+      };
+      const work = run().finally(() => {
+        if (refreshing === entry) refreshing = null;
+      });
+      entry.work = work;
+      refreshing = entry;
+      return work;
+    },
+
+    retryLoad: async () => {
+      const scope = orderScope;
+      if (get().bom.status === "error" || get().bom.status === "unavailable") {
+        await get().loadBom();
+        if (scope !== orderScope) return;
+      }
+      await get().loadPlan();
+    },
+
+    loadPlan: async (options = {}) => {
+      const previous = planStateOf(get().plan);
+      // Live prices are newer than any catalog plan for this revision; keep them.
+      if (previous && previous.mode !== "catalog") return;
+      const seq = ++planSeq;
+      set({ plan: { status: "loading", previous } });
+      try {
+        const answer = await inkJsonRequest(
+          "/api/ink/buy/plan",
+          {
+            live: false,
+            liveCatalog: true,
+            refresh: options.refresh === true,
+          },
+          get().target,
+          { timeoutMs: 150_000 },
+        );
+        if (seq !== planSeq || retirePlan(answer)) return;
+        const unavailable = unavailableOf(answer);
+        if (unavailable) return set({ plan: { status: "unavailable", unavailable } });
+        const packet = answer.ok ? decodeOrderPacket(answer.body?.packet) : null;
+        set({
+          plan: packet
+            ? {
+                status: "ready",
+                value: {
+                  ...(typeof answer.body?.planId === "string"
+                    ? { planId: answer.body.planId }
+                    : {}),
+                  packet,
+                  mode: "catalog",
+                },
+              }
+            : { status: "error", error: inkAnswerError(answer) },
+        });
+      } catch (error) {
+        if (seq === planSeq) set({ plan: { status: "error", error: formatInkError(error) } });
+      }
+    },
+
+    runLive: async (options = {}) => {
+      if (get().live.status === "running" || confirmingScope === orderScope) return;
+      const vendor = options.vendor ?? null;
+      const scope = orderScope;
+      // Read before asking: the buyer agrees to send the model they are looking at.
+      const model = shownModel();
+      if (!vendor && options.confirmUpload && !get().liveAgreed) {
+        confirmingScope = scope;
+        try {
+          if (!(await options.confirmUpload()) || scope !== orderScope) return;
+        } finally {
+          if (confirmingScope === scope) confirmingScope = null;
+        }
+        set({ liveAgreed: true });
+      }
+      const { exported, liveAgreed } = get();
+      const shown = planStateOf(get().plan);
+      // A live check is the newest order status; an earlier save's outcome steps aside.
+      const clearExport = exported.status !== "saving";
+      set({
+        live: { status: "running", vendor },
+        ...(clearExport ? { exported: { status: "idle" } } : {}),
+      });
+      try {
+        const answer = await inkJsonRequest(
+          "/api/ink/buy/plan",
+          // A vendor's own Get quote is the buyer's go-ahead for that vendor alone. A buy-only
+          // order needed no upload prompt: keep it catalog-only even if a missing stock record
+          // reclassifies a part while prices are loading.
+          vendor
+            ? {
+                live: true,
+                liveVendor: vendor,
+                refresh: options.refresh === true,
+                ...(shown?.planId ? { basePlanId: shown.planId } : {}),
+                ...model,
+              }
+            : liveAgreed
+              ? { live: true, refresh: options.refresh === true, ...model }
+              : { liveCatalog: true, refresh: true },
+          get().target,
+          { timeoutMs: 360_000 },
+        );
+        // A newer project or revision already reset `live`, and may have a run of its own going.
+        if (scope !== orderScope || retirePlan(answer)) return;
+        const clearCompletedExport =
+          get().exported.status !== "saving" ? { exported: { status: "idle" } as const } : {};
+        const packet = answer.ok ? decodeOrderPacket(answer.body?.packet) : null;
+        if (!packet) {
+          const unavailable = unavailableOf(answer);
+          const error = unavailable ? unavailable.hint : inkAnswerError(answer);
+          return set({ live: { status: "failed", error, vendor }, ...clearCompletedExport });
+        }
+        // A manual price check supersedes background results. Only the upload-enabled
+        // request can establish that fabrication shops have been asked for quotes. An `ink`
+        // without single-vendor quotes asks every vendor, which is a whole-order check.
+        const wholeOrder = !vendor || answer.body?.liveScope === "order";
+        const mode: PlanState["mode"] = wholeOrder
+          ? vendor || liveAgreed
+            ? "quotes"
+            : "prices"
+          : shown?.mode === "quotes"
+            ? "quotes"
+            : "vendor";
+        planSeq += 1;
+        set({
+          plan: {
+            status: "ready",
+            value: {
+              ...(typeof answer.body?.planId === "string" ? { planId: answer.body.planId } : {}),
+              packet,
+              mode,
+            },
+          },
+          live: { status: "idle" },
+        });
+      } catch (error) {
+        if (scope === orderScope) {
+          const clearCompletedExport =
+            get().exported.status !== "saving" ? { exported: { status: "idle" } as const } : {};
+          set({
+            live: { status: "failed", error: formatInkError(error), vendor },
+            ...clearCompletedExport,
+          });
+        }
+      }
+    },
+
+    exportPacket: async (purpose = "order") => {
+      if (get().exported.status === "saving") return;
+      const scope = orderScope;
+      const planId = planStateOf(get().plan)?.planId;
+      const live = get().live;
+      // Vendor files use the same server-verified packet, even if a price lookup timed out.
+      // Keep whole-order saves blocked until the buyer has refreshed stale prices.
+      if (
+        !planId ||
+        (live.status === "running" && (purpose === "order" || live.vendor === null)) ||
+        (purpose === "order" && live.status === "failed" && live.vendor === null)
+      )
+        return set({
+          exported: {
+            status: "error",
+            purpose,
+            error: m(msg("Refresh the order before saving this packet.")),
+          },
+        });
+      set({ exported: { status: "saving" } });
+      try {
+        const answer = await inkJsonRequest(
+          "/api/ink/buy/export",
+          { planId, ...shownModel() },
+          get().target,
+          { timeoutMs: 360000 },
+        );
+        if (scope !== orderScope || retirePlan(answer)) return;
+        const body = answer.body as Partial<ExportResponse> | null;
+        if (answer.ok && body?.available === true && typeof body.relativeDir === "string") {
+          if (body.downloads) {
+            const { default: JSZip } = await import("jszip");
+            const zip = new JSZip();
+            for (const [name, data] of Object.entries(body.downloads))
+              zip.file(name, data, { base64: true });
+            const blob = await zip.generateAsync({ type: "blob" });
+            const { downloadUrl } = await import("./inkBuyHelpers");
+            if (scope !== orderScope) return;
+            const url = URL.createObjectURL(blob);
+            downloadUrl(url, "order-packet.zip");
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+          return set({
+            exported: {
+              status: "saved",
+              ...(body.omissions?.length ? { omissions: body.omissions } : {}),
+              relativeDir: body.relativeDir,
+              dir: body.dir ?? "",
+            },
+          });
+        }
+        const unavailable = unavailableOf(answer);
+        set({
+          exported: {
+            status: "error",
+            purpose,
+            error: unavailable?.hint ?? inkAnswerError(answer),
+          },
+        });
+      } catch (error) {
+        if (scope === orderScope) {
+          set({ exported: { status: "error", purpose, error: formatInkError(error) } });
+        }
+      }
+    },
+  };
+});
+
+/** The report last shown, kept on screen while a refresh is in flight. */
+export function bomReportOf(bom: Load<BomReport>): BomReport | null {
+  if (bom.status === "ready") return bom.value;
+  if (bom.status === "loading") return bom.previous;
+  return null;
+}
+
+/** The order plan last shown, kept on screen while a background refresh runs. */
+export function planStateOf(plan: Load<PlanState>): PlanState | null {
+  if (plan.status === "ready") return plan.value;
+  if (plan.status === "loading") return plan.previous;
+  return null;
+}
+
+/** Changes whenever the Parts section's height can change, so the details card re-measures. */
+export function useInkBomKey(enabled = true): string {
+  return useInkProcurementStore((state) => {
+    if (!enabled) return "";
+    const report = bomReportOf(state.bom);
+    if (!report) return state.bom.status;
+    const { toOrder, onBench, toMake } = summarizeBom(report);
+    return `${toOrder.lines}/${onBench.lines}/${toMake.lines}/${toOrder.unpriced > 0 ? "p" : ""}`;
+  });
+}
+
+const REFETCH_DEBOUNCE_MS = 250;
+
+/** How a model-scoped store follows the open model: its state, and what a focus refresh does. */
+export interface InkRevisionSync {
+  readonly read: () => {
+    readonly revision: number | null;
+    readonly setTarget: (target: InkApiTarget | null) => void;
+    readonly setRevision: (revision: number | null) => void;
+  };
+  readonly refresh: () => void;
+}
+
+/**
+ * Keeps a model-scoped store in step with the open model: scopes it to the target, debounces the
+ * model's revision into it, and refreshes it on window focus once a revision is known.
+ */
+export function useInkRevisionSync(
+  sync: InkRevisionSync,
+  bundleRevision: number | null | undefined,
+  target?: InkApiTarget | null,
+  needsSync = true,
+): void {
+  const revision = typeof bundleRevision === "number" ? bundleRevision : null;
+  const environmentId = target?.environmentId ?? null;
+  const projectId = target?.projectId ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scopes requests and clears stale data whenever the active environment or project changes.
+  useEffect(() => {
+    sync.read().setTarget(inkApiTarget(environmentId, projectId));
+  }, [sync, environmentId, projectId]);
+
+  // Switching projects clears the store's revision, and the new project can share the old one's
+  // revision number, so this re-runs per target and drops the old project's pending timer.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces to the engine's bundle revision, which arrives over SSE.
+  useEffect(() => {
+    if (!needsSync) return;
+    const timer = window.setTimeout(() => {
+      const store = sync.read();
+      store.setTarget(inkApiTarget(environmentId, projectId));
+      store.setRevision(revision);
+    }, REFETCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [sync, revision, environmentId, projectId, needsSync]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refreshes on window focus so bench edits made in Settings appear immediately.
+  useEffect(() => {
+    const onFocus = () => {
+      if (sync.read().revision !== null) sync.refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [sync]);
+}
+
+// Debounce fetching, but retire prices and vendor actions as soon as the model changes.
+useInkViewerStore.subscribe((next, previous) => {
+  const before = previous.engineState;
+  const after = next.engineState;
+  if (
+    (next.openingModelPath && next.openingModelPath !== previous.openingModelPath) ||
+    before?.instanceId !== after?.instanceId ||
+    (before?.fileAbs || before?.file) !== (after?.fileAbs || after?.file) ||
+    before?.target !== after?.target ||
+    before?.bundleRevision !== after?.bundleRevision ||
+    before?.sourceFingerprint !== after?.sourceFingerprint ||
+    (isInkBuildReady(before) && !isInkBuildReady(after))
+  ) {
+    useInkProcurementStore.getState().setRevision(null);
+  }
+});
+
+const PROCUREMENT_SYNC: InkRevisionSync = {
+  read: () => useInkProcurementStore.getState(),
+  refresh: () => void useInkProcurementStore.getState().refreshShop(),
+};
+
+/**
+ * Keeps the BOM and catalog plan in step with the open model: pre-warms right after the model's
+ * revision settles and refreshes quietly on window focus (picking up bench edits made in Settings).
+ */
+export function useInkProcurementSync(
+  bundleRevision: number | null | undefined,
+  target?: InkApiTarget | null,
+): void {
+  // A switch can end at the same revision, even in the same batch of engine events.
+  // Re-arm the timer when the previous order was cleared.
+  const needsSync = useInkProcurementStore((state) => state.revision !== (bundleRevision ?? null));
+  useInkRevisionSync(PROCUREMENT_SYNC, bundleRevision, target, needsSync);
+}

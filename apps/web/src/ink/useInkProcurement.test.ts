@@ -1,0 +1,571 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import type { InkApiTarget, InkJsonAnswer } from "./inkApi";
+import { bomReportOf, planStateOf, useInkProcurementStore } from "./useInkProcurement";
+import { useInkViewerStore } from "./viewer/viewerStore";
+
+interface PendingRequest {
+  readonly url: string;
+  readonly body: Record<string, unknown> | undefined;
+  readonly target: InkApiTarget | null;
+  readonly resolve: (answer: InkJsonAnswer) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+const requests: PendingRequest[] = [];
+
+vi.mock("./inkApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./inkApi")>()),
+  inkJsonRequest: (
+    url: string,
+    body: Record<string, unknown> | undefined,
+    target: InkApiTarget | null,
+  ) =>
+    new Promise<InkJsonAnswer>((resolve, reject) => {
+      requests.push({ url, body, target, resolve, reject });
+    }),
+}));
+
+const ENV = "env-local" as EnvironmentId;
+const PROJECT_A: InkApiTarget = { environmentId: ENV, projectId: "alpha" };
+const PROJECT_B: InkApiTarget = { environmentId: ENV, projectId: "beta" };
+
+const ok = (body: Record<string, unknown>): InkJsonAnswer => ({ ok: true, status: 200, body });
+const packetAnswer = (name: string) =>
+  ok({
+    planId: name,
+    packet: { summary: {}, assembly_name: name, handoffs: [], live_network_used: false },
+  });
+const bomAnswer = (name: string) => ok({ report: { assembly_name: name, buy_by_vendor: [] } });
+const shopAnswer = (name: string) => ok({ source: "active", profile: { name, capabilities: [] } });
+
+/** The oldest pending request of a kind, optionally for one project. */
+function take(kind: "bom" | "plan" | "live" | "shop" | "export", projectId?: string) {
+  const index = requests.findIndex((request) => {
+    if (projectId !== undefined && request.target?.projectId !== projectId) return false;
+    if (kind === "bom") return request.url.startsWith("/api/ink/bom");
+    if (kind === "shop") return request.url.startsWith("/api/ink/shop-profile");
+    if (kind === "export") return request.url === "/api/ink/buy/export";
+    if (request.url !== "/api/ink/buy/plan") return false;
+    if (kind === "plan") return request.body?.live === false;
+    return (
+      request.body?.live === true ||
+      (request.body?.liveCatalog === true && request.body?.refresh === true)
+    );
+  });
+  if (index < 0) throw new Error(`No pending ${kind} request for ${projectId ?? "any project"}`);
+  return requests.splice(index, 1)[0]!;
+}
+
+/** Lets awaited answers and their follow-up `.then` chains run. */
+async function settle() {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+}
+
+const store = () => useInkProcurementStore.getState();
+const pending = (url: string) => requests.filter((request) => request.url.startsWith(url));
+const planName = () => planStateOf(store().plan)?.packet.assembly_name ?? null;
+
+/** Opens `target` at `revision` with its BOM and catalog plan loaded. */
+async function openModel(target: InkApiTarget, revision: number) {
+  store().setTarget(target);
+  store().setRevision(revision);
+  take("shop", target.projectId!).resolve(shopAnswer(`${target.projectId} shop`));
+  take("bom", target.projectId!).resolve(bomAnswer(`${target.projectId} r${revision}`));
+  await settle();
+  take("plan", target.projectId!).resolve(packetAnswer(`${target.projectId} r${revision}`));
+  await settle();
+  expect(planName()).toBe(`${target.projectId} r${revision}`);
+}
+
+beforeEach(() => {
+  requests.length = 0;
+  useInkViewerStore.setState({ engineState: null });
+  store().setTarget(null);
+  useInkProcurementStore.setState({ revision: null });
+});
+
+describe("useInkProcurementStore across project switches", () => {
+  it("asks only once on a double click and releases the prompt on cancel", async () => {
+    await openModel(PROJECT_A, 1);
+    const confirmUpload = vi.fn(async () => false);
+    await Promise.all([store().runLive({ confirmUpload }), store().runLive({ confirmUpload })]);
+    expect(confirmUpload).toHaveBeenCalledTimes(1);
+    await store().runLive({ confirmUpload });
+    expect(confirmUpload).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("drops project A's shop profile when it lands after switching to project B", async () => {
+    store().setTarget(PROJECT_A);
+    void store().loadShop();
+    store().setTarget(PROJECT_B);
+
+    take("shop", "alpha").resolve(shopAnswer("Alpha shop"));
+    await settle();
+    expect(store().shop).toBeNull();
+
+    void store().loadShop();
+    take("shop", "beta").resolve(shopAnswer("Beta shop"));
+    await settle();
+    expect(store().shop?.name).toBe("Beta shop");
+  });
+
+  it("drops project A's live prices, success or failure, after switching to project B", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive();
+    await openModel(PROJECT_B, 1);
+    void store().runLive();
+    const liveB = take("live", "beta");
+
+    take("live", "alpha").resolve(packetAnswer("alpha live"));
+    await settle();
+    expect(planName()).toBe("beta r1");
+    expect(store().live).toEqual({ status: "running", vendor: null });
+
+    liveB.resolve(packetAnswer("beta live"));
+    await settle();
+    expect(planName()).toBe("beta live");
+    expect(store().live).toEqual({ status: "idle" });
+  });
+
+  it("never stamps project A's network failure onto project B", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "McMaster-Carr" });
+    await openModel(PROJECT_B, 1);
+
+    take("live", "alpha").reject(new Error("vendor timeout"));
+    await settle();
+
+    expect(store().live).toEqual({ status: "idle" });
+  });
+
+  it("never shows project A's saved order packet on project B", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().exportPacket();
+    await openModel(PROJECT_B, 1);
+
+    take("export", "alpha").resolve(ok({ available: true, relativeDir: "orders/a", dir: "/a" }));
+    await settle();
+    expect(store().exported).toEqual({ status: "idle" });
+
+    void store().exportPacket();
+    take("export", "beta").reject(new Error("disk full"));
+    await settle();
+    expect(store().exported).toMatchObject({ status: "error" });
+  });
+});
+
+describe("useInkProcurementStore live checks", () => {
+  const SHOWN = {
+    instanceId: "engine-a",
+    fileAbs: "/work/alpha/shade.ink",
+    bundleRevision: 7,
+    sourceFingerprint: "abc",
+  };
+  const REFUSED = "The model changed before the live check started. Try again.";
+
+  it("names the model the buyer agreed to send, and only on a live check", async () => {
+    useInkViewerStore.setState({ engineState: SHOWN });
+    store().setTarget(PROJECT_A);
+    store().setRevision(7);
+    take("shop", "alpha").resolve(shopAnswer("alpha shop"));
+    take("bom", "alpha").resolve(bomAnswer("alpha r7"));
+    await settle();
+    const catalog = take("plan", "alpha");
+    expect(catalog.body).toEqual({ live: false, liveCatalog: true, refresh: false });
+    catalog.resolve(packetAnswer("alpha r7"));
+    await settle();
+
+    let agree: (yes: boolean) => void = () => undefined;
+    const confirmUpload = () => new Promise<boolean>((resolve) => (agree = resolve));
+    void store().runLive({ confirmUpload });
+    agree(true);
+    await settle();
+    const live = take("live", "alpha");
+    expect(live.body).toEqual({
+      live: true,
+      refresh: false,
+      expectedFileAbs: SHOWN.fileAbs,
+      expectedRevision: 7,
+      expectedInstanceId: "engine-a",
+      expectedSourceFingerprint: "abc",
+    });
+
+    // The server already showed another model: nothing was sent, and the previous packet must retire.
+    live.resolve({ ok: false, status: 409, body: { error: REFUSED, stalePlan: true } });
+    await settle();
+    expect(store().plan).toEqual({ status: "error", error: REFUSED });
+    expect(store().liveAgreed).toBe(false);
+  });
+
+  it("retires a draft cart on a model conflict even before the viewer hears of the edit", async () => {
+    useInkViewerStore.setState({ engineState: SHOWN });
+    await openModel(PROJECT_A, 7);
+    void store().runLive({ vendor: "OSH Cut" });
+    take("live").resolve(packetAnswer("draft"));
+    await settle();
+    expect(planName()).toBe("draft");
+    void store().runLive({ vendor: "OSH Cut", refresh: true });
+    take("live").resolve({ ok: false, status: 409, body: { error: REFUSED, stalePlan: true } });
+    await settle();
+    expect(planName()).toBeNull();
+    expect(store().plan).toEqual({ status: "error", error: REFUSED });
+  });
+
+  it("does not carry a yes over to the model the engine shows next", async () => {
+    useInkViewerStore.setState({ engineState: SHOWN });
+    await openModel(PROJECT_A, 7);
+    let agree: (yes: boolean) => void = () => undefined;
+    const confirmUpload = () => new Promise<boolean>((resolve) => (agree = resolve));
+    void store().runLive({ confirmUpload });
+
+    // The engine's news arrives while the question is still open.
+    useInkViewerStore.setState({ engineState: { ...SHOWN, bundleRevision: 8 } });
+    agree(true);
+    await settle();
+
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    expect(store().liveAgreed).toBe(false);
+  });
+});
+
+describe("useInkProcurementStore across model revisions", () => {
+  it("drops a catalog plan from the previous revision that lands after the new one opens", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().loadPlan({ refresh: true });
+    store().setRevision(2);
+
+    take("plan", "alpha").resolve(packetAnswer("alpha r1 refresh"));
+    await settle();
+    expect(store().plan).toEqual({ status: "idle" });
+
+    take("shop", "alpha").resolve(shopAnswer("Alpha shop"));
+    take("bom", "alpha").resolve(bomAnswer("alpha r2"));
+    await settle();
+    take("plan", "alpha").resolve(packetAnswer("alpha r2"));
+    await settle();
+    expect(planName()).toBe("alpha r2");
+  });
+
+  it("drops live prices and a saved packet from the previous revision", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().exportPacket();
+    void store().runLive();
+    store().setRevision(2);
+
+    take("live", "alpha").reject(new Error("vendor timeout"));
+    take("export", "alpha").resolve(ok({ available: true, relativeDir: "orders/a", dir: "/a" }));
+    await settle();
+
+    expect(store().live).toEqual({ status: "idle" });
+    expect(store().exported).toEqual({ status: "idle" });
+    expect(store().plan).toEqual({ status: "idle" });
+  });
+
+  it("only plans the latest revision when an older BOM pre-warm settles late", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    store().setRevision(2);
+
+    const [bom1, bom2] = [take("bom", "alpha"), take("bom", "alpha")];
+    bom2.resolve(bomAnswer("alpha r2"));
+    bom1.resolve(bomAnswer("alpha r1"));
+    await settle();
+
+    expect(requests.filter((request) => request.url === "/api/ink/buy/plan")).toHaveLength(1);
+    expect(store().bom).toMatchObject({ status: "ready", value: { assembly_name: "alpha r2" } });
+  });
+
+  it("does not re-plan when a focus refresh outlives the revision it started on", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().refreshShop();
+    store().setRevision(2);
+
+    const plans = () => requests.filter((request) => request.url === "/api/ink/buy/plan");
+    take("shop", "alpha").resolve(shopAnswer("Alpha shop"));
+    take("bom", "alpha").resolve(bomAnswer("alpha r1"));
+    await settle();
+    expect(plans()).toHaveLength(0);
+
+    take("shop", "alpha").resolve(shopAnswer("Alpha shop"));
+    take("bom", "alpha").resolve(bomAnswer("alpha r2"));
+    await settle();
+    expect(plans()).toHaveLength(1);
+  });
+});
+
+describe("useInkProcurementStore within one revision", () => {
+  it("keeps the confirmed quote when a catalog refresh started earlier lands after it", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().loadPlan();
+    void store().runLive({ confirmUpload: async () => true });
+    await settle();
+
+    take("live", "alpha").resolve(packetAnswer("alpha live"));
+    await settle();
+    take("plan", "alpha").resolve(packetAnswer("alpha catalog"));
+    await settle();
+
+    expect(planName()).toBe("alpha live");
+    expect(planStateOf(store().plan)?.mode).toBe("quotes");
+  });
+
+  it("keeps a manual catalog price check distinct from a fabrication quote", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive();
+    expect(store().live).toEqual({ status: "running", vendor: null });
+
+    // Nobody agreed to uploads, so the whole-order check only reads store prices.
+    const live = take("live", "alpha");
+    expect(live.body).toEqual({ liveCatalog: true, refresh: true });
+    live.resolve(packetAnswer("alpha live"));
+    await settle();
+    await store().loadPlan();
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+
+    expect(planName()).toBe("alpha live");
+    expect(planStateOf(store().plan)?.mode).toBe("prices");
+    expect(store().live).toEqual({ status: "idle" });
+  });
+
+  it("asks one vendor live without a prompt, on top of the plan on screen", async () => {
+    useInkViewerStore.setState({
+      engineState: { fileAbs: "/proj/a.ink", bundleRevision: 1 } as never,
+    });
+    await openModel(PROJECT_A, 1);
+    const confirmUpload = vi.fn(async () => false);
+    void store().runLive({ vendor: "OSH Cut", confirmUpload });
+    expect(confirmUpload).not.toHaveBeenCalled();
+    expect(store().live).toEqual({ status: "running", vendor: "OSH Cut" });
+
+    const osh = take("live", "alpha");
+    expect(osh.body).toEqual({
+      live: true,
+      liveVendor: "OSH Cut",
+      refresh: false,
+      basePlanId: "alpha r1",
+      expectedFileAbs: "/proj/a.ink",
+      expectedRevision: 1,
+    });
+    osh.resolve(
+      ok({ ...packetAnswer("osh live").body, liveVendor: "OSH Cut", liveScope: "vendor" }),
+    );
+    await settle();
+    expect(planName()).toBe("osh live");
+    expect(planStateOf(store().plan)?.mode).toBe("vendor");
+    // Asking one vendor is not consent for the whole order.
+    expect(store().liveAgreed).toBe(false);
+
+    // The next vendor builds on the OSH Cut plan, so the server keeps that quote.
+    void store().runLive({ vendor: "SendCutSend" });
+    const next = take("live", "alpha");
+    expect(next.body).toMatchObject({ liveVendor: "SendCutSend", basePlanId: "osh live" });
+    // An `ink` without single-vendor quotes priced every vendor: a whole-order check.
+    next.resolve(ok({ ...packetAnswer("all live").body, liveScope: "order" }));
+    await settle();
+    expect(planStateOf(store().plan)?.mode).toBe("quotes");
+  });
+
+  it("keeps saving open after one vendor's quote fails", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "OSH Cut" });
+    take("live", "alpha").resolve({ ok: false, status: 502, body: { error: "OSH Cut is down" } });
+    await settle();
+    expect(store().live).toEqual({ status: "failed", error: "OSH Cut is down", vendor: "OSH Cut" });
+    void store().exportPacket();
+    expect(take("export", "alpha").body).toMatchObject({ planId: "alpha r1" });
+  });
+
+  it("keeps the order when a quote's model check fails without the model changing", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "OSH Cut" });
+    const error = "Use relative imports before requesting a live quote.";
+    take("live", "alpha").resolve({ ok: false, status: 409, body: { error } });
+    await settle();
+    expect(planName()).toBe("alpha r1");
+    expect(store().live).toEqual({ status: "failed", error, vendor: "OSH Cut" });
+  });
+
+  it("reports this revision's own price check failure", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "McMaster-Carr" });
+
+    take("live", "alpha").reject(new Error("vendor timeout"));
+    await settle();
+
+    expect(store().live).toMatchObject({ status: "failed", vendor: "McMaster-Carr" });
+  });
+});
+
+describe("useInkProcurementStore background refreshes", () => {
+  it("never lets a late pre-warm plan replace a live quote that already landed", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    store().warm();
+    take("plan", "alpha").resolve(packetAnswer("alpha warm"));
+    await settle();
+    void store().runLive();
+    take("live", "alpha").resolve(packetAnswer("alpha live"));
+    await settle();
+
+    take("shop", "alpha").resolve(shopAnswer("Alpha shop"));
+    take("bom", "alpha").resolve(bomAnswer("alpha r1"));
+    await settle();
+
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    expect(planName()).toBe("alpha live");
+  });
+
+  it("invalidates a live plan and consent on a profile change", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ confirmUpload: async () => true });
+    await settle();
+    take("live").resolve(packetAnswer("live-plan"));
+    await settle();
+    void store().refreshShop();
+    take("shop").resolve(shopAnswer("Updated shop"));
+    take("bom").resolve(bomAnswer("updated"));
+    await settle();
+    expect(store().liveAgreed).toBe(false);
+    expect(planName()).toBeNull();
+    take("plan").resolve(packetAnswer("updated"));
+    await settle();
+    expect(planName()).toBe("updated");
+  });
+
+  it("re-plans a live order when a vendor key changes and the profile does not", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "Fabworks" });
+    take("live").resolve(packetAnswer("needs a key"));
+    await settle();
+    expect(planStateOf(store().plan)?.mode).toBe("vendor");
+
+    void store().refreshShop({ keysChanged: true });
+    expect(planName()).toBeNull();
+    take("shop").resolve(shopAnswer("alpha shop"));
+    take("bom").resolve(bomAnswer("alpha r1"));
+    await settle();
+    take("plan").resolve(packetAnswer("keyed"));
+    await settle();
+    expect(planName()).toBe("keyed");
+    expect(planStateOf(store().plan)?.mode).toBe("catalog");
+  });
+
+  it("shares one refresh between overlapping focus events", async () => {
+    await openModel(PROJECT_A, 1);
+    const first = store().refreshShop();
+    const second = store().refreshShop();
+    expect(second).toBe(first);
+    expect(pending("/api/ink/bom")).toHaveLength(1);
+    expect(pending("/api/ink/shop-profile")).toHaveLength(1);
+  });
+
+  it("keeps the order on screen through overlapping reloads", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().loadBom();
+    void store().loadBom();
+    void store().loadPlan();
+    void store().loadPlan();
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r1");
+    expect(planName()).toBe("alpha r1");
+  });
+
+  it("shows a live check that lands before the catalog plan has loaded", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    void store().runLive({ vendor: "McMaster-Carr" });
+    take("live", "alpha").resolve(packetAnswer("alpha live"));
+    await settle();
+
+    expect(planName()).toBe("alpha live");
+    expect(store().live).toEqual({ status: "idle" });
+  });
+
+  it("does not plan after a BOM retry that outlived its project", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    take("bom", "alpha").reject(new Error("engine busy"));
+    await settle();
+    take("plan", "alpha").resolve(packetAnswer("alpha r1"));
+    await settle();
+    expect(store().bom.status).toBe("error");
+
+    void store().retryLoad();
+    store().setTarget(PROJECT_B);
+    take("bom", "alpha").resolve(bomAnswer("alpha r1"));
+    await settle();
+
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    expect(store().bom).toEqual({ status: "idle" });
+  });
+});
+
+describe("useInkProcurementStore without a revision", () => {
+  it("drops the last revision's order and fetches nothing while the revision is cleared", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().exportPacket();
+    void store().runLive();
+    store().setRevision(null);
+
+    expect(store()).toMatchObject({
+      revision: null,
+      bom: { status: "idle" },
+      plan: { status: "idle" },
+      live: { status: "idle" },
+      exported: { status: "idle" },
+    });
+    take("live", "alpha").resolve(packetAnswer("alpha live"));
+    take("export", "alpha").resolve(ok({ available: true, relativeDir: "orders/a", dir: "/a" }));
+    await settle();
+    expect(requests).toHaveLength(0);
+    expect(store().plan).toEqual({ status: "idle" });
+    expect(store().exported).toEqual({ status: "idle" });
+
+    store().setRevision(2);
+    expect(pending("/api/ink/bom")).toHaveLength(1);
+  });
+});
+
+describe("useInkProcurementStore order status", () => {
+  it("prevents a save from clearing stale prices", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive();
+    take("live", "alpha").reject(new Error("vendor timeout"));
+    await settle();
+    expect(store().live.status).toBe("failed");
+
+    void store().exportPacket();
+    expect(store().live.status).toBe("failed");
+    expect(pending("/api/ink/buy/export")).toHaveLength(0);
+    void store().exportPacket("vendor-files");
+    const download = take("export");
+    expect(download.body?.planId).toBe("alpha r1");
+    download.reject(new Error("disk full"));
+    await settle();
+    expect(store().exported).toMatchObject({ status: "error", purpose: "vendor-files" });
+    expect(store().live.status).toBe("failed");
+    void store().runLive();
+    expect(store().exported).toEqual({ status: "idle" });
+  });
+});
+
+it("opens the order before catalog evidence arrives and ignores late grades after an edit", async () => {
+  store().setTarget(PROJECT_A);
+  store().setRevision(1);
+  take("bom").resolve(
+    ok({ trustToken: "first", report: { assembly_name: "First", buy_by_vendor: [] } }),
+  );
+  await settle();
+  expect(bomReportOf(store().bom)?.assembly_name).toBe("First");
+  const lookup = take("bom");
+  expect(lookup.url).toContain("&trust=first");
+  take("plan").resolve(packetAnswer("First"));
+  store().setRevision(2);
+  take("bom").resolve(bomAnswer("Second"));
+  await settle();
+  lookup.resolve(bomAnswer("First with grades"));
+  await settle();
+  expect(bomReportOf(store().bom)?.assembly_name).toBe("Second");
+});

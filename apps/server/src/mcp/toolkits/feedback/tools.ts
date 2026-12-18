@@ -1,0 +1,34 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import {
+  FeedbackAwaitingApproval,
+  FeedbackInput,
+  FeedbackSubmitResult,
+} from "../../../feedback/FeedbackReport.ts";
+import * as Feedback from "../../../feedback/FeedbackService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    Feedback.FeedbackService,
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+};
+
+export const FeedbackToolkit = Toolkit.make(
+  Tool.make("ink_feedback", {
+    ...shared,
+    description:
+      "Report an Ink Build problem to Miracle Works. Automatic reports take only kind and subject. Use missing_capability for gaps in Ink Parts. For a report the user asks to send, set userRequested to true and summarize the issue in expected, actual and workaround. They review those fields before sending. Never include names, files, chat quotes, secrets or private project details.",
+    parameters: FeedbackInput,
+    success: Schema.Union([FeedbackSubmitResult, FeedbackAwaitingApproval]),
+  })
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileFeedbackOff),
+);

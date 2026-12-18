@@ -1,0 +1,497 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "../index.css";
+
+import { act, render } from "../../test/render";
+import { DraftId } from "../composerDraftStore";
+import { ToastProvider } from "../components/ui/toast";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { makeThreadFixture } from "../test-fixtures";
+import { InkBotSidebar } from "./InkBotSidebar";
+import { useBotRosterStore } from "./botRosterStore";
+import { projectKeyOf, useActiveInkProject } from "./useActiveInkProject";
+import { useInkViewerStore } from "./viewer/viewerStore";
+
+vi.mock("../state/entities", { spy: true });
+vi.mock("./useActiveInkProject", { spy: true });
+vi.mock("../state/use-orchestration-command", { spy: true });
+// The shell's footer and folder drop handling is not what this test is about.
+vi.mock("../components/sidebar/SidebarChrome", async (original) => ({
+  ...(await original<object>()),
+  SidebarChromeFooter: () => null,
+}));
+vi.mock(import("../components/sidebar/SidebarFolderDrop"), () => ({
+  SidebarFolderDrop: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+const ENVIRONMENT = EnvironmentId.make("local");
+const PROJECT: EnvironmentProject = {
+  id: ProjectId.make("gimbal"),
+  environmentId: ENVIRONMENT,
+  title: "Pan-tilt gimbal",
+  workspaceRoot: "/p/gimbal",
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+function setUpRoster(selected?: number) {
+  const threads = [0, 1, 2].map((index) =>
+    makeThreadFixture({
+      environmentId: ENVIRONMENT,
+      id: ThreadId.make(`bot-${index}`),
+      projectId: PROJECT.id,
+      title: `Bot ${index}`,
+    }),
+  );
+  vi.mocked(useVisibleThreadShells).mockReturnValue(threads);
+  vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+  const active = selected === undefined ? null : threads[selected];
+  const handleNewThread = vi.fn();
+  vi.mocked(useActiveInkProject).mockReturnValue({
+    projects: [PROJECT],
+    activeProject: PROJECT,
+    activeProjectKey: projectKeyOf(PROJECT),
+    routeThreadRef: active ? scopeThreadRef(active.environmentId, active.id) : null,
+    routeThread: active ?? null,
+    routeDraft: null,
+    handleNewThread,
+  });
+  const projectKey = projectKeyOf(PROJECT);
+  useBotRosterStore.setState({
+    rosters: {
+      [projectKey]: {
+        primaryThreadId: threads[1]!.id,
+        hiddenThreadIds: [],
+        lookByThreadId: {},
+        pendingNameByThreadId: {},
+      },
+    },
+  });
+  return { threads, projectKey, handleNewThread };
+}
+
+it("uses the Ink Build wordmark as the only Home control beside New bot", async () => {
+  const { handleNewThread } = setUpRoster();
+  using _restore = {
+    [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {} }),
+  };
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+    { router: "/?project=gimbal" },
+  );
+  const home = screen.getByRole("link", { name: "Ink Build home" });
+  await expect.element(home).toBeVisible();
+  // The lettering and signature stay; the nib character is left to the bots.
+  expect(home.element().querySelector("[data-ink-signature]")).not.toBeNull();
+  expect(home.element().querySelector("[data-signing-nib]")).toBeNull();
+  expect(screen.getByRole("button", { name: "Projects Home" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "New bot", exact: true }).click();
+  expect(handleNewThread).toHaveBeenCalledOnce();
+  expect(screen.router?.state.location.href).toBe("/?project=gimbal");
+  await home.click();
+  await expect.poll(() => screen.router?.state.location.href).toBe("/");
+});
+
+it.each([false, true])(
+  "restores a hidden primary unless another was chosen (changed=%s)",
+  async (changed) => {
+    const { projectKey } = setUpRoster();
+    using _restore = {
+      [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {} }),
+    };
+    await using screen = await render(
+      <ToastProvider>
+        <SidebarProvider>
+          <InkBotSidebar />
+        </SidebarProvider>
+      </ToastProvider>,
+    );
+    const primaryCard = screen.getByRole("button", { name: /^Open primary bot/ });
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Bot 1" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Hide bot" }));
+    await expect.element(page.getByText("Bot 1 moved to Hidden bots")).toBeVisible();
+
+    await expect.element(primaryCard).toHaveAccessibleName("Open primary bot Bot 0");
+    if (changed) {
+      await userEvent.click(screen.getByRole("button", { name: "Actions for Bot 2" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Set as primary" }));
+      await expect.element(primaryCard).toHaveAccessibleName("Open primary bot Bot 2");
+    }
+
+    const undo = page.getByRole("button", { name: "Undo" });
+    await expect.element(undo).toBeVisible();
+    undo.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Bot 1 moved to Hidden bots")).not.toBeInTheDocument();
+    await expect
+      .element(primaryCard)
+      .toHaveAccessibleName(changed ? "Open primary bot Bot 2" : "Open primary bot Bot 1");
+    if (changed) {
+      await expect
+        .element(screen.getByRole("list", { name: "Specialist bots" }).getByText("Bot 1"))
+        .toBeVisible();
+    }
+    expect(useBotRosterStore.getState().rosters[projectKey]).toMatchObject({
+      primaryThreadId: changed ? "bot-2" : "bot-1",
+      hiddenThreadIds: [],
+    });
+  },
+);
+
+it("renames a specialist from its menu, ignoring IME Enter, and hands focus back to its row", async () => {
+  setUpRoster();
+  const updateMetadata = vi.fn(async () => ({ _tag: "Success" }) as never);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(updateMetadata);
+  using _restore = {
+    [Symbol.dispose]: () => {
+      vi.mocked(useOrchestrationCommand).mockReset();
+      useBotRosterStore.setState({ rosters: {} });
+    },
+  };
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  const row = screen.getByRole("list", { name: "Specialist bots" }).getByRole("button", {
+    name: /^Bot 2/,
+  });
+  const startRename = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Bot 2" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = screen.getByRole("textbox", { name: "Bot name" });
+    await expect.element(field).toHaveFocus();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    // The menu has fully closed and handed focus back; the field still has it.
+    expect(document.activeElement).toBe(field.element());
+    expect(field.element().closest("button")).toBeNull();
+    return field;
+  };
+
+  let field = await startRename();
+  await userEvent.keyboard("Tilt servo");
+  await expect.element(field).toHaveValue("Tilt servo");
+  for (const composition of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    const keydown = new KeyboardEvent("keydown", {
+      key: "Enter",
+      ...composition,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => {
+      field.element().dispatchEvent(keydown);
+    });
+    expect(keydown.defaultPrevented).toBe(false);
+  }
+  await expect.element(field).toHaveFocus();
+  expect(updateMetadata).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).not.toBeInTheDocument();
+  await expect.element(row).toHaveFocus();
+  expect(updateMetadata).toHaveBeenCalledTimes(1);
+  expect(updateMetadata).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT,
+    input: { threadId: "bot-2", title: "Tilt servo" },
+  });
+
+  field = await startRename();
+  await userEvent.keyboard("Discarded");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+  await expect.element(row).toHaveFocus();
+  expect(updateMetadata).toHaveBeenCalledTimes(1);
+});
+
+it("defaults to the workshop crew and keeps custom looks, tints and names", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(320, 568);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  const { projectKey } = setUpRoster();
+  const store = useBotRosterStore.getState();
+  using _restore = {
+    [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {} }),
+  };
+  store.setLook(projectKey, ThreadId.make("bot-2"), { shape: 12, color: 7 });
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  const primary = screen.getByRole("button", { name: "Customize Bot 1" });
+  const character = (element: Element) =>
+    element.querySelector("svg[data-workshop]")?.getAttribute("data-workshop");
+  expect(character(primary.element())).toBe("Nib");
+  const specialist = character(screen.getByRole("button", { name: "Customize Bot 0" }).element());
+  expect(specialist).toBeTruthy();
+  expect(specialist).not.toBe("Nib");
+  const customized = screen.getByRole("button", { name: "Customize Bot 2" });
+  expect(character(customized.element())).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Bot 2" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Customize" }));
+  const option = (name: string) => page.getByRole("button", { name, exact: true });
+  const saved = () => useBotRosterStore.getState().rosters[projectKey]?.lookByThreadId["bot-2"];
+  await expect.element(option("Teal")).toHaveAttribute("aria-pressed", "true");
+  const shapes = page.getByRole("group", { name: "Shape" }).element();
+  expect(shapes.querySelectorAll("button")).toHaveLength(18);
+  expect(shapes.querySelectorAll("button svg[data-workshop]")).toHaveLength(18);
+  expect(shapes.querySelector("button")?.getAttribute("aria-label")).toBe("Nib");
+  expect(shapes.querySelector('button[aria-pressed="true"]')?.getAttribute("aria-label")).toBe(
+    character(customized.element()),
+  );
+  const viewport = option("Gray").element().closest('[data-slot="popover-viewport"]')!;
+  await vi.waitFor(() => expect(viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight));
+  // Old shape IDs still load the same drawings, even though Nib is first in the picker.
+  await userEvent.click(option("Pivot"));
+  expect(saved()).toEqual({ shape: 13, color: 7 });
+  expect(character(customized.element())).toBe("Pivot");
+  await userEvent.click(option("Nib"));
+  expect(saved()).toEqual({ shape: 19, color: 7 });
+  expect(character(customized.element())).toBe("Nib");
+  await userEvent.click(option("Tap"));
+  expect(saved()).toEqual({ shape: 30, color: 7 });
+  expect(character(customized.element())).toBe("Tap");
+  await userEvent.click(option("Scribe"));
+  expect(saved()).toEqual({ shape: 18, color: 7 });
+  expect(character(customized.element())).toBe("Scribe");
+  await userEvent.click(option("Ink"));
+  expect(saved()).toEqual({ shape: 18, color: 0 });
+  await userEvent.click(option("Pivot"));
+  expect(saved()).toEqual({ shape: 13, color: 0 });
+  await expect.element(page.getByText("Pivot in Ink")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("button", { name: /^Bot 2/ })).toBeVisible();
+});
+
+it("gives the primary bot a larger unbadged face and moves only the active bot with the pointer", async () => {
+  setUpRoster();
+  using _restore = {
+    [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {} }),
+  };
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  const primary = screen.getByRole("button", { name: "Customize Bot 1" });
+  const specialist = screen.getByRole("button", { name: "Customize Bot 0" });
+  const portrait = primary.element().querySelector("svg[data-workshop]")!;
+  expect(portrait.getBoundingClientRect().width).toBeGreaterThan(64);
+  // Only the customize hint sits on the portrait; it has no activity or rank badge.
+  expect(primary.element().querySelectorAll("svg:not(.lucide)")).toHaveLength(1);
+  const pose = (root: Element, selector: string) =>
+    getComputedStyle(root.querySelector(selector)!).transform;
+  const watch = async (actor: Element, other: Element) => {
+    const eyes = pose(actor, "[data-gaze]");
+    const arm = pose(actor, "[data-joint]");
+    await vi.waitFor(() =>
+      expect(
+        actor
+          .querySelector<SVGSVGElement>("[data-workshop]")!
+          .style.getPropertyValue("--visible-animation-state"),
+      ).toBe("running"),
+    );
+    await userEvent.hover(other);
+    await vi.waitFor(() => {
+      expect(pose(actor, "[data-gaze]")).not.toBe(eyes);
+      expect(pose(actor, "[data-joint]")).not.toBe(arm);
+    });
+    expect(pose(other, "[data-gaze]")).toBe("none");
+  };
+  await watch(primary.element(), specialist.element());
+  await act(() => {
+    setUpRoster(0);
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: /^Bot 0/ }))
+    .toHaveAttribute("aria-current", "page");
+  await watch(specialist.element(), primary.element());
+});
+
+it("opens the customizer from a bot's portrait and saves its name there", async () => {
+  const { projectKey } = setUpRoster();
+  const updateMetadata = vi.fn(async () => ({ _tag: "Success" }) as never);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(updateMetadata);
+  using _restore = {
+    [Symbol.dispose]: () => {
+      vi.mocked(useOrchestrationCommand).mockReset();
+      useBotRosterStore.setState({ rosters: {} });
+    },
+  };
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  const portrait = screen.getByRole("button", { name: "Customize Bot 2" });
+  await userEvent.click(portrait);
+  const customizer = page.getByRole("dialog", { name: "Customize Bot 2" });
+  await expect.element(customizer).toBeVisible();
+  // Clicking the portrait customizes; it does not also open the bot.
+  expect(screen.router?.state.location.pathname).toBe("/");
+  const field = customizer.getByRole("textbox", { name: "Bot name" });
+  await expect.element(field).toHaveValue("Bot 2");
+  await userEvent.click(customizer.getByRole("button", { name: "Tap", exact: true }));
+  await expect
+    .poll(() => useBotRosterStore.getState().rosters[projectKey]?.lookByThreadId["bot-2"]?.shape)
+    .toBe(30);
+  await expect.element(customizer.getByText(/^Tap in /)).toBeVisible();
+  expect(
+    portrait.element().querySelector("svg[data-workshop]")?.getAttribute("data-workshop"),
+  ).toBe("Tap");
+
+  await userEvent.clear(field);
+  await userEvent.type(field, "Tilt servo{Enter}");
+  await expect.element(customizer).not.toBeInTheDocument();
+  expect(updateMetadata).toHaveBeenCalledTimes(1);
+  expect(updateMetadata).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT,
+    input: { threadId: "bot-2", title: "Tilt servo" },
+  });
+
+  // Escape closes without saving the edit.
+  await userEvent.click(portrait);
+  await userEvent.clear(page.getByRole("textbox", { name: "Bot name" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Bot name" }), "Discarded");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(updateMetadata).toHaveBeenCalledTimes(1);
+});
+
+it("offers a look and a name for a new bot without taking the composer's focus", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  const { threads, projectKey, handleNewThread } = setUpRoster();
+  const updateMetadata = vi.fn(async () => ({ _tag: "Success" }) as never);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(updateMetadata);
+  using _restore = {
+    [Symbol.dispose]: () => {
+      vi.mocked(useOrchestrationCommand).mockReset();
+      useBotRosterStore.setState({ rosters: {} });
+      useInkViewerStore.setState({ pendingBotFocus: null });
+    },
+  };
+  const newBotId = ThreadId.make("new-bot");
+  const draftId = DraftId.make("draft-new-bot");
+  let active = vi.mocked(useActiveInkProject)();
+  vi.mocked(useActiveInkProject).mockImplementation(() => active);
+  const routeTo = (routeDraft: ReturnType<typeof useActiveInkProject>["routeDraft"]) => {
+    active = { ...active, routeDraft };
+  };
+  handleNewThread.mockImplementation(async () => {
+    routeTo({
+      threadId: newBotId,
+      environmentId: ENVIRONMENT,
+      projectId: PROJECT.id,
+      logicalProjectKey: projectKey,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      envMode: "local",
+      startFromOrigin: false,
+    });
+    return { draftId, threadId: newBotId };
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+  );
+  const newBot = screen.getByRole("button", { name: "New bot", exact: true });
+  await userEvent.click(newBot);
+  expect(useInkViewerStore.getState().pendingBotFocus).toBe(draftId);
+
+  const row = screen
+    .getByRole("list", { name: "Specialist bots" })
+    .getByRole("button", { name: /^New bot Pick a look/ });
+  await expect.element(row).toHaveAttribute("aria-current", "page");
+  const customizer = page.getByRole("dialog", { name: "Customize New bot" });
+  await expect.element(customizer).toBeVisible();
+  // The customizer floats beside the composer; focus stays where the user types.
+  expect(customizer.element().contains(document.activeElement)).toBe(false);
+  // Typing elsewhere, as in the composer, puts the customizer away; the bot's portrait reopens it.
+  await userEvent.keyboard("P");
+  await expect.element(customizer).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Customize New bot" }));
+  await expect.element(customizer).toBeVisible();
+
+  await userEvent.click(customizer.getByRole("button", { name: "Pivot", exact: true }));
+  await userEvent.click(customizer.getByRole("button", { name: "Blue", exact: true }));
+  const roster = () => useBotRosterStore.getState().rosters[projectKey]!;
+  expect(roster().lookByThreadId[newBotId]).toEqual({ shape: 13, color: 8 });
+  await userEvent.type(customizer.getByRole("textbox", { name: "Bot name" }), "Pan motor");
+  // A new bot's name is only kept here until it starts, so it saves as it is typed.
+  expect(roster().pendingNameByThreadId[newBotId]).toBe("Pan motor");
+  await expect.element(screen.getByRole("button", { name: "Customize Pan motor" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(customizer).not.toBeInTheDocument();
+
+  // The first message creates the thread and a generated title; the chosen name waits it out.
+  const started = makeThreadFixture({
+    environmentId: ENVIRONMENT,
+    id: newBotId,
+    projectId: PROJECT.id,
+    title: "Make the pan axis",
+  });
+  const show = async (thread: typeof started) => {
+    await act(() => {
+      vi.mocked(useVisibleThreadShells).mockReturnValue([...threads, thread]);
+      routeTo(null);
+    });
+    await screen.rerender(
+      <SidebarProvider>
+        <InkBotSidebar />
+      </SidebarProvider>,
+    );
+  };
+  await show({
+    ...started,
+    titleRegeneration: { requestId: "r1", startedAt: "2026-03-01T00:00:01.000Z" },
+  });
+  const startedRow = screen
+    .getByRole("list", { name: "Specialist bots" })
+    .getByRole("button", { name: /^Pan motor/ });
+  await expect.element(startedRow).toBeVisible();
+  expect(
+    screen
+      .getByRole("button", { name: "Customize Pan motor" })
+      .element()
+      .querySelector("svg[data-workshop]")
+      ?.getAttribute("data-workshop"),
+  ).toBe("Pivot");
+  expect(updateMetadata).not.toHaveBeenCalled();
+
+  await show({ ...started, title: "Pan axis plan", titleRegeneration: null });
+  await expect.poll(() => updateMetadata.mock.calls.length).toBe(1);
+  expect(updateMetadata).toHaveBeenCalledWith({
+    environmentId: ENVIRONMENT,
+    input: { threadId: newBotId, title: "Pan motor" },
+  });
+  await show({ ...started, title: "Pan motor", titleRegeneration: null });
+  await expect.poll(() => roster().pendingNameByThreadId[newBotId]).toBeUndefined();
+  expect(updateMetadata).toHaveBeenCalledTimes(1);
+});

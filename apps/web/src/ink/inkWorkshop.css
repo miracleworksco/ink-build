@@ -1,0 +1,317 @@
+[data-ink-welcome] h1 svg {
+  width: min(45vw, clamp(16rem, 67dvh, 48rem));
+}
+
+[data-ink-crew] {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  user-select: none;
+}
+
+[data-actor] {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: calc(min(14cqw, 22cqh) * var(--size));
+  translate: -50% -50%;
+  rotate: var(--tilt);
+  --delay: calc(var(--beat) * 27ms);
+
+  > svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
+/* A wider grin for the welcoming crew. Other portraits keep the small smile. */
+:is([data-actor="Pivot"], [data-actor="Vane"], [data-actor="Rover"], [data-actor="Spool"])
+  [data-gaze]
+  > path {
+  d: path("M-7 9H7C6 19 -6 19 -7 9Z");
+  stroke-width: 1.7;
+  fill: currentColor;
+  color: #252525;
+}
+
+/* Leave room for the centered form when the window is nearer a square. */
+@media (max-aspect-ratio: 6/5) {
+  [data-ink-welcome] h1 svg {
+    width: min(63vw, 44dvh);
+  }
+}
+@container (max-aspect-ratio: 6/5) {
+  [data-actor="Loupe"] {
+    display: none;
+  }
+  [data-actor="Snip"] {
+    left: 9%;
+  }
+  [data-actor="Tap"] {
+    left: 91%;
+  }
+}
+
+/* Portrait windows use two rows above and below the signature. */
+@container (aspect-ratio < 4/5) and (min-height: 34rem) {
+  [data-actor] {
+    width: calc(min(22cqw, 15cqh) * var(--size));
+  }
+  [data-actor="Pivot"] {
+    left: 15%;
+    --pivot-y: 10%;
+  }
+  [data-actor="Pinch"] {
+    left: 37%;
+    top: 20%;
+  }
+  [data-actor="Vane"] {
+    left: 61%;
+    top: 10%;
+  }
+  [data-actor="Hoist"] {
+    left: 87%;
+    top: 15%;
+  }
+  [data-actor="Pulse"] {
+    left: 14%;
+    top: 25%;
+  }
+  [data-actor="Tap"] {
+    left: 70%;
+    top: 24%;
+  }
+  [data-actor="Zip"] {
+    left: 14%;
+    top: 76%;
+  }
+  [data-actor="Rover"] {
+    left: 39%;
+    top: 84%;
+  }
+  [data-actor="Chip"] {
+    left: 66%;
+    top: 91%;
+  }
+  [data-actor="Tick"] {
+    left: 64%;
+    top: 75%;
+  }
+  [data-actor="Bit"] {
+    left: 87%;
+    top: 82%;
+  }
+  [data-actor="Hug"] {
+    left: 14%;
+    top: 91%;
+  }
+  :is([data-actor="Snip"], [data-actor="Spool"], [data-actor="Patch"], [data-actor="Scribe"]) {
+    display: none;
+  }
+}
+
+@media (max-height: 32rem), (max-width: 34rem) {
+  [data-ink-welcome] h1 svg {
+    width: min(72vw, 46dvh);
+  }
+}
+@container (height < 34rem) or ((min-aspect-ratio: 4/5) and (max-width: 34rem)) {
+  [data-onboarding-stage] [data-actor] {
+    width: calc(min(14cqw, 18cqh) * var(--size));
+  }
+  [data-onboarding-stage]
+    :is(
+      [data-actor="Loupe"],
+      [data-actor="Snip"],
+      [data-actor="Tap"],
+      [data-actor="Spool"],
+      [data-actor="Pulse"]
+    ) {
+    display: none;
+  }
+  [data-onboarding-stage] [data-actor="Rover"] {
+    top: 88%;
+  }
+  [data-onboarding-stage] [data-actor="Tick"] {
+    top: 88%;
+  }
+}
+@container (max-height: 26rem) {
+  [data-onboarding-stage] [data-actor] {
+    width: calc(min(14cqw, 17cqh) * var(--size));
+  }
+  [data-onboarding-stage]
+    :is(
+      [data-actor="Pinch"],
+      [data-actor="Hoist"],
+      [data-actor="Scribe"],
+      [data-actor="Rover"],
+      [data-actor="Chip"]
+    ) {
+    display: none;
+  }
+}
+
+/* Leave the native titlebar buttons clear even in a short window. */
+[data-onboarding-stage] [data-actor="Pivot"] {
+  top: max(var(--pivot-y, var(--y)), calc(38px + min(7cqw, 10cqh)));
+}
+.wco
+  [data-onboarding-stage]
+  :is([data-actor="Patch"], [data-actor="Scribe"], [data-actor="Hoist"]) {
+  top: max(var(--y), calc(var(--workspace-topbar-height) + min(8cqw, 12cqh)));
+}
+@container (max-height: 26rem) {
+  [data-onboarding-stage] [data-actor="Pivot"],
+  .wco [data-onboarding-stage] :is([data-actor="Patch"], [data-actor="Scribe"]) {
+    width: min(11cqw, 13cqh);
+  }
+}
+
+/* Only margin slots survive when a form fills the center. */
+[data-ink-crew][data-framed] {
+  --form: 48rem;
+  [data-actor] {
+    opacity: 0;
+    visibility: hidden;
+    scale: 0.46;
+    transform: translateY(-24%);
+  }
+}
+[data-ink-crew="permissions"][data-framed] {
+  --form: 36rem;
+}
+[data-ink-crew="download"] {
+  --form: 24rem;
+  [data-actor] {
+    display: none;
+  }
+}
+@container (min-width: 38rem) and (min-height: 32rem) {
+  [data-ink-crew="download"] [data-margin] {
+    display: block;
+    width: min(16cqw, 21cqh, calc((100cqw - var(--form)) * 0.38));
+    translate: calc(-50% + var(--dx)) calc(-50% + var(--dy));
+  }
+}
+@container (min-width: 60rem) and (min-height: 32rem) {
+  [data-ink-crew][data-framed] [data-margin] {
+    display: block;
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    translate: calc(-50% + var(--dx)) calc(-50% + var(--dy));
+    --diameter: min(16cqw, 21cqh, calc((100cqw - var(--form)) * 0.38));
+    scale: 1;
+    width: var(--diameter);
+    @supports (scale: calc(1px / 1px)) {
+      width: calc(min(14cqw, 22cqh) * var(--size));
+      scale: calc(var(--diameter) / (min(14cqw, 22cqh) * var(--size)));
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 300ms of type, 240ms approach, 840ms signature, then 520ms to wave. */
+  [data-ink-opening] {
+    --crew-start: 1900ms;
+  }
+  [data-ink-opening] [data-ink-welcome] h1 ~ * {
+    animation: ink-invite 280ms var(--crew-start) ease-out backwards;
+  }
+  [data-ink-panel] {
+    animation: ink-panel-out 570ms ease-in-out both;
+  }
+  [data-ink-panel="enter"] {
+    animation: ink-panel-in 420ms ease-in-out both;
+  }
+  [data-ink-panel] ~ [data-ink-crew] [data-actor] {
+    transition:
+      opacity 170ms,
+      visibility 170ms,
+      scale 280ms cubic-bezier(0.25, 0.8, 0.35, 1.3),
+      transform 240ms;
+  }
+  @container (min-width: 60rem) and (min-height: 32rem) {
+    [data-ink-panel] ~ [data-ink-crew] [data-flying] {
+      --takeoff: calc(var(--beat) * 4ms);
+      transition:
+        translate 490ms cubic-bezier(0.32, 0, 0.24, 1.12) var(--takeoff),
+        scale 490ms ease-in-out var(--takeoff);
+      animation: ink-leap 490ms ease-in-out var(--takeoff);
+    }
+  }
+  [data-actor] > svg {
+    --arrival: ink-arrive 420ms cubic-bezier(0.2, 0.84, 0.32, 1.24)
+      calc(var(--crew-start, 0ms) + var(--delay)) backwards;
+    animation: var(--arrival);
+  }
+  :is([data-onboarding-stage], [data-ink-crew="download"]) [data-actor] {
+    > svg {
+      animation:
+        var(--arrival),
+        ink-bob calc(4s + var(--beat) * 130ms) ease-in-out calc(var(--beat) * -530ms) infinite
+          alternate;
+    }
+    [data-eyes] {
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: translate 150ms ease-out;
+      animation: workshop-blink 12s calc(var(--beat) * -870ms) infinite;
+    }
+  }
+}
+@keyframes ink-invite {
+  from {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(6px);
+  }
+  1% {
+    visibility: visible;
+  }
+}
+@keyframes ink-arrive {
+  from {
+    opacity: 0;
+    scale: 0.54;
+    translate: 0 14%;
+  }
+}
+@keyframes ink-bob {
+  from {
+    transform: translateY(-1%) rotate(-0.6deg);
+  }
+  to {
+    transform: translateY(1%) rotate(0.6deg);
+  }
+}
+@keyframes ink-panel-in {
+  0%,
+  18% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ink-panel-out {
+  0% {
+    opacity: 1;
+  }
+  78%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ink-leap {
+  40% {
+    transform: translateY(-29%) rotate(var(--lean));
+  }
+  78% {
+    transform: translateY(3%) rotate(calc(-0.25 * var(--lean)));
+  }
+}

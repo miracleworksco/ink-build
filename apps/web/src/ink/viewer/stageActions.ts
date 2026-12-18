@@ -1,0 +1,662 @@
+import { playerFrame } from "./viewportPlayer";
+import { msg } from "gt-react";
+import type { RefObject } from "react";
+
+import { toastManager } from "../../components/ui/toast";
+import { m } from "../../i18n/messages";
+import {
+  formatInkError,
+  getPendingInkHomeSwitch,
+  inkAnswerError,
+  inkFetch,
+  inkJsonRequest,
+} from "../inkApi";
+import {
+  asRequirementsReport,
+  asRequirementsScene,
+  findWitnessForRequirement,
+  isInkBuildReady,
+  requirementsSceneMatchesState,
+  witnessCameraPose,
+  type InkRequirementItem,
+} from "../inkEvidence.logic";
+import type { InkCheckSummary } from "../InkModelCard";
+import { motionSpan, withinMotionSpan } from "../inkMotion.logic";
+import {
+  activeOverlayIds,
+  findWitnessForCheck,
+  inkCheckKey,
+  overlayForFlowField,
+  overlayForStudy,
+  verifyOverlay,
+  type InkOverlaySummary,
+} from "../inkOverlays.logic";
+import { cameraPoseMoved, shortPartName } from "../inkMarkup.logic";
+import { isSamePath, modelNameFromFile } from "../inkProjectsHome.logic";
+import { animateCamera, showPartInStage } from "../inkStageFocus";
+import {
+  clearFlowVisuals,
+  mergeOverlaySummary,
+  pushActiveOverlays,
+  requestOverlay,
+  type OverlayResult,
+} from "./overlayController";
+import {
+  asCameraPose,
+  engineBundleKey,
+  NO_OVERLAYS,
+  type CameraPosePayload,
+  type InkEngineStateSummary,
+  type InkSseEventPayload,
+  type InkStageActions,
+  type InkStageRefs,
+  readViewportCameraPose,
+  type StageError,
+} from "./types";
+import { selectHit, selectedIndices } from "../inkMeasure.logic";
+import { assembledPoint } from "../inkExplode.logic";
+import { explodeOffsetOf } from "./explodeState";
+import { parseBundleKey, type BundleLoader } from "./viewportBundles";
+import { modelCheckKey, useInkViewerStore, selectManualJointsActive } from "./viewerStore";
+
+/** How long after flying to a witness the engine's echo of that camera move is ignored. */
+const POSE_ECHO_WINDOW_MS = 1500;
+
+export interface PendingOverlayJob {
+  readonly verify: boolean;
+  /** Release only the run that is still current. A retired result cannot land. */
+  readonly finish: () => boolean;
+  readonly onReady?: (overlay: InkOverlaySummary) => void;
+}
+
+interface StageActionsContext {
+  readonly refs: InkStageRefs;
+  readonly isDisposed: () => boolean;
+  readonly setStageError: (error: StageError | null) => void;
+  readonly clearOverlayError: () => void;
+  readonly clearDismissedBuildFailure?: () => void;
+  /** Registers an accepted (`202`) overlay job, or settles it immediately if its SSE event already arrived. */
+  readonly registerOverlayJob: (jobId: string, job: PendingOverlayJob) => void;
+  /** Set once this Ink Verify answered 501 (missing, or too old for 3D checks). */
+  readonly verifyUnsupportedRef: RefObject<boolean>;
+  readonly postSelection: BundleLoader["postSelection"];
+  /**
+   * Checks the camera once it rests after a move these actions made: drops marks drawn over the
+   * old view, and with `post` tells the engine the new pose (false when it already knows).
+   */
+  readonly syncCamera: (post: boolean) => void;
+  readonly pointAt?: (part: string | null) => void;
+}
+
+/** The actions, plus what the stage session calls when its scene goes or it unmounts. */
+interface InkStageActionsHandle extends InkStageActions {
+  /** Closes notes about the scene that was on screen (a Show in 3D miss). */
+  readonly dismissSceneNotes: () => void;
+  /** Manual navigation cancels any focus still waiting for a check or overlay. */
+  readonly cancelPendingFocus: () => void;
+  readonly consumeWitnessEcho: (command: InkSseEventPayload) => boolean;
+}
+
+/**
+ * One calm note at a time about a part the scene has no shape for: a second miss replaces the
+ * first, a hit closes it, and so does the scene or the session it was about going away.
+ */
+function createMissingPartNote() {
+  let toastId: string | null = null;
+  const dismiss = () => {
+    if (toastId !== null) toastManager.close(toastId);
+    toastId = null;
+  };
+  const show = (part: string) => {
+    dismiss();
+    toastId = toastManager.add({
+      type: "info",
+      title: m(msg`${{ part: shortPartName(part) }} isn't in the viewer`),
+      description: m(msg("It's on the parts list, but this model has no shape for it.")),
+    });
+  };
+  return { show, dismiss };
+}
+
+/**
+ * What to call the model an engine state is about. While another model builds or fails, the
+ * engine still reports the last one's name. The project's own list of models is asked first, and
+ * the engine's name counts only for a model it has built. Failing both, the file names it.
+ */
+export function engineModelName(
+  state: InkEngineStateSummary | null,
+  openingModelPath: string | null = null,
+): string | null {
+  const file = state?.fileAbs || state?.file || openingModelPath;
+  const listed = file
+    ? state?.catalog?.find((entry) => isSamePath(entry.path, file))?.name?.trim()
+    : null;
+  const built = isInkBuildReady(state) ? state?.modelName?.trim() : null;
+  return listed || built || (file ? modelNameFromFile(file) : null);
+}
+
+/** The stage's imperative actions the model card, Thread Details and chat call into. */
+export function createInkStageActions(ctx: StageActionsContext): InkStageActionsHandle {
+  const { refs } = ctx;
+  const missingPartNote = createMissingPartNote();
+  const target = () => refs.activeTargetRef.current;
+  // Every camera request takes a number; async work that finishes after a newer one moves nothing.
+  let cameraRequest = 0;
+  let witnessEcho: { pose: CameraPosePayload; expires: number; scene: string | null } | null = null;
+  // Every overlay run (and model switch) takes a number so a late reply never clears a newer job's busy state.
+  let overlayRunSeq = 0;
+  let pendingVerifyCheck: {
+    readonly request: number;
+    readonly check: InkCheckSummary;
+    readonly modelKey: string;
+  } | null = null;
+  const cancelPendingFocus = () => {
+    cameraRequest += 1;
+    pendingVerifyCheck = null;
+  };
+  const currentModelKey = () => {
+    const store = useInkViewerStore.getState();
+    return modelCheckKey(store.engineState, store.openingModelPath);
+  };
+  const beginOverlayRun = (busyKey: string) => {
+    ctx.clearOverlayError();
+    const modelKey = currentModelKey();
+    const seq = ++overlayRunSeq;
+    useInkViewerStore.getState().setBusyOverlayKey(busyKey);
+    return () => {
+      const latest = useInkViewerStore.getState();
+      if (seq !== overlayRunSeq || latest.busyOverlayKey !== busyKey) return false;
+      latest.setBusyOverlayKey(null);
+      return modelKey === currentModelKey();
+    };
+  };
+
+  // When a check has no precise witness, Show in 3D falls back to the first part with geometry.
+  const focusCheckPart = (parts: readonly string[]) => {
+    const viewport = refs.viewportRef.current;
+    const hit = parts.find((part) => part && viewport?.focusPart(part, animateCamera()));
+    ctx.pointAt?.(hit ?? null);
+    if (hit) ctx.syncCamera(true);
+  };
+
+  // Both check paths use the same playhead. Its subscribers apply the new pose
+  // and release manual joint overrides synchronously before framing the parts.
+  const showCheckPose = (time: number | null | undefined, parts: readonly string[]) => {
+    const store = useInkViewerStore.getState();
+    const state = store.engineState;
+    const span = motionSpan(state, null);
+    const viewport = refs.viewportRef.current;
+    if (
+      !state ||
+      !isInkBuildReady(state) ||
+      store.openingModelPath ||
+      !viewport ||
+      refs.loadedBundleKeyRef.current !== engineBundleKey(state) ||
+      (time != null && !withinMotionSpan(time, span)) ||
+      store.motion.scrubbing ||
+      ctx.isDisposed()
+    )
+      return;
+    store.showWrittenPose(time);
+    ctx.pointAt?.(null);
+    if (!parts.length) return;
+    const paths = viewport.player.getInstancePaths();
+    if (!parts.every((part) => paths.includes(part))) return;
+    const indices = paths.flatMap((path, i) => (parts.includes(path) ? [i] : []));
+    if (viewport.player.focusInstances(indices, animateCamera())) ctx.syncCamera(true);
+  };
+
+  const focusWitnessMatch = async (
+    match: { overlayId: string; witness: { id: string } },
+    request: number,
+  ) => {
+    ctx.pointAt?.(null);
+    const store = useInkViewerStore.getState();
+    const current = store.engineState?.overlays ?? NO_OVERLAYS;
+    if (!activeOverlayIds(current, store.overlaySelection).includes(match.overlayId)) {
+      store.setOverlaySelection(match.overlayId);
+    }
+    await pushActiveOverlays(refs);
+    if (ctx.isDisposed() || request !== cameraRequest) return;
+    // Without the scene or overlay shown here yet, the engine's camera command flies instead.
+    const viewport = refs.viewportRef.current;
+    if (viewport?.focusWitness(match.overlayId, match.witness.id, animateCamera())) {
+      // Match the echo against the requested destination even if a drag takes over in flight.
+      const { eye, center } =
+        playerFrame(viewport.player).fly?.to ?? viewport.player.getCameraState();
+      witnessEcho = {
+        pose: { eye, target: center },
+        expires: performance.now() + POSE_ECHO_WINDOW_MS,
+        scene: refs.loadedBundleKeyRef.current,
+      };
+      // The focus POST below tells the engine; the settle check only clears stale marks.
+      ctx.syncCamera(false);
+    }
+    void inkFetch(
+      target(),
+      `/api/ink/overlay/${encodeURIComponent(match.overlayId)}/focus/${encodeURIComponent(match.witness.id)}`,
+      { method: "POST" },
+    ).catch(() => undefined);
+  };
+
+  /** Selects the first part at a requirement's witness, so the spot reads in its part's context. */
+  const selectWitnessPart = (requirement: InkRequirementItem) => {
+    const viewport = refs.viewportRef.current;
+    const part = requirement.atWitnessParts.find(
+      (candidate) => (viewport?.selectPart(candidate).length ?? 0) > 0,
+    );
+    if (!part) return;
+    useInkViewerStore.getState().setSelectedPart({ part, instance: null });
+    ctx.postSelection(part);
+  };
+
+  const runOverlayJob = (busyKey: string, job: () => Promise<OverlayResult>) => {
+    const store = useInkViewerStore.getState();
+    if (store.busyOverlayKey !== null) return;
+    const finish = beginOverlayRun(busyKey);
+    void job()
+      .then((result) => {
+        if (ctx.isDisposed()) return;
+        if (result.ok && "acceptedJobId" in result) {
+          // Register the server's job even if the model already changed so its SSE event is dropped.
+          ctx.registerOverlayJob(result.acceptedJobId, { finish, verify: busyKey === "verify" });
+          return;
+        }
+        if (!finish()) return;
+        if (!result.ok) {
+          if (result.status === 501 && busyKey === "verify")
+            ctx.verifyUnsupportedRef.current = true;
+          ctx.setStageError({
+            kind: "overlay",
+            title: m(msg`Couldn't run overlay`),
+            detail: result.error,
+          });
+          return;
+        }
+        mergeOverlaySummary(result.overlay);
+        useInkViewerStore.getState().setOverlaySelection(result.overlay.id);
+      })
+      .catch(finish);
+  };
+
+  return {
+    cancelPendingFocus,
+    consumeWitnessEcho: (command) => {
+      if (!witnessEcho || command.origin || command.focus || command.view) return false;
+      const pose = asCameraPose(command.pose);
+      if (
+        !pose ||
+        witnessEcho.scene !== refs.loadedBundleKeyRef.current ||
+        performance.now() >= witnessEcho.expires ||
+        cameraPoseMoved(pose, witnessEcho.pose)
+      )
+        return false;
+      witnessEcho = null;
+      return true;
+    },
+    focusPart: (query) => {
+      cancelPendingFocus();
+      const outcome = showPartInStage(
+        query,
+        refs.viewportRef.current,
+        refs.loadedBundleKeyRef.current !== null,
+        {
+          reveal: () => useInkViewerStore.getState().setOpen(true),
+          select: (part) => {
+            useInkViewerStore.getState().setSelectedPart({ part, instance: null });
+            ctx.postSelection(part);
+            ctx.pointAt?.(part);
+          },
+        },
+      );
+      if (outcome !== "shown") ctx.pointAt?.(null);
+      if (outcome === "missing" && query.trim()) {
+        missingPartNote.show(query);
+      } else if (outcome === "shown") {
+        missingPartNote.dismiss();
+        ctx.syncCamera(true);
+      }
+    },
+    focusCheck: (check) => {
+      const request = ++cameraRequest;
+      const store = useInkViewerStore.getState();
+      store.setOpen(true);
+      if (check.id?.startsWith("require:")) {
+        pendingVerifyCheck = null;
+        if (
+          (check.witnessT != null || check.witnessPair) &&
+          store.engineState?.checks?.includes(check)
+        ) {
+          showCheckPose(check.witnessT, check.witnessPair ?? []);
+        }
+        return;
+      }
+      const current = store.engineState?.overlays ?? NO_OVERLAYS;
+      const match = findWitnessForCheck(check, current);
+      if (match) {
+        pendingVerifyCheck = null;
+        void focusWitnessMatch(match, request);
+        return;
+      }
+      const part = check.part || check.subsystem || null;
+      focusCheckPart(part ? [part] : []);
+      const problem = check.status === "fail" || check.status === "warn";
+      const canAwaitVerify =
+        Boolean(part) && problem && !verifyOverlay(current) && !ctx.verifyUnsupportedRef.current;
+      if (!canAwaitVerify) {
+        pendingVerifyCheck = null;
+        return;
+      }
+      const modelKey = currentModelKey();
+      pendingVerifyCheck = { request, check, modelKey };
+      if (store.busyOverlayKey !== null) {
+        return;
+      }
+      // No Checks overlay yet: run Ink Verify once for this revision, then fly to the witness.
+      const busyKey = `check:${inkCheckKey(check)}`;
+      const finish = beginOverlayRun(busyKey);
+      // Verify answers only a check still waiting for it on the same model revision.
+      const onVerifyReady = (overlay: InkOverlaySummary) => {
+        const pending = pendingVerifyCheck;
+        if (
+          pending === null ||
+          pending.request !== cameraRequest ||
+          pending.modelKey !== currentModelKey()
+        ) {
+          return;
+        }
+        pendingVerifyCheck = null;
+        const found = findWitnessForCheck(pending.check, [overlay]);
+        if (found) void focusWitnessMatch(found, pending.request);
+      };
+      void requestOverlay(target(), "/api/ink/overlays/verify")
+        .then((result) => {
+          if (ctx.isDisposed()) return;
+          if (result.ok && "acceptedJobId" in result) {
+            ctx.registerOverlayJob(result.acceptedJobId, {
+              finish,
+              verify: true,
+              onReady: onVerifyReady,
+            });
+            return;
+          }
+          if (!finish()) return;
+          // On failure the part focus above already answered the click.
+          if (!result.ok) {
+            if (result.status === 501) ctx.verifyUnsupportedRef.current = true;
+            return;
+          }
+          mergeOverlaySummary(result.overlay);
+          onVerifyReady(result.overlay);
+        })
+        .catch(finish);
+    },
+    focusWitness: (overlayId, witnessId) => {
+      pendingVerifyCheck = null;
+      useInkViewerStore.getState().setOpen(true);
+      void focusWitnessMatch({ overlayId, witness: { id: witnessId } }, ++cameraRequest);
+    },
+    runRequirements: () => {
+      const store = useInkViewerStore.getState();
+      const modelKey = modelCheckKey(store.engineState, store.openingModelPath);
+      if (store.requirements.status === "running" && store.requirements.modelKey === modelKey) {
+        return;
+      }
+      const settle = store.beginRequirements(modelKey);
+      void inkJsonRequest("/api/ink/checks/require", {}, target(), { timeoutMs: 180_000 }).then(
+        (answer) => {
+          if (ctx.isDisposed()) return;
+          const report = answer.ok ? asRequirementsReport(answer.body?.report) : null;
+          if (report) {
+            const latest = useInkViewerStore.getState();
+            const scene = asRequirementsScene(answer.body?.scene);
+            if (
+              !requirementsSceneMatchesState(scene, latest.engineState, latest.openingModelPath)
+            ) {
+              settle({ stale: true });
+              return;
+            }
+            settle({ report });
+          } else if (answer.status === 409) {
+            settle({ stale: true });
+          } else {
+            settle({ error: inkAnswerError(answer) });
+          }
+        },
+        (error: unknown) => {
+          if (!ctx.isDisposed()) settle({ error: formatInkError(error) });
+        },
+      );
+    },
+    focusRequirement: (requirement) => {
+      const request = ++cameraRequest;
+      pendingVerifyCheck = null;
+      const store = useInkViewerStore.getState();
+      store.setOpen(true);
+      if (requirement.witnessT !== undefined) {
+        if (
+          requirement.witnessT !== null &&
+          store.requirements.modelKey === currentModelKey() &&
+          store.requirements.report?.requirements.includes(requirement)
+        )
+          showCheckPose(requirement.witnessT, requirement.atWitnessParts);
+        return;
+      }
+      const match = findWitnessForRequirement(
+        requirement,
+        store.engineState?.overlays ?? NO_OVERLAYS,
+      );
+      if (match) {
+        void focusWitnessMatch(match, request);
+        return;
+      }
+      const viewport = refs.viewportRef.current;
+      if (!viewport) return;
+      if (requirement.witness) {
+        ctx.pointAt?.(null);
+        const pose = witnessCameraPose(
+          requirement.witness,
+          readViewportCameraPose(viewport),
+          requirement.depth,
+        );
+        viewport.setCameraPose(pose.eye, pose.target, animateCamera());
+        selectWitnessPart(requirement);
+        ctx.syncCamera(true);
+        return;
+      }
+      focusCheckPart(requirement.atWitnessParts);
+    },
+    selectOverlay: (choice) => {
+      const store = useInkViewerStore.getState();
+      const current = store.engineState?.overlays ?? NO_OVERLAYS;
+      const selectLoaded = (id: string | null) => {
+        // Neither a late solve nor a pending witness flight may override this choice.
+        cancelPendingFocus();
+        overlayRunSeq += 1;
+        store.setBusyOverlayKey(null);
+        store.setOverlaySelection(id);
+      };
+      if (choice.kind === "none") {
+        selectLoaded(null);
+        const viewport = refs.viewportRef.current;
+        viewport?.clearSimOverlays();
+        if (viewport) clearFlowVisuals(refs, viewport);
+        refs.pushedOverlayKeyRef.current = null;
+      } else if (choice.kind === "overlay") {
+        selectLoaded(choice.id);
+      } else if (choice.kind === "study") {
+        const existing = overlayForStudy(choice.name, current);
+        if (existing) {
+          selectLoaded(existing.id);
+        } else {
+          runOverlayJob(`study:${choice.name}`, () =>
+            requestOverlay(target(), "/api/ink/overlays/solve", { study: choice.name }),
+          );
+        }
+      } else if (choice.kind === "flow") {
+        const existing = overlayForFlowField(choice.name, choice.field, current);
+        if (existing) {
+          selectLoaded(existing.id);
+        } else {
+          runOverlayJob(`flow:${choice.name}:${choice.field}`, () =>
+            requestOverlay(target(), "/api/ink/overlays/solve", {
+              flow: choice.name,
+              field: choice.field,
+            }),
+          );
+        }
+      } else {
+        const existing = verifyOverlay(current);
+        if (existing) {
+          selectLoaded(existing.id);
+        } else {
+          runOverlayJob("verify", () => requestOverlay(target(), "/api/ink/overlays/verify"));
+        }
+      }
+    },
+    openModel: (file) => {
+      missingPartNote.dismiss();
+      ctx.clearDismissedBuildFailure?.();
+      // Bump the run sequence without deleting pending jobs: late SSE frames for old jobs must
+      // still find their job record and fail the ownership check.
+      overlayRunSeq += 1;
+      ctx.setStageError(null);
+      const store = useInkViewerStore.getState();
+      if (store.busyOverlayKey !== null) store.setBusyOverlayKey(null);
+      // Reads as building until the engine reports this model; a newer open (pick or auto-open)
+      // takes the ticket, so only the latest open may report a failure.
+      const ticket = store.beginModelOpen(file);
+      store.setOpen(true);
+      const fail = () => {
+        if (ctx.isDisposed() || !useInkViewerStore.getState().failModelOpen(ticket)) return;
+        ctx.setStageError({
+          kind: "open",
+          modelPath: file,
+          title: m(msg`Couldn't open ${{ model: modelNameFromFile(file) }}. Try opening it again.`),
+        });
+      };
+      const sendOpen = () => {
+        if (ctx.isDisposed() || useInkViewerStore.getState().openingModelTicket !== ticket) return;
+        void inkJsonRequest("/api/ink/open", { file }, target()).then(({ ok }) => {
+          if (!ok) fail();
+          else if (!ctx.isDisposed()) useInkViewerStore.getState().acceptModelOpen(ticket);
+        }, fail);
+      };
+      const pendingSwitch = getPendingInkHomeSwitch(target());
+      if (pendingSwitch) {
+        void pendingSwitch.finally(sendOpen);
+      } else {
+        sendOpen();
+      }
+    },
+    pickPart: (hit, extend) => {
+      const viewport = refs.viewportRef.current;
+      const shown = parseBundleKey(refs.loadedBundleKeyRef.current);
+      if (!shown || !viewport || viewport.bundleRevision !== shown.revision) return;
+      const state = useInkViewerStore.getState();
+      // Picks keep the point where the part sits assembled, so distances never count an explosion.
+      const assembled = hit && {
+        ...hit,
+        point: assembledPoint(hit.point, explodeOffsetOf(viewport, hit.instance)),
+      };
+      const selectedParts = selectHit(state.selectedParts, assembled, extend);
+      const selectedPart = selectedParts.at(-1) ?? null;
+      if (!selectedPart) {
+        state.actions.clearSelection();
+        return;
+      }
+      useInkViewerStore.setState({ selectedParts, selectedPart });
+      viewport.selectInstances(selectedIndices(viewport.player, selectedParts));
+      // The engine tracks one primary occurrence and only knows its own pose.
+      const { motion } = state;
+      const localPose =
+        motion.playing ||
+        motion.scrubbing ||
+        selectManualJointsActive(state) ||
+        (motion.span && motion.time !== state.engineState?.t);
+      ctx.postSelection(
+        selectedPart.part,
+        {
+          instance: selectedPart.instance,
+          point: localPose || selectedPart.instance !== hit?.instance ? null : selectedPart.point,
+          instanceId: shown.instanceId,
+          bundleRevision: shown.revision,
+        },
+        () => {
+          if (useInkViewerStore.getState().selectedParts !== selectedParts) return;
+          state.setSelectedPart(null);
+          viewport.selectPart(null);
+        },
+      );
+    },
+    selectParts: (parts) => {
+      const viewport = refs.viewportRef.current;
+      const shown = parseBundleKey(refs.loadedBundleKeyRef.current);
+      const primary = parts.at(-1);
+      if (!primary) {
+        useInkViewerStore.getState().actions.clearSelection();
+        return;
+      }
+      if (!shown || !viewport || viewport.bundleRevision !== shown.revision) return;
+      useInkViewerStore.setState({ selectedParts: parts, selectedPart: primary });
+      viewport.selectInstances(selectedIndices(viewport.player, parts));
+      ctx.pointAt?.(primary.part);
+      ctx.postSelection(
+        primary.part,
+        {
+          instance: primary.instance,
+          point: null,
+          instanceId: shown.instanceId,
+          bundleRevision: shown.revision,
+        },
+        () => {
+          if (useInkViewerStore.getState().selectedParts !== parts) return;
+          useInkViewerStore.getState().setSelectedPart(null);
+          viewport.selectPart(null);
+        },
+      );
+    },
+    clearSelection: () => {
+      ctx.pointAt?.(null);
+      useInkViewerStore.getState().setSelectedPart(null);
+      refs.viewportRef.current?.selectPart(null);
+      ctx.postSelection(null);
+    },
+    showCameraPose: (pose) => {
+      const viewport = refs.viewportRef.current;
+      if (!viewport) return;
+      cancelPendingFocus();
+      viewport.setCameraPose([...pose.eye], [...pose.target], animateCamera());
+      ctx.syncCamera(true);
+    },
+    resetView: () => {
+      const viewport = refs.viewportRef.current;
+      if (!viewport) return;
+      cancelPendingFocus();
+      viewport.resetHome(animateCamera());
+      ctx.syncCamera(true);
+    },
+    setView: (view) => {
+      const viewport = refs.viewportRef.current;
+      if (!viewport) return;
+      cancelPendingFocus();
+      viewport.setView(typeof view === "string" ? view : { ...view }, animateCamera());
+      ctx.syncCamera(true);
+    },
+    frameSelection: () => {
+      const viewport = refs.viewportRef.current;
+      if (!viewport) return;
+      cancelPendingFocus();
+      const { selectedPart, selectedParts } = useInkViewerStore.getState();
+      const part = selectedPart?.part;
+      const animate = animateCamera();
+      const framedGroup =
+        selectedParts.length > 1 &&
+        viewport.player.focusInstances(selectedIndices(viewport.player, selectedParts), animate);
+      if (!framedGroup && (!part || !viewport.focusPart(part, animate)))
+        viewport.resetHome(animate);
+      ctx.syncCamera(true);
+    },
+    dismissSceneNotes: missingPartNote.dismiss,
+  };
+}

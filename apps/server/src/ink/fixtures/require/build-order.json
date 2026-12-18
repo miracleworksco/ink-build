@@ -1,0 +1,131 @@
+{
+  "ok": true,
+  "all_yes": false,
+  "all_proven": false,
+  "counts": {
+    "yes": 4,
+    "no": 1
+  },
+  "param_spans": {
+    "out": [0.0, 1.0]
+  },
+  "requirements": [
+    {
+      "name": "block",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "examples/build-order.ink:38",
+      "notes": [
+        "(disjoint path-1 (shape-of built (except (for q (build-left-out order 1) built/$q))))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 31.250000000000004,
+      "held": "outright",
+      "claim": "(disjoint path-1 (shape-of built (except (for q (build-left-out order 1) built/$q))))",
+      "ms": 0.18113100000000001,
+      "cached": true
+    },
+    {
+      "name": "short-screw",
+      "verdict": "yes",
+      "strength": "proven to its accuracy",
+      "covers": {
+        "out": "every value"
+      },
+      "from": "examples/build-order.ink:38",
+      "notes": [
+        "(disjoint path-2 (shape-of built (except (for q (build-left-out order 2) built/$q))))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.2,
+      "held": "to the accuracy",
+      "near": {
+        "depth": 0.0
+      },
+      "param_spans": {
+        "out": [0.0, 1.0]
+      },
+      "claim": "(disjoint path-2 (shape-of built (except (for q (build-left-out order 2) built/$q))))",
+      "ms": 5.269995000000001,
+      "cached": true
+    },
+    {
+      "name": "short-screw-into-block",
+      "verdict": "yes",
+      "strength": "proven",
+      "covers": {
+        "out": "every value"
+      },
+      "from": "examples/build-order.ink:40",
+      "notes": [
+        "(disjoint path-2 (max (shape-of built/block) (neg (place (apply thread-band (attr-of built/short-screw thread)) (frame-of built/short-screw drive)))))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 31.250000000000004,
+      "held": "outright",
+      "param_spans": {
+        "out": [0.0, 1.0]
+      },
+      "claim": "(disjoint path-2 (max (shape-of built/block) (neg (place (apply thread-band (attr-of built/short-screw thread)) (frame-of built/short-screw drive)))))",
+      "ms": 0.214704,
+      "cached": true
+    },
+    {
+      "name": "long-screw",
+      "verdict": "yes",
+      "strength": "proven to its accuracy",
+      "covers": {
+        "out": "every value"
+      },
+      "from": "examples/build-order.ink:38",
+      "notes": [
+        "(disjoint path-3 (shape-of built (except (for q (build-left-out order 3) built/$q))))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.2,
+      "held": "to the accuracy",
+      "near": {
+        "depth": 0.0
+      },
+      "param_spans": {
+        "out": [0.0, 1.0]
+      },
+      "claim": "(disjoint path-3 (shape-of built (except (for q (build-left-out order 3) built/$q))))",
+      "ms": 2.4211850000000004,
+      "cached": true
+    },
+    {
+      "name": "long-screw-into-block",
+      "verdict": "no",
+      "strength": "proven",
+      "covers": {
+        "out": "every value"
+      },
+      "from": "examples/build-order.ink:40",
+      "notes": [
+        "(disjoint path-3 (max (shape-of built/block) (neg (place (apply thread-band (attr-of built/long-screw thread)) (frame-of built/long-screw drive)))))"
+      ],
+      "status": "fails",
+      "accuracy": 0.05,
+      "witness": [3.295063972473147, 0.31709671020510877, 7.097125053405768],
+      "value": -0.7418567540933636,
+      "params": {
+        "out": 0.0
+      },
+      "res": 12.8,
+      "depth": 1.1749999984663746,
+      "param_spans": {
+        "out": [0.0, 1.0]
+      },
+      "claim": "(disjoint path-3 (max (shape-of built/block) (neg (place (apply thread-band (attr-of built/long-screw thread)) (frame-of built/long-screw drive)))))",
+      "at_witness": [[], ["built/block"]],
+      "ms": 0.190349,
+      "cached": true
+    }
+  ],
+  "ms": 64.256604
+}

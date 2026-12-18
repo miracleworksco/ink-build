@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#000000"/>
+    <stop offset="1" stop-color="#000000"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+    <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.08"/>
+  </linearGradient>
+  <clipPath id="tile"><path d="M406.99 0.00 L617.01 0.00 C734.20 0.00 792.80 0.00 845.64 17.44 L855.87 19.94 C924.74 45.01 978.99 99.26 1004.06 168.13 L1006.56 178.36 C1024.00 231.20 1024.00 289.80 1024.00 406.99 L1024.00 617.01 C1024.00 734.20 1024.00 792.80 1006.56 845.64 L1004.06 855.87 C978.99 924.74 924.74 978.99 855.87 1004.06 L845.64 1006.56 C792.80 1024.00 734.20 1024.00 617.01 1024.00 L406.99 1024.00 C289.80 1024.00 231.20 1024.00 178.36 1006.56 L168.13 1004.06 C99.26 978.99 45.01 924.74 19.94 855.87 L17.44 845.64 C0.00 792.80 0.00 734.20 0.00 617.01 L0.00 406.99 C0.00 289.80 0.00 231.20 17.44 178.36 L19.94 168.13 C45.01 99.26 99.26 45.01 168.13 19.94 L178.36 17.44 C231.20 0.00 289.80 0.00 406.99 0.00 Z"/></clipPath>
+  <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+    <feGaussianBlur stdDeviation="12"/>
+  </filter>
+</defs>
+
+<path d="M406.99 0.00 L617.01 0.00 C734.20 0.00 792.80 0.00 845.64 17.44 L855.87 19.94 C924.74 45.01 978.99 99.26 1004.06 168.13 L1006.56 178.36 C1024.00 231.20 1024.00 289.80 1024.00 406.99 L1024.00 617.01 C1024.00 734.20 1024.00 792.80 1006.56 845.64 L1004.06 855.87 C978.99 924.74 924.74 978.99 855.87 1004.06 L845.64 1006.56 C792.80 1024.00 734.20 1024.00 617.01 1024.00 L406.99 1024.00 C289.80 1024.00 231.20 1024.00 178.36 1006.56 L168.13 1004.06 C99.26 978.99 45.01 924.74 19.94 855.87 L17.44 845.64 C0.00 792.80 0.00 734.20 0.00 617.01 L0.00 406.99 C0.00 289.80 0.00 231.20 17.44 178.36 L19.94 168.13 C45.01 99.26 99.26 45.01 168.13 19.94 L178.36 17.44 C231.20 0.00 289.80 0.00 406.99 0.00 Z" fill="url(#bg)"/>
+
+
+<g transform="translate(512 512) scale(6.887079646017699)" stroke-linejoin="round" stroke-linecap="round">
+  <g transform="translate(-90 -65) rotate(9.043 70 119)" stroke="#f46122" fill="none">
+  <path d="M50 74Q51 84 46 93Q62 102 67 116Q70 122 73 116Q78 102 94 93Q89 84 90 74Z" fill="#f46122" stroke-width="2.1"/>
+  <path d="M70 90C69 92 64.5 95 64.5 98.5A5.5 5.5 0 0 0 75.5 98.5C75.5 95 71 92 70 90Z" fill="#fff" stroke="#fff"/>
+  <path d="M70 101V115" stroke="#fff" stroke-width="3.3"/>
+  <path d="M53 28V17Q53 9 64 9H76Q87 9 87 17V28Z" fill="#f46122" stroke-width="2.1"/>
+  <path d="M63 15H77" stroke="#fff" stroke-width="3.1"/>
+  <path d="M70 80C45 80 33 69 33 50C33 27 48 19 70 19C92 19 107 27 107 50C107 69 95 80 70 80Z" fill="#fff" stroke-width="5.8"/>
+  <g transform="translate(70 49) scale(1.08) translate(-1.4 -.5)" fill="#000" stroke="none">
+    <rect x="-15.4" y="-7.5" width="8.8" height="15" rx="4.4"/>
+    <circle cx="-12" cy="-3.2" r="1.55" fill="#fff"/>
+    <rect x="6.6" y="-7.5" width="8.8" height="15" rx="4.4"/>
+    <circle cx="10" cy="-3.2" r="1.55" fill="#fff"/>
+    <path d="M-7 9H7C6 19 -6 19 -7 9Z" stroke="#000" stroke-width="1.7"/>
+  </g>
+  <g fill="#fff" stroke-width="5.2">
+    <path transform="translate(40 74) rotate(31) scale(-1 1)" d="M-9 0C-9 -6 -5 -9 1 -9C6 -9 10 -5 10 0C10 6 6 9 -1 9Q-10 9 -9 0Z"/>
+    <path transform="translate(114.872 40.289) rotate(14.608)" d="M-9 0C-9 -6 -5 -9 1 -9C6 -9 10 -5 10 0C10 6 6 9 -1 9Q-10 9 -9 0Z"/>
+  </g>
+  <path transform="translate(117 30) scale(0.975) translate(-117 -30)" d="M121 19L123 13M128 23L133 18" stroke-width="3"/>
+</g>
+</g>
+</svg>

@@ -1,0 +1,750 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Shared filesystem, bounded-cache, and subprocess helpers for the server Ink layer.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+/**
+ * Low-core machines (<= 8 logical CPUs, e.g. 4-core Windows laptops) can starve the Node/Electron
+ * event loop and WebSocket heartbeats when Rust/Rayon worker pools saturate every core.
+ */
+const LOW_CORE_THRESHOLD = 8;
+const DEFAULT_CLI_MAX_BUFFER = 64 * 1024 * 1024;
+
+export interface BridgeAnswer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+export interface CliRun {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly timedOut: boolean;
+}
+
+export type RunCli = (
+  cli: string,
+  args: readonly string[],
+  options: {
+    readonly cwd: string;
+    readonly timeoutMs: number;
+    readonly stdin?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly maxBuffer?: number;
+    readonly signal?: AbortSignal;
+  },
+) => Promise<CliRun>;
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function formatInkError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Parses the one JSON document a `--json` plugin run prints, tolerating stray log lines. */
+export function parseJsonEnvelope(stdout: string): Record<string, unknown> | null {
+  const trimmed = stdout.trim();
+  const candidates = [trimmed];
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) candidates.push(trimmed.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null;
+}
+
+/** The final line-leading JSON report, even after earlier reports or log lines. */
+export function parseTrailingJsonEnvelope(raw: string): Record<string, unknown> | null {
+  const text = raw.trim();
+  const end = text.lastIndexOf("}");
+  if (end < 0) return null;
+  let start = end;
+  for (let attempts = 0; attempts < 64 && start > 0; attempts++) {
+    start = text.lastIndexOf("\n{", start - 2) + 1;
+    if (text[start] !== "{") break;
+    try {
+      const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // A multiline report may have an inner object at the start of a line.
+    }
+  }
+  return null;
+}
+
+/** Writes via a sibling temp file and rename so readers never see a half-written file. */
+export function writeFileAtomic(
+  filePath: string,
+  data: string | Uint8Array,
+  options: { readonly mode?: number } = {},
+): void {
+  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+  const temp = `${filePath}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    NodeFS.writeFileSync(temp, data, options.mode === undefined ? {} : { mode: options.mode });
+    NodeFS.renameSync(temp, filePath);
+  } catch (error) {
+    NodeFS.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Runs at most `maxConcurrent` pieces of work at once; the rest wait in FIFO order. */
+export function createConcurrencyLimiter(
+  maxConcurrent: number,
+): <T>(work: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async (work) => {
+    if (active >= maxConcurrent) await new Promise<void>((resolve) => queue.push(resolve));
+    else active += 1;
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+}
+
+export function isDir(candidate: string): boolean {
+  try {
+    return NodeFS.statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function isFile(candidate: string): boolean {
+  try {
+    return NodeFS.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function canonicalizePath(candidate: string): string {
+  const resolved = NodePath.resolve(candidate);
+  try {
+    return NodeFS.realpathSync(resolved);
+  } catch {
+    // Resolve symlinked ancestors of a not-yet-existing path (macOS /var -> /private/var) so it
+    // still compares equal to its canonicalized parent folder.
+    const parent = NodePath.dirname(resolved);
+    if (parent === resolved) return resolved;
+    return NodePath.join(canonicalizePath(parent), NodePath.basename(resolved));
+  }
+}
+
+export function isPathInsideDir(root: string, candidate: string): boolean {
+  const base = canonicalizePath(root);
+  const target = canonicalizePath(candidate);
+  const rel = NodePath.relative(base, target);
+  return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
+}
+
+export function bridgeFailure(status: number, error: string): BridgeAnswer {
+  return { status, body: { error } };
+}
+
+/** Inserts or refreshes `key` in a Map and evicts the oldest entries past `maxEntries`. */
+export function rememberBounded<V>(
+  map: Map<string, V>,
+  key: string,
+  value: V,
+  maxEntries: number,
+): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/** PNGs by cache key: a bounded memory map over `<dir>/<key>.png` (memory only when `dir` is null). */
+export function makePngCache(dir: string | null, maxMemoryEntries: number) {
+  const memory = new Map<string, Uint8Array>();
+  return {
+    get: (key: string): Uint8Array | null => {
+      let bytes = memory.get(key) ?? null;
+      if (!bytes && dir) {
+        try {
+          const read = NodeFS.readFileSync(NodePath.join(dir, `${key}.png`));
+          if (read.byteLength > 0) bytes = new Uint8Array(read);
+        } catch {
+          // Not cached on disk yet.
+        }
+      }
+      if (bytes) rememberBounded(memory, key, bytes, maxMemoryEntries);
+      return bytes;
+    },
+    set: (key: string, bytes: Uint8Array): void => {
+      rememberBounded(memory, key, bytes, maxMemoryEntries);
+      if (!dir) return;
+      try {
+        writeFileAtomic(NodePath.join(dir, `${key}.png`), bytes);
+      } catch {
+        // A read-only cache only costs a re-render next time.
+      }
+    },
+  };
+}
+
+const MAX_SOURCE_FILES = 256;
+const MAX_SOURCE_MEMO_ENTRIES = 1024;
+
+interface InkSourceFile {
+  readonly rawImports: readonly string[];
+  readonly contentHash: string;
+}
+
+/** Each file version's raw import specifiers and content hash, so a warm fingerprint is only `stat` calls. */
+const sourcesByStamp = new Map<string, InkSourceFile>();
+
+/** Matches Rust's `char::is_whitespace()` (Unicode `White_Space`, including NBSP and vertical tab). */
+const UNICODE_WHITESPACE = /\p{White_Space}/u;
+
+/**
+ * Extracts quoted paths from Ink `(import "...")` forms, tolerating arbitrary Unicode whitespace
+ * and `; ...` line comments between `(`, `import`, and the path while skipping strings and
+ * comments.
+ */
+export function extractInkImports(source: string, includeAssets = false): string[] {
+  const imports: string[] = [];
+  const len = source.length;
+  const isWhitespaceAt = (pos: number): boolean =>
+    pos < len && UNICODE_WHITESPACE.test(source[pos]!);
+  const skipTrivia = (pos: number): number => {
+    let i = pos;
+    while (i < len) {
+      if (isWhitespaceAt(i)) {
+        i += 1;
+        continue;
+      }
+      if (source.charCodeAt(i) === 59 /* ; */) {
+        i += 1;
+        while (i < len && source.charCodeAt(i) !== 10) i += 1;
+        continue;
+      }
+      break;
+    }
+    return i;
+  };
+  const readString = (pos: number): { readonly value: string; readonly end: number } | null => {
+    if (pos >= len || source.charCodeAt(pos) !== 34 /* " */) return null;
+    let i = pos + 1;
+    let out = "";
+    while (i < len) {
+      const ch = source.charCodeAt(i);
+      if (ch === 92 /* \ */ && i + 1 < len) {
+        out += source[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (ch === 34 /* " */) return { value: out, end: i + 1 };
+      out += source[i]!;
+      i += 1;
+    }
+    return null;
+  };
+
+  let i = 0;
+  while (i < len) {
+    i = skipTrivia(i);
+    if (i >= len) break;
+    const ch = source.charCodeAt(i);
+    if (ch === 34 /* " */) {
+      const str = readString(i);
+      if (!str) break;
+      // Font names can also come from a string parameter.
+      if (includeAssets && /\.(ttf|otf)$/i.test(str.value)) imports.push(str.value);
+      i = str.end;
+      continue;
+    }
+    if (ch === 40 /* ( */) {
+      const headStart = skipTrivia(i + 1);
+      const head =
+        (includeAssets &&
+          ["read-json", "import-stl"].find((word) => source.startsWith(word, headStart))) ||
+        "import";
+      if (source.startsWith(head, headStart)) {
+        const afterHead = headStart + head.length;
+        const delim = afterHead < len ? source.charCodeAt(afterHead) : -1;
+        if (isWhitespaceAt(afterHead) || delim === 59 /* ; */ || delim === 34 /* " */) {
+          const pathStart = skipTrivia(afterHead);
+          const str = readString(pathStart);
+          if (str) {
+            if (str.value) imports.push(str.value);
+            i = str.end;
+            continue;
+          }
+        }
+      }
+    }
+    i += 1;
+  }
+  return imports;
+}
+
+function readInkSource(real: string, includeAssets: boolean): InkSourceFile {
+  let bytes: Buffer;
+  try {
+    bytes = NodeFS.readFileSync(real);
+  } catch {
+    return { rawImports: [], contentHash: "unreadable" };
+  }
+  return {
+    rawImports: extractInkImports(bytes.toString("utf8"), includeAssets),
+    contentHash: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+/** Catalogs the kernel discovers when INK_PATH has no entries, in search order. */
+export function defaultInkCatalogDirs(env: NodeJS.ProcessEnv, inkCli?: string): string[] {
+  const dirs = new Set<string>();
+  const home = (env.HOME || env.USERPROFILE || "").trim();
+  if (home && env.INK_NO_PLUGINS !== "1" && env.INK_NO_PLUGINS !== "true") {
+    const marker = NodePath.join(home, ".ink", "plugins", "parts", "catalog-dir");
+    try {
+      const installed = NodeFS.readFileSync(marker, "utf8").trim();
+      if (installed && isDir(installed)) dirs.add(canonicalizePath(installed));
+    } catch {
+      // No plugin catalog marker installed.
+    }
+  }
+  if (inkCli) {
+    const bin = NodePath.dirname(canonicalizePath(inkCli));
+    for (const base of [bin, NodePath.dirname(bin)]) {
+      const catalog = NodePath.join(base, "catalog");
+      if (isDir(NodePath.join(catalog, "parts"))) dirs.add(canonicalizePath(catalog));
+    }
+  }
+  return [...dirs];
+}
+
+/**
+ * Search directories Ink uses for imports not beside the importing file: `INK_PATH` (or the
+ * installed parts plugin's `catalog-dir` marker when unset), then ancestor `parts/` and
+ * `catalog/parts/` roots.
+ */
+export function resolveInkImportDirs(
+  rootFile: string,
+  env: NodeJS.ProcessEnv,
+  inkCli?: string,
+): readonly string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const addDir = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (!trimmed || !isDir(trimmed)) return;
+    const canonical = canonicalizePath(trimmed);
+    if (seen.has(canonical)) return;
+    seen.add(canonical);
+    dirs.push(canonical);
+  };
+
+  const rawInkPath = env.INK_PATH ?? "";
+  for (const entry of rawInkPath.split(NodePath.delimiter)) {
+    addDir(entry);
+  }
+  if (dirs.length === 0) {
+    for (const dir of defaultInkCatalogDirs(env, inkCli)) addDir(dir);
+  }
+
+  let dir = NodePath.dirname(NodePath.resolve(rootFile));
+  while (true) {
+    if (isDir(NodePath.join(dir, "parts"))) addDir(dir);
+    const catalog = NodePath.join(dir, "catalog");
+    if (isDir(NodePath.join(catalog, "parts"))) addDir(catalog);
+    const parent = NodePath.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return dirs;
+}
+
+/** Each `families.json` version's member-to-family map, so virtual catalog lookups stay stat-only when warm. */
+const familyIndexByStamp = new Map<string, ReadonlyMap<string, string>>();
+
+function collectFamilyMembers(group: unknown, family: string, out: Map<string, string>): void {
+  if (!isRecord(group)) return;
+  if (isRecord(group.members)) {
+    for (const member of Object.keys(group.members)) {
+      if (!out.has(member)) out.set(member, family);
+    }
+  }
+  if (Array.isArray(group.groups)) {
+    for (const child of group.groups) collectFamilyMembers(child, family, out);
+  }
+}
+
+function readFamilyIndex(indexPath: string): ReadonlyMap<string, string> | null {
+  let real: string;
+  let stat: NodeFS.Stats;
+  try {
+    real = NodeFS.realpathSync(indexPath);
+    stat = NodeFS.statSync(real);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return null;
+  const stamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
+  const cached = familyIndexByStamp.get(stamp);
+  if (cached) return cached;
+  const members = new Map<string, string>();
+  try {
+    const parsed: unknown = JSON.parse(NodeFS.readFileSync(real, "utf8"));
+    if (isRecord(parsed)) {
+      for (const [family, table] of Object.entries(parsed)) {
+        collectFamilyMembers(table, family, members);
+      }
+    }
+  } catch {
+    // Malformed index still gets stamped by path/mtime if referenced.
+  }
+  rememberBounded(familyIndexByStamp, stamp, members, MAX_SOURCE_MEMO_ENTRIES);
+  return members;
+}
+
+function resolveFamilyMember(
+  candidate: string,
+): { readonly index: string; readonly family: string } | null {
+  if (NodePath.extname(candidate).toLowerCase() !== ".ink") return null;
+  const dir = NodePath.dirname(candidate);
+  const index = NodePath.join(dir, "families.json");
+  const members = readFamilyIndex(index);
+  if (!members) return null;
+  const stem = NodePath.basename(candidate, NodePath.extname(candidate));
+  const family = members.get(stem);
+  if (!family) return null;
+  return { index, family: NodePath.join(dir, `${family}.ink`) };
+}
+
+export function resolveImportTargets(
+  fromFile: string,
+  spec: string,
+  importDirs: readonly string[],
+): readonly string[] {
+  const bases = NodePath.isAbsolute(spec)
+    ? [NodePath.dirname(fromFile)]
+    : [NodePath.dirname(fromFile), ...importDirs];
+  for (const base of bases) {
+    const candidate = NodePath.resolve(base, spec);
+    if (isFile(candidate)) return [candidate];
+    const member = resolveFamilyMember(candidate);
+    if (member) return [member.index, member.family];
+  }
+  return [NodePath.resolve(NodePath.dirname(fromFile), spec)];
+}
+
+export interface InkSourceFingerprint {
+  /** Real path, mtime and size of every file: changes on any touch, even a byte-identical one. */
+  readonly identity: string;
+  /**
+   * Content of every file, named relative to the model's folder: survives `git pull`, checkouts
+   * and copies that rewrite file times without changing what `ink render` would draw.
+   */
+  readonly content: string;
+  /** Newest file modification timestamp across the root file and every reached import. */
+  readonly latestMtimeMs: number;
+}
+
+export interface InkSourceFingerprintOptions {
+  readonly inkCli?: string;
+  readonly onPartImport?: (path: string) => void;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Fingerprints an `.ink` file as `ink` sees it: the file plus every file its `(import "...")`
+ * forms reach (relative, `INK_PATH`/catalog, virtual `families.json` members, and sibling `.json`
+ * part records), so caches go stale when any imported part changes. Files are read and hashed
+ * once per (path, mtime, size). Null when the file itself is unreadable.
+ */
+export function inkSourceFingerprint(
+  file: string,
+  options: InkSourceFingerprintOptions = {},
+): InkSourceFingerprint | null {
+  return scanInkSources(file, options, false);
+}
+
+function scanInkSources(
+  file: string,
+  options: InkSourceFingerprintOptions,
+  stampAssets: boolean,
+): InkSourceFingerprint | null {
+  const env = options.env ?? process.env;
+  const stamps: string[] = [];
+  const content = NodeCrypto.createHash("sha256");
+  const seen = new Set<string>();
+  const root = NodePath.resolve(file);
+  let rootDir = NodePath.dirname(root);
+  let latestMtimeMs = 0;
+  let importDirs: readonly string[] | null = null;
+  let catalog: string | undefined;
+  const queue = [root];
+  while (queue.length > 0 && seen.size < MAX_SOURCE_FILES) {
+    const next = queue.shift()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    let real: string;
+    let stat: NodeFS.Stats;
+    try {
+      real = NodeFS.realpathSync(next);
+      stat = NodeFS.statSync(real);
+    } catch {
+      if (stamps.length === 0) return null;
+      stamps.push(`${next}\0absent`);
+      content.update(`${NodePath.relative(rootDir, next)}\0absent\n`);
+      continue;
+    }
+    if (stamps.length === 0) {
+      rootDir = NodePath.dirname(real);
+      importDirs = resolveInkImportDirs(real, env, options.inkCli);
+      if (options.onPartImport)
+        catalog = importDirs.find((dir) => isDir(NodePath.join(dir, "parts")));
+    }
+    if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
+    const stamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
+    stamps.push(stamp);
+    // Checks only need to notice asset writes. Let the kernel hash large meshes off the server thread.
+    if (stampAssets && /\.(?:json|stl|ttf|otf)$/i.test(real)) continue;
+    const cacheKey = stampAssets ? `assets\0${stamp}` : stamp;
+    let source = sourcesByStamp.get(cacheKey);
+    if (!source) {
+      source = readInkSource(real, stampAssets);
+      rememberBounded(sourcesByStamp, cacheKey, source, MAX_SOURCE_MEMO_ENTRIES);
+    }
+    content.update(`${NodePath.relative(rootDir, real)}\0${source.contentHash}\n`);
+    const ext = NodePath.extname(real).toLowerCase();
+    if (ext === ".json") continue;
+    if (ext === ".ink") {
+      const siblingRecord = `${real.slice(0, -ext.length)}.json`;
+      if (isFile(siblingRecord)) queue.push(siblingRecord);
+    }
+    const searchDirs = importDirs ?? [];
+    for (const spec of source.rawImports) {
+      const targets = resolveImportTargets(real, spec, searchDirs);
+      queue.push(...targets);
+      const first = targets[0];
+      if (catalog && first && spec.endsWith(".ink")) {
+        // A family resolves to its index and template. Keep the imported member name.
+        // Helpers without a record would make "parts info" reject the entire batch.
+        const member = targets.length === 2;
+        const path = member
+          ? NodePath.join(NodePath.dirname(first), NodePath.basename(spec))
+          : first;
+        const relative = NodePath.relative(catalog, path).replaceAll("\\", "/");
+        if (
+          relative.startsWith("parts/") &&
+          (member || (isFile(path) && isFile(path.slice(0, -4) + ".json")))
+        ) {
+          options.onPartImport?.(relative);
+        }
+      }
+    }
+  }
+  return { identity: stamps.join("\0"), content: content.digest("hex"), latestMtimeMs };
+}
+
+/** `inkSourceFingerprint(file).identity`: changes whenever any reached file is touched. */
+export function inkSourceIdentity(
+  file: string,
+  options: InkSourceFingerprintOptions & { readonly includeAssets?: boolean } = {},
+): string | null {
+  return scanInkSources(file, options, options.includeAssets === true)?.identity ?? null;
+}
+
+/**
+ * Parallel background `ink render` slots per thumbnail pool (Home cards, part cards). Kept small on
+ * every host so thumbnails never compete with the foreground build or Verify for cores.
+ */
+export const BACKGROUND_RENDER_CONCURRENCY = 2;
+
+function detectLogicalCores(): number {
+  const parallelism =
+    typeof NodeOS.availableParallelism === "function"
+      ? NodeOS.availableParallelism()
+      : NodeOS.cpus().length;
+  return Number.isFinite(parallelism) && parallelism > 0 ? Math.floor(parallelism) : 1;
+}
+
+/**
+ * Returns a `RAYON_NUM_THREADS` cap for Ink worker processes on machines with `<= 8` cores so at
+ * least 1 core stays free for the Node/Electron event loop and WebSocket heartbeats. Returns
+ * `null` on larger workstations (`> 8` cores).
+ */
+export function computeInkWorkerRayonThreads(cores: number = detectLogicalCores()): number | null {
+  if (!Number.isFinite(cores) || cores <= 0) return 1;
+  const rounded = Math.floor(cores);
+  if (rounded > LOW_CORE_THRESHOLD) return null;
+  return Math.max(1, rounded - 1);
+}
+
+/**
+ * Builds the child-process environment for local Ink workers (`ink-engine`, `ink`, `ink-verify`,
+ * `ink bom`, `ink buy`, `ink export`, `ink render`, `ink doctor`), applying a conservative
+ * `RAYON_NUM_THREADS` cap on low-core hosts unless the user already configured `RAYON_NUM_THREADS`.
+ */
+export function buildInkSubprocessEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  cores: number = detectLogicalCores(),
+): NodeJS.ProcessEnv {
+  if (baseEnv.RAYON_NUM_THREADS?.trim()) {
+    return baseEnv;
+  }
+  const cap = computeInkWorkerRayonThreads(cores);
+  if (cap === null) {
+    return baseEnv;
+  }
+  return {
+    ...baseEnv,
+    RAYON_NUM_THREADS: String(cap),
+  };
+}
+
+/**
+ * `RAYON_NUM_THREADS` for background thumbnail renders on every host, including big workstations
+ * where foreground workers run uncapped: 4 cores → 1, 8 → 2, 12 → 3, 16+ → 4.
+ */
+export function computeInkBackgroundRayonThreads(cores: number = detectLogicalCores()): number {
+  if (!Number.isFinite(cores) || cores <= 0) return 1;
+  return Math.max(1, Math.min(4, Math.floor(cores / 4)));
+}
+
+/** Child env for background `ink render` thumbnails; an explicit user `RAYON_NUM_THREADS` wins. */
+export function buildInkBackgroundSubprocessEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  cores: number = detectLogicalCores(),
+): NodeJS.ProcessEnv {
+  if (baseEnv.RAYON_NUM_THREADS?.trim()) return baseEnv;
+  return { ...baseEnv, RAYON_NUM_THREADS: String(computeInkBackgroundRayonThreads(cores)) };
+}
+
+/** Runs an `ink` CLI subprocess with bounded timeout, hidden Windows console, and Rayon core cap. */
+export const runInkCli: RunCli = (cli, args, { cwd, timeoutMs, stdin, env, maxBuffer, signal }) =>
+  new Promise((resolve) => {
+    const child = NodeChildProcess.execFile(
+      cli,
+      [...args],
+      {
+        cwd,
+        env: buildInkSubprocessEnv(env),
+        timeout: timeoutMs,
+        maxBuffer: maxBuffer ?? DEFAULT_CLI_MAX_BUFFER,
+        windowsHide: true,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ code: 0, stdout, stderr, timedOut: false });
+          return;
+        }
+        const err = error as NodeChildProcess.ExecFileException;
+        resolve({
+          code: typeof err.code === "number" ? err.code : null,
+          stdout: stdout ?? "",
+          stderr: stderr || (typeof err.code === "string" ? err.message : ""),
+          timedOut: err.killed === true && !signal?.aborted,
+        });
+      },
+    );
+    // Wait for execFile's close callback before releasing the export directory. Its native
+    // signal option can report AbortError while the child still has files open.
+    if (signal) {
+      const abort = () => child.kill();
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+      child.once("close", () => signal.removeEventListener("abort", abort));
+    }
+    if (stdin !== undefined) {
+      child.stdin?.end(stdin);
+    }
+  });
+
+/** Mechanical capabilities the unified `ink` binary ships as built-in subcommands. */
+export const BUILTIN_MECHANICAL_CAPABILITIES = [
+  "verify",
+  "bom",
+  "buy",
+  "draw",
+  "step",
+  "parts",
+] as const;
+export type BuiltinMechanicalCapability = (typeof BUILTIN_MECHANICAL_CAPABILITIES)[number];
+
+const BUILTIN_MECHANICAL_PLUGIN_NAMES = new Set([
+  "verify",
+  "bom",
+  "buy",
+  "draw",
+  "drawing",
+  "drawings",
+  "step",
+  "parts",
+]);
+
+function executableStem(binaryPath: string): string {
+  const base = NodePath.basename(binaryPath.replaceAll("\\", "/")).toLowerCase();
+  return base.replace(/\.(?:exe|cmd|bat)$/, "");
+}
+
+/** True when `binaryPath` names the `ink` CLI itself (`ink`, `ink.exe`, `INK.CMD`, ...). */
+export function isInkCliBinaryName(binaryPath: string): boolean {
+  return executableStem(binaryPath) === "ink";
+}
+
+/** Normalizes a plugin name or manifest filename (`ink-drawings.ink-plugin.json` -> `drawings`). */
+export function normalizeInkPluginName(nameOrFilename: string): string {
+  const base = NodePath.basename(nameOrFilename.trim().replaceAll("\\", "/")).toLowerCase();
+  return base.replace(/\.ink-plugin\.json$/, "").replace(/^ink-/, "");
+}
+
+/** True for plugin names/manifests the unified `ink` binary already provides as built-ins. */
+export function isBuiltinMechanicalPluginName(nameOrFilename: string): boolean {
+  return BUILTIN_MECHANICAL_PLUGIN_NAMES.has(normalizeInkPluginName(nameOrFilename));
+}
+
+export interface InkBundleManifest {
+  readonly unified: boolean;
+  readonly builtins?: readonly string[];
+}
+
+/**
+ * Reads a packaged Ink bundle `manifest.json` from `<binDir>/manifest.json` or its parent
+ * directory. Returns `null` when no readable manifest exists.
+ */
+export function readInkBundleManifest(dirOrBinaryPath: string): InkBundleManifest | null {
+  const resolved = NodePath.resolve(dirOrBinaryPath);
+  const binDir = isFile(resolved) ? NodePath.dirname(resolved) : resolved;
+  for (const dir of [binDir, NodePath.dirname(binDir)]) {
+    const candidate = NodePath.join(dir, "manifest.json");
+    if (!isFile(candidate)) continue;
+    try {
+      const parsed: unknown = JSON.parse(NodeFS.readFileSync(candidate, "utf8"));
+      if (!isRecord(parsed)) return null;
+      const unified =
+        parsed.unified === true || (isRecord(parsed.binaries) && parsed.binaries.unified === true);
+      const builtins = Array.isArray(parsed.builtins)
+        ? parsed.builtins.filter((entry): entry is string => typeof entry === "string")
+        : undefined;
+      return builtins ? { unified, builtins } : { unified };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}

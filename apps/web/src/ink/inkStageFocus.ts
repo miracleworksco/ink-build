@@ -1,0 +1,56 @@
+import type { ViewportHandle } from "./vendor/ink-viewport.js";
+
+export function animateCamera(): boolean {
+  return (
+    typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/**
+ * Expands a BOM instance path into viewport match candidates. `ink bom` collapses multi-body
+ * sub-assemblies into shorthand like `root/gimbal/yoke/tilt/(stator rotor)`, which the viewport
+ * matches via the parent prefix `root/gimbal/yoke/tilt` (selecting both stator and rotor).
+ */
+export function focusQueryCandidates(query: string): readonly string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const candidates = [trimmed];
+  const groupMatch = /^(.*)\/\(([^)]+)\)$/.exec(trimmed);
+  if (groupMatch) {
+    const parent = groupMatch[1]?.trim() ?? "";
+    const firstChild = groupMatch[2]?.trim().split(/\s+/)[0] ?? "";
+    if (parent && !candidates.includes(parent)) candidates.push(parent);
+    if (parent && firstChild) {
+      const childPath = `${parent}/${firstChild}`;
+      if (!candidates.includes(childPath)) candidates.push(childPath);
+    }
+  }
+  return candidates;
+}
+
+/** `shown`: framed and selected. `missing`: the scene on screen has no geometry for it. */
+export type ShowPartOutcome = "shown" | "missing" | "pending";
+
+/**
+ * Show in 3D: reveals the stage, then frames and highlights the part. `select` records the
+ * selection (the pill, and the engine, whose next state event would otherwise clear it); it runs
+ * only when the viewport found the part, and a miss leaves the current selection alone. Before a
+ * scene is on screen the answer is `pending`, since the part may well be in the model on its way.
+ */
+export function showPartInStage(
+  query: string,
+  viewport: Pick<ViewportHandle, "selectPart" | "focusPart"> | null,
+  sceneLoaded: boolean,
+  hooks: { readonly reveal: () => void; readonly select: (part: string) => void },
+): ShowPartOutcome {
+  hooks.reveal();
+  if (!viewport || !sceneLoaded) return "pending";
+  for (const candidate of focusQueryCandidates(query)) {
+    // focusPart moves nothing on a miss; selectPart would clear the current highlight.
+    if (!viewport.focusPart(candidate, animateCamera())) continue;
+    if (viewport.selectPart(candidate).length === 0) continue;
+    hooks.select(candidate);
+    return "shown";
+  }
+  return "missing";
+}

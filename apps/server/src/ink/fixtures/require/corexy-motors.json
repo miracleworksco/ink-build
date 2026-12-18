@@ -1,0 +1,325 @@
+{
+  "ok": true,
+  "all_yes": false,
+  "all_proven": false,
+  "counts": {
+    "yes": 126
+  },
+  "yes_at_one_value": ["xy-motorA-within-ratings", "xy-motorB-within-ratings"],
+  "not_checked_here": [
+    "PLACEMENT NOT CHECKED: a requirement answers for the parts as they are joined in the file, not for where they sit. Parts may pass through each other, hang in mid-air or miss the face they mount on (gear teeth at their phase too) and every number below stand. `ink interfere FILE` proves the parts clear of each other over the motion; `ink render FILE --out look.png` shows them (not checked here: the file states no motion, (t-span A B): it is read as parts asked as stated, not as a machine assembled)"
+  ],
+  "parts_under_no_requirement": [
+    {
+      "part": "root/xy/gantry/carriage-left",
+      "why": "it carries ratings"
+    },
+    {
+      "part": "root/xy/gantry/carriage-right",
+      "why": "it carries ratings"
+    }
+  ],
+  "loads_no_rating_reads": ["root/xy/motorA/rotor", "root/xy/motorB/rotor"],
+  "texts": {
+    "s3.finish": "",
+    "s6.finish": "",
+    "s5.finish": "",
+    "w5.finish": "",
+    "n5.finish": "",
+    "grub.finish": ""
+  },
+  "imported_not_run": 172,
+  "requirements": [
+    {
+      "name": "xy-motorA-within-ratings",
+      "headline": "INCOMPLETE: the 1 rating checked holds, but 1 thing is not covered (below); placement not checked",
+      "verdict": "yes",
+      "strength": "estimated",
+      "covers": {
+        "t": "one value"
+      },
+      "from": "assemblies/corexy/corexy.ink:475",
+      "left_out": [
+        "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+        "the table below its first point, 360 deg/s: taken as its value there"
+      ],
+      "loads_no_rating_reads": [
+        {
+          "part": "root/xy/motorA/rotor",
+          "why": "a coupling pulls on root/xy/pulleyA, which it carries, across or along its joint"
+        }
+      ],
+      "parts": {
+        "rated": ["root/xy/motorA/rotor"],
+        "not_rated": [],
+        "no_limit_stated": [],
+        "left_out_on_purpose": [],
+        "others_not_rated": 1
+      },
+      "books_balanced": {
+        "forces": 0,
+        "moments": 0
+      },
+      "ratings": 1,
+      "rests_on": [
+        {
+          "name": "pull-out-torque",
+          "on": "root/xy/motorA/rotor",
+          "verdict": "yes",
+          "strength": "estimated",
+          "covers": {
+            "t": "one value"
+          },
+          "from": "LDO-42STH40-1684AC motor curves 0: pull-out, 24 V, 1.7 A, 200 steps per revolution, full step; below the chart's first point taken as its torque there, which its holding torque supports",
+          "left_out": [
+            "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+            "the table below its first point, 360 deg/s: taken as its value there"
+          ],
+          "at_most": true,
+          "rests_on": [
+            {
+              "name": "torque",
+              "on": "root/xy/motorA/rotor shaft",
+              "size": true,
+              "value": 0.0,
+              "unit": "N*mm",
+              "strength": "estimated",
+              "from": "ink effort on root",
+              "notes": [
+                "at t = 0",
+                "inverse dynamics of the rigid mechanism at moment t, from the written motion's position, speed and acceleration there and the masses measured (masses): an estimate"
+              ],
+              "left_out": [
+                "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells"
+              ]
+            },
+            {
+              "name": "pull-out-torque's limit",
+              "on": "root/xy/motorA/rotor /1",
+              "value": 417.0,
+              "unit": "N*mm",
+              "strength": "estimated",
+              "from": "LDO-42STH40-1684AC motor curves 0: pull-out, 24 V, 1.7 A, 200 steps per revolution, full step; below the chart's first point taken as its torque there, which its holding torque supports",
+              "left_out": [
+                "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+                "the table below its first point, 360 deg/s: taken as its value there"
+              ],
+              "rests_on": [
+                {
+                  "name": "speed",
+                  "on": "root/xy/motorA/rotor shaft",
+                  "value": 0.0,
+                  "unit": "deg/s",
+                  "strength": "estimated",
+                  "from": "ink effort on root",
+                  "notes": [
+                    "at t = 0",
+                    "inverse dynamics of the rigid mechanism at moment t, from the written motion's position, speed and acceleration there and the masses measured (masses): an estimate"
+                  ],
+                  "left_out": [
+                    "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "xy-motorB-within-ratings",
+      "headline": "INCOMPLETE: the 1 rating checked holds, but 1 thing is not covered (below); placement not checked",
+      "verdict": "yes",
+      "strength": "estimated",
+      "covers": {
+        "t": "one value"
+      },
+      "from": "assemblies/corexy/corexy.ink:476",
+      "left_out": [
+        "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+        "the table below its first point, 360 deg/s: taken as its value there"
+      ],
+      "loads_no_rating_reads": [
+        {
+          "part": "root/xy/motorB/rotor",
+          "why": "a coupling pulls on root/xy/pulleyB, which it carries, across or along its joint"
+        }
+      ],
+      "parts": {
+        "rated": ["root/xy/motorB/rotor"],
+        "not_rated": [],
+        "no_limit_stated": [],
+        "left_out_on_purpose": [],
+        "others_not_rated": 1
+      },
+      "books_balanced": {
+        "forces": 0,
+        "moments": 0
+      },
+      "ratings": 1,
+      "rests_on": [
+        {
+          "name": "pull-out-torque",
+          "on": "root/xy/motorB/rotor",
+          "verdict": "yes",
+          "strength": "estimated",
+          "covers": {
+            "t": "one value"
+          },
+          "from": "LDO-42STH40-1684AC motor curves 0: pull-out, 24 V, 1.7 A, 200 steps per revolution, full step; below the chart's first point taken as its torque there, which its holding torque supports",
+          "left_out": [
+            "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+            "the table below its first point, 360 deg/s: taken as its value there"
+          ],
+          "at_most": true,
+          "rests_on": [
+            {
+              "name": "torque",
+              "on": "root/xy/motorB/rotor shaft",
+              "size": true,
+              "value": 0.0,
+              "unit": "N*mm",
+              "strength": "estimated",
+              "from": "ink effort on root",
+              "notes": [
+                "at t = 0",
+                "inverse dynamics of the rigid mechanism at moment t, from the written motion's position, speed and acceleration there and the masses measured (masses): an estimate"
+              ],
+              "left_out": [
+                "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells"
+              ]
+            },
+            {
+              "name": "pull-out-torque's limit",
+              "on": "root/xy/motorB/rotor /1",
+              "value": 417.0,
+              "unit": "N*mm",
+              "strength": "estimated",
+              "from": "LDO-42STH40-1684AC motor curves 0: pull-out, 24 V, 1.7 A, 200 steps per revolution, full step; below the chart's first point taken as its torque there, which its holding torque supports",
+              "left_out": [
+                "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells",
+                "the table below its first point, 360 deg/s: taken as its value there"
+              ],
+              "rests_on": [
+                {
+                  "name": "speed",
+                  "on": "root/xy/motorB/rotor shaft",
+                  "value": 0.0,
+                  "unit": "deg/s",
+                  "strength": "estimated",
+                  "from": "ink effort on root",
+                  "notes": [
+                    "at t = 0",
+                    "inverse dynamics of the rigid mechanism at moment t, from the written motion's position, speed and acceleration there and the masses measured (masses): an estimate"
+                  ],
+                  "left_out": [
+                    "a mass that did not settle: root/xy/beltA: a halving moved it over 1% of it, and the next would take over 2097152 cells"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "load-path-motorB",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "assemblies/corexy/corexy.ink:462",
+      "notes": [
+        "(subset (tube (vec (vec -157 226 12) (vec -198 226 12) (vec -198 255 12) (vec -198 255 32) (vec -193 270.5 32)) 0.35) (shape-of root/xy/fixed/mountB))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.4,
+      "held": "outright",
+      "claim": "(subset (tube (vec (vec -157 226 12) (vec -198 226 12) (vec -198 255 12) (vec -198 255 32) (vec -193 270.5 32)) 0.35) (shape-of root/xy/fixed/mountB))",
+      "ms": 0.203262,
+      "cached": true
+    },
+    {
+      "name": "motor-mount-clearB",
+      "verdict": "yes",
+      "strength": "proven to its accuracy",
+      "from": "assemblies/corexy/corexy.ink:465",
+      "notes": ["(disjoint (shape-of root/xy/motorB/housing) (shape-of root/xy/fixed/mountB))"],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.2,
+      "held": "to the accuracy",
+      "near": {
+        "depth": 0.0
+      },
+      "claim": "(disjoint (shape-of root/xy/motorB/housing) (shape-of root/xy/fixed/mountB))",
+      "ms": 2.40282,
+      "cached": true,
+      "res_given": 0.1,
+      "res_given_by": "require"
+    },
+    {
+      "name": "motor-bottomB",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "assemblies/corexy/corexy.ink:466",
+      "notes": ["(subset (shape-of root/xy/motorB/housing) (neg (+ z 10.01)))"],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 51.2,
+      "held": "outright",
+      "claim": "(subset (shape-of root/xy/motorB/housing) (neg (+ z 10.01)))",
+      "ms": 0.678717,
+      "cached": true
+    },
+    {
+      "name": "load-path-motorA",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "assemblies/corexy/corexy.ink:469",
+      "notes": [
+        "(subset (tube (vec (vec 157 226 12) (vec 205 226 12) (vec 205 293 12) (vec 205 293 21) (vec 205 313 21) (vec 198 313 21) (vec 198 313 52) (vec 193 320.5 52)) 0.35) (shape-of root/xy/fixed/mountA))"
+      ],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.8,
+      "held": "outright",
+      "claim": "(subset (tube (vec (vec 157 226 12) (vec 205 226 12) (vec 205 293 12) (vec 205 293 21) (vec 205 313 21) (vec 198 313 21) (vec 198 313 52) (vec 193 320.5 52)) 0.35) (shape-of root/xy/fixed/mountA))",
+      "ms": 0.315172,
+      "cached": true
+    },
+    {
+      "name": "motor-mount-clearA",
+      "verdict": "yes",
+      "strength": "proven to its accuracy",
+      "from": "assemblies/corexy/corexy.ink:472",
+      "notes": ["(disjoint (shape-of root/xy/motorA/housing) (shape-of root/xy/fixed/mountA))"],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 0.2,
+      "held": "to the accuracy",
+      "near": {
+        "depth": 0.0
+      },
+      "claim": "(disjoint (shape-of root/xy/motorA/housing) (shape-of root/xy/fixed/mountA))",
+      "ms": 2.518938,
+      "cached": true,
+      "res_given": 0.1,
+      "res_given_by": "require"
+    },
+    {
+      "name": "motor-bottomA",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "assemblies/corexy/corexy.ink:473",
+      "notes": ["(subset (shape-of root/xy/motorA/housing) (neg (+ z 10.01)))"],
+      "status": "holds",
+      "accuracy": 0.05,
+      "res": 51.2,
+      "held": "outright",
+      "claim": "(subset (shape-of root/xy/motorA/housing) (neg (+ z 10.01)))",
+      "ms": 0.6793180000000001,
+      "cached": true
+    }
+  ],
+  "ms": 538.242308
+}

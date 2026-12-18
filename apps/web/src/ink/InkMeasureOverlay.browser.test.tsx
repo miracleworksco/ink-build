@@ -1,0 +1,437 @@
+import { makeBomReport, seedProcurementStore } from "./testHelpers";
+import { useInkProcurementStore } from "./useInkProcurement";
+import { useRightPanelStore } from "../rightPanelStore";
+import { EnvironmentId } from "@t3tools/contracts";
+import { useRef } from "react";
+import { it, expect, vi } from "vite-plus/test";
+import { commands, page, userEvent } from "vite-plus/test/browser";
+import "../index.css";
+import { stubGlobal, render } from "../../test/render";
+import { InkMeasureReadout, InkMeasureOverlay, useInkPicking } from "./InkMeasureOverlay";
+import { InkSelectionPill } from "./InkSelectionPill";
+import { InkStageTopLane } from "./InkViewerOverlay";
+import { InkMarkupControls } from "./InkMarkupOverlay";
+import { InkSectionCutBar } from "./InkSectionCutBar";
+import { InkExplodeBar } from "./InkExplodeBar";
+import { InkViewCube } from "./InkViewCube";
+import { useInkSectionCutStore } from "./inkSectionCut";
+import { InkStageFrameProbe, useInkStageFraming } from "./viewer/stageFrame";
+import { InkTopbarToolsSlot } from "./viewer/inkTopbarSlot";
+import { useInkViewerStore } from "./viewer/viewerStore";
+import { useInkMotionController } from "./viewer/useInkMotionController";
+import { createInkStageActions } from "./viewer/stageActions";
+import type { InkStageRefs } from "./viewer/types";
+import type { PickResult, ViewportHandle } from "./vendor/ink-viewport.js";
+
+const store = useInkViewerStore;
+
+function setup() {
+  const initial = store.getState();
+  const initialCut = useInkSectionCutStore.getState();
+  const hits: PickResult[] = [
+    { path: "root/Base", instance: 0, point: [0, -3, 0] },
+    { path: "root/Arm", instance: 1, point: [0, 0, 4] },
+  ];
+  let selected: readonly number[] = [];
+  const camera = { eye: [60, 0, 0], yaw: 0, pitch: 0 };
+  const viewport = {
+    bundleRevision: 1,
+    player: {
+      getCameraState: () => camera,
+      getInstancePaths: () => hits.map((h) => h.path),
+      getSelectedInstances: () => selected,
+    },
+    pick: vi.fn(async (x: number): Promise<PickResult | null> => {
+      const hit = x < 60 ? null : hits[x < 200 ? 0 : 1]!;
+      selected = hit ? [hit.instance] : [];
+      return hit;
+    }),
+    selectInstances: (ids: readonly number[]) => {
+      selected = ids;
+    },
+    selectPart: () => {
+      selected = [];
+    },
+    setPartOverrides: vi.fn(),
+    clearPartOverrides: vi.fn(),
+  };
+  const refs = {
+    viewportRef: { current: viewport as unknown as ViewportHandle },
+    activeTargetRef: { current: null },
+    loadedBundleKeyRef: { current: "test:1" },
+    pushedOverlayKeyRef: { current: null },
+    flowVisualActiveRef: { current: false },
+    decodedOverlaysRef: { current: new Map() },
+    overlayPushGenerationRef: { current: 0 },
+    visualOverridesRef: { current: null },
+    jointOverridesRef: { current: new Map() },
+    playbackReplyRef: { current: null },
+    motionStopsRef: { current: null },
+  } satisfies InkStageRefs;
+  const postSelection = vi.fn();
+  const actions = createInkStageActions({
+    refs,
+    isDisposed: () => false,
+    setStageError: vi.fn(),
+    clearOverlayError: vi.fn(),
+    registerOverlayJob: vi.fn(),
+    verifyUnsupportedRef: { current: false },
+    postSelection,
+    syncCamera: vi.fn(),
+  });
+  store.setState({ open: true, sceneVisible: true, actions });
+  return {
+    refs,
+    viewport,
+    postSelection,
+    camera,
+    [Symbol.dispose]() {
+      store.setState(initial);
+      useInkSectionCutStore.setState(initialCut);
+    },
+  };
+}
+
+function Stage({ refs, ready = true }: { refs: InkStageRefs; ready?: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const bounds = useInkStageFraming(refs.viewportRef);
+  const measuring = useInkViewerStore((s) => s.measuring);
+  const points = useInkViewerStore((s) => s.measurePoints);
+  useInkPicking(refs, canvas, ready, 1, false);
+  useInkMotionController({
+    refs,
+    covered: false,
+    stageActive: true,
+    canvasVisible: ready,
+    markupActive: false,
+    motionSceneKey: null,
+    visibleMotionSpan: null,
+  });
+  return (
+    <div ref={bounds} className="fixed inset-0 bg-background text-foreground">
+      <canvas aria-label="Model" ref={canvas} className="size-full" />
+      <div className="fixed top-0 right-2 flex h-12 items-center">
+        <InkTopbarToolsSlot />
+      </div>
+      <InkStageTopLane>
+        <InkMarkupControls
+          visible
+          selectedPart={null}
+          onAskAboutPart={vi.fn()}
+          onClearSelection={vi.fn()}
+          onFrameSelection={vi.fn()}
+        />
+        <InkMeasureReadout points={points} />
+        <InkSectionCutBar />
+        <InkExplodeBar />
+      </InkStageTopLane>
+      <InkViewCube viewportRef={refs.viewportRef} onSetView={vi.fn()} onResetView={vi.fn()} />
+      {measuring ? (
+        <InkMeasureOverlay points={points} viewportRef={refs.viewportRef} />
+      ) : (
+        <InkSelectionPill
+          environmentId={EnvironmentId.make("test")}
+          threadId="test-thread"
+          viewportRef={refs.viewportRef}
+        />
+      )}
+    </div>
+  );
+}
+const click = (x: number, shift = false) =>
+  page
+    .getByLabelText("Model", { exact: true })
+    .click({ position: { x, y: 220 }, modifiers: shift ? ["Shift"] : [] });
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+it("composes Shift picks, isolation, hide, and Escape without mutating overrides on hover", async () => {
+  using stage = setup();
+  const { refs, viewport } = stage;
+  await using view = await render(<Stage refs={refs} ready={false} />);
+  await view.rerender(<Stage refs={refs} />);
+  await click(100);
+  await page.getByLabelText("Model", { exact: true }).hover({ position: { x: 300, y: 250 } });
+  expect(viewport.setPartOverrides).not.toHaveBeenCalled();
+  expect(viewport.player.getSelectedInstances()).toEqual([0]);
+  await button("Isolate").click();
+  expect(viewport.setPartOverrides.mock.lastCall?.[0].get(1)).toMatchObject({ ghost: true });
+  await click(300, true);
+  await expect.element(page.getByText("5 mm")).toBeVisible();
+  expect(viewport.player.getSelectedInstances()).toEqual([0, 1]);
+  await userEvent.keyboard("{Escape}");
+  expect(store.getState().open).toBe(true);
+  expect(store.getState().isolated).toBe(false);
+  await click(100);
+  await button("Hide").click();
+  await button("Show hidden (1)").click();
+  expect(store.getState().hidden).toEqual([]);
+  await click(100);
+  await click(20);
+  expect(store.getState().selectedParts).toHaveLength(0);
+});
+it("works the tools from single keys, even from a just-clicked button, and Escape steps back one layer at a time", async () => {
+  using stage = setup();
+  const connectSpaceMouse = vi.fn(async () => true);
+  Object.assign(stage.viewport, { connectSpaceMouse });
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div data-preview-panel-mode="inline">
+        <button type="button">Parts row</button>
+      </div>
+    </>,
+  );
+  await click(100);
+  await button("Isolate").click();
+  expect(store.getState().isolated).toBe(true);
+  // Focus stays on Isolate; the viewer's keys still work from it.
+  await userEvent.keyboard("e");
+  expect(store.getState().explodeOpen).toBe(true);
+  await userEvent.keyboard("x");
+  expect(useInkSectionCutStore.getState().active).toBe(true);
+  await userEvent.keyboard("m");
+  expect(store.getState().measuring).toBe(true);
+  expect(connectSpaceMouse).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Shift>}M{/Shift}");
+  expect(connectSpaceMouse).toHaveBeenCalledOnce();
+  expect(store.getState().measuring).toBe(true);
+
+  // A side panel keeps its own keys: no tool toggles and the stage stays open.
+  (page.getByRole("button", { name: "Parts row" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("e{Escape}");
+  expect(store.getState().explodeOpen).toBe(true);
+  expect(store.getState().measuring).toBe(true);
+  expect(store.getState().open).toBe(true);
+  (document.activeElement as HTMLElement | null)?.blur();
+
+  const escape = async () => userEvent.keyboard("{Escape}");
+  await escape();
+  expect(store.getState().measuring).toBe(false);
+  expect(useInkSectionCutStore.getState().active).toBe(true);
+  await escape();
+  expect(useInkSectionCutStore.getState().active).toBe(false);
+  expect(store.getState().isolated).toBe(true);
+  await escape();
+  expect(store.getState().isolated).toBe(false);
+  expect(store.getState().selectedParts).toHaveLength(1);
+  await escape();
+  expect(store.getState().selectedParts).toHaveLength(0);
+  expect(store.getState().explodeOpen).toBe(true);
+  await escape();
+  expect(store.getState().explodeOpen).toBe(false);
+  expect(store.getState().open).toBe(true);
+  await escape();
+  expect(store.getState().open).toBe(false);
+});
+it("yields viewer keys to editing, panels, and open popups even before focus moves", async () => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  const checkKeys = (target: Element) => {
+    for (const key of ["e", "x", "m", "r", "f", "M", "Escape"]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        shiftKey: key === "M",
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+  };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  try {
+    for (const markup of [
+      "<textarea></textarea>",
+      "<input type=search>",
+      "<div contenteditable=true></div>",
+      "<div data-preview-panel-mode=inline><button></button></div>",
+      "<div data-preview-panel-mode=sheet><button></button></div>",
+    ]) {
+      host.innerHTML = markup;
+      checkKeys(host.querySelector("button") ?? host.firstElementChild!);
+    }
+    for (const role of ["dialog", "alertdialog", "menu"]) {
+      host.innerHTML = `<div role="${role}"></div>`;
+      checkKeys(document.body);
+    }
+    for (const popup of ["select", "combobox", "popover", "autocomplete"]) {
+      host.innerHTML = `<div data-slot="${popup}-popup" data-open></div>`;
+      checkKeys(document.body);
+    }
+  } finally {
+    host.remove();
+  }
+});
+
+it("leaves Escape to listboxes and shortcut recorders and ignores held Escape", async () => {
+  using stage = setup();
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div role="listbox" tabIndex={0} aria-label="Results" />
+      <button type="button" data-keybinding-capture="">
+        Record
+      </button>
+    </>,
+  );
+  await userEvent.keyboard("m");
+  for (const target of [page.getByRole("listbox"), button("Record")]) {
+    (target.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(store.getState().measuring).toBe(true);
+  }
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true }));
+  expect(store.getState().measuring).toBe(true);
+  expect(store.getState().open).toBe(true);
+});
+
+it("measures through a section cut, reprojects during orbit and starts over", async () => {
+  using stage = setup();
+  const { refs, camera, postSelection } = stage;
+  await using _view = await render(<Stage refs={refs} />);
+  await button("Section cut").click();
+  await button("Measure").click();
+  await click(100);
+  await click(300);
+  await expect.element(page.getByText("5 mm", { exact: true })).toBeVisible();
+  const line = document.querySelector("[aria-hidden=true] line[x1]")!;
+  const start = line.getAttribute("x1");
+  camera.yaw = 20;
+  await vi.waitFor(() => expect(line.getAttribute("x1")).not.toBe(start));
+  expect(postSelection).not.toHaveBeenCalled();
+  expect(useInkSectionCutStore.getState().active).toBe(true);
+  await click(300);
+  expect(store.getState().measurePoints).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  expect(store.getState().measuring).toBe(false);
+  expect(store.getState().measurePoints).toHaveLength(0);
+});
+
+it("lets a Shift drag pan without selecting or picking", async () => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  const canvas = page.getByLabelText("Model", { exact: true });
+  const down = vi.fn((event: Event) => (event as PointerEvent).shiftKey);
+  canvas.element().addEventListener("pointerdown", down);
+  await canvas.hover({ position: { x: 100, y: 220 } });
+  expect(stage.viewport.pick).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Shift>}");
+  await commands.pointerDown();
+  await canvas.hover({ position: { x: 340, y: 220 } });
+  await commands.pointerUp();
+  await userEvent.keyboard("{/Shift}");
+  expect(down.mock.results[0]?.value).toBe(true);
+  expect(stage.viewport.pick).not.toHaveBeenCalled();
+  expect(stage.postSelection).not.toHaveBeenCalled();
+});
+
+it("opens the matching Parts detail and references both paths in chat", async () => {
+  using stage = setup();
+  using _parts = seedProcurementStore({
+    setState: (state) => useInkProcurementStore.setState(state),
+    stubGlobal,
+    report: makeBomReport({
+      print_3d: [
+        {
+          id: "foot",
+          line_id: "base-plate",
+          name: "Base plate",
+          instance_paths: ["root/Base"],
+          quantity: 1,
+          material: "PETG",
+          material_inferred: false,
+          envelope_mm: [10, 20, 30],
+          estimation_assumptions: "",
+          classification_reason: "",
+        },
+      ],
+    }),
+  });
+  using open = vi.spyOn(useRightPanelStore.getState(), "open").mockImplementation(() => undefined);
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await click(100);
+  await button("Inspect").click();
+  expect(useInkProcurementStore.getState().partKey).toBe("base-plate");
+  expect(open).toHaveBeenCalledWith({ environmentId: "test", threadId: "test-thread" }, "parts");
+  await click(300, true);
+  await button("Ask bot").click();
+  expect(store.getState().pendingChatPrompt?.text).toBe("`root/Base` `root/Arm` ");
+  expect(store.getState().open).toBe(false);
+});
+
+it("keeps both readouts in the available lane above a tall composer and beside the model card", async () => {
+  using stage = setup();
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div className="pointer-events-none fixed inset-0 right-48">
+        <InkStageFrameProbe bottomOffsetPx={178} />
+      </div>
+      <div
+        data-workspace-area="details"
+        className="surface-glass pointer-events-none fixed right-0 top-14 h-72 w-48"
+      />
+      <div
+        data-composer=""
+        className="surface-glass pointer-events-none fixed inset-x-0 bottom-0 h-44"
+      />
+    </>,
+  );
+  const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+  await click(100);
+  await click(300, true);
+  const card = box('[data-workspace-area="details"]');
+  expect(box("[data-ink-selection]").right).toBeLessThan(card.left);
+  expect(box("[data-ink-selection]").bottom).toBeLessThan(box("[data-composer]").top);
+  await button("Section cut").click();
+  await button("Measure").click();
+  await click(100);
+  await click(300);
+  await vi.waitFor(() => {
+    const readout = box("[data-ink-measure-readout]");
+    const cube = box("[data-ink-view-cube]");
+    expect(readout.right).toBeLessThan(card.left);
+    expect(readout.right <= cube.left || readout.bottom <= cube.top).toBe(true);
+    expect(readout.bottom).toBeLessThan(box("[data-ink-section-cut-bar]").top);
+    expect(box("[data-ink-section-close]").right).toBeLessThan(card.left);
+    expect(box("[data-ink-section-offset]").width).toBeGreaterThan(50);
+  });
+});
+
+it("keeps both sliders usable together in a narrow stage before and during measurement", async () => {
+  using stage = setup();
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div className="pointer-events-none fixed inset-y-0 left-0 w-72">
+        <InkStageFrameProbe bottomOffsetPx={100} />
+      </div>
+    </>,
+  );
+  await button("Section cut").click();
+  await button("Explode").click();
+  const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+  const check = () => {
+    const cut = box("[data-ink-section-cut-bar]");
+    const spread = box("[data-ink-explode-bar]");
+    expect(cut.right).toBeLessThanOrEqual(288);
+    expect(spread.right).toBeLessThanOrEqual(288);
+    expect(cut.bottom).toBeLessThan(spread.top);
+    const cube = box("[data-ink-view-cube]");
+    expect(spread.right <= cube.left || spread.bottom <= cube.top).toBe(true);
+    expect(box("[data-ink-section-offset]").width).toBeGreaterThan(50);
+    expect(box("[data-ink-explode-amount]").width).toBeGreaterThan(50);
+  };
+  await vi.waitFor(check);
+  await button("Measure").click();
+  const canvas = page.getByLabelText("Model", { exact: true });
+  await canvas.click({ position: { x: 100, y: 340 } });
+  await canvas.click({ position: { x: 250, y: 340 } });
+  await expect.element(page.getByText("5 mm", { exact: true })).toBeVisible();
+  await vi.waitFor(() => {
+    check();
+    expect(box("[data-ink-measure-readout]").bottom).toBeLessThan(
+      box("[data-ink-section-cut-bar]").top,
+    );
+  });
+});

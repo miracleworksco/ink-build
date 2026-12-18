@@ -1,0 +1,121 @@
+/** `/api/ink/p/:projectId/*`: the same domain handlers, routed to that project's isolated engine. */
+import * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import { ENGINE_JSON_POST_ROUTES, type EngineHandlers } from "./engineRoutes.ts";
+import type { OverlayExportHandlers } from "./overlaysAndExport.ts";
+import {
+  NO_STORE,
+  parseProjectScopedInkPath,
+  requireAuthenticatedSession,
+  unauthorized,
+  type EngineHandle,
+  type InkHttpDeps,
+  type Request,
+} from "./shared.ts";
+
+/** Signed-asset routes authorize by signature, so they may 404 an unknown project without a session. */
+const SIGNED_GET_ROUTES = new Set(["/part-thumbnail", "/export/artifact", "/export/file"]);
+const JSON_POST_ROUTES = new Set<string>(ENGINE_JSON_POST_ROUTES);
+
+type ScopedRoute = (
+  handle: EngineHandle,
+  projectId: string,
+  request: Request,
+) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope>;
+
+export function makeProjectScopedDispatcher(
+  deps: InkHttpDeps,
+  engineHandlers: EngineHandlers,
+  h: OverlayExportHandlers,
+) {
+  const { auth, engine, resolveProjectRoot } = deps;
+  const e = engineHandlers;
+
+  const exactGet: Record<string, ScopedRoute> = {
+    "/status": (handle, _id, r) => e.handleStatus(handle, r),
+    "/diagnostics": (handle, _id, r) => e.handleDiagnostics(handle, r),
+    "/state": (handle, _id, r) => e.handleState(handle, r),
+    "/bundle": (handle, _id, r) => e.handleBundle(handle, r),
+    "/events": (handle, _id, r) => e.handleEvents(handle, r),
+    "/joints": (handle, _id, r) => e.handleJoints(handle, r),
+    "/overlays/available": (handle, _id, r) => h.overlaysAvailable(handle, r),
+    "/export/options": (handle, id, r) => h.exportOptions(handle, id, r),
+    "/export/artifact": (handle, id, r) => h.exportArtifact(handle, id, r),
+    "/export/file": (_handle, id, r) => h.exportFile(id, r),
+    "/bom": (handle, id, r) => h.bom(handle, id, r),
+    "/part-thumbnail": (handle, id, r) => h.partThumbnail(handle, id, r),
+  };
+
+  const exactPost: Record<string, ScopedRoute> = {
+    "/restart": (handle, _id, r) => e.handleRestart(handle, r),
+    "/overlay": (handle, _id, r) => h.overlayPost(handle, r),
+    "/overlays/clear": (handle, _id, r) => h.overlaysClear(handle, r),
+    "/overlays/verify": (handle, _id, r) => h.overlaysVerify(handle, r),
+    "/overlays/solve": (handle, _id, r) => h.overlaysSolve(handle, r),
+    "/overlays/cancel": (handle, _id, r) => h.overlaysCancel(handle, r),
+    "/checks/require": (handle, _id, r) => h.checksRun(handle, r, "require"),
+    "/checks/motion": (handle, _id, r) => h.checksRun(handle, r, "motion"),
+    "/export/run": (handle, id, r) => h.exportRun(handle, id, r),
+    "/buy/plan": (handle, id, r) => h.buyPlan(handle, id, r),
+    "/buy/export": (handle, id, r) => h.buyExport(handle, id, r),
+  };
+
+  return Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const parsed = parseProjectScopedInkPath(request.url);
+    if (!parsed) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Invalid project-scoped Ink path." },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const { projectId, subPath } = parsed;
+    const method = request.method;
+    const workspaceRoot = yield* resolveProjectRoot(projectId);
+    if (!workspaceRoot) {
+      // Verify session before leaking project existence on non-signed routes.
+      if (!(method === "GET" && SIGNED_GET_ROUTES.has(subPath))) {
+        const authenticated = yield* requireAuthenticatedSession(auth, request);
+        if (!authenticated) return unauthorized();
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: `Unknown project: ${projectId}` },
+        { status: 404, headers: NO_STORE },
+      );
+    }
+    const handle = engine.forProject(workspaceRoot);
+    const projectPrefix = `/api/ink/p/${encodeURIComponent(projectId)}`;
+    const overlayPrefix = `${projectPrefix}/overlay/`;
+    const snapshotPrefix = `${projectPrefix}/snapshot-bundle/`;
+
+    if (method === "GET") {
+      const route = exactGet[subPath];
+      if (route) return yield* route(handle, projectId, request);
+      if (subPath.startsWith("/overlay/"))
+        return yield* h.overlayGet(handle, request, overlayPrefix);
+      if (subPath.startsWith("/snapshot-bundle/")) {
+        return yield* h.snapshotBundle(handle, request, snapshotPrefix);
+      }
+    }
+
+    if (method === "POST") {
+      const route = exactPost[subPath];
+      if (route) return yield* route(handle, projectId, request);
+      if (JSON_POST_ROUTES.has(subPath)) return yield* e.handleJsonPost(handle, request, subPath);
+      if (subPath.startsWith("/overlay/")) {
+        return yield* h.overlayPostSubpath(handle, request, overlayPrefix);
+      }
+    }
+
+    if (method === "DELETE") {
+      if (subPath === "/overlay") return yield* h.overlaysClear(handle, request);
+      if (subPath.startsWith("/overlay/")) {
+        return yield* h.overlayDelete(handle, request, overlayPrefix);
+      }
+    }
+
+    return HttpServerResponse.empty({ status: 404 });
+  });
+}

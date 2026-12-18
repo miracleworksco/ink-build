@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>build.ink.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Ink Build</name>
+  <summary>Hardware design app for AI agents</summary>
+  <developer id="build.ink">
+    <name>Miracle Works</name>
+  </developer>
+  <description>
+    <p>
+      Ink Build is a hardware design app for AI agents. Describe a part or
+      an assembly, and your coding agent builds, checks, and sources it with
+      the ink geometry kernel.
+    </p>
+    <p>
+      Open the viewer beside the conversation, and connect from desktop or
+      web to keep working remotely.
+    </p>
+  </description>
+  <launchable type="desktop-id">ink-build.desktop</launchable>
+  <icon type="stock">ink-build</icon>
+  <provides>
+    <binary>ink-build</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://ink.build</url>
+</component>

@@ -1,0 +1,306 @@
+import { useGT } from "gt-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  MessageSquareIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { DESKTOP_DOWNLOAD_URL } from "../../branding";
+import { Button } from "../../components/ui/button";
+import { Spinner } from "../../components/ui/spinner";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { inkFetch } from "../inkApi";
+import { fetchCombinedDiagnostics, formatDiagnosticsBundle } from "../inkDiagnostics";
+import type { StageError, ViewportRecoveryNotice } from "./types";
+import { useInkViewerStore } from "./viewerStore";
+
+/** Failures a fresh attempt can fix: reload the scene, or re-boot the 3D viewer. */
+const RETRYABLE_STAGE_ERRORS: ReadonlySet<StageError["kind"]> = new Set(["bundle", "webgpu"]);
+
+/**
+ * Engine or WebGPU trouble above the stage: a recovery notice (engine start, Retry, Copy
+ * diagnostics) wins over a stage error. Shown in both chat and the viewer so failures never look
+ * silently black. Every state is a short title and one next step; raw text stays secondary.
+ */
+export function InkStageRecoveryBanner({
+  covered,
+  recoveryNotice,
+  stageError,
+  hasVisibleScene = false,
+  onDismissNotice,
+  onDismissError,
+  onRetryViewport,
+  onRetryError,
+}: {
+  readonly covered: boolean;
+  readonly recoveryNotice: ViewportRecoveryNotice | null;
+  readonly hasVisibleScene?: boolean;
+  readonly stageError: StageError | null;
+  readonly onDismissNotice: () => void;
+  readonly onDismissError: () => void;
+  readonly onRetryViewport: () => void;
+  readonly onRetryError: () => void;
+}) {
+  if (covered) return null;
+  if (recoveryNotice?.kind === "engine_starting") {
+    return <EngineStartingCard notice={recoveryNotice} />;
+  }
+  if (recoveryNotice) {
+    return (
+      <RecoveryNoticeCard
+        notice={recoveryNotice}
+        onDismiss={onDismissNotice}
+        onRetryViewport={onRetryViewport}
+      />
+    );
+  }
+  if (!stageError) return null;
+  if (stageError.kind === "build") {
+    return (
+      <BuildStatus
+        key={JSON.stringify([stageError.modelPath, stageError.title, stageError.detail])}
+        error={stageError}
+        hasVisibleScene={hasVisibleScene}
+        onDismiss={onDismissError}
+        onRetry={onRetryError}
+      />
+    );
+  }
+  return <StageErrorCard error={stageError} onDismiss={onDismissError} onRetry={onRetryError} />;
+}
+
+/** Edits often pass through invalid syntax. Only show the diagnostic on request. */
+function BuildStatus({
+  hasVisibleScene,
+  ...props
+}: React.ComponentProps<typeof StageErrorCard> & { readonly hasVisibleScene: boolean }) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  if (expanded) return <StageErrorCard {...props} />;
+  return (
+    <button
+      type="button"
+      className="pointer-events-auto cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={() => setExpanded(true)}
+    >
+      {hasVisibleScene ? gt`Showing last good version` : gt`Model unavailable`}
+    </button>
+  );
+}
+
+/** A normal engine start: a quiet loading state with nothing to press. */
+function EngineStartingCard({ notice }: { readonly notice: ViewportRecoveryNotice }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-ink-engine-starting="true"
+      className="dropdown-glass pointer-events-auto flex max-w-md items-start gap-2.5 rounded-xl px-4 py-2.5 text-sm text-foreground shadow-lg"
+    >
+      <Spinner size="md" tone="muted" aria-hidden className="mt-0.5 shrink-0" />
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-medium leading-snug">{notice.title}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{notice.detail}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The prompt Ask bot to fix hands the chat, so the compiler error never needs copying. It is sent
+ * to an agent, so it stays English like every agent prompt.
+ */
+function buildFixPrompt(error: Pick<StageError, "detail" | "modelName">): string {
+  const subject = error.modelName ? `${error.modelName} fails` : "The model fails";
+  const detail = error.detail?.trim();
+  if (!detail) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- prompts sent to an agent stay English
+    return `${subject} to build. Find out why and fix it so it builds again.`;
+  }
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompts sent to an agent stay English
+  return `${subject} to build. Fix the error below so it builds again.\n\n${detail}`;
+}
+
+/** Keep directories out of the two-line preview. Copy and Ask use the original diagnostic. */
+function buildErrorPreview(detail: string): string {
+  return detail.replace(
+    /^([ \t]*(?:error:[ \t]+)?)(?:[a-z]:)?[\\/][^:\r\n]*[\\/]([^\\/:\r\n]+\.ink:\d+)(?=:|$)/gim,
+    "$1$2",
+  );
+}
+
+function StageErrorCard({
+  error,
+  onDismiss,
+  onRetry,
+}: {
+  readonly error: StageError;
+  readonly onDismiss: () => void;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  const askInChat = useInkViewerStore((state) => state.askInChat);
+  const { copyToClipboard, isCopied, copyFailed } = useCopyToClipboard();
+  const detail = error.detail?.trim() || null;
+  const retryable = RETRYABLE_STAGE_ERRORS.has(error.kind);
+  const hasActions = error.kind === "build" || retryable || detail !== null;
+
+  return (
+    <div
+      role="alert"
+      data-ink-stage-error={error.kind}
+      className="dropdown-glass pointer-events-auto flex w-full max-w-md flex-col gap-2 rounded-xl px-4 py-2.5 text-sm text-foreground shadow-lg"
+    >
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1 space-y-0.5 py-0.5">
+          <p className="font-medium leading-snug">{error.title}</p>
+          {detail ? (
+            <p
+              data-ink-stage-error-detail="true"
+              className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground"
+            >
+              {error.kind === "build" ? buildErrorPreview(detail) : detail}
+            </p>
+          ) : null}
+        </div>
+        <Button size="icon-xs" variant="ghost" aria-label={gt`Dismiss error`} onClick={onDismiss}>
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
+      {hasActions ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {error.kind === "build" ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={() => askInChat(buildFixPrompt(error))}
+            >
+              <MessageSquareIcon className="size-3" />
+              <span>{gt`Ask bot to fix`}</span>
+            </Button>
+          ) : null}
+          {retryable ? (
+            <Button type="button" size="xs" variant="secondary" onClick={onRetry}>
+              <RefreshCwIcon className="size-3" />
+              <span>{gt`Retry`}</span>
+            </Button>
+          ) : null}
+          {detail ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => copyToClipboard(detail, undefined)}
+            >
+              {isCopied ? (
+                <CheckIcon className="size-3 text-success" />
+              ) : (
+                <CopyIcon className="size-3" />
+              )}
+              <span>{isCopied ? gt`Copied` : copyFailed ? gt`Copy failed` : gt`Copy details`}</span>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RecoveryNoticeCard({
+  notice,
+  onDismiss,
+  onRetryViewport,
+}: {
+  readonly notice: ViewportRecoveryNotice;
+  readonly onDismiss: () => void;
+  readonly onRetryViewport: () => void;
+}) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied, copyFailed } = useCopyToClipboard();
+  const [busy, setBusy] = useState(false);
+  const retry = () => {
+    setBusy(true);
+    const target = useInkViewerStore.getState().activeTarget;
+    // An engine that failed (or stalled) restarts first; a WebGPU failure only re-boots the viewport.
+    const run =
+      notice.kind === "engine_error"
+        ? inkFetch(target, "/api/ink/restart", { method: "POST" })
+            .then(async (response) => {
+              if (!response.ok) return;
+              const body = (await response.json().catch(() => null)) as {
+                readonly available?: boolean;
+              } | null;
+              if (body && body.available === false) return;
+              onRetryViewport();
+            })
+            .catch(() => undefined)
+        : Promise.resolve().then(onRetryViewport);
+    void run.finally(() => setBusy(false));
+  };
+
+  const copyDiagnostics = async () => {
+    const bundle = await fetchCombinedDiagnostics(8_000, useInkViewerStore.getState().activeTarget);
+    copyToClipboard(formatDiagnosticsBundle(bundle));
+  };
+
+  return (
+    <div
+      role="status"
+      className="dropdown-glass pointer-events-auto flex w-full max-w-lg flex-col gap-2 rounded-xl border border-warning/30 px-4 py-3 text-sm text-foreground shadow-lg"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="font-medium leading-snug text-foreground">{notice.title}</p>
+          <p className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground">
+            {notice.detail}
+          </p>
+          {notice.hint ? (
+            <p className="text-xs leading-relaxed text-foreground/80">{notice.hint}</p>
+          ) : null}
+        </div>
+        <Button size="icon-xs" variant="ghost" aria-label={gt`Dismiss status`} onClick={onDismiss}>
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 pl-6">
+        {notice.kind === "engine_missing" ? (
+          // Nothing here can start an engine this computer does not have.
+          <Button
+            size="xs"
+            variant="secondary"
+            render={<a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer noopener" />}
+          >
+            <DownloadIcon className="size-3" />
+            <span>{gt`Get Ink Build`}</span>
+          </Button>
+        ) : (
+          <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={retry}>
+            {busy ? <Spinner size="xs" /> : <RefreshCwIcon className="size-3" />}
+            <span>{busy ? gt`Retrying…` : gt`Retry`}</span>
+          </Button>
+        )}
+        <Button type="button" size="xs" variant="outline" onClick={copyDiagnostics}>
+          {isCopied ? (
+            <CheckIcon className="size-3 text-success" />
+          ) : (
+            <CopyIcon className="size-3" />
+          )}
+          <span>
+            {isCopied
+              ? gt`Copied diagnostics`
+              : copyFailed
+                ? gt`Copy failed`
+                : gt`Copy diagnostics`}
+          </span>
+        </Button>
+      </div>
+    </div>
+  );
+}

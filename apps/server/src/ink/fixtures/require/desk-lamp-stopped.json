@@ -1,0 +1,202 @@
+{
+  "ok": true,
+  "all_yes": false,
+  "all_proven": false,
+  "counts": {
+    "yes": 1,
+    "stopped": 10
+  },
+  "param_spans": {
+    "swing": [0.0, 360.0]
+  },
+  "requirements": [
+    {
+      "name": "mass-under-3kg",
+      "verdict": "yes",
+      "strength": "proven",
+      "from": "examples/desk-lamp.ink:78",
+      "notes": ["(integral lamp (attr density) < 3000)"],
+      "status": "holds",
+      "value": 2749.811797163137,
+      "integral": {
+        "estimate": 2749.811797163137,
+        "status": "holds"
+      },
+      "res": 60.424804687500036,
+      "accuracy": 0.0,
+      "claim": "(integral lamp (attr density) < 3000)",
+      "ms": 305.090576,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "centre-above-the-base",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:79",
+      "notes": ["(mean lamp z (weight (attr density)) > 0)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean lamp z (weight (attr density)) > 0)",
+      "ms": 0.0048790000000000005,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "centre-below-70",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:80",
+      "notes": ["(mean lamp z (weight (attr density)) < 70)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean lamp z (weight (attr density)) < 70)",
+      "ms": 0.001343,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "stands-level",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:84",
+      "notes": ["(mean lamp octagon (weight (attr density)) < apothem)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean lamp octagon (weight (attr density)) < apothem)",
+      "ms": 0.001613,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "stands-on-10-degrees",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:85",
+      "notes": [
+        "(mean lamp (map (lambda (n) (+ n (* tilt z))) octagon) (weight (attr density)) < apothem)"
+      ],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean lamp (map (lambda (n) (+ n (* tilt z))) octagon) (weight (attr density)) < apothem)",
+      "ms": 0.001663,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "long-arm-stands",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:90",
+      "notes": ["(mean long-lamp octagon (weight (attr density)) < apothem)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean long-lamp octagon (weight (attr density)) < apothem)",
+      "ms": 0.001252,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "long-arm-tips-over",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:91",
+      "notes": ["(mean long-lamp x (weight (attr density)) > 75)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "claim": "(mean long-lamp x (weight (attr density)) > 75)",
+      "ms": 0.0012929999999999999,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "swung-mass-under-3kg",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:106",
+      "notes": ["(integral swung-lamp (attr density) < 3000)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "param_spans": {
+        "swing": [0.0, 360.0]
+      },
+      "claim": "(integral swung-lamp (attr density) < 3000)",
+      "ms": 0.001794,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "swung-stands-level",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:107",
+      "notes": ["(mean swung-lamp octagon (weight (attr density)) < apothem)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "param_spans": {
+        "swing": [0.0, 360.0]
+      },
+      "claim": "(mean swung-lamp octagon (weight (attr density)) < apothem)",
+      "ms": 0.001703,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "swung-stands-on-10-degrees",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:108",
+      "notes": [
+        "(mean swung-lamp (map (lambda (n) (+ n (* tilt z))) octagon) (weight (attr density)) < apothem)"
+      ],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "param_spans": {
+        "swing": [0.0, 360.0]
+      },
+      "claim": "(mean swung-lamp (map (lambda (n) (+ n (* tilt z))) octagon) (weight (attr density)) < apothem)",
+      "ms": 0.001483,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    },
+    {
+      "name": "swung-long-arm-stands",
+      "verdict": "stopped",
+      "why": "the call's time limit passed",
+      "from": "examples/desk-lamp.ink:110",
+      "notes": ["(mean swung-long-lamp octagon (weight (attr density)) < apothem)"],
+      "status": "unknown",
+      "hint": "not checked: the call's time limit (timeout_s) had passed. A call of its own (name) checks it",
+      "accuracy": null,
+      "param_spans": {
+        "swing": [0.0, 360.0]
+      },
+      "claim": "(mean swung-long-lamp octagon (weight (attr density)) < apothem)",
+      "ms": 0.001342,
+      "cached": false,
+      "res_given": 0.07,
+      "res_given_by": "--res"
+    }
+  ],
+  "stopped": true,
+  "ms": 310.48472399999997
+}
