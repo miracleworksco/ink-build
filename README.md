@@ -8,7 +8,7 @@ Ask for a wider tilt range on a camera gimbal. Your agent edits the model, runs 
 
 ## Install
 
-### macOS (Apple Silicon)
+### macOS (Apple Silicon) and Linux (x64)
 
 ```sh
 curl -fsSL https://ink.build/install.sh | sh
