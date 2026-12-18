@@ -130,7 +130,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
 }).pipe(
   Command.withDescription(
-    "Send a category and product area to Miracle Works in Automatic mode. For a written report, ask your agent in a thread.",
+    "Send a category and product area to the Ink Build team in Automatic mode. For a written report, ask your agent in a thread.",
   ),
   Command.withHandler(({ baseDir, kind, subject }) =>
     withThreadTools(

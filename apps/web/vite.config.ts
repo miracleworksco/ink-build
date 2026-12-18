@@ -500,7 +500,7 @@ export default defineConfig(({ command, mode }) => {
         configuredDesktopUpdateRepository,
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
-      "import.meta.env.INK_BUILD_VERSION": JSON.stringify(inkBundled ? INK_BUILD_VERSION : ""),
+      "import.meta.env.INK_BUILD_VERSION": JSON.stringify(INK_BUILD_VERSION),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },
     resolve: {

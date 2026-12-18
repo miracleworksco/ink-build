@@ -6,10 +6,28 @@ import {
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
+  resolveLinuxEnableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
+
+  it("merges Vulkan without replacing feature trials or overriding GPU choices", () => {
+    const defaults = { env: {}, disableGpu: false, enableFeatures: null, disableFeatures: null };
+    assert.equal(resolveLinuxEnableFeaturesSwitch(defaults), "Vulkan");
+    const enableFeatures = "Other<Trial,Another:key/value,VulkanFromANGLE";
+    assert.equal(
+      resolveLinuxEnableFeaturesSwitch({ ...defaults, enableFeatures }),
+      enableFeatures + ",Vulkan",
+    );
+    for (const choice of [
+      { disableGpu: true },
+      { env: { INK_VULKAN: "0" } },
+      { disableFeatures: "Other,Vulkan" },
+      { enableFeatures: "*Vulkan<Trial,Other" },
+    ])
+      assert.isNull(resolveLinuxEnableFeaturesSwitch({ ...defaults, ...choice }));
+  });
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({

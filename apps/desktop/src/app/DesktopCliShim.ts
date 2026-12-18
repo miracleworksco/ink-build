@@ -168,7 +168,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
-export const install = Effect.gen(function* () {
+const writeLauncher = Effect.fn("desktop.cliShim.install")(function* (create: boolean) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
@@ -190,13 +190,14 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
+    if (Option.isNone(existing) && !create) return Option.none<string>();
     if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }
     if (Option.getOrUndefined(existing) !== content) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
-      // Unique per call: backend startup and the first-launch command install can race here.
+      // Unique per call: backend startup and a manual command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
       yield* fs.rename(staging, shimPath);
@@ -209,6 +210,9 @@ export const install = Effect.gen(function* () {
         Effect.as(Option.none<string>()),
       ),
     ),
-    Effect.withSpan("desktop.cliShim.install"),
   );
 });
+
+// Startup may repair an existing launcher after an update. Only an explicit install creates it.
+export const refresh = writeLauncher(false);
+export const install = writeLauncher(true);

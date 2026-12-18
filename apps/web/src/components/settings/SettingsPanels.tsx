@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { brandAppText, INK_UI_FEATURES } from "../../ink/features";
+import { INK_UI_FEATURES } from "../../ink/features";
 import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -44,7 +44,6 @@ import { AboutVersionTitle } from "./AboutVersionTitle";
 import { InkWorkshop } from "../../ink/InkWorkshop";
 import { InkBuildWordmark } from "../../ink/InkLogo";
 import { InkEngineSettingsSection } from "../../ink/InkEngineSettingsSection";
-import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import {
   canCheckForUpdate,
   getDesktopUpdateActionError,
@@ -487,7 +486,6 @@ function AboutVersionSection() {
           }
         />
       ) : null}
-      {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
       )}
@@ -2625,7 +2623,7 @@ export function AboutSettingsPanel() {
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}
-            description={gt`See your agents, import projects, and set up your phone.`}
+            description={gt`Review your agents and import projects.`}
             control={
               // The agents hash opens setup itself, past the first-run sign-in step.
               <Button
@@ -2645,9 +2643,7 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? INK_UI_FEATURES.inkBranding
-                ? gt`How we handle your data. Ink Build sends no product usage data by default.`
-                : gt`How we handle your data, including the pseudonymous product usage data Ink Build collects.`
+              ? gt`How we handle your data. Ink Build sends no product usage data by default.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2675,9 +2671,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={brandAppText(
-            gt`Notices for dependencies, assets, and optional tools used by Ink Build.`,
-          )}
+          description={gt`Notices for dependencies, assets, and optional tools used by Ink Build.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

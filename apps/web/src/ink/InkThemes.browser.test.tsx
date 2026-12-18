@@ -29,6 +29,11 @@ it("applies a Workshop ink to the signature and controls in either appearance", 
   const primary = () =>
     getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
   await pick("Use light mode");
+  await expect
+    .element(page.getByRole("button", { name: "Use Orange Ink theme, currently active" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(getComputedStyle(signature).stroke).toBe("rgb(206, 88, 38)");
+  expect(primary()).toBe("#ad441e");
   await pick("Use Teal Ink theme");
   await expect
     .element(page.getByRole("button", { name: "Use Teal Ink theme, currently active" }))

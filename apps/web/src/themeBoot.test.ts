@@ -200,6 +200,15 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
+  it.each([false, true])("starts a fresh profile in Orange Ink (dark: %s)", (prefersDark) => {
+    const boot = runBootScript({ prefersDark });
+    expect(boot.themeId).toBe("ink:orange");
+    expect(boot.isDark).toBe(prefersDark);
+    expect(boot.bootVariables["--boot-accent"]).toBe(prefersDark ? "#f47b46" : "#ce5826");
+    const stock = runBootScript({ prefersDark, storage: { [THEME_STORAGE_KEY]: "system" } });
+    expect(stock.themeId).toBeUndefined();
+  });
+
   it("keeps every built-in boot splash in sync with the real palettes", () => {
     for (const theme of [
       ...INK_THEMES,

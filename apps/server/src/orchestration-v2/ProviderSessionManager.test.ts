@@ -53,7 +53,11 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { acquireInkEnginePool, mergeInkMcpServers } from "../ink/InkEngineService.ts";
+import {
+  acquireInkEnginePool,
+  mergeInkMcpServers,
+  sessionInkMcpServers,
+} from "../ink/InkEngineService.ts";
 import { EMPTY_TOOLBELT } from "../ink/engine/spawn.ts";
 import { INK_SERVER_FEATURES } from "../ink/features.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1835,7 +1839,12 @@ it.effect("binds Ink MCP to the session worktree and keeps the CLI when its view
     const child = `thread:delegated-task:command%3Amcp%3A${uuid}%3Adelegate-task%3A${uuid}`;
     const childSession = mergeInkMcpServers<{
       readonly servers: ReadonlyArray<ResolvedMcpServer>;
-    }>({ servers: [] }, (servers) => ({ servers }), process.cwd(), child);
+    }>(
+      { servers: [] },
+      (servers) => ({ servers }),
+      yield* sessionInkMcpServers(process.cwd()),
+      child,
+    );
     expect(childSession.servers).toMatchObject([
       cli,
       {

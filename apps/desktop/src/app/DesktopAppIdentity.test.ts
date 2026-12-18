@@ -158,7 +158,7 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
+  it.effect.each([{ stage: "Latest", environment: {} }])(
     "uses a valid native User-Agent product name for $stage",
     ({ stage, environment }) => {
       const calls: ElectronAppCalls = {
@@ -174,10 +174,11 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `Ink Build ${stage}`);
+          assert.equal(runtimeName, "Ink Build");
+          assert.equal((yield* DesktopEnvironment.DesktopEnvironment).branding.stageLabel, stage);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
           const about = calls.setAboutPanelOptions[0];
-          assert.equal(about?.applicationName, `Ink Build (${stage})`);
+          assert.equal(about?.applicationName, "Ink Build");
           assert.equal(about?.website, "https://ink.build");
           assert.match(about?.credits ?? "", /unofficial fork of T3 Code \(MIT License\)/);
         }),

@@ -1,6 +1,6 @@
 import type { Rolldown } from "vite-plus/pack";
 
-export const INK_BUILD_VERSION = "0.3.2";
+export const INK_BUILD_VERSION = "0.3.3";
 
 export const inkVersionStamp = (t3Version: string) =>
   `Ink Build ${INK_BUILD_VERSION} / T3 ${t3Version}`;

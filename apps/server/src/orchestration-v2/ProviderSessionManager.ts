@@ -67,7 +67,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import { INK_SERVER_FEATURES } from "../ink/features.ts";
-import { mergeInkMcpServers, installedInkTools } from "../ink/InkEngineService.ts";
+import {
+  mergeInkMcpServers,
+  installedInkTools,
+  sessionInkMcpServers,
+} from "../ink/InkEngineService.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
@@ -533,7 +537,7 @@ export const layerWithOptions = (
               ...(viewer && cli?.type === "stdio" ? { bundledInkCli: cli.command } : {}),
             };
           },
-          projectRoot,
+          yield* sessionInkMcpServers(projectRoot),
           threadId,
         );
         if (merged === tools) return tools;

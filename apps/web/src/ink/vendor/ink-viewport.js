@@ -1,5 +1,5 @@
 /* oxlint-disable */
-/* Synced from ink/viewport/web (INKB v3, INKD v2, src 7789e47459c5) via scripts/sync-ink-viewport.mjs */
+/* Synced from ink/viewport/web (INKB v3, INKD v2, src e2bac1f668ce) via scripts/sync-ink-viewport.mjs */
 function lt(i) {
   const e = new Uint8Array(i, 0, Math.min(4, i.byteLength));
   return String.fromCharCode(...e);
@@ -12914,53 +12914,55 @@ function Xt(i, e) {
   return Math.max(16, Math.min(e, i + Math.min(i >>> 2, 8 * 1024 * 1024)) & -4);
 }
 function Na(i, e) {
-  const n = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
+  const n = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    t = Math.max(1, i.limits.maxTextureArrayLayers ?? 256);
   if (!e) {
-    const f = i.createTexture({
+    const d = i.createTexture({
       label: "geo-hi-empty",
-      size: [1, 1, 1],
+      size: [1, 1, Math.min(2, t)],
       format: "rgba32uint",
       usage: n,
     });
     return (
       i.queue.writeTexture(
-        { texture: f },
+        { texture: d },
         new Uint32Array(4),
         { bytesPerRow: 16, rowsPerImage: 1 },
         [1, 1, 1],
       ),
-      f
+      d
     );
   }
-  const t = e.length,
-    s = Math.ceil(t / 4),
-    a = Math.ceil(s / On);
-  if (a > i.limits.maxTextureArrayLayers)
+  const s = e.length,
+    a = Math.ceil(s / 4),
+    r = Math.ceil(a / On);
+  if (r > t)
     throw new Error(
-      `Geometry overflow needs ${a} layers of 16 MiB, exceeding device maxTextureArrayLayers (${i.limits.maxTextureArrayLayers})`,
+      `Geometry overflow needs ${r} layers of 16 MiB, exceeding device maxTextureArrayLayers (${t})`,
     );
-  const r = a > 1 ? Ds : Math.ceil(s / Pe),
-    o = i.createTexture({ label: "geo-hi", size: [Pe, r, a], format: "rgba32uint", usage: n }),
-    l = Pe * r * 4;
-  let u = null;
-  for (let f = 0; f < a; f++) {
-    const c = f * On * 4,
-      d = Math.min(c + l, t);
-    let h;
-    (d - c === l
-      ? (h = e.subarray(c, d))
-      : ((!u || u.length !== l) && (u = new Uint32Array(l)),
-        u.fill(0),
-        u.set(e.subarray(c, d), 0),
-        (h = u)),
+  const o = Math.min(Math.max(r, 2), t),
+    l = r > 1 ? Ds : Math.ceil(a / Pe),
+    u = i.createTexture({ label: "geo-hi", size: [Pe, l, o], format: "rgba32uint", usage: n }),
+    f = Pe * l * 4;
+  let c = null;
+  for (let d = 0; d < r; d++) {
+    const h = d * On * 4,
+      p = Math.min(h + f, s);
+    let m;
+    (p - h === f
+      ? (m = e.subarray(h, p))
+      : ((!c || c.length !== f) && (c = new Uint32Array(f)),
+        c.fill(0),
+        c.set(e.subarray(h, p), 0),
+        (m = c)),
       i.queue.writeTexture(
-        { texture: o, origin: [0, 0, f] },
-        h.buffer,
-        { offset: h.byteOffset, bytesPerRow: Pe * 16, rowsPerImage: r },
-        [Pe, r, 1],
+        { texture: u, origin: [0, 0, d] },
+        m.buffer,
+        { offset: m.byteOffset, bytesPerRow: Pe * 16, rowsPerImage: l },
+        [Pe, l, 1],
       ));
   }
-  return o;
+  return u;
 }
 function Da(i, e, n, t, s) {
   if (!s.length) return;

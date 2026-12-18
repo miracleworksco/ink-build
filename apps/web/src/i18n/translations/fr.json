@@ -11392,6 +11392,7 @@
   "a707480bc6b4d1ff": "Impossible d’importer la clé privée DPoP.",
   "71ef516a6e88d519": "Impossible de charger la clé de preuve DPoP.",
   "3f9563182b529c14": "Impossible de signer la preuve DPoP.",
+  "c870f332717d2183": "Impossible de se connecter. Réessayez.",
   "ff1dd4ea3170126c": "Impossible de vérifier la disponibilité du client relais.",
   "d65253205c9f4a93": "Impossible de confirmer l’installation du client relais.",
   "4a5bb477d80642f2": "L’installation du client relais a été annulée.",
@@ -17375,7 +17376,7 @@
   "1b2a12d47dc6cae3": "Qualité de la visionneuse 3D",
   "271368293f28803c": "Bienvenue",
   "47707c446d5d4f6b": "Passer pour l’instant",
-  "5a0d076e40bea375": "Se connecter à son compte Ink",
+  "8450121ebdfa1dae": "Créer un compte",
   "d8331ab6b65b3c91": "Shape",
   "42c550438a206e01": "Color",
   "aa2bccb8210fafaa": "Délai de connexion dépassé",
@@ -18105,8 +18106,6 @@
   "1b97c33e42a717f1": "L’environnement du brouillon n’est pas disponible pour nettoyer la transcription.",
   "1db011556ef33d67": "La transcription d’origine a été ajoutée.",
   "6efe47ed9a984825": "Échec du nettoyage de la transcription",
-  "148bdf408bc16284": "La commande t3 n’est pas disponible.",
-  "1fd1fd941607f813": "Échec du chargement de l’état de la commande t3.",
   "9b0bc9933df21dd0": "L’accès réseau de l’app desktop n’est pas disponible.",
   "cd762e21e23327b2": "Échec du chargement de l’état d’exposition du serveur desktop.",
   "fdc822182cb2f080": "Échec du chargement des points de terminaison desktop annoncés.",
@@ -18179,6 +18178,7 @@
   "4786d4cff4f0aab7": "Ink account",
   "0724078d81d73aeb": "One account for ink.build, the ink MCP server, Ink Build, and Ink Connect across your devices.",
   "78a1a02732fc74e8": "Se déconnecter",
+  "5a0d076e40bea375": "Se connecter à son compte Ink",
   "4640f697bfdc6447": "approbations",
   "cba84391fe8c5d31": "demandes de réponse",
   "ff97ee611373f57a": "fins de tâche",
@@ -19294,9 +19294,8 @@
   "2b36dc7c5be8ad4e": "Média suivant",
   "49e543f73bb88d18": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "d6b607cda6d4b09c": "L’environnement a renvoyé une URL de média non valide.",
-  "7c3e52ee546e5524": "Commentaires pour Miracle Works",
   "4ebe43b07da34ce0": "Commentaires précédents",
-  "653022ff2cfedac7": "Envoyer ce rapport à Miracle Works ?",
+  "d7d85a56c67e4c9d": "Envoyer ce rapport à l’équipe Ink Build ?",
   "87d0ae0723ba75d1": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer.",
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
   "03c1eb603c112f47": "Ne pas envoyer",
@@ -24578,7 +24577,6 @@
     ],
     "."
   ],
-  "c870f332717d2183": "Impossible de se connecter. Réessayez.",
   "4591b4cd227d043e": "Installé · ensuite",
   "0275eb1124b6ad4a": "Ensuite",
   "8eacea665a81477b": "Non configuré",
@@ -24750,8 +24748,7 @@
   ],
   "b56e9401514cd4dd": "Impossible de terminer la configuration",
   "33d42c9d59f5feb3": "Impossible d’enregistrer vos paramètres. Réessayez.",
-  "95a45a17ae75957a": "Aucun agent n’est nécessaire pour explorer les assemblages de départ",
-  "6736fa884520a914": "Projets · après votre premier agent prêt",
+  "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "1f74cd45f7738988": "Explorer les projets de départ",
   "20ef7845b99603bb": "Import…",
   "e15b25bd53fb80a4": [
@@ -24778,6 +24775,20 @@
   ],
   "642ecfa8af2c8496": "Importer les fils et commencer",
   "ac9167d5a510730a": "Commencer",
+  "95a45a17ae75957a": "Aucun agent n’est nécessaire pour explorer les assemblages de départ",
+  "6736fa884520a914": "Projets · après votre premier agent prêt",
+  "39d731a8b5964c3a": [
+    "Afficher la consommation de ",
+    [
+      "provider"
+    ]
+  ],
+  "7ac58436f5160390": [
+    "Données lues : ",
+    [
+      "source"
+    ]
+  ],
   "6bb4f61dd7ada5b5": "C’est prêt.",
   "7d5509b89344d487": [
     [
@@ -24835,7 +24846,6 @@
   "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Ajouter d’autres agents",
   "df94c015517e1027": "Configurer un agent",
-  "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "76b95046237ec3d3": [
     "Impossible de vérifier les projets. ",
     [
@@ -25006,6 +25016,7 @@
     ]
   ],
   "e91952ce5869d80c": "maintenant",
+  "216ab7514aea1d61": "Commencer sans agent",
   "4e145ce5456f1f25": [
     "Importer des projets depuis ",
     {
@@ -25013,20 +25024,8 @@
       "v": "v"
     }
   ],
-  "216ab7514aea1d61": "Commencer sans agent",
-  "39d731a8b5964c3a": [
-    "Afficher la consommation de ",
-    [
-      "provider"
-    ]
-  ],
+  "c03c1586835ffc23": "Autorisations et préférences",
   "b08fe0072e9e752c": "Consultez votre consommation et les limites disponibles.",
-  "7ac58436f5160390": [
-    "Données lues : ",
-    [
-      "source"
-    ]
-  ],
   "3d06862cd659bf32": [
     "Ink Build n’envoie aucune donnée de télémétrie sur l’utilisation du produit. Consultez la ",
     {
@@ -25105,37 +25104,6 @@
     "dans ce terminal."
   ],
   "9d9b9624c7bd95df": "Autres dossiers",
-  "cf0f6af764c149e2": [
-    "Ajouté à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Ouvrez un nouveau terminal pour utiliser",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "t3"
-    },
-    "."
-  ],
-  "aa11fcec9c893353": [
-    "Utilisez ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3"
-    },
-    " depuis n’importe quel terminal. Ajoute une ligne à",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "."
-  ],
-  "f5d986fad54b4670": "Ajouter au PATH",
   "7f5a37821edc1814": "Autorisé",
   "86a2917f997a6e61": "Autoriser",
   "7293917d0331ceb3": "Impossible de vérifier les autorisations. Nous réessaierons automatiquement.",
@@ -28628,6 +28596,8 @@
     ],
     " pour cet import."
   ],
+  "02c6bfdbeb8fe84f": "L’accès est toujours requis. Quittez et rouvrez Ink Build si vous venez de l’autoriser, puis relancez l’import.",
+  "b6bea6ce43bd3d0d": "Si l’accès ne se met pas à jour après l’avoir autorisé, quittez et rouvrez Ink Build, puis relancez l’import.",
   "e4955b221bd7c8ed": "Vous avez atteint la limite de profils. Choisissez un profil existant dans lequel importer.",
   "85ad4f28189b521f": "Depuis",
   "d61bde17529b8cf1": "Vers",
@@ -28758,6 +28728,21 @@
     " est ouvert, ses cookies ne peuvent donc pas encore être lus. Quittez-le, puis continuez."
   ],
   "33e46d95a6e43975": "Je l’ai quitté",
+  "94dbb0437eafaac2": [
+    "Autoriser Ink Build à lire les cookies de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5761c1ec07f0500d": [
+    "Pour importer les cookies de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", Ink Build a besoin de l’accès complet au disque. Activez-le dans les Réglages Système, puis revenez terminer l’import. Vous pourrez le révoquer une fois l’import terminé."
+  ],
   "defcbc970d66a405": [
     "Importer depuis ",
     {
@@ -28872,43 +28857,6 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Impossible d’installer t3",
-  "53d25c6a8148e181": "Impossible de supprimer t3",
-  "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
-  "497204e7b2dfae2d": [
-    "Installé dans ",
-    [
-      "path"
-    ],
-    ". Ouvrez un nouveau terminal pour l’utiliser."
-  ],
-  "08a21c563e58a6e1": [
-    "Installé dans ",
-    [
-      "path"
-    ],
-    " et ajouté au PATH dans ",
-    [
-      "file"
-    ],
-    ". Ouvrez un nouveau terminal pour l’utiliser."
-  ],
-  "0f4950bf5da43e32": [
-    "Installé dans ",
-    [
-      "path"
-    ],
-    ", qui n’est pas encore dans votre PATH."
-  ],
-  "06d1d1d6663b2bf2": [
-    "Installé dans ",
-    [
-      "path"
-    ],
-    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `t3`."
-  ],
-  "9fcba6ab75be131d": "Supprimer",
-  "5a7141d30e272792": "Installer",
   "73076e4b1abe7154": "Modèle OpenRouter",
   "3dd684fce2f7fd48": "Rechercher des modèles de transcription",
   "d6a83a50104ff552": "Impossible d’enregistrer cette modification. Vérifiez votre connexion et réessayez.",
@@ -30977,9 +30925,9 @@
   "30744965b7824336": "Désactivé",
   "67b629d0f2dcabdb": "À ma demande",
   "7649181bd2173f19": "Automatique",
-  "59f58446efb79af8": "Aucun commentaire envoyé. En mode automatique, Miracle Works reçoit uniquement la catégorie du problème et la partie du produit concernée. Les rapports écrits nécessitent toujours votre accord.",
-  "d94b6671d3376df0": "Vérifiez le rapport complet avant de l’envoyer à Miracle Works. Aucun historique de discussion ni fichier joint.",
-  "a4c5f49fc8a2fe50": "En mode automatique, Miracle Works reçoit uniquement la catégorie du problème et la partie du produit concernée. Les rapports écrits nécessitent toujours votre accord. Aucune donnée de compte, aucun historique de discussion ni fichier joint.",
+  "9be935330f38a0a3": "Aucun commentaire envoyé. En mode automatique, l’équipe Ink Build reçoit uniquement la catégorie du problème et la partie du produit concernée. Les rapports écrits nécessitent toujours votre accord.",
+  "cf3da89559baee79": "Vérifiez le rapport complet avant de l’envoyer à l’équipe Ink Build. Aucun historique de discussion ni fichier joint.",
+  "1a37448f8fd26131": "En mode automatique, l’équipe Ink Build reçoit uniquement la catégorie du problème et la partie du produit concernée. Les rapports écrits nécessitent toujours votre accord. Aucune donnée de compte, aucun historique de discussion ni fichier joint.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
@@ -30998,6 +30946,7 @@
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "239e99c0da9d42d6": "Les agents accèdent aux serveurs MCP HTTP via Ink Build, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "cb5db2c42258e1d0": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Ink Build home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
@@ -31013,6 +30962,25 @@
       "c": "Partage et accès"
     },
     ". La désactivation arrête tous les liens invités."
+  ],
+  "b83ab0cf9369ccd3": [
+    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    ",",
+    " ",
+    "ajouté dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Appareils"
+    },
+    ". Une version alpha susceptible de changer ou de casser. Ink Build n’installe jamais Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
@@ -31291,10 +31259,13 @@
   ],
   "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
+  "a5caba61afff6241": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser Ink Build uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
   "c876a52d35e9bda6": "Environnement local",
   "98f22d2462790e6b": "Désactiver l’environnement local ?",
   "b0923967c1b81c03": "Activer l’environnement local ?",
+  "1ba105dfc0684810": "Ink Build va redémarrer sans exécuter de serveur sur cet ordinateur. Les agents et terminaux en cours ici s’arrêteront, et les autres appareils ne pourront plus se connecter à cet ordinateur. Vos projets, votre historique et vos environnements distants ne sont pas affectés.",
+  "446de7604fcfa2f3": "Ink Build va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
   "ad4c0dc7cb149010": "Redémarrer et désactiver",
   "6cf55bab5d92fa90": "Redémarrer et activer",
   "46d479d1b152442f": [
@@ -31553,7 +31524,7 @@
   "0f9de8001f153304": "Automatique (mixte)",
   "3ce0179b0a9e5c69": "Aucun fournisseur disponible",
   "aee9e20e0eff89be": "Où démarrent les nouveaux fils de ce projet.",
-  "fe36b9c792852ca1": "Où démarrent les nouveaux fils. Les projets et leur t3.json peuvent le remplacer.",
+  "50acbf42ebdbcd7b": "Où démarrent les nouveaux fils. Les paramètres du projet peuvent le remplacer.",
   "7e8a1d4610743a59": "Réinitialiser l’espace de travail par défaut à la valeur par défaut",
   "8a0d63098b57730b": "Espace de travail par défaut",
   "8c7ad7f810c97e18": "Indisponible",
@@ -31584,7 +31555,7 @@
   "2d16a9e7dc76fa4f": "Méthode de fusion par défaut des pull requests",
   "6654edf7c3238f59": "Dernière sélection",
   "79f4de2e5f7f5a95": "Comment les nouveaux worktrees de ce projet remplissent les sous-modules git.",
-  "f57d3bd76279358a": "Comment les nouveaux worktrees remplissent les sous-modules git. Les projets et leur t3.json peuvent le remplacer.",
+  "e6511417bbabbcc2": "Comment les nouveaux worktrees remplissent les sous-modules git. Les paramètres du projet peuvent le remplacer.",
   "cd0d6666e9f8a577": "Réinitialiser les sous-modules des worktrees à la valeur par défaut",
   "c6cf90f7bf8cd51f": "Sous-modules des worktrees",
   "2c2b437431e4cd1d": "Aucun fournisseur disponible",
@@ -31752,15 +31723,7 @@
       "kind"
     ]
   ],
-  "f206891e124c77b0": [
-    "Le ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3.json"
-    },
-    " de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau."
-  ],
+  "fe371387d551decf": "La configuration de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau.",
   "8e73b883d41d4102": "Désactivé",
   "f6a91589456cca50": "Approuvée",
   "c92657bb7f2293ff": "Approbation requise",
@@ -33550,6 +33513,7 @@
   ],
   "d75009ff8e9d41d5": "Personnalisé",
   "636bd8a40cf879c5": "Hérite",
+  "eea091611d5bde74": "Configuration du dépôt",
   "3c99f6570374198e": "Par défaut",
   "4a83e6aa0f812ca9": [
     [
@@ -33887,7 +33851,7 @@
     ],
     ". Certains paramètres et fonctionnalités suivent sa politique."
   ],
-  "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
+  "c7cb0ac526b7ed74": "Consultez vos agents et importez des projets.",
   "4caaafb5bd6e5556": "Mentions légales",
   "4e898aa68746527e": "Comment nous traitons vos données. Par défaut, Ink Build n’envoie aucune donnée d’utilisation du produit.",
   "839480a750be0623": [
@@ -33897,6 +33861,7 @@
     ]
   ],
   "057d84833e45e0da": "Les conditions qui s’appliquent lorsque vous utilisez Ink Build et Ink Cloud.",
+  "8144a273b0e12de7": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par Ink Build.",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -36608,7 +36573,7 @@
   "e84e6c201ab89df1": "Revenir à la valeur héritée",
   "4bec371d2bc40155": "Varie selon les environnements sélectionnés",
   "3e5dfaef8d5cc08a": "Remplacé pour ce projet",
-  "d8e7674da43f3186": "Hérité du t3.json du dépôt",
+  "74d3e63fbb874956": "Hérité de la configuration du dépôt",
   "c4477849dc0359c1": "Hérité de l’environnement",
   "84fa83b8efce4497": [
     "Hérité de ",
@@ -36762,7 +36727,7 @@
   "97da9f198299a802": "équilibré performances économie batterie avancé git fetch fournisseur état actualisation hôte énergie surveillance inactif politique",
   "2daed4667c7dad3b": "espace de travail par défaut mode brouillon local worktree",
   "bc2c491bd598d957": "Sous-modules",
-  "8eebb69fcd317398": "git sous-module init récursif premier niveau aucun worktree t3.json",
+  "59fe06d3c5c0334d": "git sous-module init récursif premier niveau aucun worktree les paramètres du projet",
   "1e665270ce85b8a5": "Partir du remote",
   "67470327cb21eb7f": "nouveaux worktrees démarrer remote origin dernière branche récupérée locale",
   "00c6864b8b2efc98": "Dossier de départ d’Ajouter un projet",
@@ -36777,8 +36742,6 @@
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
-  "57e546f4a6e5972e": "Commande t3",
-  "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "85f5f7c3376675f8": "Page d’accueil",
   "52cc0414cbdbfbcf": "prise en main configuration premier lancement démarrer agents importer projets",
   "c3bdc69d53bbc007": "Politique de confidentialité",
@@ -36788,7 +36751,7 @@
   "4a235d1b7925d25e": "OTel OTLP télémétrie export points de terminaison journaux traces métriques Grafana",
   "d3a00fc347fc59c0": "santé doctor redémarrer webgpu plugins fonctionnalités copier diagnostic support",
   "ed563ada609c0b4a": "journaux traces processus historique des ressources échecs spans cpu mémoire",
-  "824ec4f19424b786": "ink miracle works signaler bug pièces manquantes envoyer commentaires agents outils automatique sur demande",
+  "47a02a0ec0c32e3f": "l’équipe ink build signaler bug pièces manquantes envoyer commentaires agents outils automatique sur demande",
   "5201b8c26ff58c79": "raccourcis clavier touches commandes associations json",
   "fd99201d73f2bd1d": "fenêtre capture capture d’écran",
   "e3a45cb8f4591ace": "Inclure le texte de l’app",
@@ -39960,8 +39923,6 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "8450121ebdfa1dae": "Créer un compte",
-  "c03c1586835ffc23": "Autorisations et préférences",
   "75b1e7b6fc043595": [
     [
       "organization"
@@ -40305,23 +40266,6 @@
   ],
   "b66d07bf6f42efe0": "Cette machine ne peut pas cloner depuis un lien. Mettez-y Ink Build à jour, ou clonez le dépôt depuis la palette de commandes.",
   "1ee594b836903e75": "Mettez à jour vos serveurs Ink Build pour parcourir les pull requests.",
-  "02c6bfdbeb8fe84f": "L’accès est toujours requis. Quittez et rouvrez Ink Build si vous venez de l’autoriser, puis relancez l’import.",
-  "b6bea6ce43bd3d0d": "Si l’accès ne se met pas à jour après l’avoir autorisé, quittez et rouvrez Ink Build, puis relancez l’import.",
-  "94dbb0437eafaac2": [
-    "Autoriser Ink Build à lire les cookies de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "5761c1ec07f0500d": [
-    "Pour importer les cookies de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", Ink Build a besoin de l’accès complet au disque. Activez-le dans les Réglages Système, puis revenez terminer l’import. Vous pourrez le révoquer une fois l’import terminé."
-  ],
   "6e0d49a4d3258857": "Redémarrez Ink Build pour terminer la connexion de votre raccourci.",
   "bb7e468bacf9d703": "Autorisez Ink Build à lire les paramètres de votre bureau. Vous vérifierez ici toute modification avant de l’enregistrer.",
   "6094906491f98dd3": "Ink Build lit aussi tous les fichiers inclus par ce fichier.",
@@ -40335,14 +40279,6 @@
     "pour libérer les touches."
   ],
   "b466f9838c04f709": "L’utilisation éligible dans Ink Build passe par votre forfait ChatGPT. Gérez votre utilisation partagée et vos paramètres de crédits dans ChatGPT.",
-  "1d06b458581d4c5e": [
-    "Un autre t3 situé à ",
-    [
-      "path"
-    ],
-    " passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de Ink Build."
-  ],
-  "52d50e29039f3bbb": "Exécutez la CLI de Ink Build sous le nom `t3` depuis n’importe quel terminal.",
   "69be4bd63396932b": [
     "Géré par Ink Build · v",
     [
@@ -40395,26 +40331,6 @@
   "4ecbe29544c8f7c8": "Réinitialiser l’ouverture des pull requests dans Ink Build à la valeur par défaut",
   "abf92dd5438fa1ed": "Ouvrir les pull requests dans Ink Build",
   "99d0ba4c4be51c16": "Ink Build ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
-  "239e99c0da9d42d6": "Les agents accèdent aux serveurs MCP HTTP via Ink Build, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
-  "b83ab0cf9369ccd3": [
-    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    ",",
-    " ",
-    "ajouté dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Appareils"
-    },
-    ". Une version alpha susceptible de changer ou de casser. Ink Build n’installe jamais Simlock."
-  ],
   "2c0ad8a7c07dbaa6": "Associez une autre machine qui exécute Ink Build, comme un VPS, pour que les agents d’ici puissent y lancer et piloter des fils.",
   "1ad396af0a64d358": [
     "Révoquez « Ink Build · … » dans Partage et accès sur ",
@@ -40423,9 +40339,6 @@
     ],
     " pour y fermer aussi la session."
   ],
-  "a5caba61afff6241": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser Ink Build uniquement avec des environnements distants.",
-  "1ba105dfc0684810": "Ink Build va redémarrer sans exécuter de serveur sur cet ordinateur. Les agents et terminaux en cours ici s’arrêteront, et les autres appareils ne pourront plus se connecter à cet ordinateur. Vos projets, votre historique et vos environnements distants ne sont pas affectés.",
-  "446de7604fcfa2f3": "Ink Build va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
   "ac387ceba253f344": [
     "Ajouter ",
     [
@@ -40474,8 +40387,6 @@
     },
     " pour gérer ses fournisseurs de secrets."
   ],
-  "5f64d9c184b4a3fb": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par Ink Build.",
-  "8144a273b0e12de7": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par Ink Build.",
   "d9760ea71e7e2f51": [
     "Ink Build utilise déjà ce raccourci pour « ",
     [

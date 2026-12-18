@@ -1,6 +1,6 @@
 /**
  * What `ink buy plan` prints for one enclosure, each handoff shape written once and filled in per
- * part. Copied from the real planner and OSH Cut adapter (miracleworks 7ad7f6b842) run against
+ * part. Copied from the real planner and OSH Cut adapter run against
  * scripted vendor replies. When their output changes, print the packets again and match it here.
  */
 /* oxlint-disable t3code/no-em-dash-copy -- Mirrors the OSH Cut adapter's handoff instructions byte for byte. */

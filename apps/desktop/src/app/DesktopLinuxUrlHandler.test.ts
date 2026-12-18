@@ -207,7 +207,7 @@ describe("DesktopLinuxUrlHandler", () => {
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
         displayName: "Ink Build (Beta)",
         execTarget: previous,
-        scheme: "t3code",
+        isDevelopment: false,
       });
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
@@ -234,7 +234,11 @@ describe("DesktopLinuxUrlHandler", () => {
           "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
         );
         assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
-        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t3code;");
+        assert.include(
+          recorded.files[0]?.content,
+          "MimeType=x-scheme-handler/inkbuild;x-scheme-handler/t3code;",
+        );
+        assert.notInclude(recorded.files[0]?.content, "NoDisplay=true");
         assert.deepEqual(recorded.commands, [
           {
             command: "update-desktop-database",
@@ -242,12 +246,34 @@ describe("DesktopLinuxUrlHandler", () => {
           },
           {
             command: "xdg-mime",
-            args: ["default", "com.t3tools.T3Code.desktop", "x-scheme-handler/t3code"],
+            args: [
+              "default",
+              "com.t3tools.T3Code.desktop",
+              "x-scheme-handler/inkbuild",
+              "x-scheme-handler/t3code",
+            ],
           },
         ]);
       });
     },
   );
+
+  it.effect("uses both development schemes without claiming production links", () => {
+    const recorded = emptyRecording();
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, { environment: { isDevelopment: true } });
+      assert.include(
+        recorded.files[0]?.content,
+        "MimeType=x-scheme-handler/inkbuild-dev;x-scheme-handler/t3code-dev;",
+      );
+      assert.deepEqual(recorded.commands.at(-1)?.args, [
+        "default",
+        "com.t3tools.T3Code.desktop",
+        "x-scheme-handler/inkbuild-dev",
+        "x-scheme-handler/t3code-dev",
+      ]);
+    });
+  });
 
   it.effect("routes AppImage links through a handler that reuses the running mount", () => {
     const recorded = emptyRecording();
@@ -272,7 +298,7 @@ describe("DesktopLinuxUrlHandler", () => {
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "Ink Build (Alpha)",
           execTarget: process.execPath,
-          scheme: "t3code",
+          isDevelopment: false,
           iconPath: "/home/alice/.local/share/icons/com.t3tools.T3Code.desktop.png",
         }),
       );

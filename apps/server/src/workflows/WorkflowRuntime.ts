@@ -178,8 +178,10 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     current.registered.push(definition);
     return definition;
   }) as typeof api.workflow;
+  const workflowApi = { ...t3, workflow };
   Object.assign(globalThis, {
-    T3: { ...t3, workflow },
+    InkBuild: workflowApi,
+    T3: workflowApi,
     Effect: effect,
     Schema: schema,
     Option: option,

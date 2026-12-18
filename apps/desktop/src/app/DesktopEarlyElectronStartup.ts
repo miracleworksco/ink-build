@@ -125,6 +125,23 @@ const hasBrokenColorManager = (readHyprctlVersionJson: () => string): boolean =>
   }
 };
 
+// Dawn needs Chromium's Vulkan backend to enumerate hardware adapters on Mesa.
+export function resolveLinuxEnableFeaturesSwitch(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly disableGpu: boolean;
+  readonly enableFeatures: string | null;
+  readonly disableFeatures: string | null;
+}): string | null {
+  if (
+    input.disableGpu ||
+    input.env.INK_VULKAN === "0" ||
+    featureListNames(input.disableFeatures).includes("Vulkan") ||
+    featureListNames(input.enableFeatures).includes("Vulkan")
+  )
+    return null;
+  return input.enableFeatures ? input.enableFeatures + ",Vulkan" : "Vulkan";
+}
+
 export function resolveLinuxDisableFeaturesSwitch(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly ozonePlatform: string | null;

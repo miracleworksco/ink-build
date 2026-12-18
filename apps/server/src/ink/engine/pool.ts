@@ -29,6 +29,7 @@ const IDLE_REAP_SCAN_INTERVAL_MS = 60 * 1000;
  */
 export function createInkEnginePool(options: InkEnginePoolOptions): {
   readonly service: InkEngineServiceShape;
+  readonly defaultStartup: Promise<void> | null;
   readonly startDefault: () => Promise<void>;
   readonly dispose: () => void;
 } {
@@ -140,6 +141,9 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
 
   return {
     service,
+    get defaultStartup() {
+      return defaultSlot.startPromise;
+    },
     startDefault: () => startSlot(runtime, defaultSlot),
     dispose,
   };

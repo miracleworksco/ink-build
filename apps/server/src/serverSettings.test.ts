@@ -173,6 +173,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "keeps the checked onboarding choice in Labs and on disk after unrelated settings change",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* service.updateSettings({ inkFeedback: { mode: "auto" } });
+        yield* service.updateSettings({ keepAwakeWhileAgentsWork: false });
+        const choice = { mode: "auto", configured: true } as const;
+        assert.deepEqual((yield* service.getSettings).inkFeedback, choice);
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepEqual(persisted.inkFeedback, choice);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("keeps an explicit feedback opt-out distinct from a new installation", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

@@ -791,7 +791,7 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    const toggle = screen.getByRole("button", { name: /Feedback for Miracle Works/ });
+    const toggle = screen.getByRole("button", { name: /Feedback for the Ink Build team/ });
     toggle.element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");

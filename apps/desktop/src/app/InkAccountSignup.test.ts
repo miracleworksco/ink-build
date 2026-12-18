@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { inkAccountBrowserUrl } from "./InkAccountSignup.ts";
 
 const host = "auth.ink.build";
-const params = "state=example&redirect_uri=t3code%3A%2F%2Fapp%2Fauth%2Fcallback";
+const params = "state=example&redirect_uri=inkbuild%3A%2F%2Fapp%2Fauth%2Fcallback";
 const authorize = `https://${host}/oauth2/authorize?${params}&screen_hint=sign-up`;
 const session = `https://${host}/?authorization_session_id=example&${params}`;
 

@@ -12,6 +12,8 @@ import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } fr
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { PRODUCT_VERSION } from "~/branding";
+import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
@@ -796,7 +798,7 @@ function NodeDetails({
                 {" · "}
                 {connectionStatusTitle(environment.connection, m)}
                 {environment.serverConfig
-                  ? ` · ${environment.serverConfig.environment.serverVersion}`
+                  ? ` · ${isHostedByThisApp(environment) ? PRODUCT_VERSION : environment.serverConfig.environment.serverVersion}`
                   : ""}
               </>
             }

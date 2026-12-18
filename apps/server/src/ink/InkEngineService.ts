@@ -55,25 +55,25 @@ export class InkEngineService extends Context.Service<InkEngineService, InkEngin
   "t3/ink/InkEngineService",
 ) {}
 
-let activeInkEngine: InkEngineServiceShape | undefined;
+let activePool: ReturnType<typeof createInkEnginePool> | undefined;
 
 export const acquireInkEnginePool = (options: InkEnginePoolOptions) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const pool = createInkEnginePool(options);
-      activeInkEngine = pool.service;
+      activePool = pool;
       return pool;
     }),
     (pool) =>
       Effect.sync(() => {
-        if (activeInkEngine === pool.service) activeInkEngine = undefined;
+        if (activePool === pool) activePool = undefined;
         pool.dispose();
       }),
   );
 
 /** Only probe the command supplied by Ink Build, never a custom server called ink. */
 export async function installedInkTools(command: string, projectRoot: string | null) {
-  const toolbelt = activeInkEngine?.getToolbelt();
+  const toolbelt = activePool?.service.getToolbelt();
   if (!toolbelt) return [];
   const capabilities = await probeLocalInkCapabilities({
     toolbelt: { ...toolbelt, inkBin: command },
@@ -84,6 +84,7 @@ export async function installedInkTools(command: string, projectRoot: string | n
 
 /** The engine already running for a project, or null: an agent's view command never starts one. */
 export const runningInkEngineFor = (projectRoot: string): InkProjectEngineHandle | null => {
+  const activeInkEngine = activePool?.service;
   if (!activeInkEngine) return null;
   return activeInkEngine.activeProjectRoots().includes(canonicalizePath(projectRoot))
     ? activeInkEngine.forProject(projectRoot)
@@ -93,13 +94,25 @@ export const runningInkEngineFor = (projectRoot: string): InkProjectEngineHandle
 export const getActiveInkMcpServers = (
   projectRoot?: string | null,
 ): ReadonlyArray<ResolvedMcpServer> => {
+  const activeInkEngine = activePool?.service;
   if (!activeInkEngine) return [];
-  // Preparing a session must not spawn an engine for every agent workspace or wait for startup.
+  // Never spawn an engine just to prepare an agent workspace.
   if (projectRoot && activeInkEngine.activeProjectRoots().includes(canonicalizePath(projectRoot))) {
     return activeInkEngine.forProject(projectRoot).getMcpServers();
   }
   return buildMcpServers(null, activeInkEngine.getToolbelt());
 };
+
+// Join only a matching in-flight start. A stalled viewer must not block a CLI session.
+export const sessionInkMcpServers = Effect.fn("InkEngineService.sessionInkMcpServers")(function* (
+  projectRoot: string | null,
+) {
+  const startup = activePool?.defaultStartup;
+  if (startup && projectRoot && canonicalizePath(projectRoot) === activePool?.service.projectRoot) {
+    yield* Effect.promise(() => startup).pipe(Effect.timeoutOption("5 seconds"));
+  }
+  return getActiveInkMcpServers(projectRoot);
+});
 
 export function mergeInkMcpServers<
   T extends { readonly servers: ReadonlyArray<ResolvedMcpServer> },
@@ -109,10 +122,9 @@ export function mergeInkMcpServers<
     servers: ReadonlyArray<ResolvedMcpServer>,
     added: ReadonlyArray<ResolvedMcpServer>,
   ) => T,
-  projectRoot: string | null,
+  inkServers: ReadonlyArray<ResolvedMcpServer>,
   threadId: string,
 ): T {
-  const inkServers = getActiveInkMcpServers(projectRoot);
   if (inkServers.length === 0) return tools;
   const existingNames = new Set(tools.servers.map((server) => server.name));
   // Label only Ink Build's own viewer connection. Custom servers keep their configured headers.
@@ -213,26 +225,34 @@ const make = Effect.gen(function* () {
   });
 
   if (launch) {
-    yield* Effect.promise(() => pool.startDefault());
-    const st = pool.service.status();
-    if (st.available) {
-      yield* Effect.logInfo("ink-engine started", {
-        binary: launch.binary,
-        runtimeMode: launch.runtimeMode,
-        mcpUrl: st.mcpUrl,
-        inkCli: st.inkCli ?? toolbelt.inkBin,
-        inkPath: toolbelt.inkPath,
-        pluginCount: toolbelt.pluginManifests.length,
-        skillPath: toolbelt.skillPath,
-        startupMs: st.startupMs,
-      });
-    } else {
-      yield* Effect.logWarning("Failed to start ink-engine", {
-        reason: st.reason,
-        hint: st.lastErrorHint,
-        stderrTail: st.stderrTail.slice(-6),
-      });
-    }
+    // HTTP route registration waits for this layer. Engine requests already share
+    // the slot's in-flight start, so a slow project must not hold up the whole server.
+    const spec = launch;
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        yield* Effect.promise(() => pool.startDefault());
+        const st = pool.service.status();
+        if (st.available) {
+          yield* Effect.logInfo("ink-engine started", {
+            binary: spec.binary,
+            runtimeMode: spec.runtimeMode,
+            mcpUrl: st.mcpUrl,
+            inkCli: st.inkCli ?? toolbelt.inkBin,
+            inkPath: toolbelt.inkPath,
+            pluginCount: toolbelt.pluginManifests.length,
+            skillPath: toolbelt.skillPath,
+            startupMs: st.startupMs,
+          });
+        } else {
+          yield* Effect.logWarning("Failed to start ink-engine", {
+            reason: st.reason,
+            hint: st.lastErrorHint,
+            stderrTail: st.stderrTail.slice(-6),
+          });
+        }
+      }),
+      { startImmediately: true },
+    );
   }
 
   return InkEngineService.of(pool.service);

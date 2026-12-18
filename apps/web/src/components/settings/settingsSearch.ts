@@ -1009,7 +1009,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
-      msg("git submodule init recursive top-level none worktree t3.json"),
+      msg("git submodule init recursive top-level none worktree project"),
     ],
   },
   {
@@ -1112,13 +1112,6 @@ const SETTINGS_SEARCH_ITEMS = [
     releaseChannelOnly: true,
   },
   {
-    id: "cli-command",
-    title: msg("t3 command"),
-    to: "/settings/about",
-    searchTerms: [msg("cli terminal shell path install command line")],
-    desktopOnly: true,
-  },
-  {
     id: "welcome-page",
     title: msg("Welcome page"),
     to: "/settings/about",
@@ -1179,7 +1172,7 @@ const SETTINGS_SEARCH_ITEMS = [
     agentFeedbackOnly: true,
     searchTerms: [
       msg(
-        "report bug missing parts ink miracle works send feedback agents tools automatic when i ask",
+        "report bug missing parts ink build team send feedback agents tools automatic when i ask",
       ),
     ],
   },

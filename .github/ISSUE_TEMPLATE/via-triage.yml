@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This structure is what `t3 triage` agents follow. Keep one problem per issue
+        Ink Build triage agents use this format. Keep one problem per issue
         and redact secrets and home directory paths from anything you paste.
 
   - type: textarea
@@ -37,8 +37,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: Version the bug happened on (not the `t3 triage` CLI version), or unknown.
-      placeholder: 0.0.33
+      description: Ink Build version where the bug occurred, or unknown.
+      placeholder: 0.3.3
     validations:
       required: true
 
@@ -75,4 +75,4 @@ body:
     attributes:
       label: Filed by
       description: Which agent and model produced this report.
-      placeholder: claude (opus-5) via t3 triage
+      placeholder: Claude via Ink Build triage

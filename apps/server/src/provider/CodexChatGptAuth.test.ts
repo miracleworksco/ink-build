@@ -650,6 +650,9 @@ it.effect(
           response.body,
           'content="1;url=http://localhost:7001/settings/providers?instanceId=codex_work"',
         );
+        assert.include(response.body, "<strong>Ink</strong> Build");
+        assert.include(response.body, "Return to Ink Build</a>");
+        assert.notInclude(response.body, "Ink Build");
         assert.notInclude(response.body, "secret-code");
         assert.include(response.body, 'history.replaceState(null,"","/auth/callback")');
         assert.notInclude(response.body, "authorization-code");
@@ -671,6 +674,7 @@ it.effect(
         const response = h.callbackResponses[0]!;
         assert.include(response.body, "Sign-in couldn&#39;t finish");
         assert.notInclude(response.body, 'http-equiv="refresh"');
+        assert.include(response.body, "Return to Ink Build and try signing in again.");
         assert.notInclude(response.body, "attacker.example");
         assert.isTrue(Option.isNone(yield* h.auth.read));
       }),

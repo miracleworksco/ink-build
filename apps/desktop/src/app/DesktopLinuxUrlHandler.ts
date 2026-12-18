@@ -74,13 +74,19 @@ const escapeUrlHandlerExecTarget = (value: string): string =>
     ? escapeDesktopEntryExecArgument(value)
     : escapeDesktopEntryString(value.replaceAll("%", "%%"));
 
-// The AppImage integration entry owns the window identity. This
-// hidden URL-only entry must not compete with it for StartupWMClass matching.
+// Codex still returns to the original desktop scheme.
+const urlHandlerMimeTypes = (isDevelopment: boolean) => [
+  `x-scheme-handler/${ElectronProtocol.getDesktopAliasScheme(isDevelopment)}`,
+  `x-scheme-handler/${ElectronProtocol.getDesktopScheme(isDevelopment)}`,
+];
+
+// An unintegrated AppImage uses this entry for both launching and opening links.
 export function renderUrlHandlerDesktopEntry(input: {
   readonly displayName: string;
   readonly execTarget: string;
-  readonly scheme: string;
+  readonly isDevelopment: boolean;
   readonly iconPath?: string;
+  readonly visible?: boolean;
 }): string {
   return [
     "[Desktop Entry]",
@@ -89,9 +95,9 @@ export function renderUrlHandlerDesktopEntry(input: {
     `Exec=${escapeUrlHandlerExecTarget(input.execTarget)} %U`,
     ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
     "Terminal=false",
-    "NoDisplay=true",
+    ...(input.visible ? ["Categories=Graphics;Engineering;"] : ["NoDisplay=true"]),
     "StartupNotify=false",
-    `MimeType=x-scheme-handler/${input.scheme};`,
+    `MimeType=${urlHandlerMimeTypes(input.isDevelopment).join(";")};`,
     "",
   ].join("\n");
 }
@@ -195,7 +201,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const assets = yield* DesktopAssets.DesktopAssets;
 
-  const scheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);
+  const scheme = ElectronProtocol.getDesktopAliasScheme(environment.isDevelopment);
   const desktopEntryPath = environment.path.join(
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
@@ -241,7 +247,8 @@ export const make = Effect.gen(function* () {
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,
       execTarget,
-      scheme,
+      isDevelopment: environment.isDevelopment,
+      visible: appImagePath !== undefined && launcherPath === undefined,
       ...(environment.isPackaged ? { iconPath } : {}),
     });
     // Avoid truncating the pre-ready entry while the portal may be reading it.
@@ -354,7 +361,11 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const command = ChildProcess.make(
         "xdg-mime",
-        ["default", environment.linuxDesktopEntryName, `x-scheme-handler/${scheme}`],
+        [
+          "default",
+          environment.linuxDesktopEntryName,
+          ...urlHandlerMimeTypes(environment.isDevelopment),
+        ],
         {
           stdin: "ignore",
           stdout: "ignore",

@@ -217,7 +217,7 @@ export function settingInheritanceLayers(
   if (fileBacked && target.projectId !== null) {
     layers.push({
       key: "t3.json",
-      label: "t3.json",
+      label: resolve(msg("Repository configuration")),
       value:
         source === "t3.json"
           ? formatValue(key, pick(target.settings[key]), resolve)

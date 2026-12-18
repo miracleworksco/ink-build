@@ -80,15 +80,21 @@ function currentReturnPath(): string {
 
 /**
  * Starts AuthKit sign-in. Browsers navigate to AuthKit and come back to `/auth/callback`; desktop
- * opens the system browser, and the OS hands the `t3code://app/auth/callback` link back.
+ * opens the system browser, and the OS hands the `inkbuild://app/auth/callback` link back.
  */
 export async function startInkSignIn(
   returnTo: string = currentReturnPath(),
   options: { readonly forceLogin?: boolean; readonly screenHint?: "sign-up" | "sign-in" } = {},
 ): Promise<void> {
   if (!inkAccount) throw new Error("Ink account sign-in is not configured.");
+  // Keep PKCE storage on the existing renderer origin. Only Ink Build owns the return link.
+  const origin = window.desktopBridge
+    ? window.location.protocol === "t3code-dev:"
+      ? "inkbuild-dev://app"
+      : "inkbuild://app"
+    : window.location.origin;
   const authorizeUrl = await inkAccount.beginSignIn({
-    redirectUri: `${window.location.origin}${AUTHKIT_CALLBACK_PATH}`,
+    redirectUri: `${origin}${AUTHKIT_CALLBACK_PATH}`,
     returnTo,
     ...options,
   });

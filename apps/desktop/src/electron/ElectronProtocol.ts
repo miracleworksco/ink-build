@@ -28,7 +28,7 @@ export function getDesktopScheme(isDevelopment: boolean): string {
 const DESKTOP_PRODUCTION_ALIAS_SCHEME = "inkbuild";
 const DESKTOP_DEVELOPMENT_ALIAS_SCHEME = "inkbuild-dev";
 
-function getDesktopAliasScheme(isDevelopment: boolean): string {
+export function getDesktopAliasScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_ALIAS_SCHEME : DESKTOP_PRODUCTION_ALIAS_SCHEME;
 }
 

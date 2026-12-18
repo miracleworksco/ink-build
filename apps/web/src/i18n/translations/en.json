@@ -11500,6 +11500,7 @@
   "a707480bc6b4d1ff": "Could not import DPoP private key.",
   "71ef516a6e88d519": "Could not load DPoP proof key.",
   "3f9563182b529c14": "Could not sign DPoP proof.",
+  "c870f332717d2183": "Could not sign in. Try again.",
   "ff1dd4ea3170126c": "Could not check relay client availability.",
   "d65253205c9f4a93": "Could not confirm relay client installation.",
   "4a5bb477d80642f2": "Relay client installation was cancelled.",
@@ -17508,7 +17509,7 @@
   "1b2a12d47dc6cae3": "3D viewer quality",
   "271368293f28803c": "Welcome",
   "47707c446d5d4f6b": "Skip for now",
-  "5a0d076e40bea375": "Sign in to your Ink account",
+  "8450121ebdfa1dae": "Create account",
   "d8331ab6b65b3c91": "Shape",
   "42c550438a206e01": "Color",
   "aa2bccb8210fafaa": "Connection timed out",
@@ -18241,8 +18242,6 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
-  "148bdf408bc16284": "The t3 command is unavailable.",
-  "1fd1fd941607f813": "Failed to load the t3 command state.",
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",
   "cd762e21e23327b2": "Failed to load desktop server exposure state.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",
@@ -18315,6 +18314,7 @@
   "4786d4cff4f0aab7": "Ink account",
   "0724078d81d73aeb": "One account for ink.build, the ink MCP server, Ink Build, and Ink Connect across your devices.",
   "78a1a02732fc74e8": "Sign out",
+  "5a0d076e40bea375": "Sign in to your Ink account",
   "4640f697bfdc6447": "approvals",
   "cba84391fe8c5d31": "input requests",
   "ff97ee611373f57a": "completions",
@@ -19430,9 +19430,8 @@
   "2b36dc7c5be8ad4e": "Next media",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
-  "7c3e52ee546e5524": "Feedback for Miracle Works",
   "4ebe43b07da34ce0": "Earlier feedback",
-  "653022ff2cfedac7": "Send this report to Miracle Works?",
+  "d7d85a56c67e4c9d": "Send this report to the Ink Build team?",
   "87d0ae0723ba75d1": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
   "03c1eb603c112f47": "Don't send",
@@ -24729,7 +24728,6 @@
     ],
     "."
   ],
-  "c870f332717d2183": "Could not sign in. Try again.",
   "4591b4cd227d043e": "Installed · up next",
   "0275eb1124b6ad4a": "Up next",
   "8eacea665a81477b": "Not set up",
@@ -24903,8 +24901,7 @@
   ],
   "b56e9401514cd4dd": "Could not finish setup",
   "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
-  "95a45a17ae75957a": "No agent needed to explore the starter projects",
-  "6736fa884520a914": "Projects · after your first agent is ready",
+  "1f8486f9b5a75976": "Could not save usage access",
   "1f74cd45f7738988": "Explore starter projects",
   "20ef7845b99603bb": "Importing…",
   "e15b25bd53fb80a4": [
@@ -24931,6 +24928,21 @@
   ],
   "642ecfa8af2c8496": "Import threads and start",
   "ac9167d5a510730a": "Start",
+  "95a45a17ae75957a": "No agent needed to explore the starter projects",
+  "6736fa884520a914": "Projects · after your first agent is ready",
+  "39d731a8b5964c3a": [
+    "Show ",
+    [
+      "provider"
+    ],
+    " usage"
+  ],
+  "7ac58436f5160390": [
+    "Reads: ",
+    [
+      "source"
+    ]
+  ],
   "6bb4f61dd7ada5b5": "You're set.",
   "7d5509b89344d487": [
     [
@@ -24988,7 +25000,6 @@
   "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Add more agents",
   "df94c015517e1027": "Set up an agent",
-  "1f8486f9b5a75976": "Could not save usage access",
   "76b95046237ec3d3": [
     "Could not check projects. ",
     [
@@ -25165,6 +25176,7 @@
     ]
   ],
   "e91952ce5869d80c": "now",
+  "216ab7514aea1d61": "Start without an agent",
   "4e145ce5456f1f25": [
     "Import projects from ",
     {
@@ -25172,21 +25184,8 @@
       "v": "v"
     }
   ],
-  "216ab7514aea1d61": "Start without an agent",
-  "39d731a8b5964c3a": [
-    "Show ",
-    [
-      "provider"
-    ],
-    " usage"
-  ],
+  "c03c1586835ffc23": "Permissions & preferences",
   "b08fe0072e9e752c": "See how much you’ve used and any available limits.",
-  "7ac58436f5160390": [
-    "Reads: ",
-    [
-      "source"
-    ]
-  ],
   "3d06862cd659bf32": [
     "Ink Build sends no product usage telemetry. See the",
     " ",
@@ -25267,37 +25266,6 @@
     "in this terminal."
   ],
   "9d9b9624c7bd95df": "Other folders",
-  "cf0f6af764c149e2": [
-    "Added to ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Open a new terminal to use",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "t3"
-    },
-    "."
-  ],
-  "aa11fcec9c893353": [
-    "Use ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3"
-    },
-    " from any terminal. Adds one line to",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "."
-  ],
-  "f5d986fad54b4670": "Add to PATH",
   "7f5a37821edc1814": "Allowed",
   "86a2917f997a6e61": "Allow",
   "7293917d0331ceb3": "Could not check permissions. We'll try again automatically.",
@@ -28819,6 +28787,8 @@
     ],
     "'s cookies for this import."
   ],
+  "02c6bfdbeb8fe84f": "Access is still required. Quit and reopen Ink Build if you just allowed it, then retry the import.",
+  "b6bea6ce43bd3d0d": "If access doesn't update after you allow it, quit and reopen Ink Build, then retry the import.",
   "e4955b221bd7c8ed": "You've reached the profile limit. Choose an existing profile to import into.",
   "85ad4f28189b521f": "From",
   "d61bde17529b8cf1": "Into",
@@ -28953,6 +28923,22 @@
     " is open, so its cookies can’t be read yet. Quit it, then continue."
   ],
   "33e46d95a6e43975": "I’ve quit it",
+  "94dbb0437eafaac2": [
+    "Let Ink Build read ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "’s cookies"
+  ],
+  "5761c1ec07f0500d": [
+    "To import cookies from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", Ink Build needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
+  ],
   "defcbc970d66a405": [
     "Import from ",
     {
@@ -29067,43 +29053,6 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Could not install t3",
-  "53d25c6a8148e181": "Could not remove t3",
-  "c5e4d388ae5d901d": "Could not add t3 to PATH",
-  "497204e7b2dfae2d": [
-    "Installed at ",
-    [
-      "path"
-    ],
-    ". Open a new terminal to use it."
-  ],
-  "08a21c563e58a6e1": [
-    "Installed at ",
-    [
-      "path"
-    ],
-    " and added to PATH in ",
-    [
-      "file"
-    ],
-    ". Open a new terminal to use it."
-  ],
-  "0f4950bf5da43e32": [
-    "Installed at ",
-    [
-      "path"
-    ],
-    ", which is not on your PATH yet."
-  ],
-  "06d1d1d6663b2bf2": [
-    "Installed at ",
-    [
-      "path"
-    ],
-    ", which is not on your PATH yet. Add its folder to your PATH to run `t3`."
-  ],
-  "9fcba6ab75be131d": "Remove",
-  "5a7141d30e272792": "Install",
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
@@ -31162,9 +31111,9 @@
   "30744965b7824336": "Off",
   "67b629d0f2dcabdb": "When I ask",
   "7649181bd2173f19": "Automatic",
-  "59f58446efb79af8": "No feedback is sent. Automatic mode shares only a problem category and product area with Miracle Works. Written reports always need approval.",
-  "d94b6671d3376df0": "Review the exact report before sending it to Miracle Works. No chat history or files are attached.",
-  "a4c5f49fc8a2fe50": "Share only the problem category and product area with Miracle Works automatically. Written details need approval. No account, chat history or files are attached.",
+  "9be935330f38a0a3": "No feedback is sent. Automatic mode shares only a problem category and product area with the Ink Build team. Written reports always need approval.",
+  "cf3da89559baee79": "Review the exact report before sending it to the Ink Build team. No chat history or files are attached.",
+  "1a37448f8fd26131": "Share only the problem category and product area with the Ink Build team automatically. Written details need approval. No account, chat history or files are attached.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
@@ -31183,6 +31132,7 @@
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
   "bfe8496c33b2169d": "Background compaction",
+  "239e99c0da9d42d6": "Agents reach HTTP MCP servers through Ink Build, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
   "cb5db2c42258e1d0": "On a Mac, clone new worktrees from a checkout cached in the Ink Build home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
@@ -31198,6 +31148,24 @@
       "c": "Sharing & access"
     },
     ". Turning it off stops all guest links."
+  ],
+  "b83ab0cf9369ccd3": [
+    "Let the Device panel lease simulators and emulators from your own",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Simlock"
+    },
+    " ",
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. Ink Build never installs Simlock."
   ],
   "3836976622328d61": "What agents here may do there",
   "b20c269e7ad96f42": "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
@@ -31480,10 +31448,13 @@
   ],
   "a49a651079f9664d": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
   "eee9cceb562f819c": "Couldn't change this setting.",
+  "a5caba61afff6241": "Run agents on this computer. Turn off to use Ink Build only with remote environments.",
   "6dae9abc78e31699": "Turned off. Agents only run in remote environments.",
   "c876a52d35e9bda6": "Local environment",
   "98f22d2462790e6b": "Turn off local environment?",
   "b0923967c1b81c03": "Turn on local environment?",
+  "1ba105dfc0684810": "Ink Build will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "446de7604fcfa2f3": "Ink Build will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Restart and turn off",
   "6cf55bab5d92fa90": "Restart and turn on",
   "46d479d1b152442f": [
@@ -31744,7 +31715,7 @@
   "0f9de8001f153304": "Automatic (mixed)",
   "3ce0179b0a9e5c69": "No providers available",
   "aee9e20e0eff89be": "Where new threads in this project start.",
-  "fe36b9c792852ca1": "Where new threads start. Projects and their t3.json can override it.",
+  "50acbf42ebdbcd7b": "Where new threads start. Project settings can override this.",
   "7e8a1d4610743a59": "Reset default workspace to default",
   "8a0d63098b57730b": "Default workspace",
   "8c7ad7f810c97e18": "Unavailable",
@@ -31775,7 +31746,7 @@
   "2d16a9e7dc76fa4f": "Default pull request merge method",
   "6654edf7c3238f59": "Last selected",
   "79f4de2e5f7f5a95": "How new worktrees in this project populate git submodules.",
-  "f57d3bd76279358a": "How new worktrees populate git submodules. Projects and their t3.json can override it.",
+  "e6511417bbabbcc2": "How new worktrees populate git submodules. Project settings can override this.",
   "cd0d6666e9f8a577": "Reset worktree submodules to default",
   "c6cf90f7bf8cd51f": "Worktree submodules",
   "2c2b437431e4cd1d": "No providers available",
@@ -31944,15 +31915,7 @@
     ],
     " command"
   ],
-  "f206891e124c77b0": [
-    "This project's ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3.json"
-    },
-    " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
-  ],
+  "fe371387d551decf": "This project sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again.",
   "8e73b883d41d4102": "Off",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
@@ -33745,6 +33708,7 @@
   ],
   "d75009ff8e9d41d5": "Custom",
   "636bd8a40cf879c5": "Inherits",
+  "eea091611d5bde74": "Repository configuration",
   "3c99f6570374198e": "Default",
   "4a83e6aa0f812ca9": [
     [
@@ -34082,7 +34046,7 @@
     ],
     ". Some settings and features follow its policy."
   ],
-  "f21837892a7c1322": "See your agents, import projects, and set up your phone.",
+  "c7cb0ac526b7ed74": "Review your agents and import projects.",
   "4caaafb5bd6e5556": "Legal",
   "4e898aa68746527e": "How we handle your data. Ink Build sends no product usage data by default.",
   "839480a750be0623": [
@@ -34092,6 +34056,7 @@
     ]
   ],
   "057d84833e45e0da": "The terms that apply when you use Ink Build and Ink Cloud.",
+  "8144a273b0e12de7": "Notices for dependencies, assets, and optional tools used by Ink Build.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -36815,7 +36780,7 @@
   "e84e6c201ab89df1": "Reset to inherited value",
   "4bec371d2bc40155": "Mixed across selected environments",
   "3e5dfaef8d5cc08a": "Overridden for this project",
-  "d8e7674da43f3186": "Inherited from the repository's t3.json",
+  "74d3e63fbb874956": "Inherited from the repository configuration",
   "c4477849dc0359c1": "Inherited from environment",
   "84fa83b8efce4497": [
     "Inherited from ",
@@ -36969,7 +36934,7 @@
   "97da9f198299a802": "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
   "2daed4667c7dad3b": "default workspace mode draft local worktree",
   "bc2c491bd598d957": "Submodules",
-  "8eebb69fcd317398": "git submodule init recursive top-level none worktree t3.json",
+  "59fe06d3c5c0334d": "git submodule init recursive top-level none worktree project",
   "1e665270ce85b8a5": "Start from remote",
   "67470327cb21eb7f": "new worktrees start remote origin latest fetched branch local",
   "00c6864b8b2efc98": "Add project starts in",
@@ -36984,8 +36949,6 @@
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
-  "57e546f4a6e5972e": "t3 command",
-  "53950e7deed2d40e": "cli terminal shell path install command line",
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
   "c3bdc69d53bbc007": "Privacy policy",
@@ -36995,7 +36958,7 @@
   "4a235d1b7925d25e": "OTel OTLP telemetry export endpoints logs traces metrics Grafana",
   "d3a00fc347fc59c0": "health doctor restart webgpu plugins capabilities copy diagnostics support",
   "ed563ada609c0b4a": "logs traces processes resource history failures spans cpu memory",
-  "824ec4f19424b786": "report bug missing parts ink miracle works send feedback agents tools automatic when i ask",
+  "47a02a0ec0c32e3f": "report bug missing parts ink build team send feedback agents tools automatic when i ask",
   "5201b8c26ff58c79": "keyboard shortcuts hotkeys commands bindings json",
   "fd99201d73f2bd1d": "window capture screenshot",
   "e3a45cb8f4591ace": "Include app text",
@@ -40180,8 +40143,6 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-  "8450121ebdfa1dae": "Create account",
-  "c03c1586835ffc23": "Permissions & preferences",
   "75b1e7b6fc043595": [
     [
       "organization"
@@ -40526,24 +40487,6 @@
   ],
   "b66d07bf6f42efe0": "This machine cannot clone from a link. Update Ink Build on it, or clone the repository from the command palette.",
   "1ee594b836903e75": "Update your Ink Build servers to browse pull requests.",
-  "02c6bfdbeb8fe84f": "Access is still required. Quit and reopen Ink Build if you just allowed it, then retry the import.",
-  "b6bea6ce43bd3d0d": "If access doesn't update after you allow it, quit and reopen Ink Build, then retry the import.",
-  "94dbb0437eafaac2": [
-    "Let Ink Build read ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "’s cookies"
-  ],
-  "5761c1ec07f0500d": [
-    "To import cookies from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", Ink Build needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
-  ],
   "6e0d49a4d3258857": "Restart Ink Build to finish connecting your shortcut.",
   "bb7e468bacf9d703": "Allow Ink Build to read your desktop settings. You'll review any changes here before saving.",
   "6094906491f98dd3": "Ink Build also reads any files included by this file.",
@@ -40557,14 +40500,6 @@
     "to free up the keys."
   ],
   "b466f9838c04f709": "Eligible usage in Ink Build uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
-  "1d06b458581d4c5e": [
-    "Another t3 at ",
-    [
-      "path"
-    ],
-    " runs first in a new terminal. Remove it to use Ink Build's."
-  ],
-  "52d50e29039f3bbb": "Run Ink Build's CLI as `t3` from any terminal.",
   "69be4bd63396932b": [
     "Managed by Ink Build · v",
     [
@@ -40617,25 +40552,6 @@
   "4ecbe29544c8f7c8": "Reset open pull requests in Ink Build to default",
   "abf92dd5438fa1ed": "Open pull requests in Ink Build",
   "99d0ba4c4be51c16": "Ink Build does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
-  "239e99c0da9d42d6": "Agents reach HTTP MCP servers through Ink Build, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "b83ab0cf9369ccd3": [
-    "Let the Device panel lease simulators and emulators from your own",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    " ",
-    "pool, added in",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Devices"
-    },
-    ". An alpha that may change or break. Ink Build never installs Simlock."
-  ],
   "2c0ad8a7c07dbaa6": "Link another machine running Ink Build, such as a VPS, so agents here can launch and drive threads there.",
   "1ad396af0a64d358": [
     "Revoke \"Ink Build · …\" in ",
@@ -40644,9 +40560,6 @@
     ],
     "'s Sharing & access to end the session there too."
   ],
-  "a5caba61afff6241": "Run agents on this computer. Turn off to use Ink Build only with remote environments.",
-  "1ba105dfc0684810": "Ink Build will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
-  "446de7604fcfa2f3": "Ink Build will restart and start running a server on this computer again.",
   "ac387ceba253f344": [
     "Add ",
     [
@@ -40695,8 +40608,6 @@
     },
     " to manage its secret providers."
   ],
-  "5f64d9c184b4a3fb": "How we handle your data, including the pseudonymous product usage data Ink Build collects.",
-  "8144a273b0e12de7": "Notices for dependencies, assets, and optional tools used by Ink Build.",
   "d9760ea71e7e2f51": [
     "Ink Build already uses this for \"",
     [

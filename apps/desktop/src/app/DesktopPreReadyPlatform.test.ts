@@ -127,8 +127,13 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "build.ink.InkBuild.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/build.ink.InkBuild/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.desktopEntry ?? "", "Name=Ink Build (Beta)");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+        assert.include(identity.desktopEntry ?? "", "Name=Ink Build\n");
+        assert.include(
+          identity.desktopEntry ?? "",
+          "MimeType=x-scheme-handler/inkbuild;x-scheme-handler/t3code;",
+        );
+        assert.notInclude(identity.desktopEntry ?? "", "NoDisplay=true");
+        assert.deepInclude(appendSwitchMock.mock.calls, ["enable-features", "Vulkan"]);
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/build.ink.InkBuild.desktop.png",
@@ -142,6 +147,26 @@ describe("DesktopPreReadyPlatform", () => {
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
+
+  it.effect.each([false, true])(
+    "merges existing features before ready (disable-gpu: %s)",
+    (disabled) => {
+      hasSwitchMock.mockImplementation(
+        (name: string) => name === "enable-features" || (name === "disable-gpu" && disabled),
+      );
+      getSwitchValueMock.mockReturnValue("Other<Trial");
+      return Effect.gen(function* () {
+        yield* DesktopPreReadyPlatform.make;
+        assert.deepEqual(
+          appendSwitchMock.mock.calls.filter(([name]) => name === "enable-features"),
+          disabled ? [] : [["enable-features", "Other<Trial,Vulkan"]],
+        );
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(DesktopConfig.layerTest({})),
+      );
+    },
+  );
 
   it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
     "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",

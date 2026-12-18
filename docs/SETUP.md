@@ -21,4 +21,4 @@ You can add separate work and personal accounts in Settings → Providers. Check
 
 ## Optional Ink account
 
-Local projects work without an account. To enable sign-in in a source build, set `INK_WORKOS_AUTHKIT_DOMAIN=https://auth.ink.build` and `INK_WORKOS_CLIENT_ID` in the root .env file before building. Use a public PKCE client registered for your callback URL (`<origin>/auth/callback` for web or `t3code://app/auth/callback` for desktop). Never include a client secret. Ink Cloud settings can check your balance and available tools. Linking environments also requires a configured relay.
+Local projects work without an account. To enable sign-in in a source build, set `INK_WORKOS_AUTHKIT_DOMAIN=https://auth.ink.build` and `INK_WORKOS_CLIENT_ID` in the root .env file before building. Use a public PKCE client registered for your callback URL (`<origin>/auth/callback` for web or `inkbuild://app/auth/callback` for desktop and `inkbuild-dev://app/auth/callback` for desktop development). Never include a client secret. Ink Cloud settings can check your balance and available tools. Linking environments also requires a configured relay.

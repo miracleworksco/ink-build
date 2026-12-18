@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpRouter } from "effect/http";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -27,11 +28,13 @@ import {
   BUNDLE_REVISION_HEADER,
   InkEngineService,
   InkEngineStartupError,
+  layer as inkEngineLayer,
   acquireInkEnginePool,
   classifyEngineFailureHint,
   createInkEnginePool,
   createStderrRingBuffer,
   getActiveInkMcpServers,
+  sessionInkMcpServers,
   resolveInkEngineLaunch,
   spawnInkEngine,
   type SpawnedInkEngine,
@@ -424,9 +427,63 @@ describe("engine recovery", () => {
 });
 
 describe("InkEngineService", () => {
+  effectIt.effect(
+    "registers the service while the default engine is still waiting to report ready",
+    () => {
+      const cwd = makeTempDir("ink-stalled-project-");
+      const engine = NodePath.join(cwd, "ink-engine");
+      // Wait for stdin to close instead of emitting a ready line.
+      writeExecutableScript(engine, "#!/bin/sh\nread -r line\n");
+      vi.stubEnv("INK_ENGINE_BIN", engine);
+      vi.stubEnv("INK_PROJECT_DIR", cwd);
+      vi.stubEnv("INK_ENGINE_STARTUP_TIMEOUT_MS", "2000");
+      return Effect.gen(function* () {
+        const service = yield* InkEngineService;
+        expect(service.status()).toMatchObject({ bootState: "starting", startupAttempts: 1 });
+        expect(service.activeProjectRoots()).toContain(NodeFS.realpathSync(cwd));
+      }).pipe(
+        Effect.provide(inkEngineLayer),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(ServerConfig.ServerConfig, {
+          cwd,
+        } as ServerConfig.ServerConfig["Service"]),
+        Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+      );
+    },
+  );
+
   it("returns no MCP servers when no engine is active", () => {
     expect(getActiveInkMcpServers()).toEqual([]);
   });
+
+  effectIt.effect("includes the viewer in a session prepared during default startup", () =>
+    Effect.gen(function* () {
+      const project = makeTempDir();
+      const started = Promise.withResolvers<SpawnedInkEngine>();
+      const pool = yield* acquireInkEnginePool({
+        defaultProject: project,
+        toolbelt: { ...EMPTY_TOOLBELT, inkBin: "/tools/ink" },
+        spawnEngine: () => started.promise,
+      });
+      const pending = pool.startDefault();
+      const session = yield* Effect.forkChild(sessionInkMcpServers(project), {
+        startImmediately: true,
+      });
+      started.resolve({
+        child: null,
+        endpoint: {
+          project,
+          apiUrl: "http://127.0.0.1:41001",
+          apiToken: "unused",
+          mcpUrl: "http://127.0.0.1:41001/mcp",
+          mcpToken: "unused",
+          inkCli: null,
+        },
+      });
+      yield* Effect.promise(() => pending);
+      expect(yield* Fiber.join(session)).toMatchObject([{ name: "ink-viewer" }, { name: "ink" }]);
+    }),
+  );
 
   effectIt.effect("keeps the CLI while the viewer starts or reports a different project", () =>
     Effect.gen(function* () {
@@ -443,6 +500,11 @@ describe("InkEngineService", () => {
         { name: "ink", transport: { type: "stdio", command: "/tools/ink", args: ["mcp"] } },
       ];
       expect(getActiveInkMcpServers(project)).toMatchObject(cli);
+      const session = yield* Effect.forkChild(sessionInkMcpServers(project), {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Fiber.join(session)).toMatchObject(cli);
       started.resolve({
         child: null,
         endpoint: {

@@ -25,7 +25,7 @@ export const FeedbackToolkit = Toolkit.make(
   Tool.make("ink_feedback", {
     ...shared,
     description:
-      "Report an Ink Build problem to Miracle Works. Automatic reports take only kind and subject. Use missing_capability for gaps in Ink Parts. For a report the user asks to send, set userRequested to true and summarize the issue in expected, actual and workaround. They review those fields before sending. Never include names, files, chat quotes, secrets or private project details.",
+      "Report a product issue to the Ink Build team. Automatic reports take only kind and subject. Use missing_capability for gaps in Ink Parts. For a report the user asks to send, set userRequested to true and summarize the issue in expected, actual and workaround. They review those fields before sending. Never include names, files, chat quotes, secrets or private project details.",
     parameters: FeedbackInput,
     success: Schema.Union([FeedbackSubmitResult, FeedbackAwaitingApproval]),
   })

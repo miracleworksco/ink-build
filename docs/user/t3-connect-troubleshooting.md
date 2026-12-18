@@ -7,14 +7,14 @@ An Ink Connect connection passes through four stages:
 3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
 4. **Ink Build on the host** answers.
 
-When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
+When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**. Start with the first failed stage. On the host, check **Settings → Sharing & access**.
 
 ## The host's tunnel is offline
 
 Ink Connect could not reach the host's tunnel (host is asleep/offline, Ink Build isn't running, or outbound port 7844 is blocked).
 
 1. Confirm the host is awake and running Ink Build.
-2. Run `t3 connect status` on the host.
+2. Check that Ink Connect is enabled in **Settings → Sharing & access** on the host.
 3. If the host was offline for 7+ days on an older version, start and update Ink Build on the host to recreate its tunnel.
 
 ## Port 7844 is blocked on the host
@@ -26,17 +26,17 @@ Ink Connect could not reach the host's tunnel (host is asleep/offline, Ink Build
 
 ## The tunnel works, but Ink Build does not answer
 
-The tunnel is up, but Ink Build didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
+Ink Build didn't respond on `127.0.0.1`. Check that the server has finished starting, the port is correct and the server accepts loopback connections.
 
-Restart Ink Build on the host (`t3 service restart` for a background service) and run `t3 connect status`.
+Restart Ink Build or its background service, then check **Settings → Sharing & access**.
 
 ## The Ink Connect address does not resolve or answer
 
 The host's Ink Connect address failed DNS, TLS, connection, or timed out.
 
-1. Confirm the host is online and run `t3 connect status`.
+1. Confirm the host is online and check its Ink Connect status.
 2. If only the host fails, check DNS/VPN/proxy (stale DNS caches clear in ~30 minutes).
-3. If the address no longer points to this host, re-link it: toggle **Ink Connect** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
+3. If the address no longer points to this host, toggle **Ink Connect** off and on in **Settings → Sharing & access** to link it again.
 
 ## This device can't reach Ink Connect
 
@@ -48,11 +48,11 @@ The issue is on the client device's network:
 
 ## Sign-in, account, or link problems
 
-- **Different account**: Sign in to the same Ink Connect account on both sides (on host: `t3 connect logout && t3 connect`).
-- **Ink Connect disabled on host**: Turn on **Settings → Sharing & access → Ink Connect** or run `t3 connect`.
-- **Link not yet applied**: Restart Ink Build on the host (`t3 service restart` or restart desktop app).
+- **Different account**: Sign in to the same Ink Connect account on both sides.
+- **Ink Connect disabled on host**: Turn on **Settings → Sharing & access → Ink Connect**.
+- **Link not yet applied**: Restart Ink Build on the host.
 - **Expired session**: Sign out of Ink Connect and sign back in.
-- **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host.
+- **Waiting for device approval**: Approve the displayed code from an existing device.
 - **Machine limit reached**: Deregister an unused host, then restart the host.
 
 ## The clock is off
@@ -68,13 +68,13 @@ Update Ink Build on the host machine.
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host, then restart the host.                                                                             |
-| `auth_invalid` / `invalid_bearer`                | Run `t3 connect login` (or `t3 connect logout && t3 connect`), then restart the server.                                       |
+| `auth_invalid` / `invalid_bearer`                | Sign out of Ink Connect and sign back in, then restart the server.                                                            |
 | Expired or invalid link proof                    | Sync system clock, update Ink Build, and restart.                                                                             |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
-| HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
+| HTTP 408, 429, or 5xx                            | Wait a few minutes for automatic retry.                                                                                       |
 
-After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`).
+After fixing a permanent error, restart Ink Build or its background service on the host.
 
 ## Report a problem
 
-[Report a bug](https://github.com/miracleworksco/ink-build/issues) with the error and trace ID, if shown. Remove personal details and pairing links before sharing diagnostics.
+[Report a bug](https://github.com/miracleworksco/ink-build/issues/new/choose) with the error and trace ID, if shown. Remove personal details and pairing links before sharing diagnostics.

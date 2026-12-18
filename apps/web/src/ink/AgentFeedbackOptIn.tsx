@@ -28,15 +28,16 @@ export function useOnboardingFeedback(environmentId: EnvironmentId, config: Serv
 
   const saved = config.settings.inkFeedback;
   const configured = saved.configured || saved.mode !== "off";
+  const checked = choice ?? (!configured || saved.mode === "auto");
   return {
-    checked: choice ?? (!configured || saved.mode === "auto"),
+    checked,
     onCheckedChange: setChoice,
     save: async () => {
       // Keep existing settings, including "on-request", unless the user changes the switch.
       if (choice === undefined && configured) return;
       const result = await persist({
         environmentId,
-        input: { patch: { inkFeedback: { mode: choice === false ? "off" : "auto" } } },
+        input: { patch: { inkFeedback: { mode: checked ? "auto" : "off" } } },
       });
       if (result._tag === "Failure") throw new Error("Could not save feedback preference");
     },

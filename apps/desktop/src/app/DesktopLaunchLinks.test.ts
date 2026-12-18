@@ -303,9 +303,13 @@ it.effect("provider auth deep links navigate and reveal the running desktop", ()
   );
 });
 
-it.effect.each(["open-url", "second-instance"] as const)(
-  "routes a branded inkbuild: sign-in callback from %s like its t3code: twin",
-  (entry) => {
+it.effect.each([
+  { entry: "open-url", platform: "darwin" },
+  { entry: "second-instance", platform: "darwin" },
+  { entry: "second-instance", platform: "linux" },
+] as const)(
+  "routes a branded inkbuild: sign-in callback from $entry on $platform",
+  ({ entry, platform }) => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const revealed = Promise.withResolvers<void>();
     const loadURL = vi.fn(async (_url: string) => undefined);
@@ -333,7 +337,7 @@ it.effect.each(["open-url", "second-instance"] as const)(
       if (entry === "open-url") assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,
-      Effect.provide(layerDesktopLaunchLinks(false, [], "darwin", undefined, undefined, listeners)),
+      Effect.provide(layerDesktopLaunchLinks(false, [], platform, undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),

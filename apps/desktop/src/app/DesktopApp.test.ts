@@ -343,6 +343,33 @@ it.effect.each([false])(
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
+it.effect("does not create a CLI launcher on first launch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "ink-first-run-" });
+    const windowStarted = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: false,
+      activationStarted: yield* Deferred.make<void>(),
+      environment: {
+        path,
+        baseDir,
+        serverRoot: path.join(baseDir, "app.asar"),
+        appImagePath: Option.none(),
+      },
+      fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+      record: () => Effect.void,
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+    });
+    yield* Deferred.await(windowStarted);
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
+    assert.isFalse(yield* fs.exists(path.join(baseDir, "bin", "t3")));
+  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
 it.effect(
   "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
   () =>

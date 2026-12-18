@@ -172,7 +172,9 @@ export const make = Effect.gen(function* () {
               appVersion: Electron.app.getVersion(),
             }).displayName,
             execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+            isDevelopment: linux.isDevelopment,
+            visible:
+              Option.isSome(appImagePath) && Option.isNone(linuxDesktopEntryConfig.launcherPath),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
           "utf8",
@@ -183,12 +185,22 @@ export const make = Effect.gen(function* () {
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
       }
-      // Chromium keeps only the last --disable-features value, so pass the merged list.
-      const disableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
+      // Chromium keeps only the last value of each feature switch.
+      const features = {
         env: process.env,
-        ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
         enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
         disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+      };
+      const enableFeatures = DesktopEarlyElectronStartup.resolveLinuxEnableFeaturesSwitch({
+        ...features,
+        disableGpu: Electron.app.commandLine.hasSwitch("disable-gpu"),
+      });
+      if (enableFeatures !== null) {
+        Electron.app.commandLine.appendSwitch("enable-features", enableFeatures);
+      }
+      const disableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
+        ...features,
+        ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
         readHyprctlVersionJson: () =>
           NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
             encoding: "utf8",
