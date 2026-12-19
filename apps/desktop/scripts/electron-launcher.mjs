@@ -20,7 +20,7 @@ const APP_BUNDLE_ID = isDevelopment
 const APP_PROTOCOL_SCHEMES = isDevelopment
   ? ["t3code-dev", "inkbuild-dev"]
   : ["t3code", "inkbuild"];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

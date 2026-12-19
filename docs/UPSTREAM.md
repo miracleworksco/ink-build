@@ -1,6 +1,6 @@
 # Ink Build and T3 Code
 
-Miracle Works maintains Ink Build as an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). The current upstream baseline is [v0.1.16](https://github.com/pingdotgg/t3code/tree/v0.1.16). See the [MIT License](../LICENSE), [attribution notice](../NOTICE) and [trademark guide](TRADEMARKS.md).
+Miracle Works maintains Ink Build as an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). The current upstream baseline is [v0.1.17](https://github.com/pingdotgg/t3code/tree/v0.1.17). See the [MIT License](../LICENSE), [attribution notice](../NOTICE) and [trademark guide](TRADEMARKS.md).
 
 ## Updating from upstream
 

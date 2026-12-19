@@ -1,3 +1,4 @@
+import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -10,7 +11,8 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -65,6 +67,7 @@ import { useMiddleClickPasteGuard } from "../ink/inkMiddleClickGuard";
 import { showsAppSidebar } from "../ink/inkProjectsHome.logic";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
@@ -158,6 +161,7 @@ function RootRouteNotFoundView() {
 
 function RootRouteView() {
   useMiddleClickPasteGuard(INK_UI_FEATURES.stageBackdrop);
+  useBroadcastMode(window);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (
@@ -271,9 +275,10 @@ function RootRouteBranch() {
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
+  useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
-  const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
+  const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
@@ -335,10 +340,9 @@ function CopyErrorButton({ report }: { report: string }) {
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
+function errorMessage(error: unknown, m: M): string | null {
+  const detail = errorDisplayMessage(error, m);
+  if (detail !== null) return detail;
 
   if (typeof error === "string" && error.trim().length > 0) {
     return error;
@@ -391,7 +395,6 @@ function EventRouter({
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const serverConfig = useAtomValue(primaryServerConfigAtom);
   const serverWelcome = useAtomValue(primaryServerWelcomeAtom);
   const readPathname = useEffectEvent(() => pathname);
   const handledBootstrapThreadIdRef = useRef<string | null>(null);
@@ -404,6 +407,7 @@ function EventRouter({
       if (!payload.bootstrapProjectId || !payload.bootstrapThreadId) {
         return;
       }
+      const serverConfig = appAtomRegistry.get(primaryServerConfigAtom);
       const bootstrapProject = readProject(
         scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
       );

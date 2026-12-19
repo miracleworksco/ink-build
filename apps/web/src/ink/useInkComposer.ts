@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { useMobileSidebarSheetMounted } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { appendInlineContextReference } from "../lib/composerContextReferences";
+import { appendInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference } from "../lib/composerContextRecords";
 import { releaseDraftAttachment } from "../lib/attachmentUploadQueue";
 import { randomUUID } from "../lib/utils";

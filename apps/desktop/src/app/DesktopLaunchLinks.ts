@@ -75,7 +75,7 @@ export const make = Effect.gen(function* () {
   yield* electronApp.setPath("userData", userDataPath);
 
   // Interrupt before runtime construction because quit is asynchronous.
-  if (!(yield* electronApp.requestSingleInstanceLock)) {
+  if (!(yield* electronApp.requestSingleInstanceLock({}))) {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }

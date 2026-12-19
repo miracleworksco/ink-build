@@ -17,6 +17,7 @@ import {
 } from "./threadDetailsItems";
 
 const CODE_WORKFLOW_ITEMS = new Set<ThreadDetailsItemId>([
+  "workspace",
   "branch",
   "gitActions",
   "repositories",

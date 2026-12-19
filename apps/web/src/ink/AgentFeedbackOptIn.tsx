@@ -15,7 +15,10 @@ import { cn } from "../lib/utils";
 import { useEnvironmentScope } from "../state/session";
 import { serverEnvironment } from "../state/server";
 
-export function useOnboardingFeedback(environmentId: EnvironmentId, config: ServerConfig | null) {
+export function useOnboardingFeedback(
+  environmentId: EnvironmentId,
+  config: Pick<ServerConfig, "environment" | "managedPolicy" | "settings"> | null,
+) {
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [choice, setChoice] = useState<boolean>();

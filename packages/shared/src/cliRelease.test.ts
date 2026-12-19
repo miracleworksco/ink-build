@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  desktopDownloadPage,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("opens the Ink Build download page for both desktop channels", () => {
+    expect(desktopDownloadPage("latest")).toBe("https://ink.build/download");
+    expect(desktopDownloadPage("nightly")).toBe("https://ink.build/download?channel=nightly");
+  });
+
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [

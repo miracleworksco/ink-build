@@ -89,12 +89,26 @@ const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicy
   };
 };
 
+// A legacy policy can restrict reporting, but cannot consent to a different recipient.
+const withInkFeedbackPolicy = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  if (document.settings?.agentFeedback === undefined) return document;
+  const { agentFeedback, ...settings } = document.settings;
+  return {
+    ...document,
+    settings: {
+      inkFeedback: { value: { mode: "off" }, locked: agentFeedback.locked },
+      ...settings,
+    },
+  };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   input: ManagedPolicyDocument | undefined,
 ) {
-  const document = input === undefined ? undefined : withRetiredLinksSetting(input);
+  const document =
+    input === undefined ? undefined : withInkFeedbackPolicy(withRetiredLinksSetting(input));
   if (document === undefined) {
     return ManagedPolicy.of({
       path,

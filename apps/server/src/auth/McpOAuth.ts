@@ -216,7 +216,7 @@ export class McpOAuth extends Context.Service<
       readonly urls: McpOAuthUrls;
       readonly request: AuthMcpAuthorizationRequest;
     }) => Effect.Effect<AuthorizationRequest, McpOAuthPageError | McpOAuthRedirectError>;
-    /** A browser cookie session, or a T3 Connect session from the hosted app, that may approve. */
+    /** A browser cookie session, or a Ink Connect session from the hosted app, that may approve. */
     readonly approvingSession: (
       request: HttpServerRequest.HttpServerRequest,
       authorization: AuthorizationRequest,
@@ -379,7 +379,10 @@ const make = Effect.gen(function* () {
     const client = yield* parseClientId(request.client_id ?? "");
     if (client === undefined) {
       return yield* new McpOAuthPageError({
-        description: "This sign-in link names an unknown app. Start the sign-in again from it.",
+        // A local link opened on another computer reaches that computer's own server.
+        description: LOOPBACK_HOSTNAMES.has(new URL(urls.issuer).hostname)
+          ? "This Ink Build server doesn't recognize the app. If your agent runs on another computer, open this link on that computer."
+          : "This sign-in link names an unknown app. Start the sign-in again from it.",
       });
     }
     if (client.peerLink && linksDisabled !== undefined) {

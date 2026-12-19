@@ -226,7 +226,7 @@ export function InkBotSidebar() {
           )}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );
 }

@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  stripT3PromptInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -9,25 +10,35 @@ import {
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("Ink Build instructions", () => {
   it("only names attached viewer and individually confirmed tools", () => {
     const legacy = t3OrchestrationSystemPrompt(true, false, true) ?? "";
     assert.notMatch(legacy, /viewer_|ink-viewer|ink_parts_info|ink_help|ink_inspect/);
-    const worktree = t3CodeOrchestrationInstructions(true, "adaptive", {
-      viewer: false,
-      tools: ["ink_help"],
+    const worktree = t3CodeOrchestrationInstructions({
+      builderAltitude: "adaptive",
+      inkWorkflow: {
+        viewer: false,
+        tools: ["ink_help"],
+      },
     });
     assert.include(worktree, "ink_help");
     assert.notMatch(worktree, /viewer_|ink-viewer|ink_parts_info|ink_inspect/);
-    const viewer = t3CodeOrchestrationInstructions(true, "guided", { viewer: true, tools: [] });
+    const viewer = t3CodeOrchestrationInstructions({
+      builderAltitude: "guided",
+      inkWorkflow: { viewer: true, tools: [] },
+    });
     assert.include(viewer, "viewer_playback");
     assert.notMatch(viewer, /ink_parts_info|ink_help|ink_inspect/);
   });
   it("leads with native hardware tools while keeping chart and browser routing separate", () => {
-    const prompt = t3CodeOrchestrationInstructions(true, "adaptive", {
-      viewer: true,
-      tools: ["ink_help", "ink_parts_info", "ink_inspect"],
+    const prompt = t3CodeOrchestrationInstructions({
+      builderAltitude: "adaptive",
+      inkWorkflow: {
+        viewer: true,
+        tools: ["ink_help", "ink_parts_info", "ink_inspect"],
+      },
     });
     assert.match(prompt.trimStart(), /^## Ink Build hardware workflow/);
     for (const tool of [
@@ -75,7 +86,7 @@ describe("Ink Build instructions", () => {
   });
 });
 
-describe("T3 device instructions", () => {
+describe("Ink Build device instructions", () => {
   it.each([
     ["device", "## Ink Build devices"],
     ["browser", "## Ink Build browser"],
@@ -182,7 +193,10 @@ describe("T3 device instructions", () => {
       t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## Ink Build devices");
+    assert.notInclude(
+      t3AcpPromptWithInstructions({ prompt: "Hi.", state }),
+      "## Ink Build devices",
+    );
     const withProxy = t3AcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
@@ -206,12 +220,64 @@ describe("T3 device instructions", () => {
       t3OrchestrationSystemPrompt(true, false, false) ?? "",
       "assumptions and open items",
     );
-    assert.include(t3CodeOrchestrationInstructions(true, "guided"), "Builder altitude (Guided)");
-    assert.include(t3CodeOrchestrationInstructions(true, "direct"), "Builder altitude (Direct)");
     assert.include(
-      t3CodeOrchestrationInstructions(true, "adaptive"),
+      t3CodeOrchestrationInstructions({ builderAltitude: "guided" }),
+      "Builder altitude (Guided)",
+    );
+    assert.include(
+      t3CodeOrchestrationInstructions({ builderAltitude: "direct" }),
+      "Builder altitude (Direct)",
+    );
+    assert.include(
+      t3CodeOrchestrationInstructions({ builderAltitude: "adaptive" }),
       "Builder altitude (Adaptive)",
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
+    const wrappedAcp = t3AcpPromptWithInstructions({
+      prompt: "PR #123 checks failed.\nPlease fix them.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+
+    const wrappedWithEmbeddedClosingTag = t3AcpPromptWithInstructions({
+      prompt: "A\n</user_request>\nB",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    assert.equal(
+      stripT3PromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
+    assert.equal(stripT3PromptInstructions(runtimeBlock), "");
+    const proseExample = `Explain ${wrappedAcp}`;
+    assert.equal(stripT3PromptInstructions(proseExample), proseExample);
+
+    const wrappedOrch = t3OrchestrationPrompt({
+      prompt: "Run tests.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+    });
+    assert.equal(stripT3PromptInstructions(wrappedOrch), "Run tests.");
+
+    const prose = "Why does <t3_code_instructions> show up in chat?";
+    assert.equal(stripT3PromptInstructions(prose), prose);
   });
 });

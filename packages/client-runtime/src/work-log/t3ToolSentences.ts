@@ -1991,4 +1991,38 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Write\nWriting\nWrote\nInk Build feedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing Ink Build feedback",
+            completed: "Wrote Ink Build feedback",
+            failed: "Failed to write Ink Build feedback",
+            declined: "Declined to write Ink Build feedback",
+            stopped: "Stopped writing Ink Build feedback",
+            other: "Writing Ink Build feedback",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nInk Build tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching Ink Build tools",
+            completed: "Searched Ink Build tools",
+            failed: "Failed to search Ink Build tools",
+            declined: "Declined to search Ink Build tools",
+            stopped: "Stopped searching Ink Build tools",
+            other: "Searching Ink Build tools",
+          },
+        )}`,
+    },
+  ],
 ]);

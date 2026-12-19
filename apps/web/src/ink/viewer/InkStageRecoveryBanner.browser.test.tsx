@@ -240,6 +240,8 @@ describe("Ink Build viewer recovery banner", () => {
       useInkViewerStore.setState({ pendingChatPrompt: null });
     }
 
+    // Deny both paths. Chromium can still copy through the legacy fallback.
+    using fallback = vi.spyOn(document, "execCommand").mockReturnValue(false);
     const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
     const originalClipboard = navigator.clipboard;
     Object.defineProperty(navigator, "clipboard", {
@@ -258,6 +260,9 @@ describe("Ink Build viewer recovery banner", () => {
       await view.getByRole("button", { name: "Model unavailable" }).click();
       await view.getByRole("button", { name: "Copy details" }).click();
       await expect.element(view.getByRole("button", { name: "Copy failed" })).toBeVisible();
+
+      expect(writeText).toHaveBeenCalledWith(COMPILER_ERROR);
+      expect(fallback).toHaveBeenCalledWith("copy");
 
       // Neither a rejection nor a successful write settling after unmount may schedule a timer.
       let rejectPending: ((error: Error) => void) | null = null;

@@ -776,7 +776,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       // An unreachable direct address says nothing about the token, so keep
-      // it for the T3 Connect route rather than forcing a relay round trip.
+      // it for the Ink Connect route rather than forcing a relay round trip.
       if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
@@ -835,7 +835,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const direct = input.directConnection;
       let expiresAtEpochMs = input.expiresAtEpochMs;
       let now = yield* Clock.currentTimeMillis;
-      // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
+      // Past expiry the server has closed a Ink Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
         // getDpopToken reuses a cached token until it is within the skew of expiry.
@@ -863,9 +863,5 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   });
 });
 
-export const make = makeWithOptions();
-
 export const layerWithOptions = (options: RemoteEnvironmentAuthorizationOptions = {}) =>
   Layer.effect(RemoteEnvironmentAuthorization, makeWithOptions(options));
-
-export const layer = layerWithOptions();

@@ -19,7 +19,7 @@ import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
-export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
+const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
@@ -42,7 +42,7 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             const descriptor = status?.descriptor;
             if (status === null || descriptor === undefined) continue;
             const environmentId = entry.environment.environmentId;
-            // A route learned through T3 Connect is another address for the relay host.
+            // A route learned through Ink Connect is another address for the relay host.
             // An independently saved route can reach a different server with the same
             // environment id, such as a preview app that shares the home directory.
             const saved = registered.get(environmentId);
@@ -73,10 +73,10 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 );
 
 /**
- * Cuts a T3 Connect environment's retry backoff short once a fresh discovery health check
+ * Cuts a Ink Connect environment's retry backoff short once a fresh discovery health check
  * confirms the host is online again, such as when the user refocuses the app.
  */
-export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
+const wakeBackedOffDiscoveredEnvironments = Effect.fn(
   "connection.wakeBackedOffDiscoveredEnvironments",
 )(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -120,11 +120,11 @@ export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 });
 
 /**
- * Saves every compatible environment the T3 Connect account lists, so a signed-in client
+ * Saves every compatible environment the Ink Connect account lists, so a signed-in client
  * connects to all of them. A listing saves only in the relay generation it started in, so a
  * listing still in memory does not undo the sign-out cleanup.
  */
-export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
+const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
@@ -156,7 +156,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. An incompatible host
+            // A machine saved over another route gets no Ink Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
@@ -220,7 +220,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
-      // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
+      // account also lists, would be saved as a Ink Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.
       const platformApplied = yield* Deferred.make<void>();
       const markPlatformApplied = Deferred.succeed(platformApplied, undefined);
@@ -240,8 +240,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+  const layerServerConfigSubscription = Layer.succeed(RpcSession.ServerConfigSubscription, options);
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
+    Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
         options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},

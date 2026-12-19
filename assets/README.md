@@ -1,5 +1,7 @@
 # Brand icons
 
+For channel banners, profile pictures and design studies, see the [Ink Build brand guide](../docs/brand/README.md).
+
 Ink Build uses waving Nib for desktop, installer, touch and installed web app icons.
 Browser favicons use the Full Lip inkwell (60% fill, 1× wave). Keep favicons out of the
 web app manifest so installed apps show Nib even at small sizes.

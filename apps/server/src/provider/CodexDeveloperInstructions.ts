@@ -18,6 +18,7 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly inkWorkflow?: McpProviderSessionTools["inkWorkflow"];
+  readonly homeWidgets?: boolean;
 }
 
 const normalizeAvailability = (
@@ -56,6 +57,7 @@ export function buildCodexAdditionalContext(
       t3CodeOrchestrationSections(availability.nativeSubagents, {
         themeRouting: true,
         inkWorkflow: availability.inkWorkflow,
+        widgetRouting: availability.homeWidgets === true,
       }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },

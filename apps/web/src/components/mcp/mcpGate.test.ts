@@ -50,12 +50,12 @@ describe("resolveMcpGate", () => {
       kind: "open",
       mcpUrl: "https://prod-a1.t3coderelay.com/mcp",
     });
-    // A saved machine's address comes from T3 Connect, not from what it reports itself.
+    // A saved machine's address comes from Ink Connect, not from what it reports itself.
     expect(resolveMcpGate(saved)).toEqual({
       kind: "open",
       mcpUrl: "https://prod-b2.t3coderelay.com/mcp",
     });
-    // A disconnected saved machine follows T3 Connect's list. Offline or an unreadable list keeps
+    // A disconnected saved machine follows Ink Connect's list. Offline or an unreadable list keeps
     // a retry; only a list showing nothing wrong asks to reconnect.
     const away = { ...saved, connected: false };
     const listed = (
@@ -72,7 +72,7 @@ describe("resolveMcpGate", () => {
     expect(resolveMcpGate(listed("checking")).kind).toBe("checking");
     expect(resolveMcpGate(listed("offline"))).toEqual({ kind: "disconnected", relay: "offline" });
     expect(resolveMcpGate(listed("error"))).toEqual({ kind: "disconnected", relay: "failed" });
-    // T3 Connect refuses to check a publish-only link, so that failure says nothing.
+    // Ink Connect refuses to check a publish-only link, so that failure says nothing.
     expect(resolveMcpGate(listed("error", "manual"))).toEqual({
       kind: "disconnected",
       relay: null,

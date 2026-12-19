@@ -1,4 +1,11 @@
 import {
+  readBuildTimeValue,
+  buildTimeRelayUrl,
+  buildTimeAuthkitDomain,
+  buildTimeWorkosClientId,
+} from "./hasCloudPublicConfig.ts";
+export { hasCloudPublicConfig } from "./hasCloudPublicConfig.ts";
+import {
   authkitEndpoints,
   connectLoopbackRedirectUri,
   CONNECT_OAUTH_SCOPES,
@@ -12,9 +19,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
-declare const __INK_BUILD_WORKOS_AUTHKIT_DOMAIN__: string | undefined;
-declare const __INK_BUILD_WORKOS_CLIENT_ID__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
@@ -37,10 +41,6 @@ function validateRelayUrl(value: string) {
     : Effect.succeed(relayUrl);
 }
 
-function readBuildTimeValue(value: string | undefined): string {
-  return typeof value === "undefined" ? "" : value.trim();
-}
-
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
@@ -50,20 +50,6 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-const buildTimeRelayUrl =
-  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
-const buildTimeAuthkitDomain = readBuildTimeValue(
-  typeof __INK_BUILD_WORKOS_AUTHKIT_DOMAIN__ === "undefined"
-    ? undefined
-    : __INK_BUILD_WORKOS_AUTHKIT_DOMAIN__,
-);
-const buildTimeWorkosClientId = readBuildTimeValue(
-  typeof __INK_BUILD_WORKOS_CLIENT_ID__ === "undefined"
-    ? undefined
-    : __INK_BUILD_WORKOS_CLIENT_ID__,
-);
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -206,12 +192,6 @@ export function makeCloudCliOAuthConfig({
 }
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
-
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.INK_WORKOS_AUTHKIT_DOMAIN?.trim() || buildTimeAuthkitDomain) &&
-  (process.env.INK_WORKOS_CLIENT_ID?.trim() || buildTimeWorkosClientId),
-);
 
 /**
  * Whether this build can sign users in to an Ink account (a WorkOS AuthKit domain and client id,

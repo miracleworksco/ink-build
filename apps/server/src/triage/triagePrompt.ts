@@ -27,11 +27,7 @@ Read the triage context file before investigating. It tells you the OS, whether
 the server process is currently running, and the exact paths for state, logs, and
 the database.
 
-Its triage CLI version (called "Installed version" in older context files) is only
-the version of the \`t3\` that ran \`t3 triage\`. It is often not the build the bug
-happened on: \`npx t3 triage\` runs whatever \`t3\` npm resolves, while the user may
-run the desktop app, the background service, or a nightly. The server process line
-gives the local server's version when the server recorded one.
+The triage CLI version (called "Installed version" in older context files) identifies the tool that collected the report. The affected desktop app or server may be a different build. Ask for the Ink Build version shown in **Settings → About** and record the server version separately if relevant.
 
 ## 3. Check for a newer playbook
 
@@ -42,10 +38,9 @@ instead of this one. The user may be on an old release with an old copy.
 ## 4. Get the source
 
 Before cloning, ask the user which version, device, and surface the bug happened
-on. The bug may have happened on another machine, a remote server, the mobile app,
+on. The bug may have happened on another machine, a remote server, a mobile browser,
 or an older build they have since updated. Check their answer against local facts
-where they apply: the server version in the context file, or \`serverVersion\` from
-\`<origin>/.well-known/t3/environment\` when a local server is running. If neither
+where they apply, including the server version in the context file. If neither
 the user nor the machine can tell you the version, say it is unknown. Do not guess.
 
 Clone the repo at the release tag for that version (\`v\` followed by the version,
@@ -70,11 +65,10 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is Ink Build running on this machine: \`npx t3 serve\` in a terminal, the
-  background service, or the desktop app?
+- Is Ink Build running in a terminal, as a background service, or as the desktop app?
 - Which surface is the user connecting from: a web browser, the
   desktop app against a local server, the desktop app against a remote server,
-  or the mobile app?
+  or a mobile browser?
 
 Then work from evidence, not assumption. In rough order of value:
 

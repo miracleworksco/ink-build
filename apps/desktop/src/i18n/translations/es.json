@@ -12,57 +12,52 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
-  "368ae039e60ef683": [
-    "Downloading ",
-    ["version"],
-    ". Ink Build restarts when the download is done."
-  ],
-  "69232adae92185c8": [
-    "Downloading ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Ink Build restarts when the download is done."
-  ],
-  "bf2b26aeee1552f1": [
-    "La versión ",
-    ["version"],
-    " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
-  ],
-  "518893f91e445430": ["Descargar ", ["version"]],
-  "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
+  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
+  "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "a2eedb47d6e87ddf": "Your organization's managed policy stopped Ink Build from starting. Send the details below to your IT administrator.",
-  "ab32036ce9a8a9f6": "Ink Build could not start",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "2059a8793ee447f2": "Esta versión de Ink Build no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible.",
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "d9ad6b96f92f2b07": [
     "Version ",
     ["version"],
     ". Ink Build tries again in the background. Logs: ",
     ["logDir"]
   ],
+  "ab32036ce9a8a9f6": "Ink Build could not start",
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "34e082dba8daceb8": "Ink Build will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "5cda7d133f6d678a": "Falling back to the Windows backend so Ink Build can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "43283dc8b5a68a9f": "Another Ink Build server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's data directory to each command. Then reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "009590acb299fd7c": [
-    "The Ink Build background service is using this data directory (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this data directory, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
+  "e138a0cf014684ad": [
+    "Otro servidor de Ink Build, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `",
+    ["flag"],
+    "` a cada comando. Después vuelve a abrir Ink Build. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "fd3934e0f05ef644": [
-    "The Ink Build background service is using this data directory (PID ",
+  "f704e1b07c289fb2": [
+    "El servicio en segundo plano de Ink Build está usando este directorio de T3 (PID ",
     ["pid"],
-    ", port ",
+    ", puerto ",
     ["port"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this data directory, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
+    ", versión ",
+    ["version"],
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir Ink Build. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+  ],
+  "61aa968a2c26db08": [
+    "El servicio en segundo plano de Ink Build está usando este directorio de T3 (PID ",
+    ["pid"],
+    ", puerto ",
+    ["port"],
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir Ink Build. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
   "4fd5fea09876e5f4": [
     "Another Ink Build server (for example `t3 serve`, or one started over SSH) is using this data directory (PID ",
@@ -80,6 +75,11 @@
     ["port"],
     "). If an Ink Build app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
+  "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
+  "248cca9d2ff58753": "Frontend personalizado no disponible",
+  "54aa046892677e0e": "Reintentar",
+  "986a47a9a75b3176": "Usar el frontend incluido",
   "90ccaf218f2b1927": "Configurar Grabación de pantalla",
   "bec9cd92b8557fb9": "Configurar Accesibilidad",
   "b4083a48aa3b4572": "Configurar Acceso total al disco",
@@ -121,13 +121,13 @@
   "5fc83e63e028cfed": "Vista previa del navegador",
   "9a977b37cce7d9ea": "Llave de acceso sin nombre",
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
+  "1cf3eda3c00343a1": "Si extrajiste una AppImage, cambia el acceso directo para que abra la AppImage original o instala el paquete .deb en Ubuntu o Debian. Si usaste un gestor de paquetes, actualiza desde él.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
   "35c875dcbc81aed9": ["Ink Build ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "Actualización disponible",
   "24ed3daa62cc7227": "A new version of Ink Build is available.",
-  "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
   "684c4d27631e5073": ["You're running Ink Build ", ["version"], "."],
   "716c7a6c7bba40ad": "Descargar",
   "e821adbeb7085e2f": "Más tarde",
@@ -207,19 +207,18 @@
   "5b9857a9cd0e7a6f": "Términos de servicio",
   "da5fddb339325f89": "Guía de interfaces personalizadas",
   "cb27bf7770f47446": "Confiar y usar",
-  "248cca9d2ff58753": "Frontend personalizado no disponible",
-  "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
-  "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
-  "54aa046892677e0e": "Reintentar",
-  "986a47a9a75b3176": "Usar el frontend incluido",
-  "b98a6454af6f04d4": "Con HTTP sin cifrar, otras personas pueden ver tu código y el tráfico de recarga en caliente. Usa HTTPS o Tailscale en redes compartidas.",
-  "4a406815f8830c75": "Compara esta huella con la que aparece en el terminal del servidor. Continúa solo si coinciden y confías en la red.",
   "0b5b18ce5695dd0c": "Ha cambiado la identidad del servidor de la interfaz",
   "15966797423d9820": "¿Confías en este servidor de interfaz?",
+  "b98a6454af6f04d4": "Con HTTP sin cifrar, otras personas pueden ver tu código y el tráfico de recarga en caliente. Usa HTTPS o Tailscale en redes compartidas.",
+  "4a406815f8830c75": "Compara esta huella con la que aparece en el terminal del servidor. Continúa solo si coinciden y confías en la red.",
   "45e4a6de6b15817b": "Sin sugerencias",
   "65f3b974446a77d7": "Copiar enlace",
   "699e785bd8e7ccee": "Copiar dirección de correo",
   "7b82ecc522028dbb": "Copiar imagen",
   "a99041bf11de0677": "Configuración de escritorio",
-  "4188ef53a7b02ef1": "Imágenes"
+  "4188ef53a7b02ef1": "Imágenes",
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
+  "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "9836bb67559ddebc": "Abrir descargas"
 }

@@ -89,6 +89,23 @@ describe("createAuthkitAccount", () => {
     }
   });
 
+  it("uses the same Ink Build desktop redirect for authorization and token exchange", async () => {
+    const h = harness();
+    const redirectUri = "inkbuild://app/auth/callback";
+    const url = new URL(await h.account.beginSignIn({ redirectUri }));
+    expect(url.searchParams.get("redirect_uri")).toBe(redirectUri);
+    const nonce = url.searchParams.get("nonce") ?? "";
+    h.respondWith(() => tokenResponse({ sub: "desktop", refresh: "refresh-1", nonce }));
+    await h.account.completeSignIn(
+      `t3code://app/?code=code-1&state=${url.searchParams.get("state")}#/auth/callback`,
+    );
+    expect(h.requests).toHaveLength(1);
+    expect(h.requests[0]).toMatchObject({
+      grant_type: "authorization_code",
+      redirect_uri: redirectUri,
+    });
+  });
+
   it("loads for UI subscribers without a relay or a token request", async () => {
     const h = harness();
     const changed = new Promise<void>((resolve) => h.account.subscribe(resolve));

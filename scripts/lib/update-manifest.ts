@@ -2,6 +2,7 @@ export interface UpdateManifestFile {
   readonly url: string;
   readonly sha512: string;
   readonly size: number;
+  readonly blockMapSize?: number | undefined;
 }
 
 export type UpdateManifestScalar = string | number | boolean;
@@ -259,6 +260,7 @@ export function serializeUpdateManifest(
     lines.push(`  - url: ${file.url}`);
     lines.push(`    sha512: ${file.sha512}`);
     lines.push(`    size: ${file.size}`);
+    if (file.blockMapSize !== undefined) lines.push(`    blockMapSize: ${file.blockMapSize}`);
   }
 
   for (const key of Object.keys(manifest.extras).toSorted()) {

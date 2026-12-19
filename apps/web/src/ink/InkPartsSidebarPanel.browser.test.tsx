@@ -292,8 +292,8 @@ describe("Parts surface in the right panel", () => {
     const card = screen.getByRole("region", { name: "Motedis" });
     expect(card.element().textContent).not.toMatch(/VAT|Missing prices|line\(s\)/);
     expect(card.getByText("1 unpriced").elements()).toHaveLength(1);
-    expect(card.getByRole("button", { name: "Details for Idler" }).element().textContent).toContain(
-      "\u2014",
+    expect(card.getByRole("button", { name: "Details for Idler" }).element().textContent).toBe(
+      "Idler-Qty 1·I",
     );
     await card.getByRole("button", { name: "Details for Pulley" }).click();
     await expect.element(screen.getByText(terms)).toBeVisible();
