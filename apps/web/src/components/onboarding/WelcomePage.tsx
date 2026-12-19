@@ -212,10 +212,9 @@ export function WelcomePage({
     null,
     StoredWelcomeImportSelection,
   );
-  // Agent history is read only after the user asks: a saved selection or the Settings import shortcut.
-  const [scanRequested, setScanRequested] = useState(
-    () => storedSelection !== null || reviewProjects,
-  );
+  // Saved picks restore checkboxes, never permission to rescan on launch.
+  const [findRequested, setFindRequested] = useState(false);
+  const scanRequested = !firstRun && (reviewProjects || findRequested);
   const scans = useProjectScans(scanRequested ? [environmentId] : []);
   // Ink Build is for hardware, so importing coding projects waits behind a quiet link.
   const [findShown, setFindShown] = useState(!INK_UI_FEATURES.inkBranding);
@@ -336,6 +335,7 @@ export function WelcomePage({
   const exploreStarters = !agentReady && INK_UI_FEATURES.projectsHome && selected.length === 0;
   const start = () => {
     keepChoicesRef.current =
+      !scanRequested ||
       scans.some((scan) => scan.data === null) ||
       (!projectsOpen && projectImport.selected.length > 0);
     if (selected.length === 0) {
@@ -450,7 +450,7 @@ export function WelcomePage({
               setupInstanceId={setupInstanceId}
               onImportSourceEnabled={() => scans[0]?.refresh()}
             />
-            {projectsOpen ? (
+            {projectsOpen && !firstRun ? (
               <div id={`projects:${environmentId}`}>
                 {scanRequested ? (
                   <ProjectsSection
@@ -464,7 +464,7 @@ export function WelcomePage({
                   <FindProjectsSection
                     environmentId={environmentId}
                     disabled={isImporting}
-                    onFind={() => setScanRequested(true)}
+                    onFind={() => setFindRequested(true)}
                   />
                 ) : null}
               </div>
@@ -472,7 +472,7 @@ export function WelcomePage({
             {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {projectsOpen ? (
-                !scanRequested && !findShown && importSourceCount > 0 ? (
+                !firstRun && !scanRequested && !findShown && importSourceCount > 0 ? (
                   <InlineButton
                     tone="muted"
                     disabled={isImporting}

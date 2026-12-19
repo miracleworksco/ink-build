@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Writes temp models, fake renders and a disk cache.
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
@@ -428,6 +430,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       readonly updatedAt: string;
       readonly archivedAt?: string | null;
     }>;
+    readonly mode?: "desktop" | "web";
     readonly startupPrewarm?: boolean;
     readonly thumbnailMaxConcurrent?: number;
     readonly thumbnailPrewarmMaxConcurrent?: number;
@@ -504,6 +507,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
             ServerConfig.ServerConfig,
             ServerConfig.ServerConfig.of({
               cwd: options.cwd,
+              mode: options.mode ?? "web",
               baseDir: options.baseDir,
             } as unknown as ServerConfig.ServerConfig["Service"]),
           ),
@@ -522,6 +526,72 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     };
     return { request, dispose };
   }
+
+  it("does not inspect registered Desktop, Documents or Downloads projects on desktop startup", async () => {
+    const homeDir = makeTempDir();
+    const roots = ["Desktop", "Documents", "Downloads"].map((name) => NodePath.join(homeDir, name));
+    for (const root of roots) {
+      NodeFS.mkdirSync(root);
+      NodeFS.writeFileSync(NodePath.join(root, "main.ink"), "(assembly test)");
+    }
+    const server = bootThumbnailsServer({
+      baseDir: makeTempDir(),
+      homeDir,
+      cwd: makeTempDir(),
+      mode: "desktop",
+      startupPrewarm: true,
+      registeredProjects: roots.map((workspaceRoot) => ({
+        workspaceRoot,
+        updatedAt: "2026-12-10",
+      })),
+      runThumbnailCli: async () => {
+        throw new Error("unexpected startup render");
+      },
+    });
+    // Sync the spies into the named ESM imports used by the project scanner.
+    const fs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+    using _restore = { [Symbol.dispose]: NodeModule.syncBuiltinESMExports };
+    using stat = vi.spyOn(fs, "statSync");
+    using read = vi.spyOn(fs, "readdirSync");
+    using real = vi.spyOn(fs, "realpathSync");
+    NodeModule.syncBuiltinESMExports();
+    const touched = () =>
+      [...stat.mock.calls, ...read.mock.calls, ...real.mock.calls]
+        .map(([path]) => String(path))
+        .filter((path) =>
+          roots.some((root) => path === root || path.startsWith(root + NodePath.sep)),
+        );
+    expect((await server.request("/api/ink/home/defaults")).status).toBe(200);
+    // Prewarm yields past the first HTTP response. Let a second, web-mode
+    // server reach its first render before checking the desktop trace.
+    const control = makeTempDir();
+    NodeFS.writeFileSync(NodePath.join(control, "main.ink"), "(assembly test)");
+    const rendered = Promise.withResolvers<void>();
+    const web = bootThumbnailsServer({
+      baseDir: makeTempDir(),
+      homeDir: makeTempDir(),
+      cwd: makeTempDir(),
+      startupPrewarm: true,
+      registeredProjects: [{ workspaceRoot: control, updatedAt: "2026-12-10" }],
+      runThumbnailCli: async () => {
+        rendered.resolve();
+        return { code: 1, stdout: "", stderr: "test", timedOut: false };
+      },
+    });
+    expect((await web.request("/api/ink/home/defaults")).status).toBe(200);
+    await rendered.promise;
+    expect(touched()).toEqual([]);
+    // Exercise the same spies on a real request to inspect the selected project.
+    expect(
+      (
+        await server.request("/api/ink/home/projects", {
+          method: "POST",
+          body: JSON.stringify({ roots: [roots[0]] }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(touched()).toContain(roots[0]);
+  });
 
   it("serves stale-while-revalidate immediately over HTTP, avoids redundant PNG bodies on poll, and swaps cleanly when fresh", async () => {
     const baseDir = makeTempDir();

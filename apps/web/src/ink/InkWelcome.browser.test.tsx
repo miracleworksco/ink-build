@@ -2,11 +2,57 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { AgentFeedbackOptInView } from "./AgentFeedbackOptIn";
 import { InkBuildWordmark } from "./InkLogo";
 import { InkOnboarding } from "./InkOnboarding";
 import { InkWelcome } from "./InkWelcome";
+
+it("holds the signature and the crew on their first frame until fonts and paint are ready", async () => {
+  using _timers = fakeTimers();
+  const fonts = Promise.withResolvers<FontFaceSet>();
+  using _fonts = vi.spyOn(document.fonts, "ready", "get").mockReturnValue(fonts.promise);
+  await using screen = await render(stage("scene"));
+  const opening = screen.container.querySelector("[data-ink-opening]")!;
+  const animations = opening
+    .getAnimations({ subtree: true })
+    .filter(
+      (animation) =>
+        animation instanceof CSSAnimation &&
+        ["ink-trace", "ink-arrive"].includes(animation.animationName),
+    );
+  expect(animations.length).toBeGreaterThan(1);
+  await act(() => vi.advanceTimersToNextFrame());
+  expect(animations.every((animation) => animation.playState === "paused")).toBe(true);
+  await act(async () => fonts.resolve(document.fonts));
+  await act(() => vi.advanceTimersToNextFrame());
+  expect(opening.hasAttribute("data-ink-preparing")).toBe(true);
+  await act(() => vi.advanceTimersToNextFrame());
+  expect(animations.every((a) => a.playState === "running")).toBe(true);
+});
+
+it("releases the intro after one second even if fonts never finish loading", async () => {
+  using _timers = fakeTimers();
+  using _fonts = vi.spyOn(document.fonts, "ready", "get").mockReturnValue(new Promise(() => {}));
+  await using screen = await render(stage("scene"));
+  const opening = screen.container.querySelector("[data-ink-opening]")!;
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(opening.hasAttribute("data-ink-preparing")).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await act(() => vi.advanceTimersToNextFrame());
+  await act(() => vi.advanceTimersToNextFrame());
+  expect(opening.hasAttribute("data-ink-preparing")).toBe(false);
+  expect(
+    opening
+      .getAnimations({ subtree: true })
+      .some(
+        (a) =>
+          a instanceof CSSAnimation &&
+          a.animationName === "ink-arrive" &&
+          a.playState === "running",
+      ),
+  ).toBe(true);
+});
 
 it("keeps the welcome artwork and Skip in view down to the minimum desktop window", async () => {
   const { innerWidth, innerHeight } = window;
@@ -359,6 +405,23 @@ it("tracks the pointer with just the eyes, resets on leave and keeps controls cl
       if (a.effect?.getTiming().iterations !== Infinity) a.finish();
     }
     await vi.waitFor(() => expect(screen.container.querySelector("[data-ink-panel]")).toBeNull());
+    if (step === "scene") {
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("[data-ink-opening]")).toBeNull(),
+      );
+      const pen = screen.container.querySelector<SVGGElement>("[data-pen-eyes]")!;
+      expect(getComputedStyle(pen).animationName).toBe("workshop-blink");
+      for (const direction of [1, -1]) {
+        pointAt(screen.container, pen, direction * 150);
+        await vi.waitFor(() =>
+          expect(direction * parseFloat(getComputedStyle(pen).translate)).toBeGreaterThan(2),
+        );
+      }
+      screen.container
+        .querySelector("[data-onboarding-stage]")!
+        .dispatchEvent(new PointerEvent("pointerleave"));
+      await vi.waitFor(() => expect(getComputedStyle(pen).translate).toBe("none"));
+    }
     const art = screen.container.querySelector<SVGElement>('[data-actor="Pulse"] > svg')!;
     const eyes = art.querySelector<SVGGElement>("[data-eyes]")!;
     expect(getComputedStyle(eyes).translate).toBe("none");

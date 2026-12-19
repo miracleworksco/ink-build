@@ -47,6 +47,7 @@ export class AuthkitSignInError extends Schema.TaggedError<AuthkitSignInError>()
   {
     reason: Schema.Literals(["state_mismatch", "denied", "exchange_failed"]),
     detail: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Number),
   },
 ) {
   override get message(): string {
@@ -62,6 +63,8 @@ export class AuthkitSignInError extends Schema.TaggedError<AuthkitSignInError>()
     }
   }
 }
+
+export const isAuthkitSignInError = Schema.is(AuthkitSignInError);
 
 export class AuthkitTokenRefreshError extends Schema.TaggedError<AuthkitTokenRefreshError>()(
   "AuthkitTokenRefreshError",
@@ -167,6 +170,18 @@ class TokenEndpointRejected extends Schema.TaggedError<TokenEndpointRejected>()(
 }
 const isTokenEndpointRejected = Schema.is(TokenEndpointRejected);
 
+// OAuth descriptions and callback parameters can contain credentials. Only
+// known protocol errors and our own fixed messages reach diagnostics.
+const oauthDiagnostics = new Map([
+  ["access_denied", "Access was denied."],
+  ["invalid_grant", "The sign-in code expired or was already used. Sign in again."],
+  ["invalid_client", "AuthKit did not recognize this app."],
+  ["unauthorized_client", "AuthKit did not recognize this app."],
+  ["invalid_request", "AuthKit rejected the sign-in request."],
+  ["temporarily_unavailable", "AuthKit is temporarily unavailable. Try again."],
+  ["server_error", "AuthKit is temporarily unavailable. Try again."],
+]);
+
 export function createAuthkitAccount(
   config: AuthkitAccountConfig,
   platform: AuthkitAccountPlatform,
@@ -197,6 +212,9 @@ export function createAuthkitAccount(
         ),
         // A hung request would otherwise hold `refreshing` forever; timing out aborts the fetch.
         Effect.timeout(TOKEN_REQUEST_TIMEOUT),
+        // AuthKit accepts a simple form POST. Trace headers would force a
+        // CORS preflight that the token and revocation endpoints reject.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         Effect.provide(httpLayer),
       ),
     );
@@ -260,7 +278,13 @@ export function createAuthkitAccount(
       });
     }
     const tokens = Option.getOrNull(decodeTokenResponse(body));
-    if (tokens === null) throw new Error("AuthKit returned an unreadable token response.");
+    if (tokens === null) {
+      throw new AuthkitSignInError({
+        reason: "exchange_failed",
+        status,
+        detail: "AuthKit returned an unreadable token response.",
+      });
+    }
     return tokens;
   };
 
@@ -271,7 +295,11 @@ export function createAuthkitAccount(
     const access = readAuthkitIdentity(tokens.access_token);
     const profile = readAuthkitIdentity(tokens.id_token);
     const userId = access?.userId ?? profile?.userId;
-    if (!userId) throw new Error("AuthKit returned a token without a subject.");
+    if (!userId)
+      throw new AuthkitSignInError({
+        reason: "exchange_failed",
+        detail: "AuthKit returned a token without a subject.",
+      });
     const sameUser = previous?.userId === userId;
     return {
       ...config,
@@ -404,7 +432,7 @@ export function createAuthkitAccount(
     if (error !== null) {
       throw new AuthkitSignInError({
         reason: "denied",
-        detail: url.searchParams.get("error_description") ?? error,
+        detail: oauthDiagnostics.get(error),
       });
     }
     const code = url.searchParams.get("code");
@@ -419,9 +447,18 @@ export function createAuthkitAccount(
         code_verifier: pending.verifier,
       });
     } catch (cause) {
+      if (isAuthkitSignInError(cause)) throw cause;
+      if (isTokenEndpointRejected(cause)) {
+        const detail = oauthDiagnostics.get(cause.code ?? "") ?? "AuthKit rejected the request.";
+        throw new AuthkitSignInError({
+          reason: "exchange_failed",
+          status: cause.status,
+          detail: `${detail} (HTTP ${cause.status})`,
+        });
+      }
       throw new AuthkitSignInError({
         reason: "exchange_failed",
-        ...(isTokenEndpointRejected(cause) ? { detail: cause.message } : {}),
+        detail: "Could not reach AuthKit. Check your connection and try again.",
       });
     }
     if (tokens.id_token && idTokenNonce(tokens.id_token) !== pending.nonce) {
@@ -430,7 +467,15 @@ export function createAuthkitAccount(
     await load();
     if (started !== generation) throw new AuthkitSignInError({ reason: "state_mismatch" });
     generation += 1;
-    await persistSession(sessionFromTokens(tokens, null));
+    const next = sessionFromTokens(tokens, null);
+    try {
+      await persistSession(next);
+    } catch {
+      throw new AuthkitSignInError({
+        reason: "exchange_failed",
+        detail: "Could not save your session. Check that local storage is available.",
+      });
+    }
     await platform.storage.remove(FORCE_LOGIN_KEY).catch(() => undefined);
     return { returnTo: pending.returnTo };
   };

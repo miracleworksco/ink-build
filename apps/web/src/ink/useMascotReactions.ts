@@ -6,7 +6,9 @@ export function useMascotReactions(stage: RefObject<HTMLDivElement | null>, disa
   useEffect(() => {
     const root = stage.current;
     if (!root || disabled) return;
-    const eyes = [...root.querySelectorAll<SVGGElement>("[data-actor] [data-eyes]")];
+    const eyes = [
+      ...root.querySelectorAll<SVGGElement>("[data-actor] [data-eyes], [data-pen-eyes]"),
+    ];
     let frame = 0;
 
     function track(point: DOMPoint) {

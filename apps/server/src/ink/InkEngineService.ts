@@ -153,18 +153,18 @@ export function mergeInkMcpServers<
 
 /** The toolbelt exports INK_BIN into process.env, so rediscovery only honors a user-set INK_BIN. */
 function makeLaunchDiscovery(
-  project: string,
+  cwd: string,
   platform: NodeJS.Platform,
 ): () => InkEngineLaunchSpec | null {
   const userInkBin = process.env.INK_BIN;
-  return () => resolveInkEngineLaunch(project, platform, { ...process.env, INK_BIN: userInkBin });
+  return () => resolveInkEngineLaunch(cwd, platform, { ...process.env, INK_BIN: userInkBin });
 }
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const platform = yield* HostProcess.Platform;
-  const project = resolveProjectDir(config.cwd);
-  const discoverLaunch = makeLaunchDiscovery(project, platform);
+  const project = resolveProjectDir(config);
+  const discoverLaunch = makeLaunchDiscovery(config.cwd, platform);
   let launch: InkEngineLaunchSpec | null = discoverLaunch();
   const binary = () => launch?.binary ?? null;
   const runtimeMode = () => launch?.runtimeMode ?? "separate";
@@ -190,7 +190,7 @@ const make = Effect.gen(function* () {
             runtimeMode: spec.runtimeMode,
             ...(stderrBuffer ? { stderrBuffer } : {}),
             ...(signal ? { signal } : {}),
-            includeInitialModel: isDefault,
+            includeInitialModel: isDefault && config.mode !== "desktop",
             ...(resumeModel !== undefined ? { resumeModel } : {}),
           })
       : null;

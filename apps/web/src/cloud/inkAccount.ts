@@ -4,6 +4,7 @@ import {
   type AuthkitAccountState,
   type AuthkitAccountStorage,
   createAuthkitAccount,
+  isAuthkitSignInError,
 } from "@t3tools/client-runtime/relay";
 import { AUTHKIT_CALLBACK_PATH } from "@t3tools/shared/connectAuth";
 import { msg } from "gt-react";
@@ -22,7 +23,11 @@ const browserStorage: AuthkitAccountStorage = {
     }
   },
   set: async (key, value) => {
-    window.localStorage.setItem(key, value);
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      throw new Error("Could not save sign-in data. Check that local storage is available.");
+    }
   },
   remove: async (key) => {
     try {
@@ -99,7 +104,7 @@ export async function startInkSignIn(
     ...options,
   });
   if (window.desktopBridge) {
-    if (!(await window.desktopBridge.openExternal(authorizeUrl))) {
+    if (!(await window.desktopBridge.openExternal(authorizeUrl).catch(() => false))) {
       throw new Error("Could not open the sign-in page in your browser.");
     }
     return;
@@ -133,10 +138,29 @@ export function useInkAccount() {
   };
 }
 
+/** Never log callback URLs, response bodies or raw errors from the browser. */
+export function inkSignInFailure(error: unknown): string {
+  if (isAuthkitSignInError(error)) {
+    console.warn("[Ink Build] Sign-in failed", {
+      reason: error.reason,
+      status: error.status,
+      detail: error.detail,
+    });
+    return error.message;
+  }
+  return error instanceof Error && error.message
+    ? error.message
+    : m(msg("Could not sign in. Try again."));
+}
+
 /** Starts sign-in from an event handler, returning to the current page. */
 export function openInkSignIn(): Promise<void> {
-  return startInkSignIn().catch(async () => {
+  return startInkSignIn().catch(async (error: unknown) => {
     const { toastManager } = await import("../components/ui/toast");
-    toastManager.add({ type: "error", title: m(msg("Could not sign in. Try again.")) });
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not sign in")),
+      description: inkSignInFailure(error),
+    });
   });
 }

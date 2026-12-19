@@ -223,7 +223,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     serverRoot,
     backendEntryPath: path.join(serverRoot, "apps/server/dist/bin.mjs"),
     clientAssetsDir: path.join(serverRoot, "apps/server/dist/client"),
-    backendCwd: input.isPackaged ? homeDirectory : appRoot,
+    // Provider probes inherit this directory. Never run them from the user's home.
+    backendCwd: input.isPackaged ? stateDir : appRoot,
     preloadPath: path.join(input.dirname, "preload.cjs"),
     previewPickPreloadPath: path.join(input.dirname, "preview-pick-preload.cjs"),
     compileCachePath: path.join(input.dirname, "compileCache.cjs"),

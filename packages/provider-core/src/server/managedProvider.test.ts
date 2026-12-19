@@ -100,6 +100,7 @@ const refreshedSnapshotSecond: ServerProvider = {
 function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
+  readonly allowInitialCheck?: Effect.Effect<boolean>;
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
   return Layer.succeed(
@@ -120,6 +121,7 @@ function layerProviderHost(input: {
         subscribe: Effect.succeed(Stream.empty),
       },
       shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      ...(input.allowInitialCheck ? { allowInitialCheck: input.allowInitialCheck } : {}),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
@@ -185,6 +187,36 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(yield* Ref.get(checkCalls), 1);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("defers background checks during setup and honors the agents page refresh", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls = yield* Ref.make(0);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.update(calls, (n) => n + 1).pipe(Effect.as(refreshedSnapshot)),
+          refreshInterval: "1 second",
+        });
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Ref.get(calls), 0);
+        yield* provider.refresh;
+        assert.strictEqual(yield* Ref.get(calls), 1);
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* Ref.get(calls), 2);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderHost({ runBackgroundWork: true, allowInitialCheck: Effect.succeed(false) }),
+          TestClock.layer(),
+        ),
+      ),
+    ),
   );
 
   it.effect("holds the first provider check until server startup finishes", () =>

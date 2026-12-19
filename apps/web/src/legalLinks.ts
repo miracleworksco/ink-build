@@ -1,3 +1,3 @@
-export const PRIVACY_POLICY_URL = "https://ink.build/privacy";
-export const TERMS_OF_SERVICE_URL = "https://ink.build/terms";
-export const DOWNLOAD_URL = "https://ink.build/download";
+export const PRIVACY_POLICY_URL = "https://inkbuild.com/privacy";
+export const TERMS_OF_SERVICE_URL = "https://inkbuild.com/terms";
+export const DOWNLOAD_URL = "https://inkbuild.com/download";

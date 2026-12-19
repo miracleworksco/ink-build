@@ -124,11 +124,12 @@ function Signature({ icon = false, nib = true }: { icon?: boolean; nib?: boolean
                   strokeWidth="5.8"
                 />
                 <g
+                  data-gaze=""
                   transform="translate(70 49) scale(1.08) translate(-1.4 -.5)"
                   fill={PORCELAIN.ink}
                   stroke="none"
                 >
-                  <g data-pen-eyes="">
+                  <g data-pen-eyes="" data-eyes="">
                     {[-11, 11].map((x) => (
                       <g key={x}>
                         <rect x={x - 4.4} y="-7.5" width="8.8" height="15" rx="4.4" />

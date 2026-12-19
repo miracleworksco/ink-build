@@ -663,6 +663,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       return false;
     }
+    if (!state.checked && host.allowInitialCheck && !(yield* host.allowInitialCheck)) return false;
     const instanceId = state.snapshot.instanceId;
     const [genericDemand, instanceDemand] = yield* Effect.all([
       host.shouldRunBackgroundWork({ type: "provider-status" }),
@@ -753,6 +754,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ),
       ),
     ),
+    Effect.when(host.allowInitialCheck ?? Effect.succeed(true)),
     Effect.ignoreCause({ log: true }),
     Effect.forkScoped,
   );

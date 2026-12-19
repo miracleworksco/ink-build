@@ -215,6 +215,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  [data-ink-preparing] * {
+    animation-play-state: paused !important;
+  }
   /* 300ms of type, 240ms approach, 840ms signature, then 520ms to wave. */
   [data-ink-opening] {
     --crew-start: 1900ms;
@@ -256,12 +259,22 @@
         ink-bob calc(4s + var(--beat) * 130ms) ease-in-out calc(var(--beat) * -530ms) infinite
           alternate;
     }
-    [data-eyes] {
-      transform-box: fill-box;
-      transform-origin: center;
-      transition: translate 150ms ease-out;
-      animation: workshop-blink 12s calc(var(--beat) * -870ms) infinite;
-    }
+  }
+  :is([data-onboarding-stage], [data-ink-crew="download"]) [data-actor] [data-eyes],
+  [data-onboarding-stage]:not([data-ink-opening]) [data-pen-eyes] {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: translate 150ms ease-out;
+    animation: workshop-blink 12s calc(var(--beat, 0) * -870ms) infinite;
+  }
+  [data-onboarding-stage]:not([data-ink-opening]) [data-signing-nib] {
+    transform-origin: 70px 119px;
+    animation: ink-nib-rock 4s ease-in-out infinite alternate;
+  }
+}
+@keyframes ink-nib-rock {
+  to {
+    rotate: -2deg;
   }
 }
 @keyframes ink-invite {

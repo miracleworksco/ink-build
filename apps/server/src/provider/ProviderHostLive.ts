@@ -1,5 +1,10 @@
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { ProviderCredentialError } from "@t3tools/provider-core/server/errors";
+import {
+  CLIENT_SETTINGS_FILE_NAME,
+  decodeClientSettingsJson,
+} from "@t3tools/shared/clientSettingsFile";
+import * as Path from "effect/Path";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +32,17 @@ export const layer = Layer.effect(
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const digest = yield* Digest.Digest;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // The agents page explicitly refreshes providers when it mounts. Until
+    // then a new install has no need to launch provider CLIs behind the intro.
+    const allowInitialCheck =
+      config.mode === "desktop"
+        ? fileSystem.readFileString(path.join(config.stateDir, CLIENT_SETTINGS_FILE_NAME)).pipe(
+            Effect.flatMap(decodeClientSettingsJson),
+            Effect.map((settings) => settings.onboardingCompletedAt !== null),
+            Effect.orElseSucceed(() => false),
+          )
+        : Effect.succeed(true);
     // Optional so standalone provider layers in tests probe at once.
     const lifecycleEvents = yield* Effect.serviceOption(
       ServerLifecycleEvents.ServerLifecycleEvents,
@@ -56,6 +72,7 @@ export const layer = Layer.effect(
         changes: serverSettings.streamChanges,
         subscribe: serverSettings.subscribeChanges,
       },
+      allowInitialCheck,
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
       isBaseDirShared: Effect.sync(() => isOtherServerOnBaseDir(config.baseDir, config.stateDir)),
       ...Option.match(lifecycleEvents, {

@@ -452,6 +452,39 @@ describe("InkEngineService", () => {
     },
   );
 
+  effectIt.effect("never catalogs home or an inherited project on desktop startup", () => {
+    const cwd = makeTempDir();
+    const stateDir = NodePath.join(cwd, ".ink-build", "userdata");
+    for (const name of ["Desktop", "Documents", "Downloads"]) {
+      const folder = NodePath.join(cwd, name);
+      NodeFS.mkdirSync(folder);
+      NodeFS.writeFileSync(NodePath.join(folder, "main.ink"), "(assembly test)");
+    }
+    const engine = NodePath.join(cwd, "ink/app/target/debug/ink-engine");
+    writeExecutableScript(engine, "#!/bin/sh\nread -r line\n");
+    vi.stubEnv("INK_ENGINE_BIN", undefined);
+    vi.stubEnv("INK_BIN", undefined);
+    vi.stubEnv("PATH", "");
+    vi.stubEnv("INK_PROJECT_DIR", cwd);
+    vi.stubEnv("INK_INITIAL_MODEL", NodePath.join(cwd, "Documents", "main.ink"));
+    return Effect.gen(function* () {
+      const service = yield* InkEngineService;
+      const empty = NodeFS.realpathSync(NodePath.join(stateDir, "empty-workspace"));
+      expect(service.status().binaryPath).toBe(engine);
+      expect(service.activeProjectRoots()).toEqual([empty]);
+      expect(NodeFS.readdirSync(empty)).toEqual([]);
+    }).pipe(
+      Effect.provide(inkEngineLayer),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provideService(ServerConfig.ServerConfig, {
+        cwd,
+        mode: "desktop",
+        stateDir,
+      } as ServerConfig.ServerConfig["Service"]),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+  });
+
   it("returns no MCP servers when no engine is active", () => {
     expect(getActiveInkMcpServers()).toEqual([]);
   });

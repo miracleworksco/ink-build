@@ -474,9 +474,10 @@ export function useInkProjectOpener() {
     void switchEngineProject(project.workspaceRoot, model ?? null, target);
   };
 
+  const canOpenFolder = localEnvironment?.connection.phase === "connected";
   /** Opens a folder on this computer, adding it as a project first when T3 does not know it. */
   const openFolder = async ({ path, title, model }: InkFolderRequest) => {
-    if (localEnvironment?.connection.phase !== "connected") {
+    if (!canOpenFolder) {
       throw new Error(m(msg("Ink Build isn’t connected to this computer yet.")));
     }
     const environmentId = localEnvironment.environmentId;
@@ -512,7 +513,7 @@ export function useInkProjectOpener() {
     await openProject(await waitForProject(scopeProjectRef(environmentId, projectId)), model);
   };
 
-  return { openProject, openFolder };
+  return { openProject, openFolder, canOpenFolder };
 }
 
 /** Create and open both run on this computer. Its desktop transport ID isn't its Home cache key. */
@@ -542,13 +543,18 @@ export function createProjectFolder(input: {
 }
 
 /** `POST /api/ink/home/copy-example`: the copy's folder, display name and entry model. */
-export function copyExampleToProject(input: {
+export async function copyExampleToProject(input: {
   readonly exampleId: string;
   readonly name: string;
   readonly parentDir?: string;
   readonly requestHost: EnvironmentId | null;
-}): Promise<{ readonly path: string; readonly name: string; readonly primaryModelPath: string }> {
-  return createHomeProject("/api/ink/home/copy-example", input);
+}): Promise<InkFolderRequest> {
+  const { path, name, primaryModelPath } = await createHomeProject<{
+    path: string;
+    name: string;
+    primaryModelPath: string;
+  }>("/api/ink/home/copy-example", input);
+  return { path, title: name, model: primaryModelPath };
 }
 
 /** `POST /api/ink/home/reveal`: reveals a project folder in the OS file manager. */

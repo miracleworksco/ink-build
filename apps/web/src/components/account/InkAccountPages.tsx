@@ -51,7 +51,7 @@ function InkAccountOverviewPage() {
       title={<T>Ink account</T>}
       description={
         <T>
-          One account for ink.build, the ink MCP server, Ink Build, and Ink Connect across your
+          One account for inkbuild.com, the ink MCP server, Ink Build, and Ink Connect across your
           devices.
         </T>
       }

@@ -179,7 +179,7 @@ describe("DesktopAppIdentity", () => {
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
           const about = calls.setAboutPanelOptions[0];
           assert.equal(about?.applicationName, "Ink Build");
-          assert.equal(about?.website, "https://ink.build");
+          assert.equal(about?.website, "https://inkbuild.com");
           assert.match(about?.credits ?? "", /unofficial fork of T3 Code \(MIT License\)/);
         }),
         { calls, environment },

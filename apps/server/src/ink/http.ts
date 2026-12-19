@@ -106,7 +106,9 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         resolveProjectRoot,
       };
 
-      if (options.startupPrewarm) {
+      // Desktop opens on setup. Let the Home requests warm their own cards
+      // instead of walking saved project paths before the user gets there.
+      if (options.startupPrewarm && config.mode !== "desktop") {
         const prewarmOnStartup = Effect.gen(function* () {
           // Yield past layer construction so HTTP listen and initial requests never wait on disk scans.
           yield* Effect.yieldNow;

@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { startInkSignIn, useInkAccount } from "../../cloud/inkAccount";
+import { inkSignInFailure, startInkSignIn, useInkAccount } from "../../cloud/inkAccount";
 import { hasInkAccountConfig } from "../../cloud/publicConfig";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -31,7 +31,7 @@ export function DesktopSignInStep({
 }) {
   const gt = useGT();
   const { isLoaded, isSignedIn } = useInkAccount();
-  const hydrated = useClientSettingsHydrationStatus() === "ready";
+  const hydration = useClientSettingsHydrationStatus();
   const onboardingDone = useClientSettings((settings) => settings.onboardingCompletedAt) !== null;
   const connectDenied = managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") !== undefined;
   const [skipped, setSkipped] = useLocalStorage(SKIPPED_STORAGE_KEY, false, Schema.Boolean);
@@ -45,7 +45,7 @@ export function DesktopSignInStep({
     !isElectron ||
     !hasInkAccountConfig() ||
     isSignedIn ||
-    !hydrated ||
+    hydration !== "ready" ||
     onboardingDone ||
     connectDenied;
   const showSetup = bypassSignIn || skipped || skippedNow;
@@ -56,17 +56,23 @@ export function DesktopSignInStep({
     setBusy(true);
     try {
       await startInkSignIn(undefined, { screenHint });
-    } catch {
+    } catch (error) {
       if (!skippedRef.current) {
         toastManager.add({
           type: "error",
           title: gt`Could not sign in`,
-          description: gt`Try again, or skip for now.`,
+          description: inkSignInFailure(error),
         });
       }
     }
     setBusy(false);
   };
+
+  // A direct visit to /welcome can beat settings hydration. Mounting the
+  // agents step even briefly starts a provider refresh and skips the intro.
+  if (enabled && isElectron && (hydration === "pending" || (!bypassSignIn && !isLoaded))) {
+    return null;
+  }
 
   return children({
     firstRun: enabled && !onboardingDone && INK_UI_FEATURES.inkBranding,

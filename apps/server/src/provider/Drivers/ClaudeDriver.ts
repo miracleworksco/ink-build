@@ -120,8 +120,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
-    // The server cwd is $HOME in packaged desktop builds, and `claude`
-    // wrappers that scope themselves to their cwd refuse to run there.
+    // Some `claude` wrappers refuse to run in the user's home directory.
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;

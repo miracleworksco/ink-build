@@ -6,6 +6,7 @@ import * as NodeReadline from "node:readline";
 
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 
+import type { ServerConfig } from "../../config.ts";
 import {
   buildInkSubprocessEnv,
   isDir,
@@ -62,9 +63,20 @@ export const EMPTY_TOOLBELT: InkToolbeltEnv = {
   pluginManifests: [],
 };
 
-export function resolveProjectDir(fallbackCwd: string): string {
+export function resolveProjectDir({
+  cwd,
+  mode,
+  stateDir,
+}: Pick<ServerConfig["Service"], "cwd" | "mode" | "stateDir">): string {
+  // The engine catalogs every visible child of its project on boot and every
+  // two seconds. A desktop launch has no project until the user opens one.
+  if (mode === "desktop") {
+    const empty = NodePath.join(stateDir, "empty-workspace");
+    NodeFS.mkdirSync(empty, { recursive: true });
+    return empty;
+  }
   const configured = process.env.INK_PROJECT_DIR;
-  return configured ? stripSurroundingQuotes(configured) || fallbackCwd : fallbackCwd;
+  return configured ? stripSurroundingQuotes(configured) || cwd : cwd;
 }
 
 export function configuredInkEngineBin(

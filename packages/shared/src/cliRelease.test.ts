@@ -9,8 +9,8 @@ import {
 
 describe("cliRelease", () => {
   it("opens the Ink Build download page for both desktop channels", () => {
-    expect(desktopDownloadPage("latest")).toBe("https://ink.build/download");
-    expect(desktopDownloadPage("nightly")).toBe("https://ink.build/download?channel=nightly");
+    expect(desktopDownloadPage("latest")).toBe("https://inkbuild.com/download");
+    expect(desktopDownloadPage("nightly")).toBe("https://inkbuild.com/download?channel=nightly");
   });
 
   it("parses sha256sum output including binary-mode markers", () => {

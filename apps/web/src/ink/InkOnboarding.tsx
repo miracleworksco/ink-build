@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { INK_UI_FEATURES } from "./features";
@@ -11,7 +11,31 @@ export function InkOnboarding({ step, ...panels }: { step: Step } & Record<Step,
   const [opening, setOpening] = useState(step === "scene" && !reduced);
   const [current, setCurrent] = useState(step);
   const [leaving, setLeaving] = useState<Step | null>(null);
-  useMascotReactions(stage, reduced || leaving !== null);
+  const [ready, setReady] = useState(false);
+  const preparing = opening && !ready && step === "scene";
+  // Keep the first pose while fonts settle, then allow a paint before releasing
+  // the signature and crew together. A step change cancels a pending opening.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for browser font loading and the first rendered frame
+  useEffect(() => {
+    if (!preparing) return;
+    let cancelled = false;
+    let frame = 0;
+    const timeout = Promise.withResolvers<void>();
+    const timer = window.setTimeout(timeout.resolve, 1000);
+    void Promise.race([document.fonts.ready, timeout.promise]).then(() => {
+      window.clearTimeout(timer);
+      if (cancelled) return;
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setReady(true));
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+  }, [preparing]);
+  useMascotReactions(stage, reduced || opening || leaving !== null);
   if (opening && (reduced || (leaving && step !== current))) setOpening(false);
   if (step !== current) {
     setCurrent(step);
@@ -23,6 +47,7 @@ export function InkOnboarding({ step, ...panels }: { step: Step } & Record<Step,
   return (
     <div
       ref={stage}
+      data-ink-preparing={preparing ? "" : undefined}
       data-ink-opening={opening ? "" : undefined}
       data-onboarding-stage=""
       onAnimationEnd={(event) => {

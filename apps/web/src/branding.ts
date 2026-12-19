@@ -32,5 +32,5 @@ export const APP_DISPLAY_NAME =
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 // Remote pairing and CLI updates still target APP_VERSION, the upstream T3 version.
 export const PRODUCT_VERSION = import.meta.env.INK_BUILD_VERSION || APP_VERSION;
-export const DESKTOP_DOWNLOAD_URL = "https://ink.build/download";
-export const MOBILE_APP_URL = "https://ink.build";
+export { DOWNLOAD_URL as DESKTOP_DOWNLOAD_URL } from "./legalLinks";
+export const MOBILE_APP_URL = "https://inkbuild.com";

@@ -6,6 +6,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ChartNoAxesColumnIcon,
   FolderOpenIcon,
+  LayoutGridIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -43,6 +44,8 @@ import {
   abbreviateHome,
   findHomeProjects,
   gridFocusTarget,
+  isSamePath,
+  joinPath,
   HOME_FIND_MIN_PROJECTS,
   mergeHomeProjects,
   projectActivityMs,
@@ -61,6 +64,8 @@ import { NewProjectDialog, type NewProjectSource } from "./InkHomeProjectDialogs
 import { ProjectFolderBar, projectFolderProps, useProjectFolders } from "./InkProjectFolders";
 import { projectKeyOf } from "./useActiveInkProject";
 import {
+  copyExampleToProject,
+  type InkFolderRequest,
   readArchiveStamp,
   revealProjectFolder,
   useInkDiscoveredProjects,
@@ -221,7 +226,7 @@ export function InkProjectsHome() {
     failed: startersFailed,
     retry: retryStarters,
   } = useInkStarterExamples();
-  const { openProject, openFolder } = useInkProjectOpener();
+  const { openProject, openFolder, canOpenFolder } = useInkProjectOpener();
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
@@ -236,6 +241,9 @@ export function InkProjectsHome() {
     serverConfigs.get(project.environmentId)?.environment.capabilities.projectOrganization === true;
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [newProject, setNewProject] = useState<NewProjectSource | null>(null);
+  const [showStarters, setShowStarters] = useState<boolean | null>(null);
+  // A completed copy survives a failed navigation. Retry opening it without creating a second folder.
+  const pendingCopies = useRef(new Map<string, InkFolderRequest>());
   const [query, setQuery] = useState("");
   const findRef = useRef<HTMLInputElement>(null);
   const projectsGridRef = useRef<HTMLUListElement>(null);
@@ -361,37 +369,88 @@ export function InkProjectsHome() {
     summariesByRoot: localSummaries,
   });
   const folders = useProjectFolders(localRequestHost);
+  // Match the shipped entry files, never a loose example with a similar title.
+  const featured = [
+    {
+      id: "oshcut-chopper",
+      name: gt`Optical chopper`,
+      description: gt`12 apertures on a 132 mm timing wheel`,
+    },
+    {
+      id: "oshcut-tray",
+      name: gt`Instrument tray`,
+      description: gt`Livox Mid-360 on four standoffs`,
+    },
+    {
+      id: "oshcut-enclosure",
+      name: gt`Raspberry Pi 5 enclosure`,
+      description: gt`Two folded shells in 1.6 mm aluminum`,
+    },
+  ].flatMap((design) => {
+    const source = starters?.find(
+      (entry) =>
+        entry.id === design.id &&
+        isSamePath(entry.modelPath, joinPath(entry.dirPath, design.id + ".ink")),
+    );
+    return source ? [{ ...source, ...design }] : [];
+  });
+  const starterView = featured.length > 0 && (showStarters ?? projects.length === 0);
+  const examples = starterView ? featured : unopenedExamples(starters ?? [], projects);
   const gallery = [
-    ...projects,
-    ...unopenedExamples(starters ?? [], projects).map((example) => ({
-      kind: "example" as const,
-      key: `example:${example.id}`,
-      root: example.dirPath,
-      title: example.name,
-      summary: null,
-      activityMs: null,
-      example,
-    })),
+    ...(starterView ? [] : projects),
+    ...examples.map((source) => {
+      const starter = featured.find((item) => item.id === source.id);
+      const example = starter ?? source;
+      return {
+        kind: "example" as const,
+        key: `example:${example.id}`,
+        root: example.dirPath,
+        title: example.name,
+        summary: null,
+        activityMs: null,
+        example,
+        starterId: starter?.id,
+      };
+    }),
   ];
   const getInk = viewerMissing && starters?.length === 0;
   const bigGallery = gallery.length >= HOME_FIND_MIN_PROJECTS;
   // An active filter stays on screen until cleared, even if the gallery shrinks below the bar.
-  const showFind = bigGallery || query.length > 0;
-  const filtered = folders.active
-    ? gallery.filter((item) => folders.folderFor(item.root)?.id === folders.active)
-    : gallery;
+  const showFind = !starterView && (bigGallery || query.length > 0);
+  const filtered =
+    !starterView && folders.active
+      ? gallery.filter((item) => folders.folderFor(item.root)?.id === folders.active)
+      : gallery;
   const shownProjects = showFind ? findHomeProjects(filtered, query) : filtered;
 
+  // Cached cards can paint before the connection needed to register a copy is ready.
+  const canCopyStarter = localRequestHost !== undefined && canOpenFolder;
   const openItem = (item: (typeof gallery)[number]) =>
-    run(item.key, () =>
-      item.kind === "registered"
-        ? openProject(item.project, item.summary?.primaryModelPath)
-        : openFolder({
-            path: item.root,
-            title: item.title,
-            model: item.kind === "example" ? item.example.modelPath : item.summary.primaryModelPath,
-          }),
-    );
+    run(item.key, async () => {
+      if (item.kind === "registered")
+        return openProject(item.project, item.summary?.primaryModelPath);
+      if (item.kind === "example" && item.starterId) {
+        if (localRequestHost === undefined)
+          throw new Error(gt`Ink Build isn’t connected to this computer yet.`);
+        setShowStarters(starterView);
+        const copy =
+          pendingCopies.current.get(item.root) ??
+          (await copyExampleToProject({
+            exampleId: item.example.id,
+            name: item.title,
+            requestHost: localRequestHost,
+          }));
+        pendingCopies.current.set(item.root, copy);
+        await openFolder(copy);
+        pendingCopies.current.delete(item.root);
+        return;
+      }
+      return openFolder({
+        path: item.root,
+        title: item.title,
+        model: item.kind === "example" ? item.example.modelPath : item.summary.primaryModelPath,
+      });
+    });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the window for the "/" shortcut that jumps to Find
   useEffect(() => {
@@ -419,10 +478,20 @@ export function InkProjectsHome() {
         <InkHomeTopBar />
         <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl px-5 pt-4 pb-20 sm:px-10 sm:pt-6">
-            <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                <T>Projects</T>
+            <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
+              <h1 className="mr-auto text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+                {starterView ? <T>Starter projects</T> : <T>Projects</T>}
               </h1>
+              {featured.length > 0 && (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => setShowStarters(!starterView)}
+                >
+                  <LayoutGridIcon />
+                  {starterView ? <T>All projects</T> : <T>Starter projects</T>}
+                </Button>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {showFind ? (
                   <ProjectFind
@@ -452,7 +521,13 @@ export function InkProjectsHome() {
             </header>
 
             <section aria-label={gt`Your projects`} className="mt-5">
-              <ProjectFolderBar controls={folders} projects={gallery} />
+              {starterView ? (
+                <p className="mb-4 text-xs text-muted-foreground sm:text-sm">
+                  <T>Choose a design to open your own editable copy.</T>
+                </p>
+              ) : (
+                <ProjectFolderBar controls={folders} projects={gallery} />
+              )}
               {startersFailed && (
                 <div
                   role="status"
@@ -510,6 +585,7 @@ export function InkProjectsHome() {
                           folderProps={projectFolderProps(folders, item.root)}
                           title={item.title}
                           environmentId={host}
+                          starterId={item.kind === "example" ? item.starterId : undefined}
                           example={item.kind === "example" ? item.example : null}
                           onCopyExample={(example) => setNewProject({ kind: "example", example })}
                           summary={item.summary}
@@ -518,7 +594,11 @@ export function InkProjectsHome() {
                           opening={openingKey === item.key}
                           priority={index < 6 ? "high" : undefined}
                           revealLabel={revealLabel}
-                          onOpen={() => openItem(item)}
+                          onOpen={
+                            item.kind === "example" && item.starterId && !canCopyStarter
+                              ? undefined
+                              : () => openItem(item)
+                          }
                           onReveal={() => revealFolder(item.root, host)}
                           onCopyPath={() => void copyFolderPath(item.root, host)}
                           onRemove={

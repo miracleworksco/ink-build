@@ -105,8 +105,8 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
 
 export function desktopDownloadPage(channel: "latest" | "nightly"): string {
   return channel === "nightly"
-    ? "https://ink.build/download?channel=nightly"
-    : "https://ink.build/download";
+    ? "https://inkbuild.com/download?channel=nightly"
+    : "https://inkbuild.com/download";
 }
 
 /**

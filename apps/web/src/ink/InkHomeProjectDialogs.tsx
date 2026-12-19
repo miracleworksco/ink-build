@@ -168,11 +168,7 @@ function NewProjectForm({
     };
     runExclusive((isCurrent) => {
       const created: Promise<InkFolderRequest> = example
-        ? copyExampleToProject({ exampleId: example.id, ...newFolder }).then((answer) => ({
-            path: answer.path,
-            title: answer.name,
-            model: answer.primaryModelPath,
-          }))
+        ? copyExampleToProject({ exampleId: example.id, ...newFolder })
         : createProjectFolder(newFolder).then((answer) => ({
             path: answer.path,
             title: answer.name,

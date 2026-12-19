@@ -1,7 +1,12 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
-import { inkAccount, safeReturnPath, startInkSignIn } from "../../cloud/inkAccount";
+import {
+  inkAccount,
+  inkSignInFailure,
+  safeReturnPath,
+  startInkSignIn,
+} from "../../cloud/inkAccount";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -19,23 +24,21 @@ export function InkAccountCallbackSurface() {
     started.current = true;
     inkAccount.completeSignIn(window.location.href).then(
       ({ returnTo }) => window.location.replace(safeReturnPath(returnTo)),
-      (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
+      (error: unknown) => setFailure(inkSignInFailure(error)),
     );
   }, []);
 
   if (failure !== null) {
     return (
-      <StandalonePage>
-        <StandalonePageHeader
-          context={gt`Ink account`}
-          title={gt`Sign-in did not finish`}
-          description={failure}
-        />
-        <div className="mt-6 flex gap-2">
+      <StandalonePage compact>
+        <StandalonePageHeader title={gt`Sign-in did not finish`} description={failure} />
+        <div className="mt-4 flex flex-wrap gap-2">
           <Button
             type="button"
             onClick={() =>
-              void startInkSignIn("/").catch(() => setFailure(gt`Could not sign in. Try again.`))
+              void startInkSignIn("/").catch((error: unknown) =>
+                setFailure(inkSignInFailure(error)),
+              )
             }
           >
             <T>Sign in again</T>
@@ -49,13 +52,12 @@ export function InkAccountCallbackSurface() {
   }
 
   return (
-    <StandalonePage>
+    <StandalonePage compact>
       <StandalonePageHeader
-        context={gt`Ink account`}
         title={gt`Signing you in`}
         description={gt`One moment while your Ink account connects.`}
       />
-      <Spinner className="mt-6" size="lg" tone="muted" />
+      <Spinner className="mt-4" size="lg" tone="muted" />
     </StandalonePage>
   );
 }

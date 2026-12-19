@@ -20,10 +20,10 @@ const AppPackageMetadata = Schema.Struct({
 });
 const decodeAppPackageMetadata = Schema.decodeEffect(Schema.fromJsonString(AppPackageMetadata));
 
-const INK_BUILD_WEBSITE = "https://ink.build";
+const INK_BUILD_WEBSITE = "https://inkbuild.com";
 // The MIT attribution owed to the upstream project. The source export keeps this line verbatim.
 const INK_BUILD_ABOUT_CREDITS =
-  "https://ink.build\nAn unofficial fork of T3 Code (MIT License), not affiliated with T3 Tools, Inc.";
+  "https://inkbuild.com\nAn unofficial fork of T3 Code (MIT License), not affiliated with T3 Tools, Inc.";
 
 export class DesktopAppIdentity extends Context.Service<
   DesktopAppIdentity,

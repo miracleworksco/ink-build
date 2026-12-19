@@ -13,6 +13,7 @@ const jwt = (claims: object) =>
 
 function harness() {
   const stored = new Map<string, string>();
+  const headers: Headers[] = [];
   const requests: Array<Record<string, string>> = [];
   let clock = 1_000_000;
   let respond: (params: Record<string, string>) => Response | Promise<Response> = () =>
@@ -28,6 +29,7 @@ function harness() {
       new Uint8Array(NodeCrypto.createHash("sha256").update(data).digest()),
     fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
       const params = Object.fromEntries(new URLSearchParams(String(init?.body)));
+      headers.push(new Headers(init?.headers));
       requests.push(params);
       return respond(params);
     },
@@ -39,6 +41,7 @@ function harness() {
     platform,
     stored,
     requests,
+    headers,
     respondWith: (next: typeof respond) => {
       respond = next;
     },
@@ -89,21 +92,75 @@ describe("createAuthkitAccount", () => {
     }
   });
 
-  it("uses the same Ink Build desktop redirect for authorization and token exchange", async () => {
+  it.each(["sign-in", "sign-up"] as const)(
+    "restores the pending desktop %s after the renderer reloads",
+    async (screenHint) => {
+      const h = harness();
+      const redirectUri = "inkbuild://app/auth/callback";
+      const url = new URL(
+        await h.account.beginSignIn({ redirectUri, screenHint, returnTo: "/#/welcome" }),
+      );
+      expect(url.searchParams.get("redirect_uri")).toBe(redirectUri);
+      const nonce = url.searchParams.get("nonce") ?? "";
+      h.respondWith(() => tokenResponse({ sub: "desktop", refresh: "refresh-1", nonce }));
+      const reloaded = createAuthkitAccount(h.account.config, h.platform);
+      const result = await reloaded.completeSignIn(
+        `t3code://app/?code=code-1&state=${url.searchParams.get("state")}#/auth/callback`,
+      );
+      expect(result.returnTo).toBe("/#/welcome");
+      const restored = createAuthkitAccount(h.account.config, h.platform);
+      await restored.load();
+      expect(restored.getState()).toMatchObject({
+        _tag: "SignedIn",
+        identity: { userId: "desktop" },
+      });
+      expect(h.requests).toHaveLength(1);
+      expect(h.requests[0]).toMatchObject({
+        grant_type: "authorization_code",
+        redirect_uri: redirectUri,
+      });
+    },
+  );
+
+  it("reports exchange failures without echoing codes, tokens or provider descriptions", async () => {
     const h = harness();
-    const redirectUri = "inkbuild://app/auth/callback";
-    const url = new URL(await h.account.beginSignIn({ redirectUri }));
-    expect(url.searchParams.get("redirect_uri")).toBe(redirectUri);
-    const nonce = url.searchParams.get("nonce") ?? "";
-    h.respondWith(() => tokenResponse({ sub: "desktop", refresh: "refresh-1", nonce }));
-    await h.account.completeSignIn(
-      `t3code://app/?code=code-1&state=${url.searchParams.get("state")}#/auth/callback`,
+    const complete = async () => {
+      const redirectUri = "inkbuild://app/auth/callback";
+      const url = new URL(await h.account.beginSignIn({ redirectUri }));
+      return h.account.completeSignIn(
+        `t3code://app/?code=private&state=${url.searchParams.get("state")}#/auth/callback`,
+      );
+    };
+    h.respondWith(() =>
+      Response.json({ error: "invalid_grant", error_description: "private" }, { status: 400 }),
     );
-    expect(h.requests).toHaveLength(1);
-    expect(h.requests[0]).toMatchObject({
-      grant_type: "authorization_code",
-      redirect_uri: redirectUri,
+    await expect(complete()).rejects.toMatchObject({
+      reason: "exchange_failed",
+      status: 400,
+      detail: "The sign-in code expired or was already used. Sign in again. (HTTP 400)",
     });
+    h.respondWith(() => {
+      throw new Error("private");
+    });
+    await expect(complete()).rejects.toThrow("Could not reach AuthKit");
+    h.respondWith(() => Response.json({ access_token: "private" }));
+    await expect(complete()).rejects.toThrow("unreadable token response");
+    h.respondWith(() => tokenResponse({ sub: "user", refresh: "private", nonce: "wrong" }));
+    await expect(complete()).rejects.toThrow("nonce mismatch");
+    expect(h.stored.has("ink-account.session")).toBe(false);
+  });
+
+  it("keeps exchange, refresh and revoke simple CORS requests without trace headers", async () => {
+    const h = harness();
+    await signIn(h);
+    h.advance(300_000);
+    await h.account.getAccessToken();
+    await h.account.signOut();
+    expect(h.headers).toHaveLength(3);
+    for (const headers of h.headers) {
+      expect([...headers.keys()].sort()).toEqual(["accept", "content-type"]);
+      expect(headers.get("content-type")).toMatch(/^application\/x-www-form-urlencoded/u);
+    }
   });
 
   it("loads for UI subscribers without a relay or a token request", async () => {

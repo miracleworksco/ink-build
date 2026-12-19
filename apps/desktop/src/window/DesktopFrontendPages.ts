@@ -5,7 +5,7 @@ import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE = "https://github.com/miracleworksco/ink-build/blob/main/README.md";
-export const TERMS = "https://ink.build/terms";
+export const TERMS = "https://inkbuild.com/terms";
 
 const escapeHtml = (value: string) =>
   value.replace(

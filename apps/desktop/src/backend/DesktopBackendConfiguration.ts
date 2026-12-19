@@ -836,6 +836,9 @@ export const make = Effect.gen(function* () {
   });
 
   const sharedInputs = Effect.gen(function* () {
+    if (environment.isPackaged) {
+      yield* fileSystem.makeDirectory(environment.backendCwd, { recursive: true });
+    }
     const bootstrapSecret = yield* getOrCreateBootstrapSecret;
     const bootstrapToken = yield* currentDesktopBootstrapToken(
       bootstrapSecret,

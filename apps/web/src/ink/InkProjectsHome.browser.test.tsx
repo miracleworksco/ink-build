@@ -109,7 +109,7 @@ function setUpHome(
     setArchived(input.projectId, input.archived);
     return { _tag: "Success", value: undefined };
   });
-  const opener = { openProject: vi.fn(), openFolder: vi.fn() };
+  const opener = { openProject: vi.fn(), openFolder: vi.fn(), canOpenFolder: true };
   opener.openProject.mockResolvedValue(undefined);
   opener.openFolder.mockResolvedValue(undefined);
   vi.mocked(useProjects).mockImplementation(() => useSyncExternalStore(subscribe, () => projects));
@@ -221,6 +221,63 @@ it("puts the first starter in view on a small screen straight from Welcome", asy
     title: example.name,
     model: example.modelPath,
   });
+});
+
+it("copies a featured assembly once and opens the copy even after a failed first open", async () => {
+  const { opener, setProjects } = setUpHome([]);
+  vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+  const examples = ["oshcut-tray", "other", "oshcut-chopper", "oshcut-enclosure"].map((id) => ({
+    id,
+    name: id,
+    dirPath: "/catalog/assemblies/" + id,
+    modelPath: `/catalog/assemblies/${id}/${id}.ink`,
+    description: null,
+  }));
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples,
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
+  });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  const path = "/projects/optical-chopper-2";
+  const model = path + "/oshcut-chopper.ink";
+  vi.mocked(inkJsonRequest)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { path, name: "Optical chopper", primaryModelPath: model },
+    })
+    .mockResolvedValueOnce({ ok: true, status: 200, body: { projects: [] } });
+  opener.canOpenFolder = false;
+  opener.openFolder.mockRejectedValueOnce(new Error("Disconnected"));
+  await using screen = await render(<InkProjectsHome />);
+  expect(cardLabels(screen.container)).toEqual([
+    "Open Optical chopper",
+    "Open Instrument tray",
+    "Open Raspberry Pi 5 enclosure",
+  ]);
+  const first = screen.getByRole("button", { name: "Open Optical chopper" });
+  await expect.element(first).toBeDisabled();
+  opener.canOpenFolder = true;
+  setProjects([]);
+  await expect.element(first).toBeEnabled();
+  await userEvent.click(first);
+  await vi.waitFor(() => expect(opener.openFolder).toHaveBeenCalledOnce());
+  setProjects([project("Desk organizer", 0)]);
+  await userEvent.click(first);
+  await vi.waitFor(() => expect(opener.openFolder).toHaveBeenCalledTimes(2));
+  expect(opener.openFolder).toHaveBeenLastCalledWith({ path, model, title: "Optical chopper" });
+  expect(
+    vi
+      .mocked(inkJsonRequest)
+      .mock.calls.filter(([url]) => url.endsWith("/copy-example"))
+      .map(([, body, target]) => [body, target?.environmentId]),
+  ).toEqual([[{ exampleId: "oshcut-chopper", name: "Optical chopper" }, LOCAL]]);
+  await userEvent.click(screen.getByRole("button", { name: "All projects" }));
+  await expect.element(screen.getByRole("button", { name: "Open Desk organizer" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Starter projects" }));
+  expect(cards(screen.container)).toHaveLength(3);
 });
 
 describe("finding a project on Home", () => {
@@ -806,7 +863,7 @@ it("says where starter projects come from when this computer has no Ink", async 
   await expect.element(screen.getByText(/Install Ink 0\.3\.2/)).toBeVisible();
   expect(screen.getByText("No projects yet").query()).toBeNull();
   const get = screen.getByRole("link", { name: "Get Ink Build" });
-  expect(get.element().getAttribute("href")).toBe("https://ink.build/download");
+  expect(get.element().getAttribute("href")).toBe("https://inkbuild.com/download");
   expect(get.element().getAttribute("target")).toBe("_blank");
 });
 

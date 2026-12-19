@@ -228,6 +228,20 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
+  it.effect("starts the packaged Mac backend and provider probes outside the home directory", () =>
+    withHarness(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fs = yield* FileSystem.FileSystem;
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const launch = yield* configuration.resolvePrimary;
+        assert.notEqual(launch.cwd, environment.homeDirectory);
+        assert.equal(launch.cwd, environment.stateDir);
+        assert.isTrue(yield* fs.exists(launch.cwd));
+      }),
+    ),
+  );
+
   it.effect("resolvePrimary produces a stable scoped bootstrap token", () =>
     withHarness(
       Effect.gen(function* () {

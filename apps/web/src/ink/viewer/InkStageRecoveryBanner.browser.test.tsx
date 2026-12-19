@@ -194,7 +194,7 @@ describe("Ink Build viewer recovery banner", () => {
       .element(view.getByText("Install Ink 0.3.2 or later to see your models in 3D."))
       .toBeVisible();
     const get = view.getByRole("link", { name: "Get Ink Build" });
-    expect(get.element().getAttribute("href")).toBe("https://ink.build/download");
+    expect(get.element().getAttribute("href")).toBe("https://inkbuild.com/download");
     expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
     await expect.element(view.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
   });

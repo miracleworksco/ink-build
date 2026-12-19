@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveIcon,
+  ArrowUpRightIcon,
   CopyIcon,
   CopyPlusIcon,
   DownloadIcon,
@@ -34,7 +35,7 @@ import { useInkHomeRequestHost } from "./useInkProjectsHome";
 
 /** The card's keyboard stop; `ThumbnailFrame`'s top overlay paints its ring above loaded thumbnails. */
 const CARD_OPENER_CLASS =
-  "group/frame block w-full cursor-pointer rounded-xl text-left outline-none";
+  "group/frame block w-full cursor-pointer rounded-xl text-left outline-none disabled:cursor-wait";
 
 /** Find came up empty: say so, with one way back to the whole gallery. */
 export function NoProjectsMatch({
@@ -265,6 +266,7 @@ function useProjectMeta(
 
 export function ProjectCard({
   folderProps,
+  starterId,
   example,
   onCopyExample,
   title,
@@ -280,6 +282,7 @@ export function ProjectCard({
   onCopyPath,
   onRemove,
 }: {
+  readonly starterId: string | undefined;
   readonly example: InkStarterExample | null;
   readonly onCopyExample: (example: InkStarterExample) => void;
   readonly folderProps: ReturnType<typeof projectFolderProps>;
@@ -291,7 +294,7 @@ export function ProjectCard({
   readonly opening: boolean;
   readonly priority?: ThumbnailFetchPriority | undefined;
   readonly revealLabel: string;
-  readonly onOpen: () => void;
+  readonly onOpen: (() => void) | undefined;
   readonly onReveal: () => void;
   readonly onCopyPath: () => void;
   /** Registered projects only; a folder Home found on its own has nothing to unlist. */
@@ -316,10 +319,25 @@ export function ProjectCard({
         aria-busy={opening || undefined}
         data-ink-home-card=""
         className={CARD_OPENER_CLASS}
+        disabled={!onOpen}
         onClick={onOpen}
       >
         <ThumbnailFrame>
-          {summary === null && !example ? (
+          {/* First launch has no thumbnail cache. These are transparent Ink renders of the bundled assemblies. */}
+          {starterId ? (
+            <span className="ink-home-thumbnail absolute inset-0">
+              <img
+                src={`/starters/${starterId}.webp`}
+                alt=""
+                draggable={false}
+                className="absolute inset-[10%] size-4/5 object-contain drop-shadow-md transition-transform duration-200 motion-safe:group-hover/card:scale-105"
+              />
+              <ArrowUpRightIcon
+                aria-hidden
+                className="absolute top-3 right-3 size-4 text-muted-foreground transition-colors group-hover/card:text-primary"
+              />
+            </span>
+          ) : summary === null && !example ? (
             <LoadingSheen />
           ) : (
             <ModelPreview
@@ -337,7 +355,8 @@ export function ProjectCard({
         <button
           type="button"
           tabIndex={-1}
-          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
+          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none disabled:cursor-wait"
+          disabled={!onOpen}
           onClick={onOpen}
         >
           <span className="flex min-w-0 items-center gap-2">

@@ -44,6 +44,7 @@ const state = vi.hoisted(() => ({
   refreshScan: vi.fn(),
   waitForProject: vi.fn(),
   cloud: false,
+  hydration: "ready" as "ready" | "pending",
   startInkSignIn: vi.fn(),
   auth: { isLoaded: true, isSignedIn: false, userId: null as string | null },
   linkState: null as unknown,
@@ -70,7 +71,7 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
 vi.mock(import("../../env"), async (original) => ({ ...(await original()), isElectron: true }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useClientSettingsHydrationStatus: () => "ready" as const,
+  useClientSettingsHydrationStatus: () => state.hydration,
 }));
 vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
@@ -378,7 +379,9 @@ function setup() {
   state.scan.mockReset();
   state.refreshScan.mockReset();
   state.waitForProject.mockReset().mockImplementation(waitForRecordedProject);
+  state.hydration = "ready";
   state.cloud = false;
+  state.startInkSignIn.mockReset();
   state.auth = { isLoaded: true, isSignedIn: false, userId: null };
   state.linkState = Atom.make<EnvironmentCloudLinkStateResult | null>(null).pipe(Atom.keepAlive);
   state.linkError = null;
@@ -399,13 +402,20 @@ it("offers registration, sign-in and a reversible local path through all three p
   localStorage.removeItem(key);
   using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(key) };
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
-  await using screen = await render(
+  const view = () => (
     <RegistryContext.Provider value={appAtomRegistry}>
       <DesktopSignInStep enabled>
         {(props) => <WelcomePage {...props} environmentId={primaryId} onDone={state.onDone} />}
       </DesktopSignInStep>
-    </RegistryContext.Provider>,
+    </RegistryContext.Provider>
   );
+  state.hydration = "pending";
+  await using screen = await render(view());
+  expect(screen.container.querySelector("[data-ink-crew]")).toBeNull();
+  state.hydration = "ready";
+  await screen.rerender(view());
+  expect(state.refreshProviders).not.toHaveBeenCalled();
+  expect(state.scan).not.toHaveBeenCalled();
   const crew = () =>
     screen.container.querySelector("[data-ink-crew]")?.getAttribute("data-ink-crew");
   expect(crew()).toBe("scene");
@@ -417,6 +427,7 @@ it("offers registration, sign-in and a reversible local path through all three p
   ]);
   await click("Skip for now");
   expect(crew()).toBe("agents");
+  expect(state.refreshProviders).toHaveBeenCalledWith({ environmentId: primaryId, input: {} });
   await click("Back");
   expect(crew()).toBe("scene");
   await click("Skip for now");
@@ -430,7 +441,29 @@ it("offers registration, sign-in and a reversible local path through all three p
   expect(state.onDone).toHaveBeenCalledOnce();
 });
 
-it("reads no agent history until Find my projects is pressed, and asks separately for usage access", async () => {
+it("restores saved choices only after an explicit scan outside onboarding", async () => {
+  using _now = setup();
+  localStorage.setItem(
+    welcomeImportSelectionKey(primaryId),
+    JSON.stringify({
+      knownKeys: [],
+      keys: [],
+      optedOut: false,
+    }),
+  );
+  await using _screen = await mountWelcome({ findProjects: false });
+  expect(pageText()).not.toContain("Bring in your projects");
+  await showFindProjects();
+  expect(pageText()).toContain("Bring in your projects");
+  expect(state.scan).not.toHaveBeenCalled();
+  await click("Find my projects");
+  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });
+  expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+  await click("Import 2 projects and start");
+  expect(state.onDone).toHaveBeenCalledOnce();
+});
+
+it("asks for usage access without scanning agent history during first-run setup", async () => {
   using _now = setup();
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     environment: { platform: { os: "darwin" } },
@@ -455,14 +488,18 @@ it("reads no agent history until Find my projects is pressed, and asks separatel
       driver: ProviderDriverKind.make("antigravity"),
     },
   ]);
+  localStorage.setItem(
+    welcomeImportSelectionKey(primaryId),
+    JSON.stringify({
+      knownKeys: [],
+      keys: [],
+      optedOut: false,
+    }),
+  );
   await using screen = await mountWelcome({ findProjects: false, firstRun: true });
   expect(pageText()).not.toContain("Bring in your projects");
-  await showFindProjects();
-  expect(pageText()).toContain("Bring in your projects");
+  expect(pageText()).not.toContain("Import projects from");
   expect(state.scan).not.toHaveBeenCalled();
-
-  await click("Find my projects");
-  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });
   expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   await click("Continue");
   const choices = screen.container.querySelectorAll<HTMLElement>('[role="switch"]');
@@ -472,7 +509,8 @@ it("reads no agent history until Find my projects is pressed, and asks separatel
   expect(pageText()).toContain("See how much you’ve used and any available limits.");
   expect(choices[0]!.getAttribute("aria-checked")).toBe("false");
   await act(async () => choices[0]!.click());
-  await click("Import 2 projects and start");
+  await click("Start");
+  expect(state.scan).not.toHaveBeenCalled();
   expect(state.mutateProviderInstance).toHaveBeenCalledOnce();
   expect(state.mutateProviderInstance).toHaveBeenCalledWith({
     environmentId: primaryId,

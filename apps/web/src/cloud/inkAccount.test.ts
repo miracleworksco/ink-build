@@ -47,6 +47,15 @@ describe("desktop AuthKit", () => {
       expect(openExternal.mock.calls[1]![0]).toContain(
         "redirect_uri=inkbuild-dev%3A%2F%2Fapp%2Fauth%2Fcallback",
       );
+      openExternal.mockResolvedValueOnce(false);
+      await expect(startInkSignIn("/", { screenHint })).rejects.toThrow(
+        "Could not open the sign-in page",
+      );
+      vi.mocked(window.localStorage.setItem).mockImplementationOnce(() => {
+        throw new Error("quota");
+      });
+      await expect(startInkSignIn("/", { screenHint })).rejects.toThrow("local storage");
+      expect(openExternal).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
