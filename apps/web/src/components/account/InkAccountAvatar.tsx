@@ -26,7 +26,7 @@ export function InkAccountAvatar({
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-2xs font-medium text-muted-foreground",
+        "inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/12 text-2xs font-semibold text-primary",
         className,
       )}
     >

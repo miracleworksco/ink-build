@@ -33,6 +33,12 @@
 !macroend
 
 !macro customInstall
+  # Allow callbacks even before the first launch, including silent installs.
+  WriteRegStr HKCU "Software\Classes\inkbuild" "" "URL:Ink Build"
+  WriteRegStr HKCU "Software\Classes\inkbuild" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\inkbuild\DefaultIcon" "" '"$appExe",0'
+  WriteRegStr HKCU "Software\Classes\inkbuild\shell\open\command" "" '"$appExe" "%1"'
+
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
     ${IfNot} ${FileExists} "$newStartMenuLink"
       !insertmacro createMenuDirectory
@@ -49,4 +55,14 @@
     HideWindow
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
   ${EndIf}
+!macroend
+
+!macro customUnInstall
+  # Leave another installation's handler alone.
+  Push $0
+  ReadRegStr $0 HKCU "Software\Classes\inkbuild\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+    DeleteRegKey HKCU "Software\Classes\inkbuild"
+  ${EndIf}
+  Pop $0
 !macroend

@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
+import { InkAccountSettingsSection } from "../../ink/InkAccountSettingsSection";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -35,10 +36,7 @@ import {
   ScreenReaderAnnouncements,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
-import {
-  managedUpdatesDenial,
-  managedUpdatesMessage,
-} from "@t3tools/client-runtime/contract-labels";
+import { managedUpdatesDenial, managedUpdatesMessage } from "~/ink/updatePolicy";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
@@ -51,6 +49,7 @@ import { InkBuildWordmark } from "../../ink/InkLogo";
 import { InkEngineSettingsSection } from "../../ink/InkEngineSettingsSection";
 import {
   canCheckForUpdate,
+  desktopUpdateDescription,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   isDesktopUpdateButtonDisabled,
@@ -308,31 +307,27 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
-  const description =
-    updateState?.availableVersion &&
+  const manual =
+    updateState &&
     !updatesDenial &&
     (updateState.status === "manual" ||
-      (isMacPlatform(navigator.platform) && updateState.errorContext === "install")) ? (
-      <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance())}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
-      </>
-    ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance())
-    ) : action === "download" || action === "install" ? (
-      gt`Update available.`
-    ) : (
-      (disabledReason ?? gt`Current version of the application.`)
-    );
+      (isMacPlatform(navigator.platform) && updateState.errorContext === "install"))
+      ? updateState
+      : null;
+  const description = manual ? (
+    <>
+      {manual.availableVersion ? (
+        <>{gt`Update ${{ version: manual.availableVersion }} available`}. </>
+      ) : null}
+      {messages(manualUpdateGuidance())}
+    </>
+  ) : (
+    (disabledReason ??
+    (updateState && desktopUpdateDescription(updateState, messages)) ??
+    (updateState?.enabled === false
+      ? messages(manualUpdateGuidance())
+      : gt`Current version of the application.`))
+  );
 
   return (
     <>
@@ -342,21 +337,32 @@ function AboutVersionSection() {
         description={description}
         managed={updatesDenial}
         control={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={buttonDisabled || isUpdateActionPending}
-                  onClick={handleButtonClick}
-                >
-                  {buttonLabel}
-                </Button>
+          manual ? (
+            <Button
+              size="sm"
+              onClick={() =>
+                void ensureLocalApi().shell.openExternal(desktopDownloadPage(manual.channel))
               }
-            />
-            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
-          </Tooltip>
+            >
+              <T>Open downloads</T>
+            </Button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={buttonDisabled || isUpdateActionPending}
+                    onClick={handleButtonClick}
+                  >
+                    {buttonLabel}
+                  </Button>
+                }
+              />
+              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
+            </Tooltip>
+          )
         }
       />
       {hasDesktopBridge ? (
@@ -882,6 +888,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <InkAccountSettingsSection />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
@@ -1122,7 +1129,11 @@ export function GeneralSettingsPanel() {
         {isElectron ? (
           <SettingsRow
             {...setting("quit-confirmation")}
-            description={<T>Hold mode also quits on two quick presses.</T>}
+            description={
+              <T>
+                Choose whether to hold the shortcut, press it twice, or quit on the first press.
+              </T>
+            }
             resetAction={
               settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
                 <SettingResetButton

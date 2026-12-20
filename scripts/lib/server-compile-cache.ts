@@ -41,7 +41,8 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
-    let checkExisting = false;
+    const packed = prepared.endsWith(".asar");
+    let checkExisting = packed;
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -58,7 +59,10 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       if (checkExisting && NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
-        if (process.platform === "win32") NodeFS.linkSync(source, destination);
+        if (packed) {
+          // Electron reads archive entries as files, but they cannot be hard-linked.
+          NodeFS.writeFileSync(destination, NodeFS.readFileSync(source), { flag: "wx" });
+        } else if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
       } catch {
         // Once a link already exists, check the remaining destinations before trying to create them.
@@ -78,7 +82,10 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     if (!archive) return false;
     const resources = NodeFS.realpathSync(NodePath.dirname(archive));
     // Keep different installations and builds separate without reading or copying their source files.
-    const prepared = NodePath.join(resources, "server-compile-cache");
+    const prepared = NodePath.join(
+      resources,
+      process.platform === "win32" ? "server-compile-cache.asar" : "server-compile-cache",
+    );
     if (process.env.APPIMAGE && !NodeFS.existsSync(NodePath.join(prepared, "manifest.json")))
       return false;
     const identity = NodeZlib.crc32(resources).toString(16);

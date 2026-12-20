@@ -19,19 +19,14 @@ import {
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
-import { useEnvironment, useEnvironmentHttpBaseUrl } from "../state/environments";
+import { useEnvironment } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import {
-  enqueueInkHomeSwitch,
-  inkApiTarget,
-  inkJsonRequest,
-  isInkStaticOrigin,
-  type InkApiTarget,
-} from "./inkApi";
+import { enqueueInkHomeSwitch, inkApiTarget, inkJsonRequest, type InkApiTarget } from "./inkApi";
+import { useInkRequestHost as useInkHomeRequestHost } from "./useInkRequestHost";
 import { isRecord } from "./inkUtil";
 import { resolveBotActivity, resolveBotRoster } from "./botRoster.logic";
 import { EMPTY_PROJECT_BOT_ROSTER, useBotRosterStore } from "./botRosterStore";
@@ -206,20 +201,7 @@ export function useInkHomeLocalEnvironmentId(): EnvironmentId | null {
   return useAtomValue(localEnvironmentIdAtom);
 }
 
-/**
- * Resolves the request host for a Home cache bucket: on packaged desktop (`t3://`), local
- * requests (`null`) route through the local backend's environment ID while keeping the `__local__`
- * cache bucket intact. The ID can arrive before the HTTP connection is ready.
- */
-export function useInkHomeRequestHost(
-  environmentId: EnvironmentId | null | undefined,
-): EnvironmentId | null | undefined {
-  const localEnvironmentId = useInkHomeLocalEnvironmentId();
-  const desktopLocal = !environmentId && isInkStaticOrigin();
-  const baseUrl = useEnvironmentHttpBaseUrl(desktopLocal ? localEnvironmentId : null);
-  if (!desktopLocal) return environmentId ?? null;
-  return baseUrl ? localEnvironmentId : undefined;
-}
+export { useInkHomeRequestHost };
 
 /**
  * Summaries for these folders, each asked of its own host whenever the set changes. Two hosts can

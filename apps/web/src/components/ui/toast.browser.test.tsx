@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import "~/index.css";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -11,6 +12,15 @@ describe("toastManager", () => {
     await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
 
     await expect.element(page.getByText("Raised before the first render")).toBeVisible();
+    await vi.waitFor(() => {
+      const bounds = page
+        .getByText("Raised before the first render")
+        .element()
+        .getBoundingClientRect();
+      expect(bounds.top).toBeGreaterThan(window.innerHeight / 2);
+      expect(bounds.right).toBeGreaterThan(window.innerWidth / 2);
+      expect(bounds.bottom).toBeLessThan(window.innerHeight);
+    });
   });
 
   it("clamps a long error description unless the toast asks for all of it", async () => {

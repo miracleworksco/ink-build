@@ -69,6 +69,7 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
+  readonly inkAccountOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -87,6 +88,7 @@ export interface SettingsSearchItem {
 
 export interface SettingsSearchAvailability {
   readonly localEnvironmentDisabled?: boolean;
+  readonly hasInkAccountConfig?: boolean;
   readonly hasCloudPublicConfig: boolean;
   readonly hasEnvironment: boolean;
   readonly hasProviderSettingsEnvironment: boolean;
@@ -532,6 +534,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Shared panel width"),
     to: "/settings/appearance",
     searchTerms: [msg("right side panel diff changes browser resize size every all threads")],
+  },
+  {
+    id: "ink-account",
+    title: msg("Ink Account"),
+    to: "/settings/general",
+    searchTerms: [msg("sign in sign out")],
+    inkAccountOnly: true,
   },
   {
     id: "project-grouping",
@@ -1145,9 +1154,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "app-version",
-    title: msg("Version"),
+    title: msg("Updates"),
     to: "/settings/about",
-    searchTerms: [msg("about check for updates download install upgrade release")],
+    searchTerms: [
+      msg("about version app updates check for updates download install upgrade release"),
+    ],
   },
   {
     id: "update-track",
@@ -1755,9 +1766,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "ink-compute",
-    title: msg("Compute"),
+    title: msg("Ink Cloud"),
     to: "/settings/compute",
-    searchTerms: [msg("local ink cloud account credits")],
+    searchTerms: [msg("compute local ink cloud account credits")],
   },
   {
     id: "secret-providers",
@@ -1938,6 +1949,7 @@ export function filterAvailableSettingsSearchItems(
   return items.filter(
     (item) =>
       isInkSettingsPathVisible(item.to) &&
+      (!item.inkAccountOnly || availability.hasInkAccountConfig === true) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&

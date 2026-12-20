@@ -120,15 +120,23 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
       message: m(msg`Ink Build ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-        ),
-      ),
+      detail:
+        environment.platform === "darwin"
+          ? m(
+              msg(
+                "This Mac needs a manual update. Download Ink Build and replace the app in Applications.",
+              ),
+            )
+          : m(
+              msg(
+                "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+              ),
+            ),
       buttons: [m(msg("Open downloads")), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

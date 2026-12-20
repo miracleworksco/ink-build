@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 
 import { signOutOfInkAccount, useInkAccount } from "../../cloud/inkAccount";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { InkCloudStatus } from "../../ink/InkCloudStatus";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -44,8 +45,6 @@ function inkAccountPages(relayConfigured: boolean) {
 export type T3ConnectAccountPageUrl = (typeof INK_ACCOUNT_PAGES)[number]["url"];
 
 function InkAccountOverviewPage() {
-  const { identity } = useInkAccount();
-  const [signingOut, setSigningOut] = useState(false);
   return (
     <AccountPage
       title={<T>Ink account</T>}
@@ -56,28 +55,46 @@ function InkAccountOverviewPage() {
         </T>
       }
     >
-      <div className="flex items-center gap-3 border-t py-4">
-        <InkAccountAvatar identity={identity} className="size-10 text-sm" />
-        <div className="min-w-0 flex-1">
-          {identity?.name ? <p className="truncate text-sm font-medium">{identity.name}</p> : null}
-          <p className="truncate text-xs text-muted-foreground">
-            {identity?.email ?? identity?.userId}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={signingOut}
-          onClick={() => {
-            setSigningOut(true);
-            void signOutOfInkAccount().finally(() => setSigningOut(false));
-          }}
-        >
-          <LogOutIcon aria-hidden="true" />
-          <T>Sign out</T>
-        </Button>
+      <div className="border-t py-4">
+        <InkAccountProfile />
+      </div>
+      <div className="rounded-xl border border-border/60 bg-muted/20">
+        <InkCloudStatus />
       </div>
     </AccountPage>
+  );
+}
+
+export function InkAccountProfile({ onManage }: { onManage?: () => void }) {
+  const { identity } = useInkAccount();
+  const [signingOut, setSigningOut] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <InkAccountAvatar identity={identity} className="size-10 text-sm" />
+      <div className="min-w-0 flex-1 basis-36">
+        {identity?.name ? <p className="truncate text-sm font-medium">{identity.name}</p> : null}
+        <p className="truncate text-xs text-muted-foreground">
+          {identity?.email ?? identity?.userId}
+        </p>
+      </div>
+      {onManage && (
+        <Button size="sm" variant="outline" onClick={onManage}>
+          <T>Manage account</T>
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={signingOut}
+        onClick={() => {
+          setSigningOut(true);
+          void signOutOfInkAccount().finally(() => setSigningOut(false));
+        }}
+      >
+        <LogOutIcon aria-hidden="true" />
+        <T>Sign out</T>
+      </Button>
+    </div>
   );
 }
 
@@ -93,6 +110,7 @@ function InkAccountDialog({
   const m = useMessages();
   const { isSignedIn } = useInkAccount();
   const pages = inkAccountPages(hasCloudPublicConfig());
+  const hasNavigation = pages.length > 1;
   const current = pages.find((entry) => entry.url === page) ?? INK_ACCOUNT_PAGES[0];
   return (
     <Dialog
@@ -101,28 +119,32 @@ function InkAccountDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="sm:max-w-3xl">
+      <DialogPopup className={hasNavigation ? "sm:max-w-3xl" : "sm:max-w-lg"}>
         <DialogTitle className="sr-only">
           <T>Ink account</T>
         </DialogTitle>
-        <div className="flex min-h-0 flex-col sm:min-h-[28rem] sm:flex-row">
-          <nav className="flex shrink-0 gap-1 overflow-x-auto border-b p-3 sm:w-48 sm:flex-col sm:border-e sm:border-b-0">
-            {pages.map((entry) => (
-              <button
-                key={entry.url}
-                type="button"
-                aria-current={entry.url === current.url ? "page" : undefined}
-                onClick={() => onPageChange(entry.url)}
-                className={cn(
-                  "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
-                  entry.url === current.url && "bg-accent font-medium text-foreground",
-                )}
-              >
-                {entry.icon}
-                <span>{m(entry.label)}</span>
-              </button>
-            ))}
-          </nav>
+        <div
+          className={cn("flex min-h-0 flex-col sm:flex-row", hasNavigation && "sm:min-h-[28rem]")}
+        >
+          {hasNavigation ? (
+            <nav className="flex shrink-0 gap-1 overflow-x-auto border-b p-3 sm:w-48 sm:flex-col sm:border-e sm:border-b-0">
+              {pages.map((entry) => (
+                <button
+                  key={entry.url}
+                  type="button"
+                  aria-current={entry.url === current.url ? "page" : undefined}
+                  onClick={() => onPageChange(entry.url)}
+                  className={cn(
+                    "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+                    entry.url === current.url && "bg-accent font-medium text-foreground",
+                  )}
+                >
+                  {entry.icon}
+                  <span>{m(entry.label)}</span>
+                </button>
+              ))}
+            </nav>
+          ) : null}
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">{current.content}</div>
         </div>
       </DialogPopup>

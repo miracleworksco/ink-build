@@ -215,6 +215,7 @@
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "feebc5d0e34b4c50": "Ten Mac wymaga ręcznej aktualizacji. Pobierz Ink Build i zastąp aplikację w folderze Aplikacje.",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "9836bb67559ddebc": "Otwórz stronę pobierania"
 }

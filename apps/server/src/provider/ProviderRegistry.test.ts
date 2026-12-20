@@ -618,6 +618,17 @@ it.layer(
   Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
 )("ProviderRegistry", (it) => {
   describe("checkCodexProviderStatus", () => {
+    it.effect("gives a direct next step for a missing executable", () =>
+      Effect.gen(function* () {
+        const status = yield* checkCodexProviderStatus(
+          decodeCodexSettings({ binaryPath: "/missing/codex" }),
+        );
+        assert.strictEqual(status.installed, false);
+        assert.match(status.message ?? "", /Install the Codex CLI or set Binary path/);
+        assert.strictEqual(status.message?.includes("Settings"), false);
+      }),
+    );
+
     it.effect("uses the app-server account and model list for provider status", () =>
       Effect.gen(function* () {
         const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>

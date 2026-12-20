@@ -87,5 +87,12 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
   }
   if (result.status !== 0)
     throw new Error(`Server compile cache generation failed: ${result.error || result.stderr}`);
+  if (electronPlatformName === "win32") {
+    // Keep the per-module bytecode available without making NSIS install hundreds of files.
+    const { createPackage } = await import("@electron/asar");
+    const prepared = path.join(resources, "server-compile-cache");
+    await createPackage(prepared, prepared + ".asar");
+    fs.rmSync(prepared, { recursive: true });
+  }
   console.log("[server-compile-cache] Prepared server bytecode with packaged Electron");
 };

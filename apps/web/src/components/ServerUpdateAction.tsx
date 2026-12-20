@@ -5,7 +5,7 @@ import {
   type AuthSessionState,
   sessionGrantsScope,
 } from "@t3tools/contracts";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import { managedUpdatesDenial } from "~/ink/updatePolicy";
 import type { AsyncResult } from "effect/reactivity";
 import { environmentSession } from "~/state/session";
 import { brandAppText } from "~/ink/features";

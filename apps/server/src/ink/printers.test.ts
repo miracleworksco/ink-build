@@ -464,7 +464,7 @@ it.runIf(Boolean(process.env.INK_SLICER_BIN && process.env.INK_SOURCE))(
   "packages the real SDF example for X2D",
   async () => {
     const { slice } = await import("./slicerBridge.ts");
-    const root = NodePath.join(process.env.INK_SOURCE ?? "", "research/slicer/examples");
+    const root = NodePath.join(process.env.INK_SOURCE ?? "", "ink/plugins/slicer/examples");
     const result = await slice(
       root,
       "sdf-benchy.ink",

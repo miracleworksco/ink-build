@@ -573,10 +573,15 @@ function InkChecksSummary({
       <CircleDotIcon className="text-muted-foreground/60" />
     );
 
+  const showCoverage = showSummary && pass === total && total > 0 && summarized.notRunGroups > 0;
   const meta = focusing ? (
     <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
       <Spinner size="xs" />
       {gt`Checking…`}
+    </span>
+  ) : showCoverage ? (
+    <span className="shrink-0 text-2xs font-normal text-muted-foreground tabular-nums">
+      {gt`Passed`} {pass} · {gt`Not run`} {summarized.notRunGroups}
     </span>
   ) : showSummary && total > 0 && problems.length === 0 ? (
     <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
@@ -592,7 +597,7 @@ function InkChecksSummary({
       >
         {label}
       </span>
-      {partial ? (
+      {partial && !showCoverage ? (
         <span className="shrink-0 text-2xs font-normal text-muted-foreground">{gt`Partial`}</span>
       ) : null}
       {meta}
@@ -714,6 +719,16 @@ function InkChecksSummary({
   );
 }
 
+function importedRequirementsLabel(count: number, gt: ReturnType<typeof useGT>) {
+  return gt`${plural(
+    { count },
+    {
+      one: gtPart`${{ count }} imported requirement not run`,
+      other: gtPart`${{ count }} imported requirements not run`,
+    },
+  )}`;
+}
+
 function ChecksBreakdown({
   scope,
   skipped,
@@ -756,8 +771,9 @@ function ChecksBreakdown({
       Object.hasOwn(names, key) ? names[key as InkCoveragePillar] : capitalize(checkText(name)),
     );
   }
-  if (!groups.size && !scope.stopped && !scope.requirementsNotRun && !scope.notCheckedNote)
-    return null;
+  // The Run row counts local requirements. Only mixed files need a separate imported count.
+  const showImported = scope.ownRequirementsNotRun > 0 && scope.importedRequirementsNotRun > 0;
+  if (!groups.size && !scope.stopped && !showImported && !scope.notCheckedNote) return null;
   return (
     <span className="flex flex-col gap-1 wrap-anywhere">
       {scope.stopped ? <span>{gt`Stopped early`}</span> : null}
@@ -775,14 +791,8 @@ function ChecksBreakdown({
           <span className="opacity-80">{[...items].join(", ")}</span>
         </span>
       ))}
-      {scope.requirementsNotRun > 0 ? (
-        <span>{gt`${plural(
-          { count: scope.requirementsNotRun },
-          {
-            one: gtPart`${{ count: scope.requirementsNotRun }} requirement not run`,
-            other: gtPart`${{ count: scope.requirementsNotRun }} requirements not run`,
-          },
-        )}`}</span>
+      {showImported ? (
+        <span>{importedRequirementsLabel(scope.importedRequirementsNotRun, gt)}</span>
       ) : null}
       {scope.notCheckedNote ? (
         <span className="opacity-80">{checkText(scope.notCheckedNote)}</span>
@@ -924,13 +934,7 @@ function InkRequirementsSummary({
     row = (
       <EvidenceRowContent
         icon={<CircleDotIcon className="text-muted-foreground/60" />}
-        label={gt`${plural(
-          { count: scope.importedRequirementsNotRun },
-          {
-            one: gtPart`${{ count: scope.importedRequirementsNotRun }} imported requirement not run`,
-            other: gtPart`${{ count: scope.importedRequirementsNotRun }} imported requirements not run`,
-          },
-        )}`}
+        label={importedRequirementsLabel(scope.importedRequirementsNotRun, gt)}
       />
     );
   } else {

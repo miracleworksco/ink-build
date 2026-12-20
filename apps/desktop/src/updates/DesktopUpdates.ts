@@ -513,12 +513,7 @@ export const make = Effect.gen(function* () {
     (yield* fileSystem
       .readFileString(environment.path.join(environment.resourcesPath, "ink", "release.json"))
       .pipe(
-        Effect.flatMap(
-          Schema.decodeUnknownEffect(
-            Schema.fromJsonString(Schema.Struct({ macSigned: Schema.Boolean })),
-          ),
-        ),
-        Effect.map((release) => !release.macSigned),
+        Effect.map(DesktopEnvironment.isUnsignedMacRelease),
         Effect.orElseSucceed(() => false),
       ));
 

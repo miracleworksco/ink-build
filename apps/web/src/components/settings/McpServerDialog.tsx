@@ -333,8 +333,8 @@ function McpServerForm({
                   </T>
                 ) : (
                   <T>
-                    Ink Build registers a client itself when the server signs in with OAuth and allows
-                    it.
+                    Ink Build registers a client itself when the server signs in with OAuth and
+                    allows it.
                   </T>
                 )}
               </p>

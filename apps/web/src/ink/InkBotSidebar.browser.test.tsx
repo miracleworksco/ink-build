@@ -7,10 +7,15 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "../index.css";
 
+import { availableUpdate, signedInAccount } from "../../test/inkAccount";
+import { useInkAccount } from "../cloud/inkAccount";
+import { hasInkAccountConfig } from "../cloud/publicConfig";
+import { useDesktopUpdateState } from "../state/desktopUpdate";
+import { useThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { act, render } from "../../test/render";
 import { DraftId } from "../composerDraftStore";
 import { ToastProvider } from "../components/ui/toast";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { Sidebar, SidebarProvider } from "../components/ui/sidebar";
 import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { makeThreadFixture } from "../test-fixtures";
@@ -22,11 +27,9 @@ import { useInkViewerStore } from "./viewer/viewerStore";
 vi.mock("../state/entities", { spy: true });
 vi.mock("./useActiveInkProject", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
-// The shell's footer and folder drop handling is not what this test is about.
-vi.mock("../components/sidebar/SidebarChrome", async (original) => ({
-  ...(await original<object>()),
-  SidebarChromeFooter: () => null,
-}));
+vi.mock("../cloud/inkAccount", { spy: true });
+vi.mock("../cloud/publicConfig", { spy: true });
+vi.mock("../state/desktopUpdate", { spy: true });
 vi.mock(import("../components/sidebar/SidebarFolderDrop"), () => ({
   SidebarFolderDrop: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -78,6 +81,47 @@ function setUpRoster(selected?: number) {
   });
   return { threads, projectKey, handleNewThread };
 }
+
+it.each([256, 208])("fits the account, undo and update controls at %i px", async (width) => {
+  setUpRoster();
+  vi.mocked(hasInkAccountConfig).mockReturnValue(true);
+  vi.mocked(useInkAccount).mockReturnValue(signedInAccount);
+  vi.mocked(useDesktopUpdateState).mockReturnValue(availableUpdate);
+  useThreadUndoNotice.setState({ notice: { action: "Archived", count: 1, undo: vi.fn() } });
+  using _restore = {
+    [Symbol.dispose]: () => {
+      useBotRosterStore.setState({ rosters: {} });
+      useThreadUndoNotice.setState({ notice: null });
+      vi.mocked(hasInkAccountConfig).mockReset();
+      vi.mocked(useDesktopUpdateState).mockReset();
+      vi.mocked(useInkAccount).mockReset();
+    },
+  };
+  await using screen = await render(
+    <SidebarProvider className="h-dvh">
+      <Sidebar collapsible="none" data-app-sidebar="" style={{ width }}>
+        <InkBotSidebar />
+      </Sidebar>
+    </SidebarProvider>,
+  );
+  const settings = screen
+    .getByRole("button", { name: "Settings" })
+    .element()
+    .getBoundingClientRect();
+  expect(settings.left).toBeLessThan(16);
+  expect(settings.bottom).toBeGreaterThan(window.innerHeight - 16);
+  let right = settings.right;
+  for (const name of ["Usage", "Ink account", /to undo/, "Update 1.2.3 ready to download"]) {
+    const bounds = screen.getByRole("button", { name }).element().getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(right);
+    expect(bounds.width).toBeGreaterThanOrEqual(16);
+    expect(bounds.top + bounds.height / 2).toBeCloseTo(settings.top + settings.height / 2, 0);
+    expect(bounds.right).toBeLessThanOrEqual(width);
+    right = bounds.right;
+  }
+  await screen.getByRole("button", { name: "Ink account" }).click();
+  await expect.element(page.getByRole("dialog", { name: "Ink account" })).toBeVisible();
+});
 
 it("uses the Ink Build wordmark as the only Home control beside New bot", async () => {
   const { handleNewThread } = setUpRoster();

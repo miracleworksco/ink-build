@@ -1,9 +1,9 @@
 import type { Rolldown } from "vite-plus/pack";
 
-export const INK_BUILD_VERSION = "0.3.5";
+export const INK_BUILD_VERSION = "0.3.6";
 
 // Desktop-only patch. Resume matching the product version on the next unified release.
-const runtimeFor = (version: string) => (version === "0.3.5" ? "0.3.4" : version);
+const runtimeFor = (version: string) => (version === "0.3.6" ? "0.3.4" : version);
 export const INK_RUNTIME_VERSION = runtimeFor(INK_BUILD_VERSION);
 
 export const inkVersionStamp = (t3Version: string) =>

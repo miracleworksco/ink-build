@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+import appCss from "~/index.css?inline";
+import { AppRouteModal } from "../AppRouteModal";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
@@ -20,6 +23,15 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   useHasMcpGatewayEnvironment: () => false,
 }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+vi.mock("../../cloud/publicConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../cloud/publicConfig")>()),
+  hasInkAccountConfig: () => true,
+}));
+vi.mock("../../cloud/inkAccount", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../cloud/inkAccount")>()),
+  useInkAccount: () => ({ isLoaded: true, isSignedIn: true, identity: { name: "Alex Example" } }),
+}));
 
 it("ignores composing keys in the search", async () => {
   setup();
@@ -166,4 +178,58 @@ it("navigates from a section label in the compact search overlay and closes on b
   await search.click();
   await userEvent.keyboard("{Escape}");
   expect(documentEscapes).toBe(1);
+});
+
+it.each([1280, 700])("keeps search and the account in view at %i×740", async (width) => {
+  setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(width, 740);
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <style>{appCss}</style>
+      <AppRouteModal label="Settings">
+        <div className="relative flex min-h-0 flex-1">
+          <SettingsSidebarNav pathname="/settings/general" />
+        </div>
+      </AppRouteModal>
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  const modal = page.getByRole("dialog", { name: "Settings" }).element();
+  const account = page.getByRole("button", { name: "Ink account" }).element();
+  const search = page
+    .getByRole(width === 700 ? "button" : "combobox", { name: "Search settings" })
+    .element();
+  const list = modal.querySelector<HTMLElement>("nav [data-slot=scroll-area-viewport]")!;
+  const archive = page.getByRole("button", { name: "Archive" }).element();
+  const footer = account.closest("[data-sidebar=footer]")!;
+  await document.fonts.ready;
+  await Promise.allSettled(modal.getAnimations().map((animation) => animation.finished));
+  expect(list.scrollHeight).toBe(list.clientHeight);
+  expect(archive.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    list.getBoundingClientRect().bottom,
+  );
+  expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    modal.getBoundingClientRect().bottom,
+  );
+  expect(account.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    list.getBoundingClientRect().bottom,
+  );
+  expect(account.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    footer.getBoundingClientRect().bottom,
+  );
+
+  // Force overflow even when all destinations fit at laptop height.
+  await page.viewport(width, 540);
+  const top = search.getBoundingClientRect().top;
+  list.scrollTop = list.scrollHeight;
+  expect(list.scrollTop).toBeGreaterThan(0);
+  expect(search.getBoundingClientRect().top).toBe(top);
+  expect(top).toBeGreaterThanOrEqual(modal.getBoundingClientRect().top);
+  expect(archive.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    list.getBoundingClientRect().bottom,
+  );
 });

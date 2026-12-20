@@ -133,6 +133,19 @@ export function createSlot(
   };
 }
 
+function stopEngineChild(child: NodeChildProcess.ChildProcess, platform: NodeJS.Platform): void {
+  if (child.killed || child.exitCode !== null || child.signalCode !== null) return;
+  // Windows implements kill() via TerminateProcess. Let --exit-on-stdin-eof shut down first.
+  if (platform !== "win32" || !child.stdin?.writable) {
+    child.kill();
+    return;
+  }
+  // oxlint-disable-next-line effecttsgo/global-timers -- Allow the engine its two-second shutdown grace before forcing exit.
+  const fallback = setTimeout(() => child.kill(), 3000).unref();
+  child.once("exit", () => clearTimeout(fallback));
+  child.stdin.end();
+}
+
 export function stopSlotProcess(slot: SlotState, platform: NodeJS.Platform): void {
   if (slot.restartTimer !== null) {
     clearTimeout(slot.restartTimer);
@@ -157,9 +170,7 @@ export function stopSlotProcess(slot: SlotState, platform: NodeJS.Platform): voi
       // Ignore custom teardown failures.
     }
   }
-  if (child && !child.killed) {
-    child.kill(platform === "win32" ? undefined : "SIGTERM");
-  }
+  if (child) stopEngineChild(child, platform);
 }
 
 function scheduleRestart(runtime: SlotRuntime, slot: SlotState, failedResume: boolean): void {
@@ -218,7 +229,6 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
     );
     return Promise.resolve();
   }
-  const killSignal = runtime.platform === "win32" ? undefined : "SIGTERM";
   const generation = slot.startGeneration;
   const startAbort = new AbortController();
   slot.startAbort = startAbort;
@@ -250,9 +260,7 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
     .then((started) => {
       if (runtime.isDisposed() || !runtime.isLive(slot) || slot.startGeneration !== generation) {
         if (started.stop) started.stop();
-        if (started.child && !started.child.killed) {
-          started.child.kill(killSignal);
-        }
+        if (started.child) stopEngineChild(started.child, runtime.platform);
         return;
       }
       slot.child = started.child;

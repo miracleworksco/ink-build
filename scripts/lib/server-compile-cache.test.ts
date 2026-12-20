@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { extractFile } from "@electron/asar";
 import { expect, it } from "vite-plus/test";
 import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
 
@@ -43,6 +44,13 @@ it.each([
     resources: "Fixture.app/Contents/Resources",
     executable: "Fixture.app/Contents/MacOS/Fixture",
   },
+  {
+    platform: "win32",
+    hostArch: "x64",
+    arch: 1,
+    resources: "resources",
+    executable: "Fixture.exe",
+  },
   { platform: "linux", hostArch: "x64", arch: 1, resources: "resources", executable: "fixture" },
 ])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
   const { spawnSync } = await import("node:child_process");
@@ -52,7 +60,8 @@ it.each([
   try {
     const resources = NodePath.join(root, layout.resources);
     const archive = NodePath.join(resources, "app.asar");
-    const dist = NodePath.join(archive, "apps/server/dist");
+    const server = platform === "win32" ? "server.asar" : "app.asar";
+    const dist = NodePath.join(resources, server, "apps/server/dist");
     const helper = NodePath.join(archive, "apps/desktop/dist-electron/serverCompileCache.cjs");
     NodeFS.mkdirSync(dist, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
@@ -73,8 +82,11 @@ it.each([
         `
       const childProcess = require("node:child_process");
       const spawn = childProcess.spawnSync;
+      const host = process.platform;
       childProcess.spawnSync = (executable, args, options) => {
         require("node:assert/strict").equal(executable, ${JSON.stringify(NodePath.join(root, layout.executable))});
+        // ASAR must walk the host filesystem after the simulated executable returns.
+        Object.defineProperty(process, "platform", { value: host });
         return spawn(process.execPath, args, options);
       };
       Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
@@ -85,30 +97,33 @@ it.each([
       }).catch(error => { console.error(error); process.exitCode = 1; });
     `,
       ],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, TEMP: root, TMP: root } },
     );
     expect(result.status, result.stderr).toBe(0);
-    const manifest = JSON.parse(
-      NodeFS.readFileSync(NodePath.join(resources, "server-compile-cache/manifest.json"), "utf8"),
-    );
+    const prepared = NodePath.join(resources, "server-compile-cache");
+    const readCache = (file: string) =>
+      platform === "win32"
+        ? extractFile(prepared + ".asar", file)
+        : NodeFS.readFileSync(NodePath.join(prepared, file));
+    if (platform === "win32") expect(NodeFS.existsSync(prepared)).toBe(false);
+    const manifest = JSON.parse(readCache("manifest.json").toString("utf8"));
     expect(
       manifest.entries.sort((a: { module: string }, b: { module: string }) =>
         a.module.localeCompare(b.module),
       ),
     ).toEqual([
       {
-        module: "app.asar/apps/server/dist/binCli-fixture.mjs",
+        module: `${server}/apps/server/dist/binCli-fixture.mjs`,
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
       {
-        module: "app.asar/apps/server/dist/server-fixture.mjs",
+        module: `${server}/apps/server/dist/server-fixture.mjs`,
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
     ]);
-    expect(
-      NodeFS.statSync(NodePath.join(resources, "server-compile-cache", manifest.entries[0].file))
-        .size,
-    ).toBeGreaterThan(0);
+    for (const entry of manifest.entries) {
+      expect(readCache(entry.file).length).toBeGreaterThan(0);
+    }
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }

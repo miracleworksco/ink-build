@@ -44,6 +44,14 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("prioritizes Ink Cloud and app updates over incidental mentions", () => {
+    expect(searchSettings("cloud")[0]).toMatchObject({
+      id: "ink-compute",
+      to: "/settings/compute",
+    });
+    expect(searchSettings("update")[0]?.id).toBe("app-version");
+    expect(searchSettings("version").some((item) => item.id === "app-version")).toBe(true);
+  });
   it("does not offer upstream mobile downloads in About", () => {
     expect(getSettingsSearchTargetScope("mobile-app")).toBeNull();
     expect(searchSettings("Google Play").map((item) => item.id)).not.toContain("mobile-app");
@@ -132,6 +140,23 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
+  it("finds Ink Account without a Connect relay", () => {
+    const items = filterAvailableSettingsSearchItems({
+      hasInkAccountConfig: true,
+      hasCloudPublicConfig: false,
+      hasEnvironment: false,
+      hasProviderSettingsEnvironment: false,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    });
+    for (const query of ["ink account", "account", "sign in", "sign out"]) {
+      expect(searchSettings(query, items)).toContainEqual(
+        expect.objectContaining({ id: "ink-account", to: "/settings/general" }),
+      );
+    }
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,
@@ -153,6 +178,7 @@ describe("searchSettings", () => {
       "review-guide-instructions",
       "source-control-writing-style",
       "t3-connect",
+      "ink-account",
       "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",

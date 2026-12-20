@@ -266,7 +266,8 @@ function useProjectMeta(
 
 export function ProjectCard({
   folderProps,
-  starterId,
+  preview,
+  markStarter,
   example,
   onCopyExample,
   title,
@@ -282,7 +283,8 @@ export function ProjectCard({
   onCopyPath,
   onRemove,
 }: {
-  readonly starterId: string | undefined;
+  readonly preview: string | undefined;
+  readonly markStarter: boolean;
   readonly example: InkStarterExample | null;
   readonly onCopyExample: (example: InkStarterExample) => void;
   readonly folderProps: ReturnType<typeof projectFolderProps>;
@@ -306,6 +308,8 @@ export function ProjectCard({
   const primaryModel = example?.modelPath ?? summary?.primaryModelPath ?? null;
   const missing = summary !== null && !summary.exists;
   const metaId = useId();
+  const copyId = useId();
+  const titleId = useId();
   return (
     <div
       draggable={folderProps.draggable}
@@ -314,7 +318,8 @@ export function ProjectCard({
     >
       <button
         type="button"
-        aria-label={gt`Open ${{ project: title }}`}
+        aria-label={markStarter ? undefined : gt`Open ${{ project: title }}`}
+        aria-labelledby={markStarter ? `${copyId} ${titleId}` : undefined}
         aria-describedby={meta ? metaId : undefined}
         aria-busy={opening || undefined}
         data-ink-home-card=""
@@ -324,10 +329,10 @@ export function ProjectCard({
       >
         <ThumbnailFrame>
           {/* First launch has no thumbnail cache. These are transparent Ink renders of the bundled assemblies. */}
-          {starterId ? (
+          {preview ? (
             <span className="ink-home-thumbnail absolute inset-0">
               <img
-                src={`/starters/${starterId}.webp`}
+                src={preview}
                 alt=""
                 draggable={false}
                 className="absolute inset-[10%] size-4/5 object-contain drop-shadow-md transition-transform duration-200 motion-safe:group-hover/card:scale-105"
@@ -360,9 +365,21 @@ export function ProjectCard({
           onClick={onOpen}
         >
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium tracking-tight text-foreground">
+            <span
+              id={titleId}
+              className="truncate text-sm font-medium tracking-tight text-foreground"
+            >
               {title}
             </span>
+            {markStarter ? (
+              <span
+                id={copyId}
+                className="shrink-0 rounded bg-muted px-1.5 text-2xs text-muted-foreground"
+              >
+                <T>Make a copy</T>
+                <span className="sr-only"> ·</span>
+              </span>
+            ) : null}
             {folderProps.folderTag}
           </span>
           {/* A starter's description is one sentence; two lines show all of it at card width. */}

@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { readInkCoverage } from "./inkEvidence.logic";
 import { checkText, summarizeChecks } from "./inkChecks.logic";
 
 it("keeps the measurement, unit and limit while removing source locations and expressions", () => {
@@ -31,4 +32,20 @@ it("never hides a failed command behind a passing design check", () => {
       "ready",
     ),
   ).toMatchObject({ tone: "fail", fail: 1, total: 2 });
+});
+
+it("counts unrun groups separately from individual results and incomplete groups", () => {
+  const coverage = readInkCoverage({
+    manufacturing: { state: "passed" },
+    clearance: { state: "incomplete" },
+  });
+  expect(
+    summarizeChecks([{ name: "Fit", status: "pass", detail: "" }], "ready", coverage),
+  ).toMatchObject({
+    pass: 1,
+    total: 1,
+    notRunGroups: 3,
+    incomplete: true,
+    tone: "idle",
+  });
 });

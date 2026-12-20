@@ -21,7 +21,7 @@ export const INK_UI_FEATURES = {
   procurement: true,
   /** The right panel's raw project File Browser (a software-dev surface, hidden in Ink Build). */
   fileBrowser: false,
-  /** Ink Build branding (Ink Vial mark + "Ink Build") across app chrome, banners, and onboarding. */
+  /** Ink Build branding (nib mark + "Ink Build") across app chrome, banners, and onboarding. */
   inkBranding: true,
 } as const;
 

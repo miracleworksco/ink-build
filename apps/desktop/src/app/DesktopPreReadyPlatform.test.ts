@@ -2,9 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const {
+  isPackagedMock,
   appendSwitchMock,
   getSwitchValueMock,
   hasSwitchMock,
@@ -17,6 +18,7 @@ const {
   readFileSyncMock,
   symlinkSyncMock,
 } = vi.hoisted(() => ({
+  isPackagedMock: vi.fn(),
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
@@ -34,7 +36,9 @@ vi.mock("electron", () => ({
   app: {
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
-    isPackaged: true,
+    get isPackaged() {
+      return isPackagedMock();
+    },
     getAppPath: () => "/tmp/.mount_T3/resources/app.asar",
     commandLine: {
       appendSwitch: appendSwitchMock,
@@ -65,6 +69,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
+    isPackagedMock.mockReturnValue(true);
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset();
     hasSwitchMock.mockReset();
@@ -77,6 +82,46 @@ describe("DesktopPreReadyPlatform", () => {
     readFileSyncMock.mockReset().mockReturnValue("{}");
     symlinkSyncMock.mockReset();
   });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const unsigned = '{"macSigned":false}';
+  it.effect.each([
+    { platform: "darwin", release: unsigned, expected: true },
+    { platform: "darwin", release: '{"macSigned":true}', expected: false },
+    { platform: "darwin", release: undefined, expected: false },
+    { platform: "darwin", release: "{", expected: false },
+    { platform: "darwin", release: "{}", expected: false },
+    { platform: "darwin", release: '{"macSigned":"false"}', expected: false },
+    { platform: "darwin", release: unsigned, packaged: false, expected: false },
+    { platform: "darwin", release: unsigned, alreadySet: true, expected: false },
+    { platform: "linux", release: unsigned, expected: false },
+    { platform: "win32", release: unsigned, expected: false },
+  ] as const)("configures the mock keychain only for unsigned Mac packages (%o)", (input) =>
+    Effect.gen(function* () {
+      vi.stubGlobal("process", { ...process, resourcesPath: "/app/Resources" });
+      const { packaged, alreadySet } = { packaged: true, alreadySet: false, ...input };
+      isPackagedMock.mockReturnValue(packaged);
+      hasSwitchMock.mockImplementation(
+        (name: string) => name === "use-mock-keychain" && alreadySet,
+      );
+      readFileSyncMock.mockImplementation((path: string) => {
+        if (path !== "/app/Resources/ink/release.json") return "{}";
+        if (input.release === undefined) throw new Error("ENOENT");
+        return input.release;
+      });
+      yield* DesktopPreReadyPlatform.make;
+      assert.deepEqual(
+        appendSwitchMock.mock.calls.filter(([name]) => name === "use-mock-keychain"),
+        input.expected ? [["use-mock-keychain"]] : [],
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, input.platform),
+      Effect.provide(DesktopConfig.layerTest({})),
+    ),
+  );
 
   it.effect.each([
     { previousEntry: undefined, label: "missing" },
@@ -149,6 +194,17 @@ describe("DesktopPreReadyPlatform", () => {
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
+
+  it.effect("leaves Windows WebGPU on Chromium's native Dawn defaults", () =>
+    Effect.gen(function* () {
+      const options = yield* DesktopPreReadyPlatform.make;
+      assert.isNull(options.linux);
+      assert.deepEqual(appendSwitchMock.mock.calls, []);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(DesktopConfig.layerTest({})),
+    ),
+  );
 
   it.effect.each([false, true])(
     "merges existing features before ready (disable-gpu: %s)",

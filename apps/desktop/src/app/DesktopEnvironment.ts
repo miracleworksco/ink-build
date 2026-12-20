@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -94,6 +95,13 @@ declare const __INK_T3_VERSION__: string;
 // SSH downloads and data-directory ownership checks use the bundled T3 server version.
 export const serverVersion = (appVersion: string) =>
   (typeof __INK_T3_VERSION__ === "string" && __INK_T3_VERSION__) || appVersion;
+
+const decodeMacRelease = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ macSigned: Schema.Boolean })),
+);
+
+export const isUnsignedMacRelease = (contents: string): boolean =>
+  Option.exists(decodeMacRelease(contents), (release) => release.macSigned === false);
 
 const APP_BASE_NAME = "Ink Build";
 

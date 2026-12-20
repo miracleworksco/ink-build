@@ -23,6 +23,7 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { InkAccountSidebar } from "../account/InkAccountSidebar";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -333,6 +334,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <InkAccountSidebar compact />
         </>
       )}
       <SidebarThreadUndoNotice />

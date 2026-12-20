@@ -8,6 +8,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 
 import { render, stubGlobal } from "../../test/render";
+import { openInkSignIn, useInkAccount } from "../cloud/inkAccount";
+import { hasInkAccountConfig } from "../cloud/publicConfig";
+import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { useDesktopUpdateState } from "../state/desktopUpdate";
+import { signedInAccount, availableUpdate } from "../../test/inkAccount";
 import { ToastProvider, toastManager } from "../components/ui/toast";
 import {
   readProjects,
@@ -19,7 +25,7 @@ import {
 import { useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { inkFetch, inkJsonRequest } from "./inkApi";
-import { InkProjectsHome } from "./InkProjectsHome";
+import { InkProjectsHome as Gallery } from "./InkProjectsHome";
 import type { InkDiscoveredProject, InkProjectSummary } from "./inkProjectsHome.logic";
 import {
   useInkDiscoveredProjects,
@@ -31,6 +37,9 @@ import {
   useInkStarterExamples,
 } from "./useInkProjectsHome";
 
+vi.mock("../cloud/inkAccount", { spy: true });
+vi.mock("../cloud/publicConfig", { spy: true });
+vi.mock("../state/desktopUpdate", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
@@ -49,6 +58,16 @@ vi.mock(import("./useInkProjectsHome"), async (original) => {
     useInkProjectOpener: vi.fn(),
   };
 });
+
+function InkProjectsHome() {
+  return (
+    <SharedTooltipProvider>
+      <SidebarProvider>
+        <Gallery />
+      </SidebarProvider>
+    </SharedTooltipProvider>
+  );
+}
 
 const LOCAL = EnvironmentId.make("local");
 const TITLES = [
@@ -81,6 +100,8 @@ function setUpHome(
   titles: readonly string[],
   access: { readonly operate?: boolean; readonly organize?: boolean } = {},
 ) {
+  vi.mocked(hasInkAccountConfig).mockReturnValue(false);
+  vi.mocked(useDesktopUpdateState).mockReturnValue(null);
   vi.mocked(useInkHomeRequestHost).mockReset();
   vi.mocked(inkJsonRequest).mockReset();
   let projects = titles.map(project);
@@ -181,6 +202,72 @@ function pressSlashOutsideAnyField() {
   return userEvent.keyboard("/");
 }
 
+it("keeps global controls below the last card and opens the signed-in account", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 720);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  setUpHome(TITLES);
+  vi.mocked(hasInkAccountConfig).mockReturnValue(true);
+  vi.mocked(useInkAccount).mockReturnValue(signedInAccount);
+  vi.mocked(useDesktopUpdateState).mockReturnValue(availableUpdate);
+  await using screen = await render(<InkProjectsHome />);
+  const nav = screen.getByRole("navigation", { name: "App" });
+  expect(screen.container.querySelector("[data-ink-home-topbar] button")).toBeNull();
+  for (const name of ["Settings", "Usage", "Ink account", "Update 1.2.3 ready to download"]) {
+    expect(screen.getByRole("button", { name }).all()).toHaveLength(1);
+    const button = nav.getByRole("button", { name }).element();
+    expect(button.getBoundingClientRect().right).toBeLessThan(window.innerWidth / 4);
+    expect(button.closest("li")?.parentElement?.tagName).toBe("UL");
+  }
+  const bounds = nav.element().getBoundingClientRect();
+  expect(bounds.bottom).toBe(window.innerHeight);
+  const last = cards(screen.container).at(-1)!;
+  expect(last.getBoundingClientRect().bottom).toBeGreaterThan(bounds.top);
+  last.scrollIntoView({ block: "end" });
+  expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(bounds.top);
+  expect(nav.element().getBoundingClientRect().top).toBe(bounds.top);
+  const account = nav.getByRole("button", { name: "Ink account" });
+  await account.hover();
+  await expect.element(page.getByText("Signed in as Alex Lee")).toBeVisible();
+  await account.click();
+  await expect.element(page.getByRole("dialog", { name: "Ink account" })).toBeVisible();
+  await expect.element(page.getByText("alex@example.com")).toBeVisible();
+});
+
+it("starts sign-in once and shows manual updates even with Usage hidden", async () => {
+  setUpHome([]);
+  vi.mocked(hasInkAccountConfig).mockReturnValue(true);
+  vi.mocked(useInkAccount).mockReturnValue({
+    isLoaded: true,
+    isSignedIn: false,
+    identity: null,
+    userId: null,
+  });
+  vi.mocked(useDesktopUpdateState).mockReturnValue({
+    ...availableUpdate,
+    enabled: false,
+    status: "manual",
+  });
+  const request = Promise.withResolvers<void>();
+  vi.mocked(openInkSignIn).mockReturnValue(request.promise);
+  localStorage.setItem("t3code.hiddenNavigationEntries", JSON.stringify(["usage"]));
+  using _restore = {
+    [Symbol.dispose]: () => localStorage.removeItem("t3code.hiddenNavigationEntries"),
+  };
+  await using screen = await render(<InkProjectsHome />);
+  expect(screen.getByRole("button", { name: "Usage" }).query()).toBeNull();
+  const signIn = screen.getByRole("button", { name: "Sign in to Ink Account" });
+  await signIn.click();
+  await expect.element(signIn).toBeDisabled();
+  expect(openInkSignIn).toHaveBeenCalledOnce();
+  request.resolve();
+  await expect.element(signIn).toBeEnabled();
+  await screen.getByRole("button", { name: "Manual update required" }).click();
+  await expect.element(page.getByText("Update 1.2.3 available")).toBeVisible();
+});
+
 it("puts the first starter in view on a small screen straight from Welcome", async () => {
   const { innerWidth, innerHeight } = window;
   await page.viewport(375, 667);
@@ -208,7 +295,8 @@ it("puts the first starter in view on a small screen straight from Welcome", asy
   await expect.element(home).toBeVisible();
   expect(home.element().querySelector("[data-signing-nib]")).toBeNull();
   const nav = screen.getByRole("navigation", { name: "App" }).element();
-  expect(nav.getBoundingClientRect().left).toBeGreaterThan(window.innerWidth / 2);
+  expect(nav.getBoundingClientRect().left).toBe(0);
+  expect(nav.getBoundingClientRect().bottom).toBe(window.innerHeight);
   expect(screen.getByRole("heading", { name: "Starter examples" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: /More examples/ }).query()).toBeNull();
   const starter = screen.getByRole("button", { name: "Open Gimbal" });
@@ -278,6 +366,44 @@ it("copies a featured assembly once and opens the copy even after a failed first
   await expect.element(screen.getByRole("button", { name: "Open Desk organizer" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Starter projects" }));
   expect(cards(screen.container)).toHaveLength(3);
+});
+
+it("distinguishes the editable copy and loads every bundled preview without a render server", async () => {
+  setUpHome(["Optical chopper"]);
+  const examples = [
+    "oshcut-chopper",
+    "oshcut-tray",
+    "oshcut-enclosure",
+    "oshcut-drive",
+    "oshcut-camera",
+    "oshcut-inspection-arm",
+  ].map((id) => ({
+    id,
+    name: id,
+    dirPath: "/catalog/" + id,
+    modelPath: `/catalog/${id}/${id}.ink`,
+    description: null,
+  }));
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples,
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
+  });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  await using screen = await render(<InkProjectsHome />);
+  const gallery = cards(screen.container);
+  expect(gallery).toHaveLength(7);
+  await expect
+    .element(screen.getByRole("button", { name: "Open Optical chopper", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Make a copy · Optical chopper", exact: true }))
+    .toBeVisible();
+  await vi.waitFor(() => {
+    for (const card of gallery.slice(1))
+      expect(card.querySelector("img")?.naturalWidth).toBeGreaterThan(0);
+  });
 });
 
 describe("finding a project on Home", () => {

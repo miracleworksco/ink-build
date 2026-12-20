@@ -215,6 +215,7 @@
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Manual update required",
   "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "feebc5d0e34b4c50": "This Mac needs a manual update. Download Ink Build and replace the app in Applications.",
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "9836bb67559ddebc": "Open downloads"
 }

@@ -1635,6 +1635,33 @@ describe("unified ink runtime launch", () => {
     expect(resolveInkEngineLaunch(makeTempDir("ink-dev-empty-"), "linux", { PATH: "" })).toBeNull();
   });
 
+  it("shuts down a Windows engine by closing stdin after the ready line", async () => {
+    const project = makeTempDir("Ink Project ");
+    const script = NodePath.join(project, "test engine.cjs");
+    NodeFS.writeFileSync(
+      script,
+      [
+        'process.stdin.on("end", () => process.exit(0)).resume();',
+        'console.log(JSON.stringify({ready:true,apiUrl:"http://127.0.0.1:1",apiToken:"a",mcpUrl:"http://127.0.0.1:2/mcp",mcpToken:"b"}));',
+        "setTimeout(() => process.exit(1), 5000);",
+      ].join("\n"),
+    );
+    const started = await spawnInkEngine(process.execPath, project, {
+      platform: "win32",
+      extraArgs: [script],
+    });
+    const pool = createInkEnginePool({
+      defaultProject: project,
+      platform: "win32",
+      spawnEngine: async () => started,
+    });
+    const exit = new Promise<number | null>((resolve) => started.child.once("exit", resolve));
+    await pool.startDefault();
+    pool.dispose();
+    expect(await exit).toBe(0);
+    expect(started.child.killed).toBe(false);
+  });
+
   it("resolves a unified Windows ink.exe bundle from PATH and INK_BIN", () => {
     const root = makeTempDir("ink-unified-win-");
     const binDir = NodePath.join(root, "Program Files", "Ink Build", "bin");

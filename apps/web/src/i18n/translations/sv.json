@@ -11552,6 +11552,17 @@
   "71ef516a6e88d519": "Kunde inte läsa in DPoP-bevisnyckeln.",
   "3f9563182b529c14": "Kunde inte signera DPoP-beviset.",
   "ff1dd4ea3170126c": "Kunde inte kontrollera om reläklienten är tillgänglig.",
+  "87bd872a2067f52f": [
+    "Ink Build kan inte installera reläklienten automatiskt på ",
+    [
+      "platform"
+    ],
+    "-",
+    [
+      "arch"
+    ],
+    "."
+  ],
   "d65253205c9f4a93": "Kunde inte bekräfta installationen av reläklienten.",
   "4a5bb477d80642f2": "Installationen av reläklienten avbröts.",
   "a5f4d16e788288fe": "Kunde inte installera reläklienten.",
@@ -12058,6 +12069,7 @@
   "a3bf0c85c10be78d": "Sidochattar kan inte starta sidochattar.",
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
+  "d28f5ef97e5d92dd": "Uppdatera den här miljöns Ink Build-server för att använda sidochattar.",
   "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
@@ -13709,12 +13721,12 @@
       "v": "v"
     }
   ],
-  "cdf3e0b86fa4f6c9": [
+  "7dcca68a8b6b27b5": [
     "Håll ned ",
     [
       "shortcut"
     ],
-    " eller tryck två gånger för att avsluta"
+    " för att avsluta"
   ],
   "d71dae2d1974f886": [
     "Tryck på ",
@@ -13725,6 +13737,7 @@
   ],
   "95edd468c7119d8f": "Kunde inte öppna vyn igen",
   "158a785cabe10dda": "Arbetsytepanel",
+  "f1ab18a21c8a251b": "Webbläsarförhandsvisningar finns bara i skrivbordsappen Ink Build.",
   "0391227db64b87f9": "Terminalytor finns bara i en projekttråd.",
   "102c7f0fb471514a": "Filer är bara tillgängliga när ett projekt är öppet.",
   "f50dec606ae09c8d": "Diff är bara tillgänglig för servertrådar i Git-repon.",
@@ -15097,7 +15110,6 @@
     ],
     " misslyckades. Klicka för att försöka igen."
   ],
-  "2e6c772c4d4be938": "En uppdatering är redo att laddas ned",
   "0e1c64e5095b181a": [
     "Uppdateringen ",
     [
@@ -15120,7 +15132,7 @@
     ],
     " misslyckades. Klicka för att försöka igen."
   ],
-  "4028a06ca7011326": "Uppdateringen har laddats ned. Klicka för att starta om och installera.",
+  "662ed3d0f9679a2b": "Uppdateringen har laddats ned. Klicka för att starta om och installera.",
   "37c66d57c4c2cc2d": [
     "Uppdateringen ",
     [
@@ -15905,6 +15917,7 @@
     ],
     " i en terminal på den datorn i stället."
   ],
+  "57cb6072f7831e68": "Ink Build kunde inte öppna en ny tråd.",
   "6e01e12de3f3f856": "Den här datorn kan inte starta trådar utan ett projekt.",
   "2154e532c4f5d9e7": "Startar felsökning…",
   "73a5d7d37a9886ae": "Trådåtgärder är inte tillgängliga",
@@ -16320,6 +16333,7 @@
     " för att ändra dess inställningar."
   ],
   "886648d451e3a22e": "Förhandsvisning finns bara i skrivbordsappen",
+  "591bd37c31747901": "Öppna Ink Build i skrivbordsappen för att använda förhandsvisningen i appen.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -18089,9 +18103,26 @@
   "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
+  "474148e548c6dc75": "Återstående veckogräns",
+  "7a3ccec0aeca8c59": [
+    "Återställs ",
+    [
+      "date"
+    ]
+  ],
+  "535bc273a53519d4": "Inloggad i Ink Build",
   "584b9c2aef462a20": "Ink account",
+  "97f55d5f29fd4454": "Logga in på Ink-kontot",
+  "8e12707a1a3d6526": [
+    "Inloggad som ",
+    [
+      "name"
+    ]
+  ],
   "7eb1224f0e21c438": "Sign-in did not finish",
   "5cf0dfd507e262c3": "Signing you in",
+  "4936475ed68d8921": "Ink-konto",
+  "d9314d24bae2ae16": "logga in logga ut",
   "cb3523270198ec85": "One moment while your Ink account connects.",
   "32111e0efc4c768e": "Sign in again",
   "8c2050b8e5405e64": "Back to Ink Build",
@@ -18515,7 +18546,9 @@
   "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
   "6f0e108a57a89d78": "Pull requests är inte tillgängliga",
+  "6178d8bbde534317": "Uppdatera den här miljöns Ink Build-server för att bläddra bland pull requests.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
+  "d0f964f2d6b50774": "Uppdatera Ink Build-servern i den här miljön för att bläddra bland ärenden.",
   "d11234c744676a1e": [
     "Visa ",
     [
@@ -19894,6 +19927,7 @@
   "75cdbffdefbbae3a": "Ultrasnabbt läge på",
   "79c3a186139f8c86": "Snabbläge på",
   "a772b49a38a3db40": "Vad gick fel?",
+  "144b2dc5847db11b": "Agenten läser Ink Builds loggar och källkod här och frågar innan den tillämpar en åtgärd eller publicerar något.",
   "b29e1856c4aab31f": "Den här datorn",
   "275a97b4af3c6482": "Kopiera kommando, för en terminal",
   "e7588632064e0364": "Kopierat",
@@ -20965,6 +20999,7 @@
   "5f22769ea6e0ca23": "Mobilklienter",
   "9fc4803c057c96e2": "Ink Connect",
   "4786d4cff4f0aab7": "Ink account",
+  "b40217dc5989ea0e": "Hantera konto",
   "41e5e79dd9ebd3db": "Optisk modulator",
   "618bfcdb111b4f52": "12 öppningar i en skiva på 132 mm",
   "ea1ea9a40e4239fe": "Instrumentbricka",
@@ -20977,6 +21012,7 @@
   "2c521ef4477e80e8": "One account for inkbuild.com, the ink MCP server, Ink Build, and Ink Connect across your devices.",
   "e3fdf96d0915cc82": "Mobila enheter som får aviseringar från dina miljöer.",
   "fe4e834cd36123fe": "Inga mobilklienter",
+  "f40f9564c3834deb": "Installera Ink Build på telefonen och logga in på Ink Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
   "c42f1b6dfde052f0": "Ink Connect settings",
   "9998df9259a67399": "It's no longer on your Ink Connect account.",
@@ -21111,7 +21147,17 @@
     ]
   ],
   "8ad71d41ce8a808e": "Förlopp för installationen av reläklienten",
+  "d4b9899d1d0fbc76": "Håll Ink Build öppet medan reläklienten installeras.",
   "0932e0330e2f409d": "Hanterad reläklient",
+  "56aca082915da287": [
+    "Ink Build laddar ned och installerar version",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokalt."
+  ],
   "f042fc0f38af7e57": "Ladda ned och installera",
   "72ed38b42795f9db": [
     [
@@ -21163,6 +21209,19 @@
   "be40f211fbbc30c2": "SSH-verifieringsfrågan misslyckades.",
   "525b4957642458df": "Den här SSH-verifieringsfrågan har gått ut. Försök ansluta igen.",
   "f76ea65218a25f9f": "SSH-verifiering krävs",
+  "f6a254e910c7e643": [
+    "Ange lösenordet eller verifieringskoden som krävs av",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Ink Build skickar ditt svar till den lokala SSH-processen och behåller det i minnet för att återanvända det för den här värden. Ink Build skriver det inte till disk."
+  ],
   "1c26f62937f27d39": "SSH-nycklar kan ersätta ett lösenord, men servern kan fortfarande kräva en verifieringskod.",
   "542ef10ed251b050": "Vikkommandot fick timeout.",
   "f3e4e502366e1243": "Kunde inte ändra vikläge.",
@@ -24340,6 +24399,7 @@
   ],
   "ea8745cfdf25286d": "Rensa cookies",
   "2f7b5572591cd41e": "Rensa cache",
+  "8207e44404b5be53": "Förhandsvisning finns bara i skrivbordsappen Ink Build.",
   "4c3c081c81a78125": "Parkoppla den här klienten igen med förhandsvisningsåtkomst för att styra webbläsarförhandsvisningar.",
   "62b5ae473fdf126c": [
     "Ta bort ",
@@ -24419,6 +24479,7 @@
   "b0a1af4e89b4e8f3": "Kunde inte fånga det valda elementet",
   "41ac21fdaa637d6d": "Anteckningen behölls utan skärmbilden.",
   "9549a160004549ab": "Sidan lästes inte in. Välj är inte tillgängligt förrän sidan har renderats",
+  "e4435576cc281b7f": "Den här fliken är öppen i skrivbordsappen Ink Build.",
   "f106196e1bc1a00a": "Det gick inte att bryta ut förhandsvisningen",
   "0e3e43dd1a4b9723": "Svävande webbläsarförhandsvisning",
   "8e68e7854bab1b9f": "Stäng utbruten förhandsvisning",
@@ -24449,6 +24510,7 @@
   "38227f5b6b4c543f": "Öppna den här prompten",
   "167cf684e9d85641": "Den öppnas som ett utkast. Ingenting körs förrän du trycker på Skicka.",
   "7c0f0bd5e505a698": "Öppna den här tråden",
+  "2fd6cdeb38417aa1": "Den öppnas i Ink Build om du är ansluten till datorn den körs på.",
   "cbc73ea0c2e9b6cb": "Öppnar en av dina trådar.",
   "368639f5fb5b6e49": [
     "Pull request ",
@@ -24466,6 +24528,28 @@
     "Modell ",
     [
       "model"
+    ]
+  ],
+  "62737b9e1c0979e6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Ink Build tog bort ",
+          [
+            "count"
+          ],
+          " dolt tecken. Läs prompten innan du skickar den."
+        ],
+        "other": [
+          "Ink Build tog bort ",
+          [
+            "count"
+          ],
+          " dolda tecken. Läs prompten innan du skickar den."
+        ]
+      }
     ]
   ],
   "0dbc4480080a386e": "Öppna i appen",
@@ -24492,6 +24576,7 @@
     " inte erbjuder här, så dess standardmodell används."
   ],
   "4b20f4873b1cf837": "Ingen av dina datorer kan starta en tråd utan projekt just nu.",
+  "b66d07bf6f42efe0": "Den här datorn kan inte klona från en länk. Uppdatera Ink Build på den eller klona repot från kommandopaletten.",
   "d15324f768b3e25e": "Kloningen startade, men projektet dök inte upp.",
   "59be9c259fa76f57": [
     "Klonar ",
@@ -26614,6 +26699,7 @@
   "a29603c0eaad2794": "Sök pull requests eller label:bug",
   "15ee8bc75c1646fe": "Välj en pull request först",
   "73b5306b70c02abc": "Läser in pull requests…",
+  "1ee594b836903e75": "Uppdatera dina Ink Build-servrar för att bläddra bland pull requests.",
   "afacf4f25b6a2a2a": [
     [
       "error"
@@ -28073,6 +28159,7 @@
   "23c1cb8450787fa4": "Förbereder ändringar…",
   "e5303c69b96c06dc": "Granska ändringar",
   "c2ab637b0bf64772": "Ansluter till ditt skrivbord…",
+  "6e0d49a4d3258857": "Starta om Ink Build för att slutföra anslutningen av ditt kortkommando.",
   "85474a0da7454f91": "Använd skrivbordsmiljöns inställningsfil för kortkommandon. En anpassad --config eller NIRI_CONFIG kan ändra dess plats.",
   "b62fb1454a000d47": "Använd skrivbordsmiljöns inställningsfil för kortkommandon. På Omarchy använder du din egen bindningsfil, inte dess standardfil.",
   "1fea9b88e86bfcea": [
@@ -28093,8 +28180,10 @@
   "256a718904049152": "Kortkommando",
   "8e69f303e7e62311": "Tryck på ditt kortkommando. Esc avbryter.",
   "8ab8ef3dc5c9ccbe": "Bara de här ändringarna sparas. Vi behåller en säkerhetskopia.",
+  "bb7e468bacf9d703": "Låt Ink Build läsa dina skrivbordsinställningar. Du granskar eventuella ändringar här innan de sparas.",
   "0f3ce8b38a3b806f": "Felsökning",
   "b472a7b2482b54bf": "Inställningsfil",
+  "6094906491f98dd3": "Ink Build läser också alla filer som den här filen inkluderar.",
   "527020f2ae8b43af": [
     "Länkad till ",
     {
@@ -28107,6 +28196,15 @@
   "e1fcc4b74faaae02": "Ta bort kortkommando…",
   "efa55bbb1d3aa45e": "Granska ändringar",
   "3e02b74615e20d82": "Manuell konfiguration",
+  "fd4a11a3cd6bc61a": [
+    "Stäng av inspelning i Ink Build för att stoppa den. Ta bort kortkommandot från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "för att frigöra tangenterna."
+  ],
   "4bf700ad94c0c486": "Jag har lagt till kortkommandot",
   "cfbbe439fd61d6dd": "ChatGPT-konto att ansluta",
   "b0f535667fb1e651": "Återanslut ChatGPT",
@@ -28115,6 +28213,7 @@
   "647aa17e2ff223b1": "Ta bort anslutning",
   "182883a609f139c2": "Fortsätt med ChatGPT",
   "6b9b6ebc5d641bc1": "Ditt ChatGPT-abonnemang är anslutet",
+  "b466f9838c04f709": "Kvalificerad användning i Ink Build använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -28398,6 +28497,7 @@
     },
     "."
   ],
+  "d39a0fd3ecd61b41": "Om inloggningen inte återvänder till Ink Build, klistra in URL:en från den sista localhost-sidan.",
   "90f46dbf8782cfde": "Anslut",
   "2c2103f711ffceb5": "Prova att logga in i webbläsaren",
   "f2400365e53495c3": "Andra sätt att ansluta",
@@ -28688,8 +28788,10 @@
   "5efa21c55ba2ac54": "Den här anslutningen kan skapa åtkomstlänkar men kan inte visa auktoriserade klienter.",
   "40335d08877bc746": "Tillämpar…",
   "84fc63fcbcce915e": "Inaktivera Tailscale HTTPS?",
+  "ae7f36b901031e3c": "Ink Build startar om den lokala backenden utan Tailscale Serve.",
   "336b538d6e55ed78": "Startar om…",
   "cd7ad8d91a063d09": "Konfigurera Tailscale HTTPS?",
+  "af021f477d249963": "Ink Build startar om den lokala backenden med Tailscale Serve aktiverat och ber Tailscale att vidarebefordra HTTPS-trafik till den här backenden.",
   "2a0148ea9068a814": "HTTPS-port",
   "7f4f2ba57d3d1c76": "Ange en port mellan 1 och 65535.",
   "82af9c66caf2f40c": "HTTPS-slutpunkt",
@@ -28748,11 +28850,25 @@
       "environment"
     ]
   ],
+  "6c8b8d00b952e606": [
+    "Ink Build där startar om och är tillbaka om cirka ",
+    [
+      "minutes"
+    ],
+    " min."
+  ],
   "891e6a0042a5823d": [
     "Kunde inte återta utrymme på ",
     [
       "environment"
     ]
+  ],
+  "b8f77641cb1ad750": [
+    "Startar om Ink Build där. Det är offline i cirka ",
+    [
+      "minutes"
+    ],
+    " min."
   ],
   "127d03b4d22e1c7e": [
     "Senaste försöket misslyckades: ",
@@ -28774,6 +28890,19 @@
       "v": "v"
     },
     "?"
+  ],
+  "d9bb31c9ec89f287": [
+    "Ink Build på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stoppar, bygger om sin databas och startar igen. Det är offline i cirka ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " min. Agenter som körs stoppas vid omstarten."
   ],
   "c56b618d212bf018": "Starta om och återta",
   "2f712bd044f73b7d": "Kontrollerar miljöer…",
@@ -29902,6 +30031,9 @@
   "82af8a0e0d14fc69": "Anpassad sök-URL",
   "31d7676b713825e4": "Använd %s där söktermerna ska stå.",
   "a34a786b38317a5a": "Ange en http- eller https-URL som innehåller %s. Sökningar använder DuckDuckGo tills dess.",
+  "cd0c0321d7f464c4": "När du klickar på en länk till en pull request öppnas den i Ink Build. Stäng av för att öppna länkar till pull requests som vanliga länkar, hos din Git-värd.",
+  "4ecbe29544c8f7c8": "Återställ Öppna pull requests i Ink Build till standard",
+  "abf92dd5438fa1ed": "Öppna pull requests i Ink Build",
   "62017ef7b25bf4cd": "Enhetsinställningarna sparades inte i alla miljöer",
   "1fa14cc049b3d8bc": [
     "Kunde inte uppdatera ",
@@ -30242,6 +30374,12 @@
     ]
   ],
   "a7fa3bb3284419c4": "Inte tilldelat",
+  "f2928bd5238763ac": "Utanför terminalen",
+  "a95bda5fce4a6b27": "I terminalen",
+  "8537cef6f165538c": "I förhandsvisningen",
+  "52f17e7a92558d3d": "I skrivfältet",
+  "589788b085a39efb": "Skapar en ny tråd",
+  "aa1e1eff90314c54": "Användning är öppen",
   "4f66e4567e415898": [
     "Åtgärder för ",
     [
@@ -30271,6 +30409,7 @@
   "0d1271defa812dae": "Öppna keybindings.json",
   "ba861fd9cbf4595e": "Anslut en miljö för att ändra kortkommandon.",
   "d2579ef5c9a5da83": "Den här anslutningen kan visa kortkommandon men inte ändra dem.",
+  "99d0ba4c4be51c16": "Ink Build känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",
   "be1f3ea0fa490562": "Den senaste matchande bindningen vinner när båda villkoren kan gälla.",
   "bc73d7a0c9ccc021": "Rätta uttrycket ovan för att fortsätta redigera visuellt.",
   "7189314b73d9fe61": "Ej tilldelat",
@@ -30462,6 +30601,7 @@
   "03860d65c4052ab5": "Kontrollerar vilka datorer som redan är länkade…",
   "6ae265d3fb660da8": "Kunde inte läsa in länkade miljöer",
   "0b6c86f601844b68": "Inga länkade miljöer",
+  "2c0ad8a7c07dbaa6": "Länka en annan dator som kör Ink Build, till exempel en VPS, så att agenter här kan starta och styra trådar där.",
   "193ef0f7d070bed2": [
     [
       "via"
@@ -30643,6 +30783,7 @@
   ],
   "305dbd9eab931373": "Ta bort rubrik",
   "a8f1086a51ee475d": "Ta bort variabel",
+  "ed36293613c2b03a": "Alla agenter får den från Ink Build. Agentens egen konfiguration förblir som den är.",
   "c6441dec648218e1": "Alla agenter i den här miljön får den.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Argument, ett per rad",
@@ -30662,12 +30803,15 @@
   "8bc4b2121710b2ea": "Klientregistrering",
   "5f35cdb6701a255d": "Automatisk",
   "503855211a14e0ae": "Manuell",
+  "7fdfeee24c42b29c": "Använd en klient du registrerat hos servern, för servrar som Googles som inte låter Ink Build registrera en.",
+  "df2e255212dbfd37": "Ink Build registrerar själv en klient när servern loggar in med OAuth och tillåter det.",
   "43c1f0f9ff920a00": "Klient-ID",
   "c684ff9c409fc8c0": "Klienthemlighet",
   "2645be659a9140fb": "Utfärdare, om det inte är serverns egen",
   "7cdd2d273988c65d": "Tokenslutpunkt, om den inte finns på utfärdarens adress",
   "ef9d2fa913e924e7": "MCP-servern finns inte längre.",
   "27b44316eab62b46": "Lägg till server",
+  "00da3d6ef416eed2": "Ink Build har redan en server med det här namnet.",
   "d5ae1220fef464ca": "Använd gemener, siffror, - och _, och börja med en bokstav.",
   "b8f689eb90bde889": "Ange kommandot som startar servern.",
   "5997d8db800cf069": "Ange serverns URL.",
@@ -30715,6 +30859,20 @@
   "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
+  "c017b0a3941941ce": [
+    "Vi rekommenderar inte att du hanterar flera ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "-konton i Ink Build.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Mer info"
+    }
+  ],
   "8f3543ce0f2efc8f": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "ef17f1556922239b": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
   "9ee6f063bf6f5ed6": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",
@@ -31488,6 +31646,7 @@
   "49c842ce00271970": "Sökväg till Kiro CLI-binären.",
   "8c50f508a32ef536": "Sökväg till Muse Code-binären i den här miljön. Logga in med muse login på den värden.",
   "55c5e772a15a272b": "Sökväg till OpenCode-binären.",
+  "1406e5962e0cd16f": "Lämna tomt för att låta Ink Build starta servern vid behov.",
   "85ed7d87f9d82e97": "Lagras separat på värden.",
   "05100e67460b0231": "Sökväg till binären för kodagenten Pi.",
   "0cd1d572e8d4d0de": "Extra CLI-argument som skickas till pi --mode rpc när sessionen startar.",
@@ -32256,6 +32415,12 @@
       }
     ]
   ],
+  "c07d7adb780c557c": [
+    "Servern ",
+    [
+      "label"
+    ]
+  ],
   "7c16da895b8f6c2a": "Uppdatera",
   "b0c86b3130480d20": [
     "Stäng av ",
@@ -32330,6 +32495,7 @@
   "2ca95c013110ee85": "Ink Connect är på. Nåbarheten har inte kontrollerats än.",
   "9bbc748f35e5874c": "Ink Connect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på Ink Connect för att reparera det.",
   "304d55b837a0903a": "Miljön togs bort från Ink Connect. Kör `t3 connect link` på värden för att länka den igen.",
+  "26933cb9a7cae12f": "Kör `t3 connect link` på värden och starta sedan om Ink Build där.",
   "6e2e0ba1e1976ebf": "Logga in för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "f71af78ad8609a95": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan Ink Connect.",
   "d7034d415686736e": "Publicera agentaktivitet till mobilklienter",
@@ -32555,6 +32721,7 @@
   "4f24fa4f183c947d": "Ogiltigt intervall",
   "20ff7cde5d7004c3": "Ange ett intervall på minst en minut.",
   "5e234c337a1af33b": "En gång är inte tillgängligt här",
+  "c0a17a416e7a7c26": "Den här miljön kör en äldre version av Ink Build. Uppdatera den för att schemalägga en engångsuppgift, eller välj ett annat schema.",
   "99799e968e7056d2": "Sökväg till utcheckningen krävs",
   "cab08d42617e77cc": "Ange sökvägen till utcheckningen som ska köras i.",
   "e9cb2528597b7ea5": "Kunde inte spara den schemalagda uppgiften",
@@ -32754,6 +32921,14 @@
       "kind"
     ],
     ")"
+  ],
+  "772ad24928899b54": [
+    "Uppdatera Ink Build på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att hantera dess hemlighetsleverantörer."
   ],
   "13d4f258e93f1dc1": "Anslut en miljö för att hantera de hemlighetsleverantörer som dess leverantörsvariabler läser från.",
   "88466f5a03be2419": "Inställning för hela miljön. Välj en miljö för att ändra den.",
@@ -33011,7 +33186,6 @@
   ],
   "4785cb44c3a35f8c": "Uppdaterad",
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
-  "68898ceffcc969e0": "Uppdatering tillgänglig.",
   "074d225fd9ccdd66": "Programmets aktuella version.",
   "57c78e9c8d07f649": [
     [
@@ -33288,7 +33462,7 @@
   "41210f99adeeba78": "Kräv ett andra klick på arkiveringsåtgärden innan en tråd arkiveras.",
   "84f3d2cefc8d2a74": "Fråga innan en tråd och dess chatthistorik tas bort.",
   "ca169211b232a6c4": "Fråga innan terminaler stängs och deras processer stoppas.",
-  "3fc130f1e8170073": "Läget Håll ned avslutar också vid två snabba tryck.",
+  "96512772b37ef3e6": "Välj om du vill hålla ned kortkommandot, trycka två gånger eller avsluta med ett enda tryck.",
   "72c7fda6ae301e6d": "Systemstandard följer webbläsarens eller operativsystemets språk.",
   "b9ebecdb8db71466": "Systemstandard följer webbläsarens eller operativsystemets klockinställning.",
   "62f8a7774dc1ffb7": "Köa",
@@ -33727,6 +33901,13 @@
   "7c4ba57761477cff": "Kunde inte tillåta fångst av apptext",
   "f39eb68f8fe1edc6": "Kunde inte kontrollera kortkommandot.",
   "33de3826e1268c6a": "Tryck på ditt kortkommando. Esc avbryter.",
+  "d9760ea71e7e2f51": [
+    "Ink Build använder redan detta för ”",
+    [
+      "command"
+    ],
+    "”."
+  ],
   "eb34ce091b425e55": "Kontrollerar kortkommandot…",
   "8babdbdd84de9c84": "Redo att spara.",
   "3f6cbae9912730a2": "Prova ett kortkommando som Ctrl+Shift+2.",
@@ -33770,6 +33951,7 @@
   "2d192f49e02b8859": "Åtkomst",
   "17c269657b2c23a1": "Kortkommando",
   "1815b62081d354ef": "Installera tillägget",
+  "26f91f5d0fe07415": "Med GNOME-tillägget för Ink Build kan du fånga andra fönster och ta in dem i ditt utkast. Logga ut en gång efter installationen.",
   "08a52827eb121ee5": "Tillägget är installerat",
   "82803d4b15897dd5": "Spara ditt arbete och logga sedan ut och in igen. Din konfiguration väntar här.",
   "7fa9827113b721e0": "Uppdatera tillägget",
@@ -33777,11 +33959,13 @@
   "c0b46f14d6e28750": "Tillåt GNOME-tillägg",
   "18d968335ebca0e2": "Öppna GNOME Extensions och slå på tillägg, och kontrollera sedan igen.",
   "9f3f07294dea7d56": "Aktivera tillägget",
+  "0d537e0fbf284158": "Aktivera Ink Build SnapShots för att börja fånga fönster.",
   "a89203266254bb69": "Skärmfångsten är redo",
   "f9e09253d998c3a3": "Välj sedan ditt kortkommando.",
   "76a265aaea458a65": "Automatisk fångst är inte tillgänglig",
   "a34017c7bb90d72b": "Använd Ta ögonblicksbild i kommandopaletten för att välja ett fönster.",
   "9368ba432b822921": "Kunde inte konfigurera tillägget",
+  "ed1b1a3b7f6a8b7c": "Kontrollera Ink Build SnapShots i GNOME Extensions och försök sedan igen.",
   "b330a212b79494e3": "Vi försöker igen",
   "b2ade4e31e35e148": "Kunde inte kontrollera ögonblicksbilder. Försök igen för att fortsätta.",
   "40ad1b4baf743921": "Kontrollera åtkomst för skärmfångst",
@@ -33790,6 +33974,7 @@
   "0cc7fef8947a1735": "Försök installera om fångsthjälpen och kontrollera sedan igen.",
   "09b4a36d585552d2": "Uppdatera fångsthjälpen",
   "b360e6afc4560223": "Tillåt ögonblicksbilder",
+  "cccc42c104e7e1fa": "Med Ink Builds fångsthjälp kan du fånga andra appar och återgå till ditt utkast. Den ingår i Ink Build.",
   "1c17416799e52ded": "Välj ett fönster varje gång",
   "83c414f0c86928ae": "Ditt skrivbord stöder inte automatisk fångst. Du väljer i stället vilket fönster som ska fångas.",
   "f23678ed61f02362": "Ditt skrivbord kan be om behörighet första gången du fångar.",
@@ -33825,6 +34010,7 @@
   "065d4e8c98bf7fd1": "Installera om hjälpen",
   "96f626130ea0ccc5": "Skärmfångsten behöver åtgärdas. Gå tillbaka för att kontrollera åtkomsten.",
   "435b1ca4e061c17d": "Kunde inte slutföra det här steget. Försök igen eller se Avancerat för hjälp.",
+  "4f9e00d432d9b846": "Ingår i Ink Build. Ingen nedladdning behövs.",
   "e67452f247cc5272": "Inaktivera tillägget",
   "199401965e68b97b": "Ta bort fångsthjälpen",
   "1da20f6040c60f86": [
@@ -35519,6 +35705,7 @@
   "537b5b1feef42b07": "Ink Build loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "0ae3c291c5977b9a": "Agenterna slutar få den från Ink Build.",
   "ce3e67b64d87bb9c": "Loggar ut …",
+  "1d8b01d0d389f8ad": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till Ink Build utan att ändra deras filer.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
@@ -36102,6 +36289,7 @@
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "8666717172688da8": "Kontrollerar leverantörsstatus",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",
+  "be0ed165ed3a520f": "Leverantören är installerad men inaktiverad för nya sessioner i Ink Build.",
   "0e32cc7d63961210": "Hittades inte",
   "f07b905ec4f8c3cb": "CLI:t hittades inte i PATH.",
   "08edaeb8f59af541": [
@@ -36430,7 +36618,7 @@
   "d5a157cc8a5c372f": "bekräftelse skrivbordsapp avsluta direkt håll dubbelklicka tryck två gånger",
   "2446344cc0192553": "genererade trådtitlar versionshantering innehåll standardleverantör",
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
-  "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
+  "a30fb4d2cf8a8d08": "appversion om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
   "85f5f7c3376675f8": "Välkomstsida",
   "52cc0414cbdbfbcf": "introduktion konfiguration första start kom igång agenter importera projekt",
@@ -36517,7 +36705,7 @@
   "27c0cd860622936f": "Delning av pull requests",
   "013902011d08fedd": "machines printer laser cnc stock vendors make buy in-house capabilities memory markdown tone sourcing region europe china",
   "64a17bb15145d769": "vendor api key fabworks digikey mouser craftcloud quotes live pricing",
-  "8a75f8590d9e2b4f": "lokal ink cloud konto krediter",
+  "9efb1b4adfc64da5": "beräkning lokal ink cloud konto krediter",
   "f820aa6f07a35735": "Hemlighetsleverantörer",
   "59dec694d3e79544": "1password valv autentiseringsuppgifter api-nyckel",
   "1530004d22f67c92": "Lägg till hemlighetsleverantör",
@@ -37271,6 +37459,7 @@
   "3d9a2f6b9c114039": "Leverantörer",
   "f4baf8deafbb227d": "Överhoppad",
   "f938bb483eb3d189": "startar om sist",
+  "1ec15fcb70a379aa": "uppdatera Ink Build på den datorn",
   "4a537961b4c9ed6d": "inte ansluten",
   "b65827a0bb2842d9": "behöver uppdateras manuellt",
   "034c3b83bc55849a": [
@@ -37889,12 +38078,15 @@
     ]
   ],
   "8d802467f2a7f93b": "Visa agenternas användning?",
+  "e7195e6a4f811331": "Ink Build läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "d0eb90f0a42166b7": "Tillåt inte",
   "c23c1f8ee3808edb": "Tillåt",
   "bdce0ad68690fdc1": "Läser sessionshistoriken och inloggningen för att koppla gränserna till ditt konto och fråga Anthropic om dina återställningskrediter.",
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
   "642b2fc0473884a4": "Läser konversationshistoriken och inloggningen för att fråga Google om dina gränser.",
+  "6f1dcb06d60f7314": "Frågar Grok Build om kontots användning med API-nyckeln du gav Ink Build.",
   "dd05e52097323d6a": "Läser sessionshistoriken.",
+  "c4f604d1768b065c": "Inga prenumerationsgränser rapporterade",
   "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
   "5c8b7faca2aff2b3": "I takt med fönstret",
   "3ea87db0d6b77043": "Under takten: utrymme kvar för resten av fönstret",
@@ -38052,7 +38244,7 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
+  "69380be74136e373": "Ink Build kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
@@ -38245,6 +38437,8 @@
   "fc41173bcd7495a4": "Andel",
   "b4ae29a86f8a6ade": "Token",
   "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
+  "9bde8a26a62e97ff": "Anslut en leverantör för att se användning och tillgängliga gränser.",
+  "d65a04bc967a1d22": "Konfigurera leverantörer",
   "0a492183a4c7bb3d": "Utan pris",
   "7853bd9e23f25bb6": "Totalt",
   "873ae13250e5bc5c": "Alla miljöer",
@@ -39658,6 +39852,23 @@
   "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
   "d87189f4efe88d9a": "Försök igen om en stund.",
   "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
+  "3feb12a1f37984ff": [
+    "Rapporterat: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", Ink Build ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "e68641b96cc3941d": [
     "Sett från ",
     {
@@ -40524,6 +40735,23 @@
   "17465962a6b31078": "Inga matchande arkiverade trådar",
   "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "b76c0bd5c2f4dc0e": [
+    "Hämtar Ink Build ",
+    [
+      "version"
+    ]
+  ],
+  "daf893447cb0c9ae": [
+    "Hämtar Ink Build ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
   "280f5129804c69ed": [
@@ -40990,24 +41218,11 @@
   "270e8baf982d3405": "Den här länken pekar på en pull request som Ink Build inte kan läsa.",
   "4c06462a6eca22ae": "Den här länken pekar på ett repo som Ink Build inte kan läsa.",
   "e41f8bc8cc8a8057": "Versionerna matchar inte. Försök synka klienten och servern till samma Ink Build-version.",
-  "87bd872a2067f52f": [
-    "Ink Build kan inte installera reläklienten automatiskt på ",
-    [
-      "platform"
-    ],
-    "-",
-    [
-      "arch"
-    ],
-    "."
-  ],
-  "d28f5ef97e5d92dd": "Uppdatera den här miljöns Ink Build-server för att använda sidochattar.",
   "042f5b1613c04631": "En agent undersöker ett problem i Ink Build och hjälper till att skapa ett ärende",
   "28da573bfb9e3436": "Använd Ink Build i en annan app (MCP)",
   "2bafacd35a5be444": "Ink Build-miljö",
   "ae6adf3f88fb5f91": "Det hjälper verkligen Ink Build att växa.",
   "9f67b3cc7ecfe47e": "Gillar du Ink Build?",
-  "f1ab18a21c8a251b": "Webbläsarförhandsvisningar finns bara i skrivbordsappen Ink Build.",
   "5587e9f0210c3705": [
     "Uppdatera Ink Build-skrivbordsapparna på ",
     [
@@ -41056,10 +41271,7 @@
     " och försök sedan igen."
   ],
   "b7670d47b6daa535": "Ink Build kunde inte lägga till projektet.",
-  "57cb6072f7831e68": "Ink Build kunde inte öppna en ny tråd.",
   "49c97767b096f4f3": "Välkommen till Ink Build",
-  "591bd37c31747901": "Öppna Ink Build i skrivbordsappen för att använda förhandsvisningen i appen.",
-  "f40f9564c3834deb": "Installera Ink Build på telefonen och logga in på Ink Connect för att få push-aviseringar och liveaktiviteter.",
   "76c9acde6b86791e": [
     "Stäng av ",
     [
@@ -41073,51 +41285,8 @@
     ],
     " behöver en inloggning i Ink Build"
   ],
-  "6178d8bbde534317": "Uppdatera den här miljöns Ink Build-server för att bläddra bland pull requests.",
-  "d0f964f2d6b50774": "Uppdatera Ink Build-servern i den här miljön för att bläddra bland ärenden.",
-  "144b2dc5847db11b": "Agenten läser Ink Builds loggar och källkod här och frågar innan den tillämpar en åtgärd eller publicerar något.",
-  "3feb12a1f37984ff": [
-    "Rapporterat: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", Ink Build ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e738adb734fe77ff": "Ink Build förbereder den här miljön för säker åtkomst via Ink Connect.",
   "d5c01f3867a9bd83": "Ink Build behöver reläklienten för att göra den här miljön tillgänglig via Ink Connect.",
-  "d4b9899d1d0fbc76": "Håll Ink Build öppet medan reläklienten installeras.",
-  "56aca082915da287": [
-    "Ink Build laddar ned och installerar version",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lokalt."
-  ],
-  "f6a254e910c7e643": [
-    "Ange lösenordet eller verifieringskoden som krävs av",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ". Ink Build skickar ditt svar till den lokala SSH-processen och behåller det i minnet för att återanvända det för den här värden. Ink Build skriver det inte till disk."
-  ],
   "1a70599f21507317": [
     "Uppdatera Ink Build på ",
     [
@@ -41136,46 +41305,6 @@
     },
     " för att välja bort det."
   ],
-  "8207e44404b5be53": "Förhandsvisning finns bara i skrivbordsappen Ink Build.",
-  "e4435576cc281b7f": "Den här fliken är öppen i skrivbordsappen Ink Build.",
-  "2fd6cdeb38417aa1": "Den öppnas i Ink Build om du är ansluten till datorn den körs på.",
-  "62737b9e1c0979e6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Ink Build tog bort ",
-          [
-            "count"
-          ],
-          " dolt tecken. Läs prompten innan du skickar den."
-        ],
-        "other": [
-          "Ink Build tog bort ",
-          [
-            "count"
-          ],
-          " dolda tecken. Läs prompten innan du skickar den."
-        ]
-      }
-    ]
-  ],
-  "b66d07bf6f42efe0": "Den här datorn kan inte klona från en länk. Uppdatera Ink Build på den eller klona repot från kommandopaletten.",
-  "1ee594b836903e75": "Uppdatera dina Ink Build-servrar för att bläddra bland pull requests.",
-  "6e0d49a4d3258857": "Starta om Ink Build för att slutföra anslutningen av ditt kortkommando.",
-  "bb7e468bacf9d703": "Låt Ink Build läsa dina skrivbordsinställningar. Du granskar eventuella ändringar här innan de sparas.",
-  "6094906491f98dd3": "Ink Build läser också alla filer som den här filen inkluderar.",
-  "b6cd66fd6012d0cb": [
-    "Stäng av inspelning i Ink Build för att stoppa den. Ta bort kortkommandot från ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "för att frigöra tangenterna."
-  ],
-  "b466f9838c04f709": "Kvalificerad användning i Ink Build använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT.",
   "69be4bd63396932b": [
     "Hanteras av Ink Build · v",
     [
@@ -41186,7 +41315,6 @@
   "233db710ade57236": "Hanteras av Ink Build.",
   "94530c6b15b3d2f4": "Ink Build laddar ned och hanterar Codex åt dig.",
   "80ef6616114b46b1": "Vald av Ink Build.",
-  "d39a0fd3ecd61b41": "Om inloggningen inte återvänder till Ink Build, klistra in URL:en från den sista localhost-sidan.",
   "2894ea6bcd39f07c": "Kör bara WSL-backenden. Ink Build startar om när detta ändras.",
   "3735637e4c98c456": "Låt dina andra enheter ansluta till Ink Build via nätverket. Parkoppla enheter för att ge dem åtkomst. Ink Build startas om.",
   "bb570bd7fd028eec": "Enheter som är anslutna via ditt lokala nätverk kopplas från. Befintliga tunnlar, som Ink Connect eller Tailscale HTTPS, fortsätter att fungera. Ink Build startas om.",
@@ -41195,40 +41323,6 @@
   "0a0c7559e2af4ad6": "Ink Build startar om WSL-backenden på den nya distributionen. Sessioner som fortfarande körs på den nuvarande distributionen avbryts.",
   "0505243785107c80": "Ink Build startar om och startar bara WSL-backenden. Dina projekt på Windows-sidan är inte åtkomliga förrän du stänger av det här igen.",
   "6054c954eddeb74b": "Ink Build startar om och startar Windows-backenden igen parallellt med WSL.",
-  "ae7f36b901031e3c": "Ink Build startar om den lokala backenden utan Tailscale Serve.",
-  "af021f477d249963": "Ink Build startar om den lokala backenden med Tailscale Serve aktiverat och ber Tailscale att vidarebefordra HTTPS-trafik till den här backenden.",
-  "6c8b8d00b952e606": [
-    "Ink Build där startar om och är tillbaka om cirka ",
-    [
-      "minutes"
-    ],
-    " min."
-  ],
-  "b8f77641cb1ad750": [
-    "Startar om Ink Build där. Det är offline i cirka ",
-    [
-      "minutes"
-    ],
-    " min."
-  ],
-  "d9bb31c9ec89f287": [
-    "Ink Build på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " stoppar, bygger om sin databas och startar igen. Det är offline i cirka ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " min. Agenter som körs stoppas vid omstarten."
-  ],
-  "cd0c0321d7f464c4": "När du klickar på en länk till en pull request öppnas den i Ink Build. Stäng av för att öppna länkar till pull requests som vanliga länkar, hos din Git-värd.",
-  "4ecbe29544c8f7c8": "Återställ Öppna pull requests i Ink Build till standard",
-  "abf92dd5438fa1ed": "Öppna pull requests i Ink Build",
-  "99d0ba4c4be51c16": "Ink Build känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",
-  "2c0ad8a7c07dbaa6": "Länka en annan dator som kör Ink Build, till exempel en VPS, så att agenter här kan starta och styra trådar där.",
   "1ad396af0a64d358": [
     "Återkalla ”Ink Build · …” under Delning och åtkomst på ",
     [
@@ -41251,50 +41345,9 @@
     ],
     "."
   ],
-  "ed36293613c2b03a": "Alla agenter får den från Ink Build. Agentens egen konfiguration förblir som den är.",
-  "7fdfeee24c42b29c": "Använd en klient du registrerat hos servern, för servrar som Googles som inte låter Ink Build registrera en.",
-  "df2e255212dbfd37": "Ink Build registrerar själv en klient när servern loggar in med OAuth och tillåter det.",
-  "00da3d6ef416eed2": "Ink Build har redan en server med det här namnet.",
-  "c017b0a3941941ce": [
-    "Vi rekommenderar inte att du hanterar flera ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "-konton i Ink Build.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Mer info"
-    }
-  ],
   "abcfbc88ef4ef50d": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan Ink Build är öppen.",
-  "1406e5962e0cd16f": "Lämna tomt för att låta Ink Build starta servern vid behov.",
   "9d0c4f2a14e1f789": "Det här är Ink Build. Agentens svar är redo att läsas upp.",
   "f284f3efd9dd3615": "Uppdatera Ink Build i den här miljön för att byta namn på den.",
-  "26933cb9a7cae12f": "Kör `t3 connect link` på värden och starta sedan om Ink Build där.",
-  "c0a17a416e7a7c26": "Den här miljön kör en äldre version av Ink Build. Uppdatera den för att schemalägga en engångsuppgift, eller välj ett annat schema.",
-  "772ad24928899b54": [
-    "Uppdatera Ink Build på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att hantera dess hemlighetsleverantörer."
-  ],
-  "d9760ea71e7e2f51": [
-    "Ink Build använder redan detta för ”",
-    [
-      "command"
-    ],
-    "”."
-  ],
-  "26f91f5d0fe07415": "Med GNOME-tillägget för Ink Build kan du fånga andra fönster och ta in dem i ditt utkast. Logga ut en gång efter installationen.",
-  "0d537e0fbf284158": "Aktivera Ink Build SnapShots för att börja fånga fönster.",
-  "ed1b1a3b7f6a8b7c": "Kontrollera Ink Build SnapShots i GNOME Extensions och försök sedan igen.",
-  "cccc42c104e7e1fa": "Med Ink Builds fångsthjälp kan du fånga andra appar och återgå till ditt utkast. Den ingår i Ink Build.",
-  "4f9e00d432d9b846": "Ingår i Ink Build. Ingen nedladdning behövs.",
   "3ea9f671f6e076bd": "Släpp .json-filer från Ink Build eller VS Code",
   "cb622371ef1e36ce": "Redan i Ink Build.",
   "5c60edfc8a903a6f": "Använder SSE, som Ink Build inte stöder.",
@@ -41302,11 +41355,8 @@
   "d12feddb49ae96cd": "Körs på den här datorn. Ink Build har kvar inloggningen.",
   "594c3f1f9868da11": "Okrypterad HTTP till en annan dator; Ink Build skickar ingen inloggning dit. Ink Build har kvar inloggningen.",
   "6a2f9041443019e5": "Okrypterad HTTP till en annan dator; Ink Build skickar ingen inloggning dit.",
-  "1d8b01d0d389f8ad": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till Ink Build utan att ändra deras filer.",
   "64de2395580b22e2": "Om Ink Build inte öppnas igen efter omstarten öppnar du det igen.",
-  "be0ed165ed3a520f": "Leverantören är installerad men inaktiverad för nya sessioner i Ink Build.",
   "dc46967cba89ecdc": "Ink Build kunde inte läsa mappens sökväg.",
-  "1ec15fcb70a379aa": "uppdatera Ink Build på den datorn",
   "c761007a9e19c1f0": [
     "Ink Build har fortfarande ",
     [
@@ -41318,17 +41368,8 @@
     ],
     " igen med uppdateringsknappen."
   ],
-  "e7195e6a4f811331": "Ink Build läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
-  "6f1dcb06d60f7314": "Frågar Grok Build om kontots användning med API-nyckeln du gav Ink Build.",
-  "69380be74136e373": "Ink Build kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "24b51ab564bff73a": "server",
   "4fbc5c7ebd62680f": "Tillagd",
   "709fbc99d2a49a8f": "Lägg till",
-  "2f391a6dda9a438c": "Miljö",
-  "c07d7adb780c557c": [
-    "Servern ",
-    [
-      "label"
-    ]
-  ]
+  "2f391a6dda9a438c": "Miljö"
 }

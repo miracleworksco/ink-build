@@ -215,6 +215,7 @@
   "4188ef53a7b02ef1": "图片",
   "c38ec1ad5100c82e": "需要手动更新",
   "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "feebc5d0e34b4c50": "这台 Mac 需要手动更新。请下载 Ink Build，并替换“应用程序”文件夹中的应用。",
   "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
   "9836bb67559ddebc": "打开下载页面"
 }

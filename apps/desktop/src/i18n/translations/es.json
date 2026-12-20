@@ -219,6 +219,7 @@
   "4188ef53a7b02ef1": "Imágenes",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "feebc5d0e34b4c50": "Este Mac requiere una actualización manual. Descarga Ink Build y sustituye la app en Aplicaciones.",
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
   "9836bb67559ddebc": "Abrir descargas"
 }

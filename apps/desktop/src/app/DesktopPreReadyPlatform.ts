@@ -13,7 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
-import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+import { isUnsignedMacRelease, resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
   renderAppImageUrlHandler,
@@ -72,6 +72,21 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    // Ad-hoc signatures change on every update, so Keychain would prompt again at launch.
+    // Only an explicit unsigned marker permits Chromium's less secure mock storage.
+    if (
+      platform === "darwin" &&
+      Electron.app.isPackaged &&
+      !Electron.app.commandLine.hasSwitch("use-mock-keychain")
+    ) {
+      const release = Option.liftThrowable(() =>
+        NodeFS.readFileSync(NodePath.join(process.resourcesPath, "ink", "release.json"), "utf8"),
+      )();
+      if (Option.exists(release, isUnsignedMacRelease)) {
+        Electron.app.commandLine.appendSwitch("use-mock-keychain");
+      }
+    }
+
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")

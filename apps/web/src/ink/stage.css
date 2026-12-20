@@ -52,6 +52,36 @@
   pointer-events: none;
 }
 
+/* Bound the existing scroll area inside both the inline and portalled inspector.
+ * The card keeps its own, possibly smaller, limit for other floating panels. */
+[data-thread-details-card]:has(#ink-model-overview-heading) > :first-child {
+  max-height: var(--ink-details-height, none);
+}
+
+@media (max-width: 48rem) {
+  /* The Parts drawer covers the center of the chat lane. Restore chat when it closes. */
+  :root:has([data-slot="sheet-popup"][data-open] [data-ink-parts-panel])
+    :is([data-chat-composer-overlay], [data-ink-chat-toggle="minimized"]) {
+    visibility: hidden;
+  }
+
+  /* Show the tab's close action without requiring hover. */
+  [data-preview-panel-mode]:has([data-ink-parts-panel])
+    [data-active-tab="true"]
+    button.group\/close {
+    width: 1.5rem;
+    height: 1.5rem;
+
+    > span {
+      display: none;
+    }
+
+    > svg {
+      display: block;
+    }
+  }
+}
+
 /* Long parts lists skip layout and paint for rows scrolled out of view. A row is about 3rem
  * tall until it has been seen once; `auto` then remembers its real height, so the scrollbar
  * and centering a returned-to row stay steady.

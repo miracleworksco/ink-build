@@ -49,6 +49,8 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
   bridge.prompt("ssh-3", "third-host");
   await expect.element(screen.getByText("julius@first-host")).toBeVisible();
 
+  await expect.element(screen.getByText(/Ink Build does not write it to disk/)).toBeVisible();
+
   // ssh-2 ended while it waited behind ssh-1, and ssh-1 ended on screen.
   bridge.settle("ssh-2");
   bridge.settle("ssh-1");

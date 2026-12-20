@@ -5,6 +5,13 @@ import * as NodeOS from "node:os";
 import { assert, it } from "vite-plus/test";
 
 import { devAppPattern } from "./dev-app-cleanup.ts";
+import { resolveMacBundleInfoPlistStrings } from "./electron-launcher.mjs";
+
+it("names Ink Build in both macOS permission prompts", () => {
+  const info = resolveMacBundleInfoPlistStrings("Ink Build");
+  assert.match(info.NSScreenCaptureUsageDescription, /^Ink Build captures/);
+  assert.match(info.NSDocumentsFolderUsageDescription, /^Ink Build reads/);
+});
 
 it
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Native pgrep is unavailable on Windows.

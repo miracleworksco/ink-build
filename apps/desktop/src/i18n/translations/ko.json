@@ -219,6 +219,7 @@
   "4188ef53a7b02ef1": "이미지",
   "c38ec1ad5100c82e": "수동 업데이트 필요",
   "2b4ff610707b94bc": ["Ink Build ", ["version"], " is available."],
+  "feebc5d0e34b4c50": "이 Mac에서는 수동 업데이트가 필요합니다. Ink Build를 다운로드하고 응용 프로그램 폴더의 앱을 교체하세요.",
   "50423d47fe8e463f": "이 복사본은 업데이트를 설치할 수 없습니다. AppImage를 직접 실행하거나 Ubuntu 또는 Debian에서 .deb 패키지를 설치하세요.",
   "9836bb67559ddebc": "다운로드 페이지 열기"
 }

@@ -5,6 +5,11 @@ import type { ComponentProps } from "react";
 import "../index.css";
 
 import { render, stubGlobal } from "../../test/render";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
+import { PopoverCreateHandle } from "../components/ui/popover";
+import { useRightPanelStore } from "../rightPanelStore";
+import { InkStageFrameProbe } from "./viewer/stageFrame";
 import { ornamentState } from "./fixtures/nameOrnament";
 import { toastManager } from "../components/ui/toast";
 import type {
@@ -1228,6 +1233,77 @@ const DECLARED = [
 ];
 
 describe("model card evidence", () => {
+  it.each([700, 1280])("keeps expanded checks above the composer at %i × 740", async (width) => {
+    const prior = [innerWidth, innerHeight] as const;
+    await page.viewport(width, 740);
+    const threadRef = {
+      environmentId: EnvironmentId.make("local"),
+      threadId: ThreadId.make("model-checks"),
+    };
+    const anchor = document.createElement("div");
+    anchor.style.cssText = "position:fixed;inset:0 0 auto;height:52px";
+    document.body.append(anchor);
+    useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
+    try {
+      await using screen = await render(
+        <div className="fixed inset-x-0 bottom-0 top-[52px]">
+          <InkStageFrameProbe bottomOffsetPx={140} />
+          <ThreadDetailsCard
+            anchor={{ current: anchor }}
+            threadRef={threadRef}
+            handle={PopoverCreateHandle()}
+            contentKey="checks"
+          >
+            {() => (
+              <>
+                <div style={{ height: 275 }} />
+                <Card
+                  checks={Array.from({ length: 39 }, () => PASS)}
+                  checksState="ready"
+                  checksMeta={{
+                    stopped: false,
+                    notChecked: [],
+                    coverageLine:
+                      "passed: manufacturing | not run: clearance, contacts, attachments, sourcing",
+                  }}
+                  declaredRequirements={DECLARED}
+                  onRunRequirements={vi.fn()}
+                />
+                <button type="button">Verify</button>
+              </>
+            )}
+          </ThreadDetailsCard>
+          <div data-chat-composer-overlay="true" className="absolute inset-x-0 bottom-0 h-[132px]">
+            <button type="button" className="absolute bottom-7 right-24">
+              Open provider settings
+            </button>
+          </div>
+        </div>,
+      );
+      const checks = page.getByRole("button", { name: /Quick checks/ });
+      await expect
+        .element(checks.getByText("Passed 39 · Not run 4", { exact: true }))
+        .toBeVisible();
+      await checks.click();
+      await expect.element(checks).toHaveAttribute("aria-expanded", "true");
+      const card = checks.element().closest("[data-thread-details-card]")!;
+      expect(card.textContent?.match(/2 requirements not run/g)).toHaveLength(1);
+      const composer = screen.container.querySelector("[data-chat-composer-overlay]")!;
+      expect(card.getBoundingClientRect().bottom).toBeLessThan(
+        composer.getBoundingClientRect().top,
+      );
+      const viewport = card.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+      await page.getByRole("button", { name: "Verify" }).click();
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      await screen.getByRole("button", { name: "Open provider settings" }).click();
+    } finally {
+      useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
+      anchor.remove();
+      await page.viewport(...prior);
+    }
+  });
+
   it("keeps Run available for requirements introduced by another case", async () => {
     const props = {
       checks: [{ ...PASS, id: "require:fits-0" }],

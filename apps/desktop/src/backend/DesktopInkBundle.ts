@@ -45,7 +45,7 @@ function prependDelimitedPath(
   existing: string | undefined,
   platform: NodeJS.Platform,
 ): string {
-  const delimiter = platform === "win32" ? ";" : ":";
+  const { delimiter } = platform === "win32" ? NodePath.win32 : NodePath.posix;
   const normalizeKey = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
   const existingEntries = (existing ?? "")
     .split(delimiter)

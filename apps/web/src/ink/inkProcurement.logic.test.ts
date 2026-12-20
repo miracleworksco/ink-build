@@ -1329,6 +1329,14 @@ describe("OSH Cut order packets from ink buy", () => {
     const part = { ...enclosureCutParts[0]!, process: "sheet_metal" as const };
     const stock = "OSH Cut 5052-H32, 0.063 in, R0.039 in";
     const embedded = { ...part, material: `aluminum-5052 (${stock})` };
+    const named = {
+      ...part,
+      material: "aluminum-5052",
+      material_note: "OSH Cut 5052-H32 aluminum, 0.063 in, R0.039 in",
+    };
+    expect(buildOrderView(report({ cnc_laser: [named] }), null).unsourced?.lines[0]?.spec).toBe(
+      "Sheet metal · 5052-H32 aluminum · 1.6 mm",
+    );
     const mismatch = { ...part, material: "aluminum-6061", material_note: stock };
     expect(buildOrderView(report({ cnc_laser: [embedded] }), null).unsourced?.lines[0]?.spec).toBe(
       "Sheet metal · 5052-H32 Aluminum · 1.6 mm",

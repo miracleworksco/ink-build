@@ -15,7 +15,7 @@ export const INK_CLOUD_API_KEY_ENV = "INK_CLOUD_API_KEY";
  */
 export const INK_CLOUD_TOKEN_HEADER = "x-ink-cloud-token";
 
-const DEFAULT_INK_CLOUD_API_URL = "https://ink.build";
+const DEFAULT_INK_CLOUD_API_URL = "https://inkbuild.com";
 const DEFAULT_API_PATH = "/api/v1";
 const DEFAULT_STATUS_TIMEOUT_MS = 8_000;
 const MAX_TOKEN_CHARS = 8192;
@@ -117,7 +117,7 @@ export function resolveInkCloudAuth(
 }
 
 /**
- * Resolves the Ink Cloud API base URL. Defaults to `https://ink.build/api/v1` when WorkOS account
+ * Resolves the Ink Cloud API base URL. Defaults to `https://inkbuild.com/api/v1` when WorkOS account
  * sign-in or `INK_CLOUD_API_KEY` is present and `INK_CLOUD_API_URL` is unset. Returns null when
  * disabled or unsafe for a bearer credential.
  */

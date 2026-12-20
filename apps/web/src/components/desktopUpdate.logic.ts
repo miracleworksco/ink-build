@@ -126,6 +126,25 @@ export const manualUpdateGuidance = () =>
         "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
       );
 
+export function desktopUpdateDescription(
+  state: DesktopUpdateState,
+  resolve: MessageResolver = mSource,
+): string | null {
+  if (state.status === "downloading") {
+    const version = state.availableVersion;
+    if (!version) return getDesktopUpdateButtonTooltip(state, resolve);
+    return state.downloadPercent === null
+      ? resolve(msg`Downloading Ink Build ${{ version }}`)
+      : resolve(
+          msg`Downloading Ink Build ${{ version }} (${{ percent: Math.floor(state.downloadPercent) }}%)`,
+        );
+  }
+  if (state.status === "available" || state.status === "downloaded" || state.errorContext) {
+    return getDesktopUpdateButtonTooltip(state, resolve);
+  }
+  return null;
+}
+
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = mSource,
@@ -150,7 +169,7 @@ export function getDesktopUpdateButtonTooltip(
   }
   if (state.status === "available") {
     return state.availableVersion === null
-      ? resolve(msg("Update available ready to download"))
+      ? resolve(msg("Update ready to download"))
       : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
   }
   if (state.status === "downloading") {
@@ -166,7 +185,7 @@ export function getDesktopUpdateButtonTooltip(
     }
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
-      ? resolve(msg("Update ready downloaded. Click to restart and install."))
+      ? resolve(msg("Update downloaded. Click to restart and install."))
       : resolve(msg`Update ${{ version }} downloaded. Click to restart and install.`);
   }
   if (state.status === "error") {

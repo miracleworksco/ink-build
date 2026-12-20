@@ -963,6 +963,14 @@ function WhenClauseControl({
   onValidityChange: (valid: boolean) => void;
 }) {
   const gt = useGT();
+  const labels = new Map([
+    ["!terminalFocus", gt`Outside terminal`],
+    ["terminalFocus", gt`In terminal`],
+    ["previewFocus", gt`In preview`],
+    ["composerFocus", gt`In composer`],
+    ["composerFocus && draftThreadRoute", gt`Composing a new thread`],
+    ["usagePageOpen", gt`Usage is open`],
+  ]);
   const [openCount, setOpenCount] = useState(0);
   const handleOpenChange = (open: boolean) => {
     if (open) setOpenCount((count) => count + 1);
@@ -981,7 +989,13 @@ function WhenClauseControl({
         }
         aria-label={editLabel}
       >
-        <span className="truncate font-mono">{expression || gt`Always`}</span>
+        <SharedTooltipTrigger
+          render={<span className="truncate" />}
+          label={expression}
+          disabled={!labels.has(expression)}
+        >
+          {expression ? (labels.get(expression) ?? expression) : gt`Always`}
+        </SharedTooltipTrigger>
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>

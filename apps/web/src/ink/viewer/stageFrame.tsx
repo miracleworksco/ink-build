@@ -278,6 +278,8 @@ export function InkStageFrameProbe({ bottomOffsetPx }: { readonly bottomOffsetPx
 
     const measure = () => {
       const rect = probe.getBoundingClientRect();
+      // The details popover is portalled outside the chat canvas.
+      root.style.setProperty("--ink-details-height", `${rect.height}px`);
       // A zero-size chat column (e.g. maximized right panel) has no usable stage box; fall back.
       const frame: InkStageFrame | null =
         rect.width > 0 && rect.height > 0
@@ -345,6 +347,7 @@ export function InkStageFrameProbe({ bottomOffsetPx }: { readonly bottomOffsetPx
       root.removeEventListener("animationend", onMotionEnd);
       activeProbes.delete(measure);
       if (activeProbes.size === 0) {
+        root.style.removeProperty("--ink-details-height");
         useInkStageFrameStore.setState({ frame: null });
       } else {
         const surviving = [...activeProbes].at(-1);

@@ -308,6 +308,7 @@ it.effect.each([
   { entry: "open-url", platform: "darwin" },
   { entry: "second-instance", platform: "darwin" },
   { entry: "second-instance", platform: "linux" },
+  { entry: "second-instance", platform: "win32" },
 ] as const)(
   "routes a branded inkbuild: sign-in callback from $entry on $platform",
   ({ entry, platform }) => {
@@ -315,6 +316,7 @@ it.effect.each([
     const revealed = Promise.withResolvers<void>();
     const loadURL = vi.fn(async (_url: string) => undefined);
     const electronApp = {
+      setAsDefaultProtocolClient: () => Effect.succeed(true),
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {
           listeners.set(name, listener);
@@ -330,7 +332,18 @@ it.effect.each([
       yield* launchLinks.configure;
       const event = { preventDefault: vi.fn() };
       if (entry === "open-url") listeners.get("open-url")!(event, callback);
-      else listeners.get("second-instance")!({}, ["ink-build", callback]);
+      else
+        listeners.get("second-instance")!(
+          {},
+          platform === "win32"
+            ? [
+                "C:\\Program Files\\Ink Build\\Ink Build.exe",
+                "--",
+                callback,
+                "--original-process-start-time=123",
+              ]
+            : ["ink-build", callback],
+        );
       yield* Effect.promise(() => revealed.promise);
       assert.deepEqual(loadURL.mock.calls, [
         ["t3code://app/?code=code-1&state=state-1#/auth/callback"],

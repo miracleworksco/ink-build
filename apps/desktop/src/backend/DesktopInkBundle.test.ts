@@ -337,11 +337,16 @@ describe("DesktopInkBundle", () => {
           baseEnv,
         });
       return Effect.all([
-        run({ Path: "C:\\Windows\\System32" }),
+        run({
+          Path: "C:\\Windows\\System32",
+          INK_PATH: `D:\\My Parts;${layout.catalogDir.toUpperCase()}`,
+        }),
         run({ Path: "C:\\Windows\\System32", INK_BIN: "D:\\ink\\ink.exe" }),
       ]).pipe(
         Effect.map(([env, overridden]) => {
           assert.equal(env.INK_BIN, "C:\\Program Files\\Ink Build\\resources\\ink\\bin\\ink.exe");
+          assert.equal(env.INK_PATH, `${layout.catalogDir};D:\\My Parts`);
+          assert.equal(env.INK_SKILL_PATH, layout.skillPath);
           assert.equal("INK_ENGINE_BIN" in env, false);
           assert.equal("INK_BOM_BIN" in env, false);
           assert.equal("INK_PLUGINS" in env, false);
@@ -354,8 +359,8 @@ describe("DesktopInkBundle", () => {
         }),
         Effect.provide(
           makeVirtualFileSystem({
-            files: [layout.inkBin],
-            dirs: [layout.pluginsDir],
+            files: [layout.inkBin, layout.skillPath],
+            dirs: [layout.pluginsDir, layout.catalogDir],
             contents: {
               [`${layout.binDir}\\manifest.json`]: UNIFIED_MANIFEST,
             },

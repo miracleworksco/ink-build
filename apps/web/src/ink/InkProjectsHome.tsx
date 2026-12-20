@@ -2,21 +2,13 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  ChartNoAxesColumnIcon,
-  FolderOpenIcon,
-  LayoutGridIcon,
-  PlusIcon,
-  SearchIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { FolderOpenIcon, LayoutGridIcon, PlusIcon, SearchIcon } from "lucide-react";
 import {
   useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -26,13 +18,12 @@ import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { Kbd } from "../components/ui/kbd";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
 import { InkBuildWordmark } from "./InkLogo";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
-import { useHiddenNavigationEntries } from "../hooks/useHiddenNavigationEntries";
 import { isEditableFocused } from "../lib/editableFocus";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -51,6 +42,7 @@ import {
   projectActivityMs,
   unopenedExamples,
   type GridKey,
+  type InkStarterExample,
 } from "./inkProjectsHome.logic";
 import {
   GetInkForStarters,
@@ -114,19 +106,14 @@ function moveFocusInGrid(event: ReactKeyboardEvent<HTMLElement>, onBefore?: () =
   else cards[target]?.focus();
 }
 
-/**
- * Home's own top bar. Home has no bot sidebar (bots belong to a project), so the brand and the
- * way to Settings and Usage live here. The left edge clears macOS traffic lights.
- */
+/** Keep the desktop drag region clear of macOS traffic lights. */
 function InkHomeTopBar() {
   const gt = useGT();
-  const navigate = useNavigate();
-  const [hiddenEntries] = useHiddenNavigationEntries();
   return (
     <header
       data-ink-home-topbar=""
       className={cn(
-        "flex h-(--workspace-topbar-height) shrink-0 items-center justify-between gap-3 pr-(--workspace-controls-right) pl-(--workspace-controls-left)",
+        "flex h-(--workspace-topbar-height) shrink-0 items-center pr-(--workspace-controls-right) pl-(--workspace-controls-left)",
         isElectron && "drag-region",
       )}
     >
@@ -140,52 +127,7 @@ function InkHomeTopBar() {
       >
         <InkBuildWordmark className="h-6 w-auto" nib={false} />
       </Link>
-      <nav
-        aria-label={gt`App`}
-        className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
-      >
-        {hiddenEntries.includes("usage") ? null : (
-          <HomeTopBarButton
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt`Usage`}
-            onClick={() => void navigate({ to: "/usage" })}
-          />
-        )}
-        <HomeTopBarButton
-          icon={<SettingsIcon />}
-          label={gt`Settings`}
-          onClick={() => void navigate({ to: "/settings" })}
-        />
-      </nav>
     </header>
-  );
-}
-
-function HomeTopBarButton({
-  icon,
-  label,
-  onClick,
-}: {
-  readonly icon: ReactNode;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={label}
-          onClick={onClick}
-        />
-      }
-      label={label}
-      side="bottom"
-    >
-      {icon}
-    </SharedTooltipTrigger>
   );
 }
 
@@ -369,6 +311,8 @@ export function InkProjectsHome() {
     summariesByRoot: localSummaries,
   });
   const folders = useProjectFolders(localRequestHost);
+  const isEntryFile = (entry: InkStarterExample) =>
+    isSamePath(entry.modelPath, joinPath(entry.dirPath, entry.id + ".ink"));
   // Match the shipped entry files, never a loose example with a similar title.
   const featured = [
     {
@@ -387,11 +331,7 @@ export function InkProjectsHome() {
       description: gt`Two folded shells in 1.6 mm aluminum`,
     },
   ].flatMap((design) => {
-    const source = starters?.find(
-      (entry) =>
-        entry.id === design.id &&
-        isSamePath(entry.modelPath, joinPath(entry.dirPath, design.id + ".ink")),
-    );
+    const source = starters?.find((entry) => entry.id === design.id && isEntryFile(entry));
     return source ? [{ ...source, ...design }] : [];
   });
   const starterView = featured.length > 0 && (showStarters ?? projects.length === 0);
@@ -410,6 +350,12 @@ export function InkProjectsHome() {
         activityMs: null,
         example,
         starterId: starter?.id,
+        preview:
+          starter ||
+          (isEntryFile(source) &&
+            ["oshcut-camera", "oshcut-drive", "oshcut-inspection-arm"].includes(source.id))
+            ? `/starters/${source.id}.webp`
+            : undefined,
       };
     }),
   ];
@@ -585,7 +531,10 @@ export function InkProjectsHome() {
                           folderProps={projectFolderProps(folders, item.root)}
                           title={item.title}
                           environmentId={host}
-                          starterId={item.kind === "example" ? item.starterId : undefined}
+                          preview={item.kind === "example" ? item.preview : undefined}
+                          markStarter={
+                            !starterView && item.kind === "example" && Boolean(item.starterId)
+                          }
                           example={item.kind === "example" ? item.example : null}
                           onCopyExample={(example) => setNewProject({ kind: "example", example })}
                           summary={item.summary}
@@ -615,6 +564,14 @@ export function InkProjectsHome() {
             </section>
           </div>
         </div>
+        <nav
+          aria-label={gt`App`}
+          className="shrink-0 border-t border-border/50 bg-sidebar text-sidebar-foreground"
+        >
+          <div className="w-(--sidebar-width) max-w-full">
+            <SidebarChromeFooter isElectron={isElectron} />
+          </div>
+        </nav>
       </div>
       <NewProjectDialog
         source={newProject}

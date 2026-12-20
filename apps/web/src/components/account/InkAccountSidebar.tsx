@@ -1,57 +1,62 @@
 import { T, useGT } from "gt-react";
 import { LogInIcon } from "lucide-react";
-import { useState } from "react";
 
-import { openInkSignIn, useInkAccount } from "../../cloud/inkAccount";
+import { useInkSignIn } from "./useInkSignIn";
+import { useInkAccount } from "../../cloud/inkAccount";
 import { hasInkAccountConfig } from "../../cloud/publicConfig";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { InkAccountAvatar } from "./InkAccountAvatar";
 import { useT3ConnectAccountPage } from "./InkAccountPages";
 
-export function InkAccountSidebar() {
+export function InkAccountSidebar({ compact = false }: { compact?: boolean }) {
   if (!hasInkAccountConfig()) return null;
 
-  return <ConfiguredInkAccountSidebar />;
+  return <ConfiguredInkAccountSidebar compact={compact} />;
 }
 
-function ConfiguredInkAccountSidebar() {
+function ConfiguredInkAccountSidebar({ compact }: { compact: boolean }) {
   const gt = useGT();
   const { isLoaded, isSignedIn, identity } = useInkAccount();
   const accountPage = useT3ConnectAccountPage();
-  // A second click would overwrite the pending PKCE request the first browser tab returns to.
-  const [startingSignIn, setStartingSignIn] = useState(false);
-
+  const { startingSignIn, signIn } = useInkSignIn();
   if (!isLoaded) return null;
 
+  const name = identity?.name ?? identity?.email;
+  const label = isSignedIn ? gt`Ink account` : gt`Sign in to Ink Account`;
+  const button = (
+    <SidebarMenuButton
+      size={compact ? "icon" : "default"}
+      aria-label={compact || isSignedIn ? label : undefined}
+      title={!compact && isSignedIn ? (identity?.email ?? undefined) : undefined}
+      disabled={startingSignIn}
+      onClick={isSignedIn ? () => accountPage.open?.("account") : signIn}
+    >
+      {isSignedIn ? (
+        <InkAccountAvatar identity={identity} className="size-5 text-3xs" />
+      ) : (
+        <LogInIcon />
+      )}
+      {!compact && (
+        <span className="truncate">
+          {isSignedIn ? (name ?? label) : <T>Sign in to your Ink account</T>}
+        </span>
+      )}
+    </SidebarMenuButton>
+  );
+
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        {isSignedIn ? (
-          <SidebarMenuButton
-            onClick={() => accountPage.open?.("account")}
-            title={identity?.email ?? undefined}
-            aria-label={gt`Ink account`}
-          >
-            <InkAccountAvatar identity={identity} className="size-5 text-3xs" />
-            <span className="truncate">{identity?.name ?? identity?.email ?? gt`Ink account`}</span>
-          </SidebarMenuButton>
-        ) : (
-          <SidebarMenuButton
-            disabled={startingSignIn}
-            onClick={() => {
-              if (startingSignIn) return;
-              setStartingSignIn(true);
-              void openInkSignIn().finally(() => setStartingSignIn(false));
-            }}
-          >
-            <LogInIcon />
-            <span>
-              <T>Sign in to your Ink account</T>
-            </span>
-          </SidebarMenuButton>
-        )}
-      </SidebarMenuItem>
+    <SidebarMenuItem className="shrink-0">
+      {compact ? (
+        <SharedTooltipTrigger
+          render={button}
+          label={isSignedIn && name ? gt`Signed in as ${{ name }}` : label}
+          side="top"
+        />
+      ) : (
+        button
+      )}
       {accountPage.portals}
-    </SidebarMenu>
+    </SidebarMenuItem>
   );
 }

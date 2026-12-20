@@ -62,12 +62,12 @@ function platformFetch(answer: (url: string, body: unknown) => Response) {
 }
 
 describe("inkCloud config, auth & live status probe", () => {
-  it("defaults INK_CLOUD_API_URL to ink.build when headless INK_CLOUD_API_KEY or Ink account sign-in is configured", () => {
+  it("defaults INK_CLOUD_API_URL to inkbuild.com when headless INK_CLOUD_API_KEY or Ink account sign-in is configured", () => {
     expect(resolveInkCloudConfig({})).toBeNull();
     expect(resolveInkCloudConfig({}, { inkAccountConfigured: false })).toBeNull();
     const expected = {
-      baseUrl: "https://ink.build/api/v1",
-      capabilitiesUrl: "https://ink.build/api/v1/capabilities",
+      baseUrl: "https://inkbuild.com/api/v1",
+      capabilitiesUrl: "https://inkbuild.com/api/v1/capabilities",
     };
     expect(resolveInkCloudConfig({ INK_CLOUD_API_KEY: API_KEY })).toEqual(expected);
     expect(resolveInkCloudConfig({}, { inkAccountConfigured: true })).toEqual(expected);

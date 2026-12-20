@@ -46,6 +46,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
 }));
 // Mounting every default row takes seconds on a loaded CI runner and timed these tests out.
 const shownCommands = new Set([
+  "navigation.back",
   "sidebar.toggle",
   "composer.sendBackground",
   "chat.citeSelection",
@@ -146,6 +147,7 @@ it("re-enables Save when a When editor closes on an expression it could not pars
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
+  await expect.element(screen.getByText("Outside terminal")).toBeVisible();
   const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 

@@ -27,7 +27,7 @@ export function detectSlicers(env: NodeJS.ProcessEnv = process.env) {
       ...[env.INK_SOURCE, process.cwd()].flatMap((root) =>
         root
           ? ["release", "debug"].map((mode) =>
-              NodePath.join(root, "research/slicer/target", mode, "ink-slicer"),
+              NodePath.join(root, "ink/plugins/slicer/target", mode, "ink-slicer"),
             )
           : [],
       ),

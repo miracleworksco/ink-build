@@ -1,25 +1,41 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { useInkAccount } from "../cloud/inkAccount";
+import { hasInkAccountConfig } from "../cloud/publicConfig";
+import { useInkSignIn } from "../components/account/useInkSignIn";
+import { Button } from "../components/ui/button";
+import { RefreshIcon } from "../components/ui/refresh-icon";
 import { Badge } from "../components/ui/badge";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useInkRequestHost } from "./useInkRequestHost";
 import { inkApiTarget } from "./inkApi";
 import { fetchInkCloudStatus, type InkCloudStatusPayload } from "./inkDiagnostics";
 
-/** Refresh only on request. Opening Settings must never contact Cloud. */
-export function useInkCloudStatus(environmentId: EnvironmentId | null) {
-  const [status, setStatus] = useState<InkCloudStatusPayload | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const refresh = async () => {
-    setLoading(true);
-    const result = await fetchInkCloudStatus(inkApiTarget(environmentId));
-    setStatus(result);
-    setFailed(result === null);
-    setLoading(false);
+function useInkCloudStatus(environmentId: EnvironmentId | null | undefined, signedIn: boolean) {
+  const [request, setRequest] = useState(signedIn ? 1 : 0);
+  const [result, setResult] = useState<{ request: number; status: InkCloudStatusPayload | null }>({
+    request: 0,
+    status: null,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load once per signed-in account and host, then on explicit refresh
+  useEffect(() => {
+    if (!request || environmentId === undefined) return;
+    let cancelled = false;
+    void fetchInkCloudStatus(inkApiTarget(environmentId)).then((status) => {
+      if (!cancelled) setResult({ request, status });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, request]);
+  return {
+    status: result.status,
+    loading: request !== result.request,
+    failed: result.request > 0 && result.status === null,
+    refresh: () => setRequest((value) => value + 1),
   };
-  return { status, loading, failed, refresh };
 }
 
 function formatPercent(value: number, locale: string, digits = 2) {
@@ -30,8 +46,7 @@ function formatPercent(value: number, locale: string, digits = 2) {
   });
 }
 
-/** Plain-English balance and auth detail for a connected Ink Cloud, or null when there is none. */
-export function useInkCloudDetail(status: InkCloudStatusPayload | null): string | null {
+function useInkCloudDetail(status: InkCloudStatusPayload | null) {
   const gt = useGT();
   const locale = useLocale();
   if (!status || status.status !== "ready") return null;
@@ -55,6 +70,8 @@ export function useInkCloudDetail(status: InkCloudStatusPayload | null): string 
       ? formatPercent(remaining, locale, 0)
       : null;
   const plan = balance?.plan;
+  const planLabel =
+    plan && /^(free|pro|max)$/.test(plan) ? plan.charAt(0).toUpperCase() + plan.slice(1) : plan;
   const parts = [
     available !== null
       ? gt`${{ percent: formatPercent(available, locale) }}% of weekly limit available`
@@ -62,17 +79,32 @@ export function useInkCloudDetail(status: InkCloudStatusPayload | null): string 
     held !== null && held > 0
       ? gt`${{ percent: formatPercent(held, locale) }}% reserved for active jobs`
       : null,
-    plan && /^(free|pro|max)$/.test(plan) ? plan.charAt(0).toUpperCase() + plan.slice(1) : plan,
+    status.authSource === "api-key" ? planLabel : null,
     status.authSource === "api-key" ? gt`Host API key` : null,
   ].filter((part): part is string => Boolean(part));
   if (parts.length === 0 && typeof status.latencyMs === "number") {
     parts.push(gt`${{ ms: status.latencyMs }} ms`);
   }
-  return parts.length > 0 ? parts.join(" · ") : null;
+  const reset = balance?.resetsAt ? new Date(balance.resetsAt) : null;
+  return {
+    plan: status.authSource === "api-key" ? null : planLabel,
+    summary: parts.join(" · "),
+    percent: available ?? (percent !== null ? remaining : null),
+    held: available !== null ? held : null,
+    reset:
+      reset && Number.isFinite(reset.getTime())
+        ? reset.toLocaleString(locale, {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })
+        : null,
+  };
 }
 
 /** Connected / Sign-in expired / Unavailable; nothing for the quiet signed-out and off states. */
-export function InkCloudStatusBadge({ status }: { readonly status: InkCloudStatusPayload }) {
+function InkCloudStatusBadge({ status }: { readonly status: InkCloudStatusPayload }) {
   const gt = useGT();
   if (status.status === "ready") {
     return (
@@ -97,4 +129,115 @@ export function InkCloudStatusBadge({ status }: { readonly status: InkCloudStatu
     return status.error ? <SharedTooltipTrigger label={status.error} render={badge} /> : badge;
   }
   return null;
+}
+
+/** Account surfaces use this device. Compute can also check a selected host's API key. */
+export function InkCloudStatus({
+  environmentId = null,
+  compute = false,
+}: {
+  environmentId?: EnvironmentId | null;
+  compute?: boolean;
+}) {
+  const { isLoaded, isSignedIn, userId } = useInkAccount();
+  const host = useInkRequestHost(environmentId);
+  if (!isLoaded || (!compute && !hasInkAccountConfig())) return null;
+  return (
+    <CloudBalance
+      key={JSON.stringify([host, userId, isSignedIn])}
+      environmentId={host}
+      signedIn={isSignedIn}
+      compute={compute}
+    />
+  );
+}
+
+function CloudBalance({
+  environmentId,
+  signedIn,
+  compute,
+}: {
+  environmentId: EnvironmentId | null | undefined;
+  signedIn: boolean;
+  compute: boolean;
+}) {
+  const gt = useGT();
+  const { status, refresh, loading, failed } = useInkCloudStatus(environmentId, signedIn);
+  const detail = useInkCloudDetail(status);
+  const { signIn, startingSignIn } = useInkSignIn();
+  const canSignIn = hasInkAccountConfig();
+  const signedOut = status?.status === "signed-out" || (!status && !signedIn);
+  const expired = status?.status === "unauthorized" && status.authSource !== "api-key";
+  const description = failed
+    ? gt`Couldn't reach Ink Cloud right now.`
+    : status?.status === "ready"
+      ? detail?.summary
+      : status?.status === "not-configured"
+        ? gt`Not configured on this host.`
+        : expired
+          ? null
+          : status?.status === "unauthorized"
+            ? gt`Ink Cloud rejected this host's API key.`
+            : status?.status === "signed-out"
+              ? canSignIn
+                ? gt`Not signed in`
+                : gt`Set a host API key`
+              : status
+                ? gt`Couldn't reach Ink Cloud right now.`
+                : null;
+
+  return (
+    <div className="space-y-2.5 px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-medium">{gt`Ink Cloud`}</h3>
+        {detail?.plan ? <Badge variant="secondary">{detail.plan}</Badge> : null}
+        {status && (compute || status.status !== "ready") ? (
+          <InkCloudStatusBadge status={status} />
+        ) : null}
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          {canSignIn && (signedOut || expired) ? (
+            <Button size="sm" disabled={startingSignIn} onClick={signIn}>
+              {compute ? gt`Sign in` : gt`Sign in to Ink Account`}
+            </Button>
+          ) : null}
+          {compute || signedIn ? (
+            <SharedTooltipTrigger
+              label={gt`Refresh Ink Cloud status`}
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label={gt`Refresh Ink Cloud status`}
+                  disabled={loading}
+                  onClick={refresh}
+                >
+                  <RefreshIcon refreshing={loading} />
+                </Button>
+              }
+            />
+          ) : null}
+        </div>
+      </div>
+      {detail?.percent != null ? (
+        <div
+          role="progressbar"
+          aria-label={gt`Weekly limit remaining`}
+          aria-valuenow={Math.min(100, detail.percent)}
+          aria-valuetext={detail.summary}
+          className="flex h-1.5 overflow-hidden rounded-full bg-foreground/10"
+        >
+          <div className="bg-primary" style={{ width: `${Math.min(100, detail.percent)}%` }} />
+          {detail.held ? (
+            <div className="bg-warning" style={{ width: `${Math.min(100, detail.held)}%` }} />
+          ) : null}
+        </div>
+      ) : null}
+      {description || detail?.reset ? (
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+          <span>{description}</span>
+          {detail?.reset ? <span>{gt`Resets ${{ date: detail.reset }}`}</span> : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }

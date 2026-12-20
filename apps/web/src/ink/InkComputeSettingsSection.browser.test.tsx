@@ -1,16 +1,21 @@
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import { signedInAccount, accountStatus } from "../../test/inkAccount";
+import { useInkAccount } from "../cloud/inkAccount";
 import { render, stubGlobal } from "../../test/render";
 import { InkBenchSettingsSection } from "./InkBenchSettingsSection";
 import { InkComputeSettingsSection } from "./InkComputeSettingsSection";
 import type { InkCloudStatusPayload } from "./inkDiagnostics";
 import { useInkProcurementStore } from "./useInkProcurement";
 
-const signIn = vi.hoisted(() => vi.fn());
+const signIn = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../cloud/inkAccount", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/inkAccount")>()),
   openInkSignIn: signIn,
+  useInkAccount: vi.fn(
+    (await importOriginal<typeof import("../cloud/inkAccount")>()).useInkAccount,
+  ),
 }));
 vi.mock("../cloud/publicConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig")>()),
@@ -46,7 +51,25 @@ function stubComputeServer(cloud: InkCloudStatusPayload) {
   return { fetch, [Symbol.dispose]: () => stub[Symbol.dispose]() };
 }
 
-it("contacts Cloud only on refresh and never offers execution routing", async () => {
+it("loads a signed-in balance automatically and refreshes on demand", async () => {
+  using server = stubComputeServer(accountStatus);
+  vi.mocked(useInkAccount).mockReturnValue(signedInAccount);
+  using _restore = { [Symbol.dispose]: () => vi.mocked(useInkAccount).mockReset() };
+  await using screen = await render(<InkComputeSettingsSection />);
+  const meter = screen.getByRole("progressbar", { name: "Weekly limit remaining" });
+  await expect.element(meter).toHaveAttribute("aria-valuenow", "72");
+  await expect.element(screen.getByText("Pro", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("72% of weekly limit available · 8% reserved for active jobs"))
+    .toBeVisible();
+  await expect.element(screen.getByText(/Resets .*Dec/)).toBeVisible();
+  const checks = () => server.fetch.mock.calls.filter(([url]) => url === "/api/ink/cloud/status");
+  expect(checks()).toHaveLength(1);
+  await screen.getByRole("button", { name: "Refresh Ink Cloud status" }).click();
+  await vi.waitFor(() => expect(checks()).toHaveLength(2));
+});
+
+it("when signed out contacts Cloud only on refresh and never offers execution routing", async () => {
   using server = stubComputeServer(CLOUD_READY);
   await using screen = await render(<InkComputeSettingsSection />);
   expect(screen.getByRole("button", { name: "Auto" }).query()).toBeNull();

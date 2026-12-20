@@ -2,13 +2,28 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
+  desktopUpdateDescription,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
   getDesktopUpdateActionError,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
+
+it("shows the target throughout the download, including zero progress", () => {
+  const offer = { ...baseState, availableVersion: "1.2.3" };
+  expect(desktopUpdateDescription({ ...offer, status: "available" })).toContain("1.2.3");
+  for (const downloadPercent of [null, 0, 42]) {
+    expect(desktopUpdateDescription({ ...offer, status: "downloading", downloadPercent })).toBe(
+      "Downloading Ink Build 1.2.3" + (downloadPercent === null ? "" : ` (${downloadPercent}%)`),
+    );
+  }
+  expect(
+    desktopUpdateDescription({ ...baseState, status: "downloaded", downloadedVersion: "1.2.3" }),
+  ).toContain("1.2.3");
+});
 
 it("uses Ink Build releases unless a valid repository is configured", () => {
   const releases = "https://github.com/miracleworksco/ink-build/releases";
@@ -39,6 +54,21 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("describes the next action even when the update has no version", () => {
+    expect(getDesktopUpdateButtonTooltip({ ...baseState, status: "available" })).toBe(
+      "Update ready to download",
+    );
+    expect(getDesktopUpdateButtonTooltip({ ...baseState, status: "downloaded" })).toBe(
+      "Update downloaded. Click to restart and install.",
+    );
+    expect(getDesktopUpdateInstallConfirmationMessage(baseState)).toContain(
+      "Install update and restart Ink Build?",
+    );
+    expect(
+      getDesktopUpdateInstallConfirmationMessage({ ...baseState, downloadedVersion: "1.2.0" }),
+    ).toContain("Install update 1.2.0 and restart Ink Build?");
+  });
+
   it("explains a restart refused because the downloaded version changed", () => {
     const result = {
       accepted: false,

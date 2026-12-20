@@ -34,6 +34,7 @@ export function summarizeChecks(
   const finished =
     !pending && !failedToRun && (checksState === undefined || checksState === "ready");
   const groups = Object.values(coverage ?? {});
+  const notRunGroups = groups.filter(({ state }) => state === "not_run").length;
   const incomplete = groups.some(({ state }) => state === "not_run" || state === "incomplete");
   const passed = finished && pass > 0 && pass === total && !incomplete;
   const tone: "fail" | "warn" | "pass" | "idle" =
@@ -44,7 +45,7 @@ export function summarizeChecks(
         : passed
           ? "pass"
           : "idle";
-  return { total, pass, warn, fail, skipped, pending, failedToRun, tone, incomplete };
+  return { total, pass, warn, fail, skipped, pending, failedToRun, tone, incomplete, notRunGroups };
 }
 
 export interface InkCheckSummary {

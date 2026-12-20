@@ -181,7 +181,10 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMenu = (
+  platform: "darwin" | "linux",
+  state: Partial<DesktopUpdateState>,
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -189,7 +192,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     yield* configureMenu(
       yield* Deferred.make<string>(),
       applicationMenuTemplate,
-      { platform: "darwin" },
+      { platform },
       {
         checkResult: {
           checked: true,
@@ -207,9 +210,11 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
       },
     );
 
-    const appMenu = (yield* Deferred.await(applicationMenuTemplate))[0];
+    const template = yield* Deferred.await(applicationMenuTemplate);
+    const appMenu =
+      platform === "darwin" ? template[0] : template.find((item) => item.role === "help");
     if (!Array.isArray(appMenu?.submenu)) {
-      throw new Error("Expected the macOS app menu submenu to be an array.");
+      throw new Error("Expected an update submenu.");
     }
     const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates...");
     if (typeof checkForUpdates?.click !== "function") {
@@ -424,9 +429,30 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
+  it.effect.each([
+    {
+      platform: "darwin",
+      detail:
+        "This Mac needs a manual update. Download Ink Build and replace the app in Applications.",
+    },
+    {
+      platform: "linux",
+      detail:
+        "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+    },
+  ] as const)("shows manual update instructions for $platform", ({ platform, detail }) =>
+    Effect.gen(function* () {
+      const dialog = yield* checkForUpdatesFromMenu(platform, {
+        status: "manual",
+        availableVersion: "0.1.7",
+      });
+      assert.equal(dialog.detail, detail);
+    }),
+  );
+
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
-      const dialog = yield* checkForUpdatesFromMacMenu({
+      const dialog = yield* checkForUpdatesFromMenu("darwin", {
         status: "available",
         availableVersion: "0.1.7",
       });

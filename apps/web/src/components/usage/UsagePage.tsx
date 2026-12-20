@@ -1,3 +1,4 @@
+import { UsageEmptyState } from "./UsageEmptyState";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -74,6 +75,7 @@ import {
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { InkCloudStatus } from "../../ink/InkCloudStatus";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -543,6 +545,9 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
+            <div className="rounded-xl border border-border/60 bg-card/40 empty:hidden">
+              <InkCloudStatus />
+            </div>
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -680,6 +685,14 @@ function UsageOverview({
     ),
     m,
   );
+  if (
+    !loadingPartial &&
+    activeProviders.length === 0 &&
+    sourceMessages.length === 0 &&
+    hiddenProviders.size === 0
+  ) {
+    return <UsageEmptyState />;
+  }
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();

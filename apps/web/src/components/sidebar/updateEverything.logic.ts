@@ -1,7 +1,4 @@
-import {
-  managedNightlyDeniedMessage,
-  managedUpdatesDenial,
-} from "@t3tools/client-runtime/contract-labels";
+import { managedNightlyDeniedMessage, managedUpdatesDenial } from "~/ink/updatePolicy";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,

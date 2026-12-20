@@ -1,3 +1,4 @@
+import { UsageEmptyState } from "./UsageEmptyState";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -699,8 +700,8 @@ type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
     <T>
-      Ink Build cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
-      CLI subscription login to see limits here.
+      Ink Build cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a
+      Codex CLI subscription login to see limits here.
     </T>
   ) : (
     (link.message ?? null)
@@ -825,9 +826,7 @@ export function UsageLimitsPooled({
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <T>No provider on the selected environments reports subscription limits.</T>
-        </p>
+        <UsageEmptyState limits />
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (

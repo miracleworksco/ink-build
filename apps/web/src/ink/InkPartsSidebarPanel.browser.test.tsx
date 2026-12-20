@@ -6,6 +6,7 @@ import "../index.css";
 
 import { render, stubGlobal } from "../../test/render";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { PanelTabCloseButton } from "../components/ui/panel-tab-close-button";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import { enclosureCutParts, oshCutPackets } from "./fixtures/oshcutOrderPackets";
 import { InkModelDetailsSections, type InkCheckSummary } from "./InkModelCard";
@@ -141,6 +142,66 @@ function partRowNames(container: HTMLElement): string[] {
 }
 
 describe("Parts surface in the right panel", () => {
+  it("clears chat while the narrow Parts sheet is open and shows its close action", async () => {
+    using _offline = seed(
+      "vendor",
+      makeBomReport({
+        cnc_laser: [
+          {
+            ...enclosureCutParts[0]!,
+            process: "sheet_metal",
+            material: "aluminum-5052",
+            material_note: "OSH Cut 5052-H32 aluminum, 0.063 in, R0.039 in",
+            sheet_thickness_mm: 1.6,
+          },
+        ],
+      }),
+    );
+    const prior = [innerWidth, innerHeight] as const;
+    await page.viewport(700, 740);
+    const close = vi.fn();
+    const sheet = (open: boolean) => (
+      <>
+        <div data-chat-composer-overlay="true">Composer</div>
+        <button type="button" data-ink-chat-toggle="minimized">
+          Chat
+        </button>
+        <RightPanelSheet open={open} animationDurationMs={0} onClose={close}>
+          <div data-preview-panel-mode="sheet">
+            <div data-active-tab="true">
+              <PanelTabCloseButton label="Close Parts" onClick={close}>
+                Parts
+              </PanelTabCloseButton>
+            </div>
+            <InkPartsSidebarPanel onFocusPart={() => undefined} />
+          </div>
+        </RightPanelSheet>
+      </>
+    );
+    try {
+      await using screen = await render(sheet(true));
+      const composer = screen.container.querySelector("[data-chat-composer-overlay]")!;
+      const toggle = screen.container.querySelector("[data-ink-chat-toggle]")!;
+      expect(getComputedStyle(composer).visibility).toBe("hidden");
+      await screen.getByRole("button", { name: "Spreadsheet" }).click();
+      expect(getComputedStyle(toggle).visibility).toBe("hidden");
+      expect(
+        document.querySelector("[data-ink-parts-sheet] [data-part-id]")?.textContent,
+      ).toContain("5052-H32 aluminum · 1.6 mm");
+      const button = screen.getByRole("button", { name: "Close Parts" });
+      expect(button.element().querySelector("svg")?.getBoundingClientRect().width).toBeGreaterThan(
+        0,
+      );
+      await button.click();
+      expect(close).toHaveBeenCalledOnce();
+      await screen.rerender(sheet(false));
+      await vi.waitFor(() => expect(getComputedStyle(composer).visibility).toBe("visible"));
+      expect(getComputedStyle(toggle).visibility).toBe("visible");
+    } finally {
+      await page.viewport(...prior);
+    }
+  });
+
   it("keeps stock and partial cart issues visible while filtering", async () => {
     const packet = oshCutPackets.catalog;
     const warning =

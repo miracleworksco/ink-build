@@ -110,8 +110,7 @@ export const make = Effect.gen(function* () {
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
 
-      // NSIS registers no URL schemes, so without this Windows never hands sign-in callbacks or
-      // `inkbuild:` links to the app.
+      // Repair the installer registration and claim the original renderer scheme for sign-in.
       if (environment.platform === "win32" && environment.isPackaged) {
         for (const scheme of ElectronProtocol.getDesktopLinkSchemes(false)) {
           yield* electronApp.setAsDefaultProtocolClient(scheme);

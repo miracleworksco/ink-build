@@ -15581,6 +15581,17 @@
   "71ef516a6e88d519": "Nie udało się wczytać klucza dowodu DPoP.",
   "3f9563182b529c14": "Nie udało się podpisać dowodu DPoP.",
   "ff1dd4ea3170126c": "Nie udało się sprawdzić dostępności klienta relay.",
+  "87bd872a2067f52f": [
+    "Ink Build nie może automatycznie zainstalować klienta relay na ",
+    [
+      "platform"
+    ],
+    "-",
+    [
+      "arch"
+    ],
+    "."
+  ],
   "d65253205c9f4a93": "Nie udało się potwierdzić instalacji klienta relay.",
   "4a5bb477d80642f2": "Instalacja klienta relay została anulowana.",
   "a5f4d16e788288fe": "Nie udało się zainstalować klienta relay.",
@@ -16166,6 +16177,7 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
+  "d28f5ef97e5d92dd": "Zaktualizuj serwer Ink Build tego środowiska, aby korzystać z czatów bocznych.",
   "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
@@ -17986,12 +17998,12 @@
       "v": "v"
     }
   ],
-  "cdf3e0b86fa4f6c9": [
+  "7dcca68a8b6b27b5": [
     "Przytrzymaj ",
     [
       "shortcut"
     ],
-    " albo naciśnij dwukrotnie, aby wyjść"
+    ", aby wyjść"
   ],
   "d71dae2d1974f886": [
     "Naciśnij ",
@@ -18002,6 +18014,7 @@
   ],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
+  "f1ab18a21c8a251b": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej Ink Build.",
   "0391227db64b87f9": "Terminale są dostępne tylko z wątku projektu.",
   "102c7f0fb471514a": "Pliki są dostępne tylko wtedy, gdy projekt jest otwarty.",
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
@@ -19641,7 +19654,6 @@
     ],
     " nie powiodło się. Kliknij, aby ponowić."
   ],
-  "2e6c772c4d4be938": "Dostępna aktualizacja gotowa do pobrania",
   "0e1c64e5095b181a": [
     "Aktualizacja ",
     [
@@ -19664,7 +19676,7 @@
     ],
     " nie powiodła się. Kliknij, aby ponowić."
   ],
-  "4028a06ca7011326": "Aktualizacja pobrana. Kliknij, aby ponownie uruchomić i zainstalować.",
+  "662ed3d0f9679a2b": "Aktualizacja pobrana. Kliknij, aby ponownie uruchomić i zainstalować.",
   "37c66d57c4c2cc2d": [
     "Aktualizacja ",
     [
@@ -20568,6 +20580,7 @@
     ],
     " w terminalu na tym komputerze."
   ],
+  "57cb6072f7831e68": "Ink Build nie mógł otworzyć nowego wątku.",
   "6e01e12de3f3f856": "Ten komputer nie może rozpoczynać wątków bez projektu.",
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
@@ -21032,6 +21045,7 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
+  "591bd37c31747901": "Otwórz Ink Build w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -23003,9 +23017,26 @@
   "5a0125dd9241cdec": "Wczytywanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "893bb44a7b9c9094": "Odśwież",
+  "474148e548c6dc75": "Pozostały limit tygodniowy",
+  "7a3ccec0aeca8c59": [
+    "Odnowienie: ",
+    [
+      "date"
+    ]
+  ],
+  "535bc273a53519d4": "Zalogowano do Ink Build",
   "584b9c2aef462a20": "Ink account",
+  "97f55d5f29fd4454": "Zaloguj się na konto Ink",
+  "8e12707a1a3d6526": [
+    "Zalogowano jako ",
+    [
+      "name"
+    ]
+  ],
   "7eb1224f0e21c438": "Sign-in did not finish",
   "5cf0dfd507e262c3": "Signing you in",
+  "4936475ed68d8921": "Konto Ink",
+  "d9314d24bae2ae16": "zaloguj się wyloguj się",
   "cb3523270198ec85": "One moment while your Ink account connects.",
   "32111e0efc4c768e": "Sign in again",
   "8c2050b8e5405e64": "Back to Ink Build",
@@ -23475,7 +23506,9 @@
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
+  "6178d8bbde534317": "Zaktualizuj serwer Ink Build tego środowiska, aby przeglądać pull requesty.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
+  "d0f964f2d6b50774": "Zaktualizuj serwer Ink Build tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": [
     "Pokaż ",
     [
@@ -24925,6 +24958,7 @@
   "75cdbffdefbbae3a": "Tryb ultraszybki włączony",
   "79c3a186139f8c86": "Tryb szybki włączony",
   "a772b49a38a3db40": "Co poszło nie tak?",
+  "144b2dc5847db11b": "Agent czyta tutaj logi i kod Ink Build i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
   "b29e1856c4aab31f": "Ten komputer",
   "275a97b4af3c6482": "Skopiuj polecenie, do terminala",
   "e7588632064e0364": "Skopiowano",
@@ -26144,6 +26178,7 @@
   "5f22769ea6e0ca23": "Klienci mobilni",
   "9fc4803c057c96e2": "Ink Connect",
   "4786d4cff4f0aab7": "Ink account",
+  "b40217dc5989ea0e": "Zarządzaj kontem",
   "41e5e79dd9ebd3db": "Modulator optyczny",
   "618bfcdb111b4f52": "12 otworów w tarczy o średnicy 132 mm",
   "ea1ea9a40e4239fe": "Taca na przyrządy",
@@ -26156,6 +26191,7 @@
   "2c521ef4477e80e8": "One account for inkbuild.com, the ink MCP server, Ink Build, and Ink Connect across your devices.",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
+  "f40f9564c3834deb": "Zainstaluj Ink Build na telefonie i zaloguj się do Ink Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
   "c42f1b6dfde052f0": "Ink Connect settings",
   "9998df9259a67399": "It's no longer on your Ink Connect account.",
@@ -26290,7 +26326,17 @@
     ]
   ],
   "8ad71d41ce8a808e": "Postęp instalacji klienta relay",
+  "d4b9899d1d0fbc76": "Trzymaj Ink Build otwarte podczas instalacji klienta relay.",
   "0932e0330e2f409d": "Zarządzany klient relay",
+  "56aca082915da287": [
+    "Ink Build pobierze i zainstaluje wersję",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokalnie."
+  ],
   "f042fc0f38af7e57": "Pobierz i zainstaluj",
   "72ed38b42795f9db": [
     [
@@ -26342,6 +26388,19 @@
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
   "f76ea65218a25f9f": "Wymagana weryfikacja SSH",
+  "f6a254e910c7e643": [
+    "Wpisz hasło lub kod weryfikacyjny wymagany przez",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Ink Build przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. Ink Build nie zapisuje jej na dysk."
+  ],
   "1c26f62937f27d39": "Klucze SSH mogą zastąpić hasło, ale Twój serwer może nadal wymagać kodu weryfikacyjnego.",
   "542ef10ed251b050": "Polecenie składania przekroczyło czas oczekiwania.",
   "f3e4e502366e1243": "Nie udało się zmienić pozycji składania.",
@@ -29968,6 +30027,7 @@
   ],
   "ea8745cfdf25286d": "Wyczyść pliki cookie",
   "2f7b5572591cd41e": "Wyczyść pamięć podręczną",
+  "8207e44404b5be53": "Podgląd jest dostępny tylko w aplikacji komputerowej Ink Build.",
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
   "62b5ae473fdf126c": [
     "Usuń ",
@@ -30047,6 +30107,7 @@
   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
+  "e4435576cc281b7f": "Ta karta jest otwarta w aplikacji komputerowej Ink Build.",
   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",
@@ -30077,6 +30138,7 @@
   "38227f5b6b4c543f": "Otwórz ten prompt",
   "167cf684e9d85641": "Otwiera się jako wersja robocza. Nic nie zostanie uruchomione, dopóki nie naciśniesz Wyślij.",
   "7c0f0bd5e505a698": "Otwórz ten wątek",
+  "2fd6cdeb38417aa1": "Otwiera się w Ink Build, jeśli jesteś połączony z komputerem, na którym działa.",
   "cbc73ea0c2e9b6cb": "Otwiera jeden z Twoich wątków.",
   "368639f5fb5b6e49": [
     "Pull request ",
@@ -30094,6 +30156,42 @@
     "Model ",
     [
       "model"
+    ]
+  ],
+  "62737b9e1c0979e6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Ink Build usunęło ",
+          [
+            "count"
+          ],
+          " ukryte znaki. Przeczytaj prompt przed wysłaniem."
+        ],
+        "many": [
+          "Ink Build usunęło ",
+          [
+            "count"
+          ],
+          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
+        ],
+        "one": [
+          "Ink Build usunęło ",
+          [
+            "count"
+          ],
+          " ukryty znak. Przeczytaj prompt przed wysłaniem."
+        ],
+        "other": [
+          "Ink Build usunęło ",
+          [
+            "count"
+          ],
+          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
+        ]
+      }
     ]
   ],
   "0dbc4480080a386e": "Otwórz w aplikacji",
@@ -30120,6 +30218,7 @@
     " tutaj nie oferuje, więc użyto jego domyślnego modelu."
   ],
   "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
+  "b66d07bf6f42efe0": "Ten komputer nie może klonować z linku. Zaktualizuj na nim Ink Build lub sklonuj repozytorium z palety poleceń.",
   "d15324f768b3e25e": "Klonowanie rozpoczęło się, ale projekt się nie pojawił.",
   "59be9c259fa76f57": [
     "Klonowanie ",
@@ -32653,6 +32752,7 @@
   "a29603c0eaad2794": "Szukaj pull requestów albo label:bug",
   "15ee8bc75c1646fe": "Najpierw wybierz pull request",
   "73b5306b70c02abc": "Wczytywanie pull requestów…",
+  "1ee594b836903e75": "Zaktualizuj swoje serwery Ink Build, aby przeglądać pull requesty.",
   "afacf4f25b6a2a2a": [
     [
       "error"
@@ -34342,6 +34442,7 @@
   "23c1cb8450787fa4": "Przygotowywanie zmian…",
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "c2ab637b0bf64772": "Łączenie z Twoim pulpitem…",
+  "6e0d49a4d3258857": "Uruchom ponownie Ink Build, aby dokończyć podłączanie skrótu.",
   "85474a0da7454f91": "Użyj pliku ustawień skrótów Twojego pulpitu. Niestandardowy parametr --config albo NIRI_CONFIG może zmienić jego położenie.",
   "b62fb1454a000d47": "Użyj pliku ustawień skrótów Twojego pulpitu. W Omarchy użyj własnego pliku powiązań, nie jego domyślnych.",
   "1fea9b88e86bfcea": [
@@ -34362,8 +34463,10 @@
   "256a718904049152": "Skrót",
   "8e69f303e7e62311": "Naciśnij swój skrót. Esc anuluje.",
   "8ab8ef3dc5c9ccbe": "Tylko te zmiany zostaną zapisane. Zachowamy kopię zapasową.",
+  "bb7e468bacf9d703": "Pozwól Ink Build odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
   "0f3ce8b38a3b806f": "Rozwiązywanie problemów",
   "b472a7b2482b54bf": "Plik ustawień",
+  "6094906491f98dd3": "Ink Build odczytuje też wszystkie pliki dołączone przez ten plik.",
   "527020f2ae8b43af": [
     "Powiązane z ",
     {
@@ -34376,6 +34479,15 @@
   "e1fcc4b74faaae02": "Usuń skrót…",
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
+  "fd4a11a3cd6bc61a": [
+    "Wyłącz przechwytywanie w Ink Build, aby to zatrzymać. Usuń skrót z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "aby zwolnić klawisze."
+  ],
   "4bf700ad94c0c486": "Dodałem skrót",
   "cfbbe439fd61d6dd": "Konto ChatGPT do połączenia",
   "b0f535667fb1e651": "Połącz ponownie z ChatGPT",
@@ -34384,6 +34496,7 @@
   "647aa17e2ff223b1": "Usuń połączenie",
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "6b9b6ebc5d641bc1": "Twój plan ChatGPT jest połączony",
+  "b466f9838c04f709": "Kwalifikujące się użycie w Ink Build korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -34667,6 +34780,7 @@
     },
     "."
   ],
+  "d39a0fd3ecd61b41": "Jeśli logowanie nie wraca do Ink Build, wklej adres URL z końcowej strony localhost.",
   "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
@@ -34972,8 +35086,10 @@
   "5efa21c55ba2ac54": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
   "40335d08877bc746": "Zastosowywanie…",
   "84fc63fcbcce915e": "Wyłączyć Tailscale HTTPS?",
+  "ae7f36b901031e3c": "Ink Build uruchomi ponownie lokalny backend bez Tailscale Serve.",
   "336b538d6e55ed78": "Ponowne uruchamianie…",
   "cd7ad8d91a063d09": "Skonfigurować Tailscale HTTPS?",
+  "af021f477d249963": "Ink Build uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
@@ -35032,11 +35148,25 @@
       "environment"
     ]
   ],
+  "6c8b8d00b952e606": [
+    "Ink Build tam restartuje i wraca za około ",
+    [
+      "minutes"
+    ],
+    " min."
+  ],
   "891e6a0042a5823d": [
     "Nie udało się odzyskać przestrzeni w ",
     [
       "environment"
     ]
+  ],
+  "b8f77641cb1ad750": [
+    "Uruchamia Ink Build tam ponownie. Będzie offline przez około ",
+    [
+      "minutes"
+    ],
+    " min."
   ],
   "127d03b4d22e1c7e": [
     "Ostatnia próba nie powiodła się: ",
@@ -35058,6 +35188,19 @@
       "v": "v"
     },
     "?"
+  ],
+  "d9bb31c9ec89f287": [
+    "Ink Build na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zatrzymuje się, przebudowuje swoją bazę danych i startuje ponownie. Będzie offline przez około ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " min. Działające agenty zatrzymują się przy restarcie."
   ],
   "c56b618d212bf018": "Uruchom ponownie i odzyskaj",
   "2f712bd044f73b7d": "Sprawdzanie środowisk…",
@@ -36361,6 +36504,9 @@
   "82af8a0e0d14fc69": "Niestandardowy adres URL wyszukiwania",
   "31d7676b713825e4": "Użyj %s tam, gdzie mają trafić szukane hasła.",
   "a34a786b38317a5a": "Podaj adres http lub https zawierający %s. Do tego czasu wyszukiwania używają DuckDuckGo.",
+  "cd0c0321d7f464c4": "Kliknięcie linku pull request otwiera go w Ink Build. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
+  "4ecbe29544c8f7c8": "Resetuj otwieranie pull requestów w Ink Build do wartości domyślnej",
+  "abf92dd5438fa1ed": "Otwieraj pull requesty w Ink Build",
   "62017ef7b25bf4cd": "Ustawienia urządzenia niezapisane na wszystkich środowiskach",
   "1fa14cc049b3d8bc": [
     "Nie udało się zaktualizować ",
@@ -36703,6 +36849,12 @@
     ]
   ],
   "a7fa3bb3284419c4": "Nieprzypisany",
+  "f2928bd5238763ac": "Poza terminalem",
+  "a95bda5fce4a6b27": "W terminalu",
+  "8537cef6f165538c": "W podglądzie",
+  "52f17e7a92558d3d": "W polu wiadomości",
+  "589788b085a39efb": "Tworzenie nowego wątku",
+  "aa1e1eff90314c54": "Otwarta strona użycia",
   "4f66e4567e415898": [
     "Akcje dla ",
     [
@@ -36732,6 +36884,7 @@
   "0d1271defa812dae": "Otwórz keybindings.json",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
+  "99d0ba4c4be51c16": "Ink Build nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
   "7189314b73d9fe61": "Nieprzypisany",
@@ -36967,6 +37120,7 @@
   "03860d65c4052ab5": "Sprawdzanie, które komputery są już powiązane…",
   "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
   "0b6c86f601844b68": "Brak powiązanych środowisk",
+  "2c0ad8a7c07dbaa6": "Powiąż inny komputer z uruchomionym Ink Build, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
   "193ef0f7d070bed2": [
     [
       "via"
@@ -37148,6 +37302,7 @@
   ],
   "305dbd9eab931373": "Usuń nagłówek",
   "a8f1086a51ee475d": "Usuń zmienną",
+  "ed36293613c2b03a": "Każdy agent dostaje go od Ink Build. Własna konfiguracja agenta pozostaje bez zmian.",
   "c6441dec648218e1": "Każdy agent w tym środowisku go dostaje.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
@@ -37167,12 +37322,15 @@
   "8bc4b2121710b2ea": "Rejestracja klienta",
   "5f35cdb6701a255d": "Automatyczna",
   "503855211a14e0ae": "Ręczna",
+  "7fdfeee24c42b29c": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają Ink Build zarejestrować własnego.",
+  "df2e255212dbfd37": "Ink Build sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
   "43c1f0f9ff920a00": "ID klienta",
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
   "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
   "27b44316eab62b46": "Dodaj serwer",
+  "00da3d6ef416eed2": "Ink Build ma już serwer o tej nazwie.",
   "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
   "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
   "5997d8db800cf069": "Wpisz URL serwera.",
@@ -37222,6 +37380,20 @@
   "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
+  "c017b0a3941941ce": [
+    "Nie zalecamy zarządzania wieloma kontami ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " w aplikacji Ink Build.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Więcej informacji"
+    }
+  ],
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
@@ -38016,6 +38188,7 @@
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",
+  "1406e5962e0cd16f": "Zostaw puste, aby Ink Build uruchamiało serwer w razie potrzeby.",
   "85ed7d87f9d82e97": "Przechowywane osobno na hoście.",
   "05100e67460b0231": "Ścieżka do pliku binarnego agenta kodującego Pi.",
   "0cd1d572e8d4d0de": "Dodatkowe argumenty CLI przekazywane do pi --mode rpc przy starcie sesji.",
@@ -38859,6 +39032,12 @@
       }
     ]
   ],
+  "c07d7adb780c557c": [
+    "Serwer ",
+    [
+      "label"
+    ]
+  ],
   "7c16da895b8f6c2a": "Zaktualizuj",
   "b0c86b3130480d20": [
     "Wyłącz ",
@@ -38933,6 +39112,7 @@
   "2ca95c013110ee85": "Ink Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
   "9bbc748f35e5874c": "Ink Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz Ink Connect, aby to naprawić.",
   "304d55b837a0903a": "To środowisko zostało usunięte z Ink Connect. Uruchom `t3 connect link` na hoście, aby powiązać je ponownie.",
+  "26933cb9a7cae12f": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie Ink Build.",
   "6e2e0ba1e1976ebf": "Zaloguj się, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
   "f71af78ad8609a95": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez Ink Connect.",
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
@@ -39170,6 +39350,7 @@
   "4f24fa4f183c947d": "Nieprawidłowy interwał",
   "20ff7cde5d7004c3": "Podaj interwał wynoszący co najmniej minutę.",
   "5e234c337a1af33b": "Jednorazowo nie jest tutaj dostępne",
+  "c0a17a416e7a7c26": "To środowisko uruchamia starszy Ink Build. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "e9cb2528597b7ea5": "Nie udało się zapisać zaplanowanego zadania",
@@ -39371,6 +39552,14 @@
       "kind"
     ],
     ")"
+  ],
+  "772ad24928899b54": [
+    "Zaktualizuj Ink Build na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
   "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
@@ -39664,7 +39853,6 @@
   ],
   "4785cb44c3a35f8c": "Aktualne",
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
-  "68898ceffcc969e0": "Dostępna aktualizacja.",
   "074d225fd9ccdd66": "Bieżąca wersja aplikacji.",
   "57c78e9c8d07f649": [
     [
@@ -39960,7 +40148,7 @@
   "41210f99adeeba78": "Wymagaj drugiego kliknięcia akcji archiwizacji w wierszu, zanim wątek zostanie zarchiwizowany.",
   "84f3d2cefc8d2a74": "Pytaj przed usunięciem wątku i jego historii czatu.",
   "ca169211b232a6c4": "Pytaj przed zamknięciem terminali i zatrzymaniem ich działających procesów.",
-  "3fc130f1e8170073": "Tryb przytrzymania także wyłącza przy dwóch szybkich naciśnięciach.",
+  "96512772b37ef3e6": "Wybierz, czy aby wyjść, trzeba przytrzymać skrót, nacisnąć go dwa razy czy tylko raz.",
   "72c7fda6ae301e6d": "Domyślne ustawienie systemowe podąża za językiem przeglądarki lub systemu.",
   "b9ebecdb8db71466": "Domyślne ustawienie systemowe podąża za preferencją zegara przeglądarki lub systemu.",
   "62f8a7774dc1ffb7": "Kolejkuj",
@@ -40404,6 +40592,13 @@
   "7c4ba57761477cff": "Nie udało się zezwolić na przechwytywanie tekstu aplikacji",
   "f39eb68f8fe1edc6": "Nie udało się sprawdzić tego skrótu.",
   "33de3826e1268c6a": "Naciśnij swój skrót. Esc anuluje.",
+  "d9760ea71e7e2f51": [
+    "Ink Build używa już tego dla \"",
+    [
+      "command"
+    ],
+    "\"."
+  ],
   "eb34ce091b425e55": "Sprawdzanie skrótu…",
   "8babdbdd84de9c84": "Gotowe do zapisania.",
   "3f6cbae9912730a2": "Wypróbuj skrót, np. Ctrl+Shift+2.",
@@ -40447,6 +40642,7 @@
   "2d192f49e02b8859": "Dostęp",
   "17c269657b2c23a1": "Skrót",
   "1815b62081d354ef": "Zainstaluj rozszerzenie",
+  "26f91f5d0fe07415": "Rozszerzenie GNOME Ink Build pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "82803d4b15897dd5": "Zapisz swoją pracę, a następnie wyloguj się i zaloguj ponownie. Twoja konfiguracja poczeka tutaj.",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
@@ -40454,11 +40650,13 @@
   "c0b46f14d6e28750": "Zezwalaj na rozszerzenia GNOME",
   "18d968335ebca0e2": "Otwórz GNOME Extensions i włącz rozszerzenia, a następnie sprawdź ponownie.",
   "9f3f07294dea7d56": "Włącz rozszerzenie",
+  "0d537e0fbf284158": "Włącz Ink Build SnapShots, aby zacząć przechwytywać okna.",
   "a89203266254bb69": "Przechwytywanie jest gotowe",
   "f9e09253d998c3a3": "Następnie wybierz swój skrót.",
   "76a265aaea458a65": "Automatyczne przechwytywanie jest niedostępne",
   "a34017c7bb90d72b": "Użyj opcji Zrób snapshot z palety poleceń, aby wybrać okno.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
+  "ed1b1a3b7f6a8b7c": "Sprawdź Ink Build SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
   "b330a212b79494e3": "Spróbujmy ponownie",
   "b2ade4e31e35e148": "Nie udało się sprawdzić snapshotów. Spróbuj ponownie, aby kontynuować.",
   "40ad1b4baf743921": "Sprawdź dostęp przechwytywania",
@@ -40467,6 +40665,7 @@
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
   "09b4a36d585552d2": "Zaktualizuj pomocnika przechwytywania",
   "b360e6afc4560223": "Zezwalaj na snapshoty",
+  "cccc42c104e7e1fa": "Pomocnik przechwytywania Ink Build pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do Ink Build.",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "83c414f0c86928ae": "Twój pulpit nie obsługuje automatycznego przechwytywania. Zamiast tego będziesz wybierać okno do przechwycenia.",
   "f23678ed61f02362": "Twój pulpit może poprosić o uprawnienie przy pierwszym przechwyceniu.",
@@ -40502,6 +40701,7 @@
   "065d4e8c98bf7fd1": "Przeinstaluj pomocnika",
   "96f626130ea0ccc5": "Przechwytywanie wymaga uwagi. Wróć, aby sprawdzić dostęp.",
   "435b1ca4e061c17d": "Nie udało się ukończyć tego kroku. Spróbuj ponownie albo zajrzyj do sekcji Zaawansowane po pomoc.",
+  "4f9e00d432d9b846": "Dołączone do Ink Build. Bez pobierania.",
   "e67452f247cc5272": "Wyłącz rozszerzenie",
   "199401965e68b97b": "Usuń pomocnika przechwytywania",
   "1da20f6040c60f86": [
@@ -42361,6 +42561,7 @@
   "537b5b1feef42b07": "Ink Build wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "0ae3c291c5977b9a": "Agenci przestają go dostawać od Ink Build.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
+  "1d8b01d0d389f8ad": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do Ink Build bez zmieniania ich plików.",
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
   "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
   "afa0931235ed3081": "Nie znaleziono serwerów MCP",
@@ -42985,6 +43186,7 @@
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
+  "be0ed165ed3a520f": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w Ink Build.",
   "0e32cc7d63961210": "Nie znaleziono",
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": [
@@ -43313,7 +43515,7 @@
   "d5a157cc8a5c372f": "potwierdzenie aplikacja desktopowa wyjście bezpośrednie przytrzymaj podwójne kliknięcie naciśnij dwukrotnie",
   "2446344cc0192553": "generowane tytuły wątków kontrola wersji treść domyślny dostawca",
   "d503b7b5c884e329": "generowane tytuły wątków prompt własny styl nazewnictwo zmień nazwę wygeneruj ponownie",
-  "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
+  "a30fb4d2cf8a8d08": "wersja aplikacji o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
   "85f5f7c3376675f8": "Strona powitalna",
   "52cc0414cbdbfbcf": "onboarding konfiguracja pierwsze uruchomienie zaczynamy agenci import projekty",
@@ -43400,7 +43602,7 @@
   "27c0cd860622936f": "Udostępnianie pull requestów",
   "013902011d08fedd": "machines printer laser cnc stock vendors make buy in-house capabilities memory markdown tone sourcing region europe china",
   "64a17bb15145d769": "vendor api key fabworks digikey mouser craftcloud quotes live pricing",
-  "8a75f8590d9e2b4f": "lokalnie ink cloud konto środki",
+  "9efb1b4adfc64da5": "obliczenia lokalnie ink cloud konto środki",
   "f820aa6f07a35735": "Dostawcy sekretów",
   "59dec694d3e79544": "1password sejf poświadczenia klucz api",
   "1530004d22f67c92": "Dodaj dostawcę sekretów",
@@ -44495,6 +44697,7 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
+  "1ec15fcb70a379aa": "zaktualizuj Ink Build na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "034c3b83bc55849a": [
@@ -45339,12 +45542,15 @@
     ]
   ],
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
+  "e7195e6a4f811331": "Ink Build odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "c23c1f8ee3808edb": "Zezwól",
   "bdce0ad68690fdc1": "Odczytuje historię sesji oraz dane logowania, aby przypisać limity do Twojego konta i zapytać Anthropic o Twoje kredyty resetu.",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
   "642b2fc0473884a4": "Odczytuje historię konwersacji oraz dane logowania, aby zapytać Google o Twoje limity.",
+  "6f1dcb06d60f7314": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w Ink Build.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
+  "c4f604d1768b065c": "Brak informacji o limitach subskrypcji",
   "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
   "5c8b7faca2aff2b3": "W tempie okna",
   "3ea87db0d6b77043": "Pod tempem: zapas na resztę okna",
@@ -45505,7 +45711,7 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
+  "69380be74136e373": "Ink Build nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "d57eef71f53204b9": "Koszt",
   "794c799ae95f95cd": "Bez ceny",
   "f22f04439026c7a9": "Tokeny",
@@ -45745,6 +45951,8 @@
   "fc41173bcd7495a4": "Udział",
   "b4ae29a86f8a6ade": "Tokeny",
   "49c4cd88ca4d260a": "Brak aktywności w tym oknie.",
+  "9bde8a26a62e97ff": "Połącz dostawcę, aby zobaczyć użycie i dostępne limity.",
+  "d65a04bc967a1d22": "Konfiguruj dostawców",
   "0a492183a4c7bb3d": "Bez ceny",
   "7853bd9e23f25bb6": "Razem",
   "873ae13250e5bc5c": "Wszystkie środowiska",
@@ -47284,6 +47492,23 @@
   "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
   "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
+  "3feb12a1f37984ff": [
+    "Zgłoszone: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", Ink Build ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "e68641b96cc3941d": [
     "Widziane z ",
     {
@@ -48170,6 +48395,23 @@
   "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
   "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "b76c0bd5c2f4dc0e": [
+    "Pobieranie Ink Build ",
+    [
+      "version"
+    ]
+  ],
+  "daf893447cb0c9ae": [
+    "Pobieranie Ink Build ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
   "280f5129804c69ed": [
@@ -48724,24 +48966,11 @@
   "270e8baf982d3405": "Ten link wskazuje pull request, którego Ink Build nie może odczytać.",
   "4c06462a6eca22ae": "Ten link wskazuje repozytorium, którego Ink Build nie może odczytać.",
   "e41f8bc8cc8a8057": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji Ink Build.",
-  "87bd872a2067f52f": [
-    "Ink Build nie może automatycznie zainstalować klienta relay na ",
-    [
-      "platform"
-    ],
-    "-",
-    [
-      "arch"
-    ],
-    "."
-  ],
-  "d28f5ef97e5d92dd": "Zaktualizuj serwer Ink Build tego środowiska, aby korzystać z czatów bocznych.",
   "042f5b1613c04631": "Agent bada problem z Ink Build i pomaga utworzyć zgłoszenie",
   "28da573bfb9e3436": "Użyj Ink Build w innej aplikacji (MCP)",
   "2bafacd35a5be444": "Środowisko Ink Build",
   "ae6adf3f88fb5f91": "To naprawdę pomaga Ink Build rosnąć.",
   "9f67b3cc7ecfe47e": "Podoba Ci się Ink Build?",
-  "f1ab18a21c8a251b": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej Ink Build.",
   "5587e9f0210c3705": [
     "Zaktualizować aplikacje desktopowe Ink Build na ",
     [
@@ -48790,10 +49019,7 @@
     ", a następnie ponów."
   ],
   "b7670d47b6daa535": "Ink Build nie mógł dodać projektu.",
-  "57cb6072f7831e68": "Ink Build nie mógł otworzyć nowego wątku.",
   "49c97767b096f4f3": "Witamy w Ink Build",
-  "591bd37c31747901": "Otwórz Ink Build w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
-  "f40f9564c3834deb": "Zainstaluj Ink Build na telefonie i zaloguj się do Ink Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "76c9acde6b86791e": [
     "Wyłącz ",
     [
@@ -48807,51 +49033,8 @@
     ],
     " wymaga zalogowania w Ink Build"
   ],
-  "6178d8bbde534317": "Zaktualizuj serwer Ink Build tego środowiska, aby przeglądać pull requesty.",
-  "d0f964f2d6b50774": "Zaktualizuj serwer Ink Build tego środowiska, aby przeglądać zgłoszenia.",
-  "144b2dc5847db11b": "Agent czyta tutaj logi i kod Ink Build i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
-  "3feb12a1f37984ff": [
-    "Zgłoszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", Ink Build ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e738adb734fe77ff": "Ink Build przygotowuje to środowisko do bezpiecznego dostępu przez Ink Connect.",
   "d5c01f3867a9bd83": "Ink Build potrzebuje klienta relay, aby udostępnić to środowisko przez Ink Connect.",
-  "d4b9899d1d0fbc76": "Trzymaj Ink Build otwarte podczas instalacji klienta relay.",
-  "56aca082915da287": [
-    "Ink Build pobierze i zainstaluje wersję",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lokalnie."
-  ],
-  "f6a254e910c7e643": [
-    "Wpisz hasło lub kod weryfikacyjny wymagany przez",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ". Ink Build przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. Ink Build nie zapisuje jej na dysk."
-  ],
   "1a70599f21507317": [
     "Zaktualizuj Ink Build w ",
     [
@@ -48870,60 +49053,6 @@
     },
     "."
   ],
-  "8207e44404b5be53": "Podgląd jest dostępny tylko w aplikacji komputerowej Ink Build.",
-  "e4435576cc281b7f": "Ta karta jest otwarta w aplikacji komputerowej Ink Build.",
-  "2fd6cdeb38417aa1": "Otwiera się w Ink Build, jeśli jesteś połączony z komputerem, na którym działa.",
-  "62737b9e1c0979e6": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Ink Build usunęło ",
-          [
-            "count"
-          ],
-          " ukryte znaki. Przeczytaj prompt przed wysłaniem."
-        ],
-        "many": [
-          "Ink Build usunęło ",
-          [
-            "count"
-          ],
-          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
-        ],
-        "one": [
-          "Ink Build usunęło ",
-          [
-            "count"
-          ],
-          " ukryty znak. Przeczytaj prompt przed wysłaniem."
-        ],
-        "other": [
-          "Ink Build usunęło ",
-          [
-            "count"
-          ],
-          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
-        ]
-      }
-    ]
-  ],
-  "b66d07bf6f42efe0": "Ten komputer nie może klonować z linku. Zaktualizuj na nim Ink Build lub sklonuj repozytorium z palety poleceń.",
-  "1ee594b836903e75": "Zaktualizuj swoje serwery Ink Build, aby przeglądać pull requesty.",
-  "6e0d49a4d3258857": "Uruchom ponownie Ink Build, aby dokończyć podłączanie skrótu.",
-  "bb7e468bacf9d703": "Pozwól Ink Build odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
-  "6094906491f98dd3": "Ink Build odczytuje też wszystkie pliki dołączone przez ten plik.",
-  "b6cd66fd6012d0cb": [
-    "Wyłącz przechwytywanie w Ink Build, aby to zatrzymać. Usuń skrót z ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "aby zwolnić klawisze."
-  ],
-  "b466f9838c04f709": "Kwalifikujące się użycie w Ink Build korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "69be4bd63396932b": [
     "Zarządzany przez Ink Build · v",
     [
@@ -48934,7 +49063,6 @@
   "233db710ade57236": "Zarządzany przez Ink Build.",
   "94530c6b15b3d2f4": "Ink Build pobiera Codex i zarządza nim za Ciebie.",
   "80ef6616114b46b1": "Wybrany przez Ink Build.",
-  "d39a0fd3ecd61b41": "Jeśli logowanie nie wraca do Ink Build, wklej adres URL z końcowej strony localhost.",
   "2894ea6bcd39f07c": "Uruchamia tylko backend WSL. Ink Build uruchamia się ponownie po zmianie.",
   "3735637e4c98c456": "Pozwól swoim innym urządzeniom łączyć się z Ink Build przez sieć. Sparuj urządzenia, aby nadać im dostęp. Ink Build uruchomi się ponownie.",
   "bb570bd7fd028eec": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak Ink Connect czy Tailscale HTTPS, będą nadal działać. Ink Build uruchomi się ponownie.",
@@ -48943,40 +49071,6 @@
   "0a0c7559e2af4ad6": "Ink Build uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
   "0505243785107c80": "Ink Build uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
   "6054c954eddeb74b": "Ink Build uruchomi się ponownie i przywróci backend Windows obok WSL.",
-  "ae7f36b901031e3c": "Ink Build uruchomi ponownie lokalny backend bez Tailscale Serve.",
-  "af021f477d249963": "Ink Build uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
-  "6c8b8d00b952e606": [
-    "Ink Build tam restartuje i wraca za około ",
-    [
-      "minutes"
-    ],
-    " min."
-  ],
-  "b8f77641cb1ad750": [
-    "Uruchamia Ink Build tam ponownie. Będzie offline przez około ",
-    [
-      "minutes"
-    ],
-    " min."
-  ],
-  "d9bb31c9ec89f287": [
-    "Ink Build na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " zatrzymuje się, przebudowuje swoją bazę danych i startuje ponownie. Będzie offline przez około ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " min. Działające agenty zatrzymują się przy restarcie."
-  ],
-  "cd0c0321d7f464c4": "Kliknięcie linku pull request otwiera go w Ink Build. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
-  "4ecbe29544c8f7c8": "Resetuj otwieranie pull requestów w Ink Build do wartości domyślnej",
-  "abf92dd5438fa1ed": "Otwieraj pull requesty w Ink Build",
-  "99d0ba4c4be51c16": "Ink Build nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
-  "2c0ad8a7c07dbaa6": "Powiąż inny komputer z uruchomionym Ink Build, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
   "1ad396af0a64d358": [
     "Odwołaj \"Ink Build · …\" w Udostępnianiu i dostępie ",
     [
@@ -48999,50 +49093,9 @@
     ],
     "."
   ],
-  "ed36293613c2b03a": "Każdy agent dostaje go od Ink Build. Własna konfiguracja agenta pozostaje bez zmian.",
-  "7fdfeee24c42b29c": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają Ink Build zarejestrować własnego.",
-  "df2e255212dbfd37": "Ink Build sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
-  "00da3d6ef416eed2": "Ink Build ma już serwer o tej nazwie.",
-  "c017b0a3941941ce": [
-    "Nie zalecamy zarządzania wieloma kontami ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " w aplikacji Ink Build.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Więcej informacji"
-    }
-  ],
   "abcfbc88ef4ef50d": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy Ink Build jest otwarty.",
-  "1406e5962e0cd16f": "Zostaw puste, aby Ink Build uruchamiało serwer w razie potrzeby.",
   "9d0c4f2a14e1f789": "To jest Ink Build. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "f284f3efd9dd3615": "Zaktualizuj Ink Build w tym środowisku, aby zmienić jego nazwę.",
-  "26933cb9a7cae12f": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie Ink Build.",
-  "c0a17a416e7a7c26": "To środowisko uruchamia starszy Ink Build. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
-  "772ad24928899b54": [
-    "Zaktualizuj Ink Build na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i zarządzaj jego dostawcami sekretów."
-  ],
-  "d9760ea71e7e2f51": [
-    "Ink Build używa już tego dla \"",
-    [
-      "command"
-    ],
-    "\"."
-  ],
-  "26f91f5d0fe07415": "Rozszerzenie GNOME Ink Build pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
-  "0d537e0fbf284158": "Włącz Ink Build SnapShots, aby zacząć przechwytywać okna.",
-  "ed1b1a3b7f6a8b7c": "Sprawdź Ink Build SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
-  "cccc42c104e7e1fa": "Pomocnik przechwytywania Ink Build pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do Ink Build.",
-  "4f9e00d432d9b846": "Dołączone do Ink Build. Bez pobierania.",
   "3ea9f671f6e076bd": "Upuść pliki .json Ink Build lub VS Code",
   "cb622371ef1e36ce": "Już w Ink Build.",
   "5c60edfc8a903a6f": "Używa SSE, którego Ink Build nie obsługuje.",
@@ -49050,11 +49103,8 @@
   "d12feddb49ae96cd": "Działa na tym komputerze. Ink Build nadal przechowuje logowanie.",
   "594c3f1f9868da11": "Nieszyfrowane HTTP do innego komputera; Ink Build nie wyśle tam logowania. Ink Build nadal przechowuje logowanie.",
   "6a2f9041443019e5": "Nieszyfrowane HTTP do innego komputera; Ink Build nie wyśle tam logowania.",
-  "1d8b01d0d389f8ad": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do Ink Build bez zmieniania ich plików.",
   "64de2395580b22e2": "Jeśli Ink Build nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
-  "be0ed165ed3a520f": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w Ink Build.",
   "dc46967cba89ecdc": "Ink Build nie mógł odczytać ścieżki folderu.",
-  "1ec15fcb70a379aa": "zaktualizuj Ink Build na tym komputerze",
   "c761007a9e19c1f0": [
     "Ink Build jest nadal na ",
     [
@@ -49066,17 +49116,8 @@
     ],
     " ponownie z przycisku aktualizacji."
   ],
-  "e7195e6a4f811331": "Ink Build odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
-  "6f1dcb06d60f7314": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w Ink Build.",
-  "69380be74136e373": "Ink Build nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "24b51ab564bff73a": "serwer",
   "4fbc5c7ebd62680f": "Dodano",
   "709fbc99d2a49a8f": "Dodaj",
-  "2f391a6dda9a438c": "Środowisko",
-  "c07d7adb780c557c": [
-    "Serwer ",
-    [
-      "label"
-    ]
-  ]
+  "2f391a6dda9a438c": "Środowisko"
 }

@@ -35,6 +35,13 @@ beforeEach(() => {
 });
 
 describe("placeLinkedPrompt", () => {
+  it.each([1, 2])("names Ink Build when warning about %i hidden characters", (count) => {
+    placeLinkedPrompt(threadRef, { ...linked, hiddenCharacters: count });
+    expect(vi.mocked(toastManager.add).mock.calls[0]?.[0].description).toBe(
+      `Ink Build removed ${count} hidden character${count === 1 ? "" : "s"}. Read the prompt before you send it.`,
+    );
+  });
+
   it("asks before replacing an image the thread's draft is still preparing", () => {
     useComposerDraftStore
       .getState()

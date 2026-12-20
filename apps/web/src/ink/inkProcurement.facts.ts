@@ -382,11 +382,18 @@ function sheetMaterial(part: MachinedPart) {
   const note = part.material_note ?? embedded?.[2];
   const stock = /^OSH Cut\s+([^,]+),\s*([\d.]+)\s*in(?:,\s*R[\d.]+\s*in)?$/i.exec(note ?? "");
   const grade = stock?.[1]?.trim();
-  const specified = base.split(" ")[0];
+  const [specified = "", ...familyWords] = base.split(" ");
   // Only take a temper or gauge from stock that matches the specified grade.
   const matches = grade && (specified === grade || specified === grade.split("-")[0]);
   const supplierMm = stock ? Number(stock[2]) * 25.4 : null;
-  const material = matches ? base.replace(/^\S+/, grade) : stock ? base : materialSpec(part);
+  const family = familyWords.join(" ");
+  const material = matches
+    ? family && grade.toLowerCase().includes(family.toLowerCase())
+      ? grade
+      : base.replace(/^\S+/, grade)
+    : stock
+      ? base
+      : materialSpec(part);
   const vendor =
     !matches && stock && supplierMm ? `OSH Cut ${grade} · ${formatNumber(supplierMm, 2)} mm` : null;
   // The folded envelope measures overall height, not the gauge of the blank.
