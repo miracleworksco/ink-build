@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
-import { createTempDirTracker } from "../testHelpers.ts";
+import { createTempDirTracker, ownerSession } from "../testHelpers.ts";
 import { handleProjectFolders } from "./projectFolders.ts";
 import type { InkHttpDeps } from "./shared.ts";
 
@@ -14,7 +14,7 @@ const empty = { folders: [], assignments: {} };
 const folder = { id: "cut", name: "OSH Cut" };
 function request(dir: string, body?: unknown, authenticated = true) {
   const auth = {
-    getSessionState: () => Effect.succeed({ authenticated }),
+    getSessionState: () => Effect.succeed(authenticated ? ownerSession : { authenticated }),
   } as unknown as InkHttpDeps["auth"];
   const req = HttpServerRequest.fromWeb(
     new Request(

@@ -45,6 +45,7 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly inputProps: ComponentProps<typeof CommandInput>;
   readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
   readonly panelSize?: "list" | "tall-list" | "fill";
+  readonly showNavigation?: boolean;
   readonly showBackHint?: boolean;
   readonly testId?: string;
 };
@@ -58,12 +59,13 @@ export function CommandPaletteContent({
   inputProps,
   pendingSelectionRef,
   panelSize = "list",
+  showNavigation = true,
   showBackHint,
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
   return (
-    <div className="contents" data-testid={testId}>
+    <div className="contents [&_[data-slot=kbd]]:text-foreground/80" data-testid={testId}>
       <Command {...commandProps}>
         <div className="relative">
           <CommandInput
@@ -90,17 +92,19 @@ export function CommandPaletteContent({
         </CommandPanel>
         <CommandFooter className="max-sm:flex-col max-sm:items-start">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            <KbdGroup>
-              <Kbd>
-                <ArrowUpIcon />
-              </Kbd>
-              <Kbd>
-                <ArrowDownIcon />
-              </Kbd>
-              <span>
-                <T>Navigate</T>
-              </span>
-            </KbdGroup>
+            {showNavigation && (
+              <KbdGroup>
+                <Kbd>
+                  <ArrowUpIcon />
+                </Kbd>
+                <Kbd>
+                  <ArrowDownIcon />
+                </Kbd>
+                <span>
+                  <T>Navigate</T>
+                </span>
+              </KbdGroup>
+            )}
             {footerActionLabel !== undefined ? (
               <KbdGroup>
                 <Kbd>Enter</Kbd>

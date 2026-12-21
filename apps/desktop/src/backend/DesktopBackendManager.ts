@@ -712,20 +712,17 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           }).pipe(Scope.provide(hostServeScope));
         });
 
+  // Register first so scope shutdown interrupts the publisher before removing its route.
+  const stopHostServe =
+    hostServeScope === undefined ? Effect.void : Scope.close(hostServeScope, Exit.void);
+  if (hostServeScope !== undefined) {
+    yield* Effect.addFinalizer(() => stopHostServe);
+  }
   const readinessFiber = yield* probeReadiness().pipe(
     Effect.repeat({ while: (ready) => !ready }),
     Effect.andThen(publishHostServe),
     Effect.forkScoped,
   );
-  const stopHostServe =
-    hostServeScope === undefined
-      ? Effect.void
-      : Fiber.interrupt(readinessFiber).pipe(
-          Effect.andThen(Scope.close(hostServeScope, Exit.void)),
-        );
-  if (hostServeScope !== undefined) {
-    yield* Effect.addFinalizer(() => stopHostServe);
-  }
 
   const exit = yield* handle.exitCode.pipe(
     Effect.withSpan("desktop.backendProcess.awaitExit"),
@@ -757,8 +754,9 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     }),
     Effect.exit,
   );
+  // Buffered control messages and outstanding probes can arrive while output drains.
+  yield* Fiber.interrupt(readinessFiber);
   yield* options.onExitObserved?.() ?? Effect.void;
-  // Retire the host Serve route before the supervisor can start the next launch.
   yield* stopHostServe;
   // A cancelled run may leave a survivor. Only forget after observing a real exit.
   if (tracking && Exit.isSuccess(exit)) {
@@ -880,7 +878,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             Effect.option,
           );
           if (Option.isNone(config)) {
-            if (current.desiredRunning) {
+            if (!fromRestart) {
+              yield* SubscriptionRef.update(state, (latest) =>
+                latest.desiredRunning ? latest : { ...latest, desiredRunning: true },
+              );
+            }
+            if (!fromRestart || current.desiredRunning) {
               yield* scheduleRestart("failed to generate desktop backend configuration");
             }
             return;
@@ -989,7 +992,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
             yield* mutex.withPermits(1)(
               Effect.gen(function* () {
-                const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
+                const { isCurrentRun, nextState, pid, exitObserved, stopRequested } =
                   yield* SubscriptionRef.modify(
                     state,
                     (
@@ -1001,7 +1004,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                         readonly pid: Option.Option<number>;
                         readonly exitObserved: boolean;
                         readonly stopRequested: boolean;
-                        readonly wasReady: boolean;
                       },
                       BackendManagerState,
                     ] => {
@@ -1014,7 +1016,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                             pid: Option.none<number>(),
                             exitObserved: false,
                             stopRequested: false,
-                            wasReady: false,
                           },
                           latest,
                         ] as const;
@@ -1032,7 +1033,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                           pid: currentRun.pid,
                           exitObserved: currentRun.exitObserved,
                           stopRequested: currentRun.stopRequested,
-                          wasReady: latest.ready,
                         },
                         next,
                       ] as const;
@@ -1051,9 +1051,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     } else {
                       yield* backendOutputLog.discardSession;
                     }
-                  }
-                  if (wasReady) {
-                    yield* spec.onShutdown?.() ?? Effect.void;
                   }
                 }
 
@@ -1107,15 +1104,21 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 details: `pid=${pid} port=${config.value.bootstrap.port} cwd=${config.value.cwd}`,
               });
             }),
-            onExitObserved: () =>
-              updateActiveRun(runId, (run) => ({
-                ...run,
-                exitObserved: true,
-              })),
+            onExitObserved: Effect.fn("desktop.backendInstance.onExitObserved")(function* () {
+              const wasReady = yield* SubscriptionRef.modify(state, (latest) => {
+                const run = Option.getOrUndefined(latest.active);
+                if (run?.id !== runId) return [false, latest] as const;
+                return [
+                  latest.ready,
+                  { ...latest, ready: false, active: Option.some({ ...run, exitObserved: true }) },
+                ] as const;
+              });
+              if (wasReady) yield* spec.onShutdown?.() ?? Effect.void;
+            }),
             onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
               const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
                 const activeRun = Option.getOrUndefined(latest.active);
-                if (activeRun?.id !== runId) {
+                if (activeRun?.id !== runId || activeRun.stopRequested) {
                   return [false, latest] as const;
                 }
 

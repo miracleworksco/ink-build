@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- Tracks wall-clock idle timestamps for background child process reaping outside Effect.
-import { canonicalizePath, isInkCliBinaryName } from "../inkUtil.ts";
+import { canonicalizePath } from "../inkUtil.ts";
 import type { InkToolbeltEnv } from "../toolbelt.ts";
 import { EMPTY_TOOLBELT } from "./spawn.ts";
 import {
@@ -46,6 +46,10 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
     platform,
     nextEngineInstance: () => ++engineStarts,
     now: options.now ?? (() => Date.now()),
+    ...(options.proxyTimeoutMs !== undefined ? { proxyTimeoutMs: options.proxyTimeoutMs } : {}),
+    ...(options.eventsConnectTimeoutMs !== undefined
+      ? { eventsConnectTimeoutMs: options.eventsConnectTimeoutMs }
+      : {}),
     unavailableReason: options.unavailableReason ?? null,
     isDisposed: () => disposed,
     spawnEngine: () => activeSpawnEngine,
@@ -54,15 +58,9 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
         activeSpawnEngine = options.rediscoverBinary();
       }
     },
-    binaryPath: () => options.getBinaryPath?.() ?? options.binaryPath ?? null,
+    binaryPath: () => options.getBinaryPath?.() ?? null,
     toolbelt: (): InkToolbeltEnv => options.getToolbelt?.() ?? options.toolbelt ?? EMPTY_TOOLBELT,
-    runtimeMode: () =>
-      options.getRuntimeMode?.() ??
-      options.runtimeMode ??
-      (() => {
-        const binary = options.getBinaryPath?.() ?? options.binaryPath ?? null;
-        return binary && isInkCliBinaryName(binary) ? "unified" : "separate";
-      })(),
+    runtimeMode: () => options.getRuntimeMode?.() ?? "separate",
     ...(options.onEndpointStarted ? { onEndpointStarted: options.onEndpointStarted } : {}),
     isLive: (slot) => slots.get(slot.canonicalRoot) === slot,
     getSlot: (canonicalRoot) => slots.get(canonicalRoot),

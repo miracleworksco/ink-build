@@ -66,6 +66,7 @@ it("adds a two-part DigiKey key, shows only its last four, and removes it", asyn
   await expect
     .element(screen.getByRole("link", { name: /Get a key/ }))
     .toHaveAttribute("href", "https://developer.digikey.com/");
+  await expect.element(screen.getByLabelText("DigiKey Client ID")).toHaveFocus();
   await screen.getByLabelText("DigiKey Client ID").fill("client-123");
   await screen.getByLabelText("DigiKey Client secret").fill("secret-0123456789-zz99");
   expect(screen.getByLabelText("DigiKey Client secret").element()).toHaveAttribute(
@@ -109,4 +110,6 @@ it("keeps the form open and says so when the host can't save the key", async () 
     .toHaveTextContent("Couldn't update the Mouser key.");
   await expect.element(screen.getByLabelText("Mouser API key")).toBeVisible();
   expect(server.refreshShop).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  expect(screen.getByRole("alert").query()).toBeNull();
 });

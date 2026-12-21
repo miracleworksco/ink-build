@@ -90,6 +90,21 @@ async function expectDefaultModeAfterReopen() {
 }
 
 describe("AddEnvironmentDialog", () => {
+  it("announces a missing code and lets the user correct it with the keyboard", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await userEvent.fill(page.getByPlaceholder("backend.example.com"), "workshop.example.com");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Enter a pairing code.");
+    expect(mocks.connectPairing).not.toHaveBeenCalled();
+
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
+  });
+
   it("pairs with a machine chosen elsewhere only if it answers as that machine", async () => {
     using _bridge = setup();
     const vm = EnvironmentId.make("vm");

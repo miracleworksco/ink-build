@@ -110,8 +110,8 @@ export function ConnectionDiagnosisSummary({
   readonly onToggle: () => void;
 }) {
   return (
-    <div className="text-xs">
-      <p className="text-destructive">{diagnosis.headline}</p>
+    <div className="mt-1 space-y-1 wrap-anywhere text-xs">
+      <p className="font-medium text-error-foreground">{diagnosis.headline}</p>
       <p className="flex flex-wrap items-center gap-1 text-muted-foreground">
         {retryAt !== null ? <RetryCountdown retryAt={retryAt} /> : null}
         {retryAt !== null && attempt > 0 ? <span aria-hidden>·</span> : null}
@@ -127,7 +127,7 @@ export function ConnectionDiagnosisSummary({
           type="button"
           aria-expanded={expanded}
           onClick={onToggle}
-          className="inline-flex items-center gap-0.5 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <T>Details</T>
           <ChevronRightIcon
@@ -173,14 +173,14 @@ export function ConnectionDiagnosisPanel({
       ),
   });
   return (
-    <div className="mt-2 grid gap-3 border-t border-border/50 pt-2 text-xs">
-      <ol className="grid gap-0.5">
+    <div className="mt-2 grid gap-3 border-t border-border pt-3 wrap-anywhere text-xs">
+      <ol className="grid grid-cols-[auto_auto_1fr] gap-x-2 gap-y-1">
         {diagnosis.hops.map((hop) => (
           <li
             key={hop.hop}
             className={cn(
-              "flex gap-2",
-              hop.result === "failed" ? "text-destructive" : "text-muted-foreground",
+              "col-span-full grid grid-cols-subgrid",
+              hop.result === "failed" ? "text-error-foreground" : "text-muted-foreground",
             )}
           >
             <span aria-hidden className="w-3 text-center">
@@ -215,12 +215,12 @@ export function ConnectionDiagnosisPanel({
         {diagnosis.facts.map(([label, value]) => (
           <div key={label} className="contents">
             <dt>{label}</dt>
-            <dd className="break-all text-foreground">{value}</dd>
+            <dd className="text-foreground">{value}</dd>
           </div>
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+        <Button type="button" size="xs" onClick={onRetry}>
           <T>Retry now</T>
         </Button>
         <Button

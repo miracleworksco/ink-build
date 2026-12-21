@@ -2,7 +2,7 @@ import { Profiler } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import "../../index.css";
 import { InkMotionSection } from "../InkMotionSection";
@@ -110,6 +110,7 @@ describe("InkJointControlsPanel", () => {
     const drawer = page.getByRole("region", { name: "Joint controls" });
     await expect.element(drawer).toBeVisible();
     await expect.element(page.getByText("2 joints")).toBeVisible();
+    expect(drawer.getByRole("heading").elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "Reset all" }).elements()).toHaveLength(0);
 
     const hood = page.getByRole("slider", { name: "Hood" });
@@ -133,6 +134,35 @@ describe("InkJointControlsPanel", () => {
     expect(state.jointSpins).toEqual({});
     await expect.element(hood).toHaveAttribute("aria-valuetext", "0.0°");
     await expect.element(page.getByRole("button", { name: "Run Flywheel" })).toBeVisible();
+  });
+
+  it("keeps drives beside their subsystem sliders and fits a narrow Inspector while running", async () => {
+    const label = "Counter-rotating flywheel transmission";
+    using _scene = loadScene([
+      { ...FLYWHEEL, id: "hopper", label: "Hopper", subsystem: "Roller Floor" },
+      { ...HOOD, subsystem: "Shooter" },
+      { ...FLYWHEEL, label, subsystem: "Shooter" },
+    ]);
+    const store = useInkViewerStore.getState();
+    store.setJointRotationLive(true);
+    await using screen = await render(
+      <div style={{ width: 206 }}>
+        <InkJointControlsPanel />
+      </div>,
+    );
+    await screen.getByRole("button", { name: "Controls" }).click();
+    const shooter = screen.getByRole("group", { name: "Shooter" });
+    await shooter.getByRole("button", { name: "Run " + label }).click();
+    await expect.element(shooter.getByRole("slider", { name: "Hood" })).toBeVisible();
+    await expect.element(shooter.getByRole("slider", { name: label + " speed" })).toBeVisible();
+    const floor = screen.getByRole("group", { name: "Roller Floor" });
+    await expect.element(floor.getByRole("button", { name: "Run Hopper" })).toBeVisible();
+    for (const text of ["Controls", "Preview pose", label]) {
+      const element = screen.getByText(text, { exact: true }).element();
+      expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+    }
+    const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
+    expect(viewport.scrollWidth).toBe(viewport.clientWidth);
   });
 
   it("resets one joint or all of them, and closes from its header", async () => {
@@ -246,7 +276,7 @@ describe("InkJointControlsPanel", () => {
     expect(screen.container.querySelector("[data-ink-drive-spinner]")).toBeNull();
 
     useInkViewerStore.getState().setJointRotationLive(true);
-    await expect.element(page.getByText(/don't move in the viewer yet/)).not.toBeInTheDocument();
+    await expect.element(page.getByText("Rotation preview unavailable")).not.toBeInTheDocument();
     await expect
       .poll(() => screen.container.querySelector("[data-ink-drive-spinner]"))
       .not.toBeNull();
@@ -349,11 +379,17 @@ function transformViewport() {
   return { refs, latest: (part: string) => pushed.at(-1)?.get(part) };
 }
 
-function JointsController({ refs }: { refs: InkStageRefs }) {
+function JointsController({
+  refs,
+  sceneKey = null,
+}: {
+  refs: InkStageRefs;
+  sceneKey?: string | null;
+}) {
   useInkJointsController({
     refs,
     target: null,
-    sceneKey: null,
+    sceneKey,
     engineBundleRevision: null,
     sceneRevision: 0,
   });
@@ -387,6 +423,64 @@ describe("joint poses in a transform-capable viewport", () => {
     affectedParts: ["elevator/carriage"],
   };
 
+  it("drags a 0deg parameter to 20° and previews sin(angle) on its coupled slide", async () => {
+    // Wire form of a 0deg angle driving a turn and a slide by (sin angle).
+    const coupled = {
+      worldOrigin: BASE.worldOrigin,
+      worldAxis: BASE.worldAxis,
+      defaultValue: 0,
+      paramControlIds: { angle: "root#angle" },
+      parentJointId: null,
+    };
+    const angle: InkJointDescriptor = {
+      ...HOOD,
+      id: "root#angle",
+      name: "angle",
+      label: "Angle",
+      limits: [0, 20],
+      affectedParts: ["root/arm", "root/rod"],
+      coupledJoints: [
+        {
+          ...coupled,
+          id: "root/arm",
+          kind: "turn",
+          driveExpr: "angle",
+          affectedParts: ["root/arm"],
+        },
+        {
+          ...coupled,
+          id: "root/rod",
+          kind: "slide",
+          driveExpr: "(sin (deg->rad angle))",
+          affectedParts: ["root/rod"],
+        },
+      ],
+    };
+    using _scene = loadScene([]);
+    using _fetch = stubGlobal("fetch", async () => Response.json({ ok: true, joints: [angle] }));
+    const { refs, latest } = transformViewport();
+    useInkViewerStore.getState().setJointRotationLive(true);
+    await using screen = await render(
+      <>
+        <JointsController refs={refs} sceneKey="model" />
+        <InkJointControlsPanel />
+      </>,
+    );
+    await screen.getByRole("button", { name: "Controls" }).click();
+    const slider = screen.getByRole("slider", { name: "Angle" });
+    await expect.element(slider).toHaveAttribute("aria-valuetext", "0.0°");
+    const { width, height } = slider.element().getBoundingClientRect();
+    await userEvent.dragAndDrop(slider, slider, {
+      sourcePosition: { x: 5, y: height / 2 },
+      targetPosition: { x: width - 2, y: height / 2 },
+    });
+    await expect.element(slider).toHaveAttribute("aria-valuetext", "20.0°");
+    expect(useInkViewerStore.getState().jointValues["root#angle"]).toBe(20);
+    const radians = (20 * Math.PI) / 180;
+    expectPoint(placed(latest("root/arm"), [1, 0, 0]), [Math.cos(radians), Math.sin(radians), 0]);
+    expectPoint(placed(latest("root/rod"), [0, 0, 0]), [0, 0, Math.sin(radians)]);
+  });
+
   it("sends turns, drives and slides as one rigid transform each, moving slides once", async () => {
     const { refs, latest } = transformViewport();
     await using _controller = await render(<JointsController refs={refs} />);
@@ -415,6 +509,113 @@ describe("joint poses in a transform-capable viewport", () => {
     expect(spun?.offset).toBeUndefined();
     expectPoint(placed(spun, [1, 0, 0]), [Math.cos(angle), Math.sin(angle), 0]);
     store.toggleJointSpin("flywheel");
+  });
+
+  it("moves coupled arm and nonlinear pin-in-slot hopper together from one slider, and warns on coupled turns", async () => {
+    const deploy: InkJointDescriptor = {
+      ...BASE,
+      id: "intake#deploy",
+      name: "deploy",
+      label: "Deploy",
+      subsystem: "Intake",
+      kind: "turn",
+      controlKind: "bounded",
+      defaultValue: 130,
+      limits: [-12, 142],
+      affectedParts: ["intake/arm", "intake/hopper"],
+      coupledJoints: [
+        {
+          id: "intake/j-arm",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(* -1 (- deploy 130))",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["intake/arm"],
+          parentJointId: null,
+        },
+        {
+          id: "intake/j-hopper",
+          kind: "slide",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 1, 0],
+          defaultValue: 0,
+          driveExpr:
+            "(let ((a (deg->rad (* -1 (- deploy 130))))) (+ 124.838713 (* 146.64208 (- (* 0.240079 (sin a)) (cos a))) (* 90.817561 (+ (* 0.240079 (cos a)) (sin a)))))",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["intake/hopper"],
+          parentJointId: null,
+        },
+      ],
+    };
+    const climb: InkJointDescriptor = {
+      ...BASE,
+      id: "climber#climb",
+      name: "climb",
+      label: "Climb",
+      subsystem: "Climber",
+      kind: "slide",
+      controlKind: "bounded",
+      defaultValue: 0,
+      limits: [0, 200],
+      affectedParts: ["climber/hook", "climber/spool"],
+      coupledJoints: [
+        {
+          id: "climber/j-hook",
+          kind: "slide",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "climb",
+          paramControlIds: { climb: "climber#climb" },
+          affectedParts: ["climber/hook"],
+          parentJointId: null,
+        },
+        {
+          id: "climber/j-spool",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [1, 0, 0],
+          defaultValue: 0,
+          driveExpr: "(* 3 climb)",
+          paramControlIds: { climb: "climber#climb" },
+          affectedParts: ["climber/spool"],
+          parentJointId: null,
+        },
+      ],
+    };
+
+    // A slide control with a coupled turning spool still reports that rotation preview is unavailable.
+    using _climbOnly = loadScene([climb]);
+    await using panel = await render(<InkJointControlsPanel />);
+    await panel.getByRole("button", { name: "Controls" }).click();
+    await expect.element(page.getByText("Rotation preview unavailable")).toBeVisible();
+
+    const { refs, latest } = transformViewport();
+    await using _controller = await render(<JointsController refs={refs} />);
+    using _scene = loadScene([deploy]);
+    const store = useInkViewerStore.getState();
+    store.setJointRotationLive(true);
+
+    // Move ONE slider (`Deploy`) to 0° -> arm turns +130° AND hopper slides its exact pin-in-slot delta together.
+    store.setJointValue("intake#deploy", 0);
+    const hopperAt = (d: number) => {
+      const r = (-1 * (d - 130) * Math.PI) / 180;
+      return (
+        124.838713 +
+        146.64208 * (0.240079 * Math.sin(r) - Math.cos(r)) +
+        90.817561 * (0.240079 * Math.cos(r) + Math.sin(r))
+      );
+    };
+    const aRad = (130 * Math.PI) / 180;
+    const expectedHopperDelta = hopperAt(0) - hopperAt(130);
+    expectPoint(placed(latest("intake/arm"), [10, 0, 0]), [
+      10 * Math.cos(aRad),
+      10 * Math.sin(aRad),
+      0,
+    ]);
+    expectPoint(placed(latest("intake/hopper"), [0, 0, 0]), [0, expectedHopperDelta, 0]);
   });
 });
 

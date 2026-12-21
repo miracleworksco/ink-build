@@ -7,8 +7,7 @@ import { usePartInspection } from "./InkViewerOverlay";
 import { makeBomReport, seedProcurementStore } from "./testHelpers";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { WebGpuPlayer, type PartOverride } from "./vendor/ink-viewport.js";
-import { createInkStageActions } from "./viewer/stageActions";
-import type { InkStageRefs } from "./viewer/types";
+import { makeTestStage } from "./viewer/stageTestHelpers";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
 const paths = [
@@ -61,31 +60,17 @@ function setup() {
     overridesChanged: vi.fn(),
     getCameraState: () => ({ eye: camera.eye, center: camera.center }),
   }) as WebGpuPlayer;
-  const refs = {
-    viewportRef: {
-      current: {
-        player,
-        focusPart: player.focusPart.bind(player),
-        selectPart: player.selectPart.bind(player),
-        setPartOverrides: player.setPartOverrides.bind(player),
-        clearPartOverrides: player.clearPartOverrides.bind(player),
-        setCameraPose,
-      },
+  const { refs, actions } = makeTestStage(
+    {
+      player,
+      focusPart: player.focusPart.bind(player),
+      selectPart: player.selectPart.bind(player),
+      setPartOverrides: player.setPartOverrides.bind(player),
+      clearPartOverrides: player.clearPartOverrides.bind(player),
+      setCameraPose,
     },
-    loadedBundleKeyRef: { current: "engine:1" },
-    visualOverridesRef: { current: null },
-    jointOverridesRef: { current: new Map() },
-  } as unknown as InkStageRefs;
-  const actions = createInkStageActions({
-    refs,
-    isDisposed: () => false,
-    setStageError: vi.fn(),
-    clearOverlayError: vi.fn(),
-    registerOverlayJob: vi.fn(),
-    verifyUnsupportedRef: { current: false },
-    postSelection: vi.fn(),
-    syncCamera: vi.fn(),
-  });
+    "engine:1",
+  );
   const previous = useInkViewerStore.getState();
   previous.setActions(actions);
   function Panel({ bundle = "engine:1" }: { bundle?: string | null }) {

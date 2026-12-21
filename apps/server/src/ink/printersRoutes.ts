@@ -201,6 +201,7 @@ export function makePrinterHub(
   const connections = new Map<string, { monitor: Monitor; since: number }>();
   const prepared = new Map<string, Prepared>();
   let expiry: ReturnType<typeof NodeTimers.setTimeout> | undefined;
+  const shutdown = new AbortController();
   let slicing = false;
 
   function disconnect() {
@@ -227,11 +228,16 @@ export function makePrinterHub(
     NodeTimers.clearTimeout(entry.timer);
     entry.job.dispose();
   }
-  async function exclusive<T>(run: () => Promise<T>): Promise<T> {
+  async function sliceExclusive(
+    root: string,
+    file: string,
+    target: SliceTarget | undefined,
+    material: unknown,
+  ) {
     if (slicing) throw refusal("Another slice is running. Try again when it finishes.");
     slicing = true;
     try {
-      return await run();
+      return await slice(root, file, target, material, shutdown.signal);
     } finally {
       slicing = false;
     }
@@ -248,7 +254,7 @@ export function makePrinterHub(
     connections,
     touch,
     connect,
-    exclusive,
+    sliceExclusive,
     slicers: () => {
       const tools = detectSlicers();
       return { ink: Boolean(tools.ink), studio: Boolean(tools.studio) };
@@ -285,7 +291,7 @@ export function makePrinterHub(
     },
     /** Slices for a printer or model and throws the output away. Never touches a printer. */
     async dryRun(root: string, file: string, target: SliceTarget, material: string) {
-      const job = await exclusive(() => slice(root, file, target, material));
+      const job = await sliceExclusive(root, file, target, material);
       job.dispose();
       return job;
     },
@@ -301,7 +307,7 @@ export function makePrinterHub(
       material: string,
     ): Promise<PreparedPrint> {
       const p = find(printerId);
-      const job = await exclusive(() => slice(root, file, p, material));
+      const job = await sliceExclusive(root, file, p, material);
       if (!job.matches) {
         job.dispose();
         throw refusal(
@@ -352,6 +358,7 @@ export function makePrinterHub(
     },
     drop,
     dispose() {
+      shutdown.abort(refusal("The printer service shut down while slicing."));
       NodeTimers.clearTimeout(expiry);
       disconnect();
       for (const id of prepared.keys()) drop(id);
@@ -465,7 +472,7 @@ export function makePrinterRoutes(
     const p = store.list().find((item) => item.id === id);
     const key = session + "/" + String(projectId) + "/" + String(body.job);
     if (action === "slice" && root && typeof body.file === "string" && jobs.size < 8) {
-      const job = await hub.exclusive(() => slice(root, body.file as string, p, body.material));
+      const job = await hub.sliceExclusive(root, body.file, p, body.material);
       const jobKey = session + "/" + String(projectId) + "/" + job.id;
       jobs.set(jobKey, job);
       NodeTimers.setTimeout(() => {

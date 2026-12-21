@@ -147,7 +147,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
     <>
       <SettingsRow
         title={member.environmentLabel ?? gt`Environment`}
-        description={member.workspaceRoot}
+        description={<code className="wrap-anywhere">{member.workspaceRoot}</code>}
         control={
           <Button
             size="xs"
@@ -173,8 +173,8 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
             key={folder.path}
             className="py-2"
             title={
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate" dir={textDirection(folder.name)}>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="min-w-0 wrap-anywhere" dir={textDirection(folder.name)}>
                   {folder.name}
                 </span>
                 {folder.state ? (
@@ -185,7 +185,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
               </span>
             }
             description={
-              <code className="block max-w-full truncate font-mono">
+              <code className="block wrap-anywhere font-mono">
                 {trackedFolderDisplayPath(folder.path, member.workspaceRoot)}
               </code>
             }
@@ -211,9 +211,9 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           key={folder.path}
           className="py-2"
           title={
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span
-                className="min-w-0 truncate text-muted-foreground"
+                className="min-w-0 wrap-anywhere text-muted-foreground"
                 dir={textDirection(folder.name)}
               >
                 {folder.name}
@@ -224,7 +224,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
             </span>
           }
           description={
-            <code className="block max-w-full truncate font-mono">
+            <code className="block wrap-anywhere font-mono">
               {trackedFolderDisplayPath(folder.path, member.workspaceRoot)}
             </code>
           }
@@ -242,7 +242,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
         />
       ))}
       {listQuery.error ? (
-        <p role="alert" className="px-3 py-2 text-xs text-warning-foreground sm:px-4">
+        <p role="alert" className="wrap-anywhere px-3 py-2 text-xs text-warning-foreground sm:px-4">
           {listQuery.error}
         </p>
       ) : null}
@@ -300,7 +300,7 @@ function AddTrackedFolderDialog(props: {
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
   return (
     <Dialog
@@ -357,13 +357,16 @@ function AddTrackedFolderDialog(props: {
                   }
                 >
                   <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate" dir={textDirection(entry.name)}>
+                  <span className="min-w-0 wrap-anywhere" dir={textDirection(entry.name)}>
                     {entry.name}
                   </span>
                 </button>
               ))}
               {browseQuery.error ? (
-                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
+                <p
+                  role="alert"
+                  className="wrap-anywhere px-2 py-1.5 text-sm text-destructive-foreground"
+                >
                   {browseQuery.error}
                 </p>
               ) : browseQuery.isPending && browseQuery.data === null ? (

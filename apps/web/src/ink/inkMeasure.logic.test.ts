@@ -25,6 +25,13 @@ describe("world picks", () => {
     };
     expect(projectPoint([0, 0, 0], camera, 800, 600)).toEqual({ x: 400, y: 300 });
     expect(projectPoint([0, 0, 10 * Math.tan(Math.PI / 12)], camera, 800, 600)?.y).toBeCloseTo(0);
+    const ortho = { ...camera, orthographic: true };
+    expect(projectPoint([5, 1, 1], ortho, 800, 600)).toEqual(
+      projectPoint([-5, 1, 1], ortho, 800, 600),
+    );
+    expect(projectPoint([0, 1, 1], ortho, 800, 600)).toEqual(
+      projectPoint([0, 1, 1], camera, 800, 600),
+    );
     expect(projectPoint([11, 0, 0], camera, 800, 600)).toBeNull();
   });
 });

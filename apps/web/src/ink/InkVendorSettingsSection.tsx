@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ExternalLinkIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -9,6 +10,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
 import { Spinner } from "../components/ui/spinner";
+import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { InkErrorDetail } from "./InkErrorDetail";
 import { inkApiTarget, inkFetch } from "./inkApi";
 import { formatInkError, isRecord } from "./inkUtil";
@@ -72,8 +74,14 @@ async function request(
  * only ever sees whether one is saved and its last four characters.
  */
 export function InkVendorSettingsSection() {
-  const gt = useGT();
   const environmentId = useOptionalSettingsScope()?.target?.environmentId ?? null;
+  // Settings keeps this page mounted across machine picks. A fresh form per host keeps a key
+  // typed for one host, and that host's late answers, away from the next.
+  return <VendorKeys key={environmentId ?? ""} environmentId={environmentId} />;
+}
+
+function VendorKeys({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
+  const gt = useGT();
   const target = inkApiTarget(environmentId);
 
   const keyVendors: ReadonlyArray<{
@@ -112,10 +120,9 @@ export function InkVendorSettingsSection() {
   ];
 
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const loadKey = `${environmentId ?? "__local__"}\0${loadAttempt}`;
-  /** The last answer, tied to the host and attempt it answers; anything else is still loading. */
+  /** The last answer, tied to the attempt it answers; anything else is still loading. */
   const [loaded, setLoaded] = useState<{
-    readonly key: string;
+    readonly key: number;
     readonly statuses: VendorStatus[] | null;
     readonly error: Failure | null;
   } | null>(null);
@@ -123,26 +130,26 @@ export function InkVendorSettingsSection() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<VendorId | null>(null);
   const [rowError, setRowError] = useState<{ vendor: VendorId; detail: string } | null>(null);
-  const current = loaded?.key === loadKey ? loaded : null;
+  const current = loaded?.key === loadAttempt ? loaded : null;
   const failure = (outcome: Failure) =>
     outcome.error ?? gt`Request failed (${{ status: outcome.status }})`;
   const statuses = current?.statuses ?? null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads which vendor keys the target host has saved on mount, environment switch, or Try again.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads which vendor keys this host has saved on mount or Try again.
   useEffect(() => {
     let active = true;
     void request(inkApiTarget(environmentId), ENDPOINT, {}).then((outcome) => {
       if (!active) return;
       setLoaded(
         "error" in outcome
-          ? { key: loadKey, statuses: null, error: outcome }
-          : { key: loadKey, statuses: outcome.statuses, error: null },
+          ? { key: loadAttempt, statuses: null, error: outcome }
+          : { key: loadAttempt, statuses: outcome.statuses, error: null },
       );
     });
     return () => {
       active = false;
     };
-  }, [loadKey, environmentId]);
+  }, [loadAttempt, environmentId]);
 
   async function change(vendor: VendorId, init: RequestInit) {
     setBusy(vendor);
@@ -153,7 +160,7 @@ export function InkVendorSettingsSection() {
       setRowError({ vendor, detail: failure(outcome) });
       return;
     }
-    setLoaded({ key: loadKey, statuses: outcome.statuses, error: null });
+    setLoaded({ key: loadAttempt, statuses: outcome.statuses, error: null });
     setEditing(null);
     setValues({});
     // Re-price the open order with the new key: its live quotes and refusals predate it.
@@ -204,20 +211,23 @@ export function InkVendorSettingsSection() {
       return (
         <SettingsRow
           key={vendor}
+          className={!open && rowError?.vendor !== vendor ? "pb-3" : undefined}
           title={
-            <span className="inline-flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-2">
               <InkVendorLogo vendor={name} />
               {configured ? (
-                <Badge variant="success" size="sm">{gt`Key saved`}</Badge>
+                <Badge variant="success">{gt`Key saved`}</Badge>
               ) : status?.fromEnvironment ? (
-                <Badge variant="info" size="sm">{gt`From host environment`}</Badge>
-              ) : null}
+                <Badge variant="info">{gt`From host environment`}</Badge>
+              ) : (
+                <Badge variant="secondary">{gt`Not set`}</Badge>
+              )}
             </span>
           }
-          description={description}
+          description={description && <span className="tabular-nums">{description}</span>}
           control={
             open ? null : (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="outline"
@@ -248,54 +258,64 @@ export function InkVendorSettingsSection() {
         >
           {open ? (
             <form
-              className="mt-3 flex flex-wrap items-center gap-2 pb-3.5"
+              className="mt-3 min-w-0 space-y-3 pb-3.5"
               onSubmit={(event) => save(event, vendor)}
             >
-              {fields.map((field) => (
-                <Input
-                  key={field.name}
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  required
-                  aria-label={gt`${{ name }} ${{ field: field.label }}`}
-                  placeholder={field.label}
-                  value={values[field.name] ?? ""}
-                  onChange={(event) =>
-                    setValues((current) => ({ ...current, [field.name]: event.target.value }))
-                  }
-                  className="w-56"
-                />
-              ))}
-              <Button type="submit" size="sm" disabled={working}>
-                {working ? <Spinner size="sm" /> : null}
-                {gt`Save`}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={working}
-                onClick={() => {
-                  setEditing(null);
-                  setValues({});
-                }}
-              >
-                {gt`Cancel`}
-              </Button>
-              <a
-                href={keyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                {gt`Get a key`}
-                <ExternalLinkIcon className="size-3" />
-              </a>
+              <div className="flex flex-wrap gap-3">
+                {fields.map((field, index) => (
+                  <label
+                    key={field.name}
+                    className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-xs font-medium"
+                  >
+                    {field.label}
+                    <Input
+                      className="min-w-0"
+                      type="password"
+                      autoFocus={index === 0}
+                      autoComplete="off"
+                      spellCheck={false}
+                      required
+                      aria-label={gt`${{ name }} ${{ field: field.label }}`}
+                      value={values[field.name] ?? ""}
+                      onChange={(event) =>
+                        setValues((current) => ({ ...current, [field.name]: event.target.value }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" size="sm" disabled={working}>
+                  {working ? <Spinner size="sm" /> : null}
+                  {gt`Save`}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={working}
+                  onClick={() => {
+                    setEditing(null);
+                    setRowError(null);
+                    setValues({});
+                  }}
+                >
+                  {gt`Cancel`}
+                </Button>
+                <a
+                  href={keyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`ms-auto inline-flex min-h-7 items-center gap-1 rounded-sm px-1.5 text-xs font-medium text-foreground underline underline-offset-4 ${INK_INSET_FOCUS_RING}`}
+                >
+                  {gt`Get a key`}
+                  <ExternalLinkIcon className="size-3" />
+                </a>
+              </div>
             </form>
           ) : null}
           {rowError?.vendor === vendor ? (
-            <p role="alert" className="pb-3 text-xs text-destructive">
+            <p role="alert" className="pb-3 text-xs text-destructive-foreground">
               <InkErrorDetail detail={rowError.detail}>
                 {gt`Couldn't update the ${{ name }} key.`}
               </InkErrorDetail>
@@ -307,16 +327,20 @@ export function InkVendorSettingsSection() {
   }
 
   return (
-    <SettingsSection id="vendor-accounts" title={gt`Vendor accounts`}>
+    <SettingsSection
+      id="vendor-accounts"
+      title={gt`Vendor accounts`}
+      description={gt`Sign in or create a vendor account to get API credentials. Keys stay on this host.`}
+    >
       <SettingsRow title={gt`Ready · No key needed`}>
         <div
-          className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pb-3.5 opacity-80"
+          className="mt-3 grid grid-cols-2 place-items-center gap-x-3 gap-y-4 pb-4 @min-[22rem]/settings-row:grid-cols-3 @min-[40rem]/settings-row:grid-cols-6"
           role="list"
           aria-label={gt`Vendors ready without a key`}
         >
           {KEYLESS_VENDORS.map((vendor) => (
             <span key={vendor} role="listitem">
-              <InkVendorLogo vendor={vendor} />
+              <InkVendorLogo vendor={vendor} size="button" />
             </span>
           ))}
         </div>

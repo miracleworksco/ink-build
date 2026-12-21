@@ -81,6 +81,7 @@ import {
 
 import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { closeOpenPopups } from "./ui/open-popups";
 import { PickerRowContent } from "./ui/picker-row-content";
@@ -714,7 +715,7 @@ export function BranchToolbarBranchSelector({
   useEffect(() => {
     if (projectCloneDone) refreshStaleRefs();
   }, [projectCloneDone]);
-  // A checkout made outside T3 Code, such as a clone finishing, leaves refs listed before it.
+  // A checkout made outside Ink Build, such as a clone finishing, leaves refs listed before it.
   const statusBranch = branchStatusQuery.data?.refName ?? null;
   const refreshRefsMissingStatusBranch = useEffectEvent((branch: string | null) => {
     if (branch === null || branchCwd === null) return;
@@ -995,18 +996,23 @@ export function BranchToolbarBranchSelector({
           }}
           onContextMenu={(event) => handleBranchContextMenu(event, resolvedActiveBranch)}
         >
-          <ComboboxTrigger
+          <SharedTooltipTrigger
+            label={triggerLabel}
             render={
-              displayMode === "panel" ? (
-                <ThreadDetailsControl part="select" />
-              ) : (
-                <ComposerControl size="xs" />
-              )
+              <ComboboxTrigger
+                render={
+                  displayMode === "panel" ? (
+                    <ThreadDetailsControl part="select" />
+                  ) : (
+                    <ComposerControl size="xs" />
+                  )
+                }
+                className="min-w-0 max-w-full active:scale-100"
+                disabled={isInitialBranchesLoadPending || isBranchActionPending}
+                // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
+                aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
+              />
             }
-            className="min-w-0 max-w-full active:scale-100"
-            disabled={isInitialBranchesLoadPending || isBranchActionPending}
-            // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
-            aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
           >
             <GitBranchIcon
               className={cn(
@@ -1017,12 +1023,13 @@ export function BranchToolbarBranchSelector({
             <ComposerContextLabel displayMode={displayMode}>
               <MiddleTruncate
                 value={triggerLabel}
+                showTitle={false}
                 variant="cap-aligned"
                 className="w-full"
                 aria-hidden
               />
             </ComposerContextLabel>
-          </ComboboxTrigger>
+          </SharedTooltipTrigger>
         </span>
         {displayMode === "panel" ? (
           <ThreadDetailsThreadPrRows

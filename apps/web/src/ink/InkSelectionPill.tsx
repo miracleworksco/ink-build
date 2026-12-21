@@ -16,7 +16,7 @@ import { shortPartName } from "./inkMarkup.logic";
 import { distance, mm, selectedIndices } from "./inkMeasure.logic";
 import { useInkOrder } from "./InkOrderControls";
 import { useInkProcurementStore } from "./useInkProcurement";
-import { INK_STAGE_X, currentStageFrame } from "./viewer/stageFrame";
+import { INK_STAGE_X, currentStageFrame, stageDetailsRect } from "./viewer/stageFrame";
 import { matchesPartPath, useInkViewerStore } from "./viewer/viewerStore";
 import type { InkStageRefs } from "./viewer/types";
 
@@ -35,7 +35,7 @@ function Action({
     <SharedTooltipTrigger
       render={
         <Button
-          variant={pressed ? "secondary" : "ghost"}
+          variant={pressed ? "default" : "ghost"}
           size="icon-sm-pill"
           aria-label={label}
           aria-pressed={pressed}
@@ -91,13 +91,19 @@ export function useToolLane(visible: boolean, aboveComposer: boolean) {
     if (!element || !visible) return;
     let frame = 0;
     let last: ReturnType<typeof currentStageFrame> | undefined;
+    let lastRight: number | undefined;
     const place = () => {
       const bounds = currentStageFrame();
       frame = requestAnimationFrame(place);
-      if (last === bounds) return;
+      const doc = element.ownerDocument;
+      const width = bounds?.width ?? doc.documentElement.clientWidth;
+      const card = aboveComposer ? null : stageDetailsRect(doc);
+      const right = width - Math.min(bounds?.right ?? width, card?.left ?? width);
+      if (last === bounds && lastRight === right) return;
       last = bounds;
+      lastRight = right;
       element.style.left = bounds ? bounds.left + "px" : "";
-      element.style.right = bounds ? bounds.width - bounds.right + "px" : "";
+      element.style.right = right + "px";
       if (!aboveComposer) return;
       const bottom = bounds ? Math.max(12, bounds.height - bounds.bottom + 8) : 160;
       element.style.bottom = bottom + "px";
@@ -149,55 +155,62 @@ export function InkSelectionPill({
           className="surface-glass pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-3xl border border-border/60 p-1 text-xs shadow-sm"
         >
           {count > 2 ? (
-            <span className="px-2">{gt`${{ count }} parts selected`}</span>
+            <span className="min-w-0 px-2 wrap-anywhere">{gt`${{ count }} parts selected`}</span>
           ) : (
             <Button
               variant="ghost"
-              size="xs-pill"
+              size="xs-multiline"
               className="min-w-0 max-w-full"
               onClick={actions.frameSelection}
               aria-label={gt`Frame ${{ part: parts.map((item) => shortPartName(item.part)).join(", ") }}`}
               title={parts.map((item) => item.part).join(", ")}
             >
-              {parts.map((item, i) => (
-                <span key={item.instance ?? item.part} className="max-w-36 truncate">
-                  {i ? "· " : ""}
-                  {shortPartName(item.part)}
-                </span>
-              ))}
+              <span className="flex min-w-0 flex-col items-center gap-1 divide-y divide-border sm:flex-row sm:divide-x sm:divide-y-0">
+                {parts.map((item) => (
+                  <span
+                    key={item.instance ?? item.part}
+                    className="line-clamp-2 min-w-0 max-w-48 px-1 text-balance wrap-anywhere whitespace-normal sm:max-w-40"
+                  >
+                    {shortPartName(item.part)}
+                  </span>
+                ))}
+              </span>
             </Button>
           )}
           {count === 2 && a.point && b?.point ? (
-            <strong className="px-2 tabular-nums">{mm(distance(a.point, b.point).total)}</strong>
+            <strong className="px-2 whitespace-nowrap tabular-nums">
+              {mm(distance(a.point, b.point).total)}
+            </strong>
           ) : null}
-          <span className="mx-1 h-4 w-px bg-border" />
-          <Action
-            label={gt`Isolate`}
-            icon={BoxSelectIcon}
-            pressed={isolated}
-            onClick={() => useInkViewerStore.setState({ isolated: !isolated })}
-          />
-          {count !== 2 ? <Action label={gt`Hide`} icon={EyeOffIcon} onClick={hide} /> : null}
-          {count === 1 && threadId ? (
-            <Inspect environmentId={environmentId} threadId={threadId} path={a.part} />
-          ) : null}
-          <Action
-            label={gt`Ask bot`}
-            icon={MessageCircleIcon}
-            onClick={() =>
-              useInkViewerStore
-                .getState()
-                .askInChat(parts.map((item) => "`" + item.part + "`").join(" ") + " ")
-            }
-          />
-          <Action label={gt`Clear selection`} icon={XIcon} onClick={actions.clearSelection} />
+          <div className="flex max-w-full flex-wrap items-center justify-center gap-0.5">
+            <Action
+              label={gt`Isolate`}
+              icon={BoxSelectIcon}
+              pressed={isolated}
+              onClick={() => useInkViewerStore.setState({ isolated: !isolated })}
+            />
+            {count !== 2 ? <Action label={gt`Hide`} icon={EyeOffIcon} onClick={hide} /> : null}
+            {count === 1 && threadId ? (
+              <Inspect environmentId={environmentId} threadId={threadId} path={a.part} />
+            ) : null}
+            <Action
+              label={gt`Ask bot`}
+              icon={MessageCircleIcon}
+              onClick={() =>
+                useInkViewerStore
+                  .getState()
+                  .askInChat(parts.map((item) => "`" + item.part + "`").join(" ") + " ")
+              }
+            />
+            <Action label={gt`Clear selection`} icon={XIcon} onClick={actions.clearSelection} />
+          </div>
         </div>
       ) : null}
       {hidden.length ? (
         <Button
-          size="xs-pill"
+          size="xs-multiline"
           variant="glass"
-          className="pointer-events-auto"
+          className="pointer-events-auto max-w-full wrap-anywhere"
           onClick={() => useInkViewerStore.setState({ hidden: [] })}
         >{gt`Show hidden (${{ count: hidden.length }})`}</Button>
       ) : null}

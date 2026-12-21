@@ -19,9 +19,9 @@ import { InkStageFrameProbe, useInkStageFraming } from "./viewer/stageFrame";
 import { InkTopbarToolsSlot } from "./viewer/inkTopbarSlot";
 import { useInkViewerStore } from "./viewer/viewerStore";
 import { useInkMotionController } from "./viewer/useInkMotionController";
-import { createInkStageActions } from "./viewer/stageActions";
+import { makeTestStage } from "./viewer/stageTestHelpers";
 import type { InkStageRefs } from "./viewer/types";
-import type { PickResult, ViewportHandle } from "./vendor/ink-viewport.js";
+import type { PickResult } from "./vendor/ink-viewport.js";
 
 const store = useInkViewerStore;
 
@@ -55,30 +55,7 @@ function setup() {
     setPartOverrides: vi.fn(),
     clearPartOverrides: vi.fn(),
   };
-  const refs = {
-    viewportRef: { current: viewport as unknown as ViewportHandle },
-    activeTargetRef: { current: null },
-    loadedBundleKeyRef: { current: "test:1" },
-    pushedOverlayKeyRef: { current: null },
-    flowVisualActiveRef: { current: false },
-    decodedOverlaysRef: { current: new Map() },
-    overlayPushGenerationRef: { current: 0 },
-    visualOverridesRef: { current: null },
-    jointOverridesRef: { current: new Map() },
-    playbackReplyRef: { current: null },
-    motionStopsRef: { current: null },
-  } satisfies InkStageRefs;
-  const postSelection = vi.fn();
-  const actions = createInkStageActions({
-    refs,
-    isDisposed: () => false,
-    setStageError: vi.fn(),
-    clearOverlayError: vi.fn(),
-    registerOverlayJob: vi.fn(),
-    verifyUnsupportedRef: { current: false },
-    postSelection,
-    syncCamera: vi.fn(),
-  });
+  const { refs, postSelection, actions } = makeTestStage(viewport, "test:1");
   store.setState({ open: true, sceneVisible: true, actions });
   return {
     refs,
@@ -285,6 +262,24 @@ it("leaves Escape to listboxes and shortcut recorders and ignores held Escape", 
   expect(store.getState().open).toBe(true);
 });
 
+it("guides both picks and copies only the displayed distance before clearing", async () => {
+  using stage = setup();
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await button("Measure").click();
+  await expect.element(page.getByText("Pick first point")).toBeVisible();
+  await click(100);
+  await expect.element(page.getByText("Pick second point")).toBeVisible();
+  await click(300);
+  await button("Copy 5 mm").click();
+  expect(write).toHaveBeenCalledWith("5 mm");
+  await expect.element(button("Copied")).toBeVisible();
+  await button("Clear measurement").click();
+  await expect.element(page.getByText("Pick first point")).toBeVisible();
+  await button("Stop measuring (M)").click();
+  expect(store.getState().measuring).toBe(false);
+});
+
 it("measures through a section cut, reprojects during orbit and starts over", async () => {
   using stage = setup();
   const { refs, camera, postSelection } = stage;
@@ -294,7 +289,7 @@ it("measures through a section cut, reprojects during orbit and starts over", as
   await click(100);
   await click(300);
   await expect.element(page.getByText("5 mm", { exact: true })).toBeVisible();
-  const line = document.querySelector("[aria-hidden=true] line[x1]")!;
+  const line = document.querySelector("[data-ink-measure-overlay] line[x1]")!;
   const start = line.getAttribute("x1");
   camera.yaw = 20;
   await vi.waitFor(() => expect(line.getAttribute("x1")).not.toBe(start));
@@ -398,6 +393,35 @@ it("keeps both readouts in the available lane above a tall composer and beside t
   });
 });
 
+it("keeps the cut controls clear when Details floats over the stage at 700 × 740", async () => {
+  const prior = [innerWidth, innerHeight] as const;
+  await page.viewport(700, 740);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(...prior) };
+  using stage = setup();
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div className="pointer-events-none fixed inset-0">
+        <InkStageFrameProbe bottomOffsetPx={140} />
+      </div>
+      <div data-workspace-area="details" hidden className="fixed top-14 right-3 h-96 w-70" />
+    </>,
+  );
+  await button("Section cut").click();
+  const card = document.querySelector<HTMLElement>('[data-workspace-area="details"]')!;
+  const bar = document.querySelector("[data-ink-section-cut-bar]")!;
+  const initial = bar.getBoundingClientRect().right;
+  card.hidden = false;
+  await vi.waitFor(() => {
+    expect(bar.getBoundingClientRect().right).toBeLessThan(card.getBoundingClientRect().left);
+    expect(button("Close section cut").element().getBoundingClientRect().right).toBeLessThan(
+      card.getBoundingClientRect().left,
+    );
+  });
+  card.hidden = true;
+  await vi.waitFor(() => expect(bar.getBoundingClientRect().right).toBe(initial));
+});
+
 it("keeps both sliders usable together in a narrow stage before and during measurement", async () => {
   using stage = setup();
   await using _view = await render(
@@ -434,4 +458,75 @@ it("keeps both sliders usable together in a narrow stage before and during measu
       box("[data-ink-section-cut-bar]").top,
     );
   });
+});
+
+it("keeps the full precision readout and both sliders inside the lane beside mobile Details", async () => {
+  const prior = [innerWidth, innerHeight] as const;
+  await page.viewport(480, 680);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(...prior) };
+  using stage = setup();
+  await using _view = await render(
+    <>
+      <Stage refs={stage.refs} />
+      <div data-workspace-area="details" className="fixed top-16 right-3 h-44 w-70" />
+    </>,
+  );
+  await button("Section cut").click();
+  useInkSectionCutStore.getState().place(
+    [
+      [-230, -150, -180],
+      [230, 170, 190],
+    ],
+    null,
+  );
+  useInkSectionCutStore.getState().setPosition(-107.625);
+  await button("Explode").click();
+  await button("Measure").click();
+  store.setState({
+    measurePoints: [
+      [0, 0, 0],
+      [179.428, 138.644, -95.187],
+    ],
+  });
+  await expect.element(page.getByText("-107.625 mm", { exact: true })).toBeVisible();
+  await vi.waitFor(() => {
+    const card = document.querySelector('[data-workspace-area="details"]')!.getBoundingClientRect();
+    const cube = document.querySelector("[data-ink-view-cube]")!.getBoundingClientRect();
+    expect(cube.top).toBeGreaterThan(card.bottom);
+    expect(cube.left).toBeGreaterThan(card.left);
+    for (const bar of document.querySelectorAll("[data-ink-stage-top-lane] > *")) {
+      const bounds = bar.getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThan(0);
+      expect(bounds.right).toBeLessThan(card.left);
+      for (const item of bar.querySelectorAll("input, output, button, span")) {
+        const box = item.getBoundingClientRect();
+        expect(box.left).toBeGreaterThanOrEqual(bounds.left);
+        expect(box.right).toBeLessThanOrEqual(bounds.right);
+        if (item instanceof HTMLInputElement) expect(box.width).toBeGreaterThan(50);
+      }
+    }
+  });
+});
+
+it("keeps the distinguishing ends of paired part names visible", async () => {
+  using stage = setup();
+  store.setState({
+    selectedParts: ["left", "right"].map((side, instance) => ({
+      part: `Gantry/Linear actuator mounting bracket ${side}`,
+      instance,
+      point: null,
+    })),
+  });
+  await using _view = await render(<Stage refs={stage.refs} />);
+  for (const side of ["left", "right"]) {
+    const name = page.getByText(`Linear actuator mounting bracket ${side}`).element();
+    const text = document.createRange();
+    text.selectNodeContents(name);
+    const bounds = name.getBoundingClientRect();
+    for (const line of text.getClientRects()) {
+      expect(line.left).toBeGreaterThanOrEqual(bounds.left);
+      expect(line.right).toBeLessThanOrEqual(bounds.right);
+      expect(line.bottom).toBeLessThanOrEqual(bounds.bottom);
+    }
+  }
 });

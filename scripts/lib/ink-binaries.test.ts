@@ -9,6 +9,7 @@ import { afterEach, assert, describe, it } from "@effect/vitest";
 
 import {
   buildInkBinaryEnv,
+  copyInkSkill,
   extractAndStageInkArchive,
   INK_ALL_BINARIES,
   INK_UNIFIED_BINARIES,
@@ -439,5 +440,72 @@ describe("legacy Windows plugin manifests", () => {
     const verification = verifyStagedInkBundle({ inkDir, isWindows: true });
     assert.isFalse(verification.ok);
     assert.isTrue(verification.invalidManifests.some((p) => p.includes("must end with .exe")));
+  });
+});
+
+describe("copyInkSkill", () => {
+  it("copies SKILL.md and subdirectories while skipping symlinks, hidden files, and working junk", () => {
+    const root = makeTempRoot();
+    const skillSrc = NodePath.join(root, "repo", "ink", "plugins", "agent", "skills", "ink");
+    write(NodePath.join(skillSrc, "SKILL.md"), "# Ink\n");
+    write(NodePath.join(skillSrc, "references", "workflows.md"), "# Workflows\n");
+    write(NodePath.join(skillSrc, "references", "nested", "guide.md"), "# Guide\n");
+    // Ignored files and directories.
+    write(NodePath.join(skillSrc, ".DS_Store"), "junk");
+    write(NodePath.join(skillSrc, ".cache", "draft.md"), "junk");
+    write(NodePath.join(skillSrc, "AGENTS.md"), "repo-only");
+    write(NodePath.join(skillSrc, "CLAUDE.md"), "repo-only");
+    write(NodePath.join(skillSrc, "ISSUES.md"), "repo-only");
+    write(NodePath.join(skillSrc, "area.toml"), "repo-only");
+    write(NodePath.join(skillSrc, "references", "workflows.md~"), "backup");
+    write(NodePath.join(skillSrc, "references", "draft.swp"), "swap");
+    const outsideFile = NodePath.join(root, "outside.md");
+    write(outsideFile, "secret");
+    NodeFS.symlinkSync(outsideFile, NodePath.join(skillSrc, "link.md"));
+    const outsideDir = NodePath.join(root, "outside-dir");
+    write(NodePath.join(outsideDir, "escaped.md"), "secret");
+    NodeFS.symlinkSync(outsideDir, NodePath.join(skillSrc, "linked-dir"));
+
+    const destInkDir = NodePath.join(root, "resources", "ink");
+    // Pre-existing stale file should be swept on re-stage.
+    write(NodePath.join(destInkDir, "skills", "ink", "stale.md"), "old");
+
+    const stagedSkill = copyInkSkill(NodePath.join(root, "repo"), destInkDir);
+    assert.equal(stagedSkill, NodePath.join(destInkDir, "skills", "ink", "SKILL.md"));
+
+    const destSkillDir = NodePath.join(destInkDir, "skills", "ink");
+    assert.equal(NodeFS.readFileSync(NodePath.join(destSkillDir, "SKILL.md"), "utf8"), "# Ink\n");
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(destSkillDir, "references", "workflows.md"), "utf8"),
+      "# Workflows\n",
+    );
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(destSkillDir, "references", "nested", "guide.md"), "utf8"),
+      "# Guide\n",
+    );
+
+    for (const excluded of [
+      "stale.md",
+      ".DS_Store",
+      ".cache",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "ISSUES.md",
+      "area.toml",
+      "link.md",
+      "linked-dir",
+      NodePath.join("references", "workflows.md~"),
+      NodePath.join("references", "draft.swp"),
+    ]) {
+      assert.isFalse(
+        NodeFS.existsSync(NodePath.join(destSkillDir, excluded)),
+        `expected ${excluded} to be excluded from staged skill`,
+      );
+    }
+  });
+
+  it("returns null when no regular SKILL.md exists", () => {
+    const root = makeTempRoot();
+    assert.isNull(copyInkSkill(root, NodePath.join(root, "dest")));
   });
 });

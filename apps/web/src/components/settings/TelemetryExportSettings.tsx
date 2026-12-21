@@ -176,7 +176,7 @@ function TelemetryExportForm() {
   return (
     <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
       <form
-        className="grid gap-4 px-4 py-4 sm:px-5"
+        className="grid gap-4 wrap-anywhere px-4 py-4 sm:px-5"
         onSubmit={async (event) => {
           event.preventDefault();
           if (!environment || saving) return;
@@ -225,7 +225,7 @@ function TelemetryExportForm() {
             : check;
           return (
             <div key={key} className="grid gap-1.5">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="flex items-center gap-1.5">
                   {status && <ConnectionStatusDot dotClassName={status.dot} />}
                   <Label htmlFor={key}>{messages(label)}</Label>
@@ -268,7 +268,7 @@ function TelemetryExportForm() {
                 )}
               </div>
               {(saved[key] !== (running?.[key] ?? "") || override?.variable) && (
-                <p className="break-all text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {override?.variable ? (
                     running?.[key] ? (
                       <T>
@@ -295,7 +295,7 @@ function TelemetryExportForm() {
             </div>
           );
         })}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p role="status" className="text-xs text-muted-foreground">
             {message}
           </p>

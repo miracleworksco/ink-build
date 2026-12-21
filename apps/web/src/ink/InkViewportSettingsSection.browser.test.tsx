@@ -35,7 +35,7 @@ it("picks a quality, saves it on this device, and applies it to the live viewpor
 
   await expect.element(screen.getByText("3D viewer")).toBeVisible();
   const group = screen.getByRole("group", { name: "3D viewer quality" });
-  for (const name of ["Auto", "Performance", "Standard", "Ink Build"]) {
+  for (const name of ["Auto", "Performance", "Standard", "Studio"]) {
     await expect.element(group.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect
@@ -47,13 +47,13 @@ it("picks a quality, saves it on this device, and applies it to the live viewpor
   inkViewportQualityOptions().onQualityChange?.({ tier: "auto", resolved: "standard" });
   await expect.element(screen.getByText(/Standard right now/)).toBeVisible();
 
-  await group.getByRole("button", { name: "Ink Build", exact: true }).click();
+  await group.getByRole("button", { name: "Studio", exact: true }).click();
 
   expect(setQuality).toHaveBeenLastCalledWith("studio");
   expect(useInkViewerStore.getState().quality).toBe("studio");
   expect(localStorage.getItem(INK_VIEWPORT_QUALITY_STORAGE_KEY)).toBe("studio");
   await expect
-    .element(group.getByRole("button", { name: "Ink Build", exact: true }))
+    .element(group.getByRole("button", { name: "Studio", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByText(/Live ambient occlusion/)).toBeVisible();
 

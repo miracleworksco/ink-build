@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads and atomically writes ~/.ink Shop Profile Markdown files.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -28,15 +29,6 @@ import {
 } from "@t3tools/provider-core/server/inkShopProfile";
 
 import { formatInkError, isRecord, writeFileAtomic } from "./inkUtil.ts";
-
-export {
-  formatShopProfileSnapshot,
-  parseShopMarkdown,
-  readShopProfileAtPath,
-  renderShopMarkdown,
-  type ShopCapability,
-  type ShopProfile,
-} from "@t3tools/provider-core/server/inkShopProfile";
 
 export type BuilderAltitude = ShopAltitude;
 export const DEFAULT_BUILDER_ALTITUDE: BuilderAltitude = "adaptive";
@@ -316,7 +308,20 @@ function writeTarget(id: string | undefined, location: ShopProfileLocation) {
   return { id: fallback, path: shopProfilePath(fallback, location) };
 }
 
+// Include the destination so switching profiles invalidates an outstanding edit even
+// when two profiles have identical contents. A content token survives server restarts.
+function profileVersion(path: string, profile: ShopProfile): string {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([path, profile]))
+    .digest("hex");
+}
+
+class ShopProfileConflict extends Schema.TaggedError<ShopProfileConflict>()("ShopProfileConflict", {
+  message: Schema.String,
+}) {}
+
 export interface ShopProfileEdit {
+  readonly expectedVersion?: unknown;
   readonly id?: string | undefined;
   readonly name?: unknown;
   readonly altitude?: unknown;
@@ -363,6 +368,14 @@ function saveShopProfile(edit: ShopProfileEdit, location: ShopProfileLocation = 
   migrateLegacyBenchJsonIfNeeded(location);
   const target = writeTarget(edit.id, location);
   const current = readShopProfileAtPath(target.path, target.id) ?? emptyShopProfile(target.id);
+  // Keep the read, comparison and atomic replacement synchronous. No other request
+  // on this server can enter between the version check and the rename.
+  if (edit.expectedVersion !== undefined) {
+    if (typeof edit.expectedVersion !== "string") fail("expectedVersion must be a string");
+    if (edit.expectedVersion !== profileVersion(target.path, current)) {
+      throw new ShopProfileConflict({ message: "Shop Profile changed since it was loaded." });
+    }
+  }
   const next = applyEdit(current, edit);
   writeFileAtomic(target.path, renderShopMarkdown(next));
   if (target.id !== PROJECT_SHOP_PROFILE_ID && readActiveShopProfileId(location) === null) {
@@ -494,6 +507,7 @@ export function buildShopProfileResponsePayload(location: ShopProfileLocation = 
   const active = readActiveShopProfile(location);
   const projectPath = location.projectRoot ? projectShopProfilePath(location.projectRoot) : null;
   return {
+    version: profileVersion(active.path, active.profile),
     activeId: resolveGlobalShopProfileId(location) ?? DEFAULT_SHOP_PROFILE_ID,
     activePath: active.path,
     source: active.source,
@@ -547,15 +561,20 @@ export function applyShopProfileAction(body: unknown, location: ShopProfileLocat
 }
 
 const isBenchValidationError = Schema.is(BenchValidationError);
+const isShopProfileConflict = Schema.is(ShopProfileConflict);
 
 /** `GET`/`POST /api/ink/shop-profile`; `?projectId=` adds that project's `.ink/shop.md` override. */
 export const makeShopProfileHttpHandler = Effect.fn("ink.shopProfile.http")(function* (options: {
-  readonly authenticated: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<boolean>;
+  /** Null when the session may make this request; otherwise the 401/403 to send instead. */
+  readonly authorize: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse | null>;
   readonly resolveProjectRoot: (projectId: string) => Effect.Effect<string | null>;
   readonly location?: ShopProfileLocation;
 }) {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  if (!(yield* options.authenticated(request))) return HttpServerResponse.empty({ status: 401 });
+  const denied = yield* options.authorize(request);
+  if (denied) return denied;
   if (request.method !== "GET" && request.method !== "POST") {
     return HttpServerResponse.empty({ status: 405 });
   }
@@ -569,12 +588,22 @@ export const makeShopProfileHttpHandler = Effect.fn("ink.shopProfile.http")(func
   return yield* Effect.try({
     try: () => {
       if (request.method === "POST") {
-        applyShopProfileAction(body, location);
+        try {
+          applyShopProfileAction(body, location);
+        } catch (error) {
+          if (!isShopProfileConflict(error)) throw error;
+          return HttpServerResponse.jsonUnsafe(
+            { error: error.message, current: buildShopProfileResponsePayload(location) },
+            { status: 409, headers: { "cache-control": "no-store" } },
+          );
+        }
         syncInkBuilderAltitudeEnv(
           readActiveShopProfile({ ...options.location, projectRoot: null }).profile.altitude,
         );
       }
-      return buildShopProfileResponsePayload(location);
+      return HttpServerResponse.jsonUnsafe(buildShopProfileResponsePayload(location), {
+        headers: { "cache-control": "no-store" },
+      });
     },
     catch: (error) => ({
       status: isBenchValidationError(error) ? 400 : 500,
@@ -587,8 +616,7 @@ export const makeShopProfileHttpHandler = Effect.fn("ink.shopProfile.http")(func
           { error: message },
           { status, headers: { "cache-control": "no-store" } },
         ),
-      onSuccess: (payload) =>
-        HttpServerResponse.jsonUnsafe(payload, { headers: { "cache-control": "no-store" } }),
+      onSuccess: (response) => response,
     }),
   );
 });

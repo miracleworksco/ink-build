@@ -1,8 +1,6 @@
 export declare const MIRACLEWORKS_GH_REPO: "";
 export declare const DEFAULT_INK_BIN_TAG: "dev-latest";
 
-export declare const INK_REQUIRED_BINARIES: readonly ["ink", "ink-engine"];
-export declare const INK_PLUGIN_BINARIES: readonly ["ink-step", "ink-bom", "ink-buy"];
 export declare const INK_ALL_BINARIES: readonly [
   "ink",
   "ink-engine",

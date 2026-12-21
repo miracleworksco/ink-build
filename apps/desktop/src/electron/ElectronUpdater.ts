@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 
-import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../appImageRelaunch.ts";
+import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../app/DesktopAppImageRelaunch.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;

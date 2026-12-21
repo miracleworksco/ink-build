@@ -394,9 +394,7 @@ function Field({
     <div className="space-y-1.5">
       <Label className="flex items-baseline justify-between" htmlFor={htmlFor}>
         <span>{label}</span>
-        {hint ? (
-          <span className="font-normal text-2xs text-muted-foreground/80">{hint}</span>
-        ) : null}
+        {hint ? <span className="font-normal text-2xs text-muted-foreground">{hint}</span> : null}
       </Label>
       {children}
     </div>
@@ -797,7 +795,24 @@ function ScheduledTaskEnvironmentSection({
             description={gt`Reconnect ${{ label: environment.label }} to view its scheduled tasks.`}
           />
         ) : tasksQuery.error ? (
-          <SettingsRow title={gt`Could not load scheduled tasks`} description={tasksQuery.error} />
+          <SettingsRow
+            title={gt`Could not load scheduled tasks`}
+            description={
+              <span role="alert" className="wrap-anywhere text-destructive-foreground">
+                {tasksQuery.error}
+              </span>
+            }
+            control={
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={tasksQuery.isPending}
+                onClick={tasksQuery.refresh}
+              >
+                <T>Retry</T>
+              </Button>
+            }
+          />
         ) : !tasks ? (
           <ScheduledTaskRowsSkeleton />
         ) : (
@@ -996,6 +1011,7 @@ function ScheduledTaskRow({
   };
   return (
     <SettingsRow
+      className="wrap-anywhere"
       title={<span dir={textDirection(task.title)}>{task.title}</span>}
       description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
@@ -1034,7 +1050,9 @@ function ScheduledTaskRow({
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
-          {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {task.lastRunError ? (
+            <span className="wrap-anywhere text-destructive-foreground">{task.lastRunError}</span>
+          ) : null}
         </div>
       }
       control={
@@ -1115,7 +1133,7 @@ function ScheduledTaskThreadLink({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      className="max-w-64 truncate rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       {title || gt`Open thread`}
     </Link>
@@ -1176,7 +1194,9 @@ function WebhookDeliveriesDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <p className="text-sm wrap-anywhere text-destructive-foreground">{error}</p>
+          ) : null}
           {selectedId !== null && selected === null && selectedQuery.error === null ? (
             <p className="text-sm text-muted-foreground" role="status">
               <T>Loading delivery…</T>
@@ -1205,7 +1225,7 @@ function WebhookDeliveriesDialog({
                   className={
                     selected.outcome === "filtered"
                       ? "text-sm text-muted-foreground"
-                      : "text-sm text-destructive"
+                      : "text-sm wrap-anywhere text-destructive-foreground"
                   }
                 >
                   {selected.error}
@@ -1250,7 +1270,7 @@ function WebhookDeliveriesDialog({
                 <li key={delivery.id}>
                   <button
                     type="button"
-                    className="flex w-full flex-wrap items-center gap-2 py-2 text-left text-sm hover:bg-accent/40"
+                    className="flex w-full flex-wrap items-center gap-2 rounded-sm py-2 text-left text-sm hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={() => setSelectedId(delivery.id)}
                   >
                     <Badge
@@ -1918,7 +1938,7 @@ function ScheduledTaskEditorForm({
         {/* Fieldsets default to min-width: min-content, which lets one wide control widen the form past the dialog. */}
         <fieldset disabled={saving} className="min-w-0 space-y-5">
           {!connected ? (
-            <p className="text-sm text-destructive">
+            <p className="text-sm wrap-anywhere text-destructive-foreground">
               <T>Reconnect this environment before saving.</T>
             </p>
           ) : null}
@@ -1988,12 +2008,12 @@ function ScheduledTaskEditorForm({
             </Select>
           </Field>
           {tasksQuery.error ? (
-            <p className="text-sm text-destructive" role="status">
+            <p className="text-sm wrap-anywhere text-destructive-foreground" role="status">
               {tasksQuery.error}
             </p>
           ) : null}
           {editingTaskMissing ? (
-            <p className="text-xs text-destructive" role="status">
+            <p className="text-xs wrap-anywhere text-destructive-foreground" role="status">
               <T>This scheduled task no longer exists.</T>
             </p>
           ) : null}

@@ -22,7 +22,7 @@ import type { ViewportHandle } from "../vendor/ink-viewport.js";
 import { engineBundleKey, type InkSelectionSummary, type InkStageRefs } from "./types";
 import { readExplodeInstances } from "./useInkExplodeController";
 import { CLEARED_MEASURE, useInkViewerStore } from "./viewerStore";
-import { readSceneBounds } from "./viewportCamera";
+import { readSectionBounds } from "./viewportCamera";
 
 /** A reply before its request id: each variant keeps its own fields. */
 type Reply = InkViewerControlReply extends infer R
@@ -189,7 +189,7 @@ function applySectionCut(
   // (no stage mounted yet) the box comes from the viewport here.
   let state = cut.getState();
   if (state.position === null || !state.bounds) {
-    const bounds = readSceneBounds(viewport);
+    const bounds = readSectionBounds(viewport);
     if (!bounds) return "The model has no box to cut across yet.";
     state.place(bounds as SceneBox, null);
     state = cut.getState();

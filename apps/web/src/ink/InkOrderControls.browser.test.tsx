@@ -12,7 +12,7 @@ import {
   VendorButton,
   type ActionContext,
 } from "./InkOrderControls";
-import { useCopied } from "./inkBuyHelpers";
+import { openExternalUrl, useCopied } from "./inkBuyHelpers";
 import { VendorGroupSection } from "./InkPartsRows";
 import type { OrderGroup } from "./inkProcurement.logic";
 import { useInkProcurementStore } from "./useInkProcurement";
@@ -54,6 +54,25 @@ function orderStatusState(): Disposable {
       useInkProcurementStore.setState({ live: { status: "idle" }, exported: { status: "idle" } }),
   };
 }
+
+it("hands only web pages to the browser or the system shell", async () => {
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  for (const url of [
+    "javascript:alert(document.domain)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+    "t3://app/index.html",
+    "not a url",
+  ])
+    openExternalUrl(url);
+  expect(opened).not.toHaveBeenCalled();
+  openExternalUrl("https://www.mcmaster.com/order/");
+  expect(opened).toHaveBeenCalledWith(
+    "https://www.mcmaster.com/order/",
+    "_blank",
+    "noopener,noreferrer",
+  );
+});
 
 it("does not open a bulk-order page after a failed copy", async () => {
   using opened = vi.spyOn(window, "open").mockReturnValue(null);

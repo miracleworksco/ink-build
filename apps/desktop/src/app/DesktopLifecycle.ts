@@ -12,7 +12,7 @@ import type * as Electron from "electron";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as DesktopAppImageRelaunch from "../appImageRelaunch.ts";
+import * as DesktopAppImageRelaunch from "./DesktopAppImageRelaunch.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -146,15 +146,29 @@ const exitIfShutdownStalled = Effect.fn("desktop.lifecycle.exitIfShutdownStalled
   yield* electronApp.exit(0);
 });
 
+type LifecycleEffectRunner = <A, E>(
+  effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
+) => Promise<A>;
+
+function runLifecycleEffect<E>(
+  runEffect: LifecycleEffectRunner,
+  label: string,
+  effect: Effect.Effect<void, E, DesktopLifecycleRegistrationServices>,
+): void {
+  void runEffect(
+    effect.pipe(Effect.catchCause((cause) => logLifecycleError(`${label} failed`, { cause }))),
+  );
+}
+
 function handleBeforeQuit(
   event: Electron.Event,
-  runEffect: <A, E>(
-    effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
+  runEffect: LifecycleEffectRunner,
   quit: QuitState,
 ): void {
   if (quit.phase === "allowed") {
-    void runEffect(
+    runLifecycleEffect(
+      runEffect,
+      "before-quit",
       Effect.gen(function* () {
         const state = yield* DesktopState.DesktopState;
         yield* Ref.set(state.quitting, true);
@@ -166,10 +180,16 @@ function handleBeforeQuit(
 
   event.preventDefault();
   if (quit.phase === "waiting") {
-    void runEffect(exitIfShutdownStalled(quit, "before-quit"));
+    runLifecycleEffect(
+      runEffect,
+      "stalled before-quit",
+      exitIfShutdownStalled(quit, "before-quit"),
+    );
     return;
   }
-  void runEffect(
+  runLifecycleEffect(
+    runEffect,
+    "before-quit shutdown",
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
@@ -184,41 +204,47 @@ function handleBeforeQuit(
           ),
         ),
       );
-    }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
-  ).finally(() => {
-    quit.phase = "allowed";
-    void runEffect(
-      Effect.gen(function* () {
-        const electronApp = yield* ElectronApp.ElectronApp;
-        yield* electronApp.quit;
-      }).pipe(Effect.withSpan("desktop.lifecycle.quitAfterShutdown")),
-    );
-  });
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          quit.phase = "allowed";
+          const electronApp = yield* ElectronApp.ElectronApp;
+          yield* electronApp.quit;
+        }).pipe(Effect.withSpan("desktop.lifecycle.quitAfterShutdown")),
+      ),
+      Effect.withSpan("desktop.lifecycle.beforeQuit"),
+    ),
+  );
 }
 
 function quitFromSignal(
   signal: "SIGINT" | "SIGTERM",
-  runEffect: <A, E>(
-    effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
+  runEffect: LifecycleEffectRunner,
   quit: QuitState,
 ): void {
   if (quit.phase === "waiting") {
-    void runEffect(exitIfShutdownStalled(quit, signal));
+    runLifecycleEffect(runEffect, `stalled ${signal}`, exitIfShutdownStalled(quit, signal));
     return;
   }
-  void runEffect(
+  runLifecycleEffect(
+    runEffect,
+    `${signal} shutdown`,
     Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ signal });
-      const electronApp = yield* ElectronApp.ElectronApp;
       const state = yield* DesktopState.DesktopState;
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
       yield* logLifecycleInfo("process signal received", { signal });
-      yield* requestDesktopShutdownAndWait();
-      quit.phase = "allowed";
-      yield* electronApp.quit;
+      yield* requestDesktopShutdownAndWait().pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            quit.phase = "allowed";
+            const electronApp = yield* ElectronApp.ElectronApp;
+            yield* electronApp.quit;
+          }).pipe(Effect.withSpan("desktop.lifecycle.quitAfterShutdown")),
+        ),
+      );
     }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
   );
 }
@@ -288,7 +314,9 @@ export const make = DesktopLifecycle.of({
     const runEffect = Effect.runPromiseWith(context);
     const quit: QuitState = { phase: "running", waitingSinceNanos: 0n };
     yield* electronTheme.onUpdated(() => {
-      void runEffect(
+      runLifecycleEffect(
+        runEffect,
+        "theme-updated appearance sync",
         desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
       );
     });
@@ -315,7 +343,9 @@ export const make = DesktopLifecycle.of({
       handleBeforeQuit(event, runEffect, quit);
     });
     yield* electronApp.on("activate", () => {
-      void runEffect(
+      runLifecycleEffect(
+        runEffect,
+        "app activate",
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
           if (yield* Ref.get(state.quitting)) return;
@@ -324,7 +354,9 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("window-all-closed", () => {
-      void runEffect(
+      runLifecycleEffect(
+        runEffect,
+        "window-all-closed quit",
         Effect.gen(function* () {
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;

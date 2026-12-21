@@ -132,8 +132,13 @@ export interface ChecklistProgress {
 }
 
 export function checklistProgress(base: string, project: string): ChecklistProgress {
-  const states = readChecklistStates(base, project);
-  const parts = readChecklistParts(base, project);
+  return progressOf(readChecklistStates(base, project), readChecklistParts(base, project));
+}
+
+export function progressOf(
+  states: ReadonlyMap<string, ChecklistState>,
+  parts: readonly ChecklistPart[] | null,
+): ChecklistProgress {
   const counted = parts
     ? parts.flatMap((part) => {
         const state = states.get(part.key);

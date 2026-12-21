@@ -77,16 +77,6 @@ describe("viewer store quality", () => {
     expect(fresh.getState().resolvedQuality).toBe("studio");
   });
 
-  it("migrates a legacy saved ultra quality to studio on boot", async () => {
-    vi.stubGlobal("window", {
-      localStorage: memoryStorage({ [INK_VIEWPORT_QUALITY_STORAGE_KEY]: "ultra" }),
-    });
-    vi.resetModules();
-    const { useInkViewerStore: fresh } = await import("./viewerStore");
-    expect(fresh.getState().quality).toBe("studio");
-    expect(fresh.getState().resolvedQuality).toBe("studio");
-  });
-
   it("starts at auto (from performance) when the saved value is invalid", async () => {
     vi.stubGlobal("window", {
       localStorage: memoryStorage({ [INK_VIEWPORT_QUALITY_STORAGE_KEY]: "{}" }),

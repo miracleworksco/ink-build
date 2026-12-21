@@ -142,16 +142,23 @@ export function CaptureShortcutConfig({
   };
 
   return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-4 text-sm wrap-anywhere">
       {!result ? (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <span>
             <T>Shortcut</T>
           </span>
           {recorder.input}
         </div>
       ) : null}
-      <p role="status" className={recorder.recording ? "text-xs text-muted-foreground" : "sr-only"}>
+      <p
+        role="status"
+        className={
+          recorder.recording
+            ? "rounded-md bg-muted px-3 py-2 text-sm font-medium text-foreground"
+            : "sr-only"
+        }
+      >
         {recorder.recording ? (recorder.hint ?? <T>Press your shortcut. Esc cancels.</T>) : null}
       </p>
       {result ? (
@@ -194,7 +201,7 @@ export function CaptureShortcutConfig({
               <T>Only these changes will be saved. We'll keep a backup.</T>
             </p>
           ) : null}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {changed || preview.operation === "install" ? (
               <Button
                 disabled={
@@ -221,10 +228,7 @@ export function CaptureShortcutConfig({
       ) : (
         <>
           <p className="text-muted-foreground">
-            <T>
-              Allow Ink Build to read your desktop settings. You'll review any changes here before
-              saving.
-            </T>
+            <T>Ink Build will read your desktop settings and show you the changes before saving.</T>
           </p>
           <Button
             disabled={actionBusy || !bridge}
@@ -236,7 +240,7 @@ export function CaptureShortcutConfig({
         </>
       )}
       {error ? (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="rounded-md bg-error-surface px-3 py-2 text-error-foreground">
           {error.message}
         </p>
       ) : null}
@@ -248,7 +252,7 @@ export function CaptureShortcutConfig({
         </p>
       ) : null}
       <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">
+        <summary className="w-fit cursor-pointer rounded-xs font-medium text-foreground outline-none px-1 py-0.5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <T>Advanced</T>
         </summary>
         <div className="mt-3 space-y-3">
@@ -326,7 +330,7 @@ export function CaptureShortcutConfig({
               ? gt`Paste this inside ${{ block: "binds { … }" }} in your Niri config, then save. Change the keys if needed.`
               : gt`Add this binding to your Hyprland config, then save. Change the keys if needed.`}
           </p>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3">
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3 text-foreground">
             {state.shortcutBinding}
           </pre>
           <Button

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Isolated temporary userdata and executable fixtures.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { HttpRouter } from "effect/http";
 import { makePrinterHub, makePrinterRoutes, type Monitor } from "./printersRoutes.ts";
@@ -6,10 +7,9 @@ import type { InkHttpDeps } from "./http/shared.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTls from "node:tls";
-import { it, expect, afterEach } from "vite-plus/test";
+import { it, expect, afterEach, vi } from "vite-plus/test";
 import { camera, jpegReader, rtspManifest } from "./printersCamera.ts";
 import {
   chosenSpool,
@@ -22,18 +22,12 @@ import {
 } from "./printersLan.ts";
 import { models, parsePrinter, makeStore, rtspCameraModels } from "./printersStore.ts";
 import { checklist } from "./checklist.ts";
+import { createTempDirTracker } from "./testHelpers.ts";
 import { ErrorWithReasonCode } from "mqtt";
 import { projectInput, detectSlicers } from "./slicerBridge.ts";
 
-const dirs: string[] = [];
-function temp() {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "printers-test-"));
-  dirs.push(dir);
-  return dir;
-}
-afterEach(() => {
-  for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
-});
+const { makeTempDir: temp, cleanup } = createTempDirTracker("printers-test-");
+afterEach(cleanup);
 function fixture() {
   return {
     name: "Workshop",
@@ -446,6 +440,66 @@ it("retains unrelated checklist entries and isolates projects", () => {
   expect(checklist(dir, "a", "washer").state).toBe("onHand");
   expect(() => checklist(dir, "a", "washer", "invalid")).toThrow();
 });
+it("cancels an in-flight local slicer when the printer hub closes", async () => {
+  const dir = temp();
+  const bin = NodePath.join(dir, "ink-slicer");
+  NodeFS.writeFileSync(bin, '#!/bin/sh\nfor output do :; done\necho gcode > "$output"\n', {
+    mode: 0o755,
+  });
+  NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
+  vi.stubEnv("INK_SLICER_BIN", bin);
+  const hub = makePrinterHub(dir, dir);
+  try {
+    const slicing = hub.dryRun(dir, "part.ink", { model: "A1" }, "pla");
+    hub.dispose();
+    await expect(slicing).rejects.toThrow(/shut down/i);
+  } finally {
+    vi.unstubAllEnvs();
+    hub.dispose();
+  }
+});
+// Process groups are POSIX; Windows has no wrapper-script slicers to stop this way.
+it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "stops a wrapped slicer's own children when the printer hub closes",
+  async () => {
+    // Packaged slicers are often wrapper scripts. The real slicer holds the pipes open.
+    const dir = temp();
+    const bin = NodePath.join(dir, "ink-slicer");
+    const pidFile = NodePath.join(dir, "worker.pid");
+    NodeFS.writeFileSync(bin, `#!/bin/sh\nsleep 300 &\necho $! > "${pidFile}"\nwait\n`, {
+      mode: 0o755,
+    });
+    NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
+    vi.stubEnv("INK_SLICER_BIN", bin);
+    const hub = makePrinterHub(dir, dir);
+    const workerPid = () => {
+      try {
+        return Number(NodeFS.readFileSync(pidFile, "utf8")) || 0;
+      } catch {
+        return 0;
+      }
+    };
+    try {
+      let settled = false;
+      const slicing = hub.dryRun(dir, "part.ink", { model: "A1" }, "pla");
+      slicing.catch(() => undefined).finally(() => (settled = true));
+      await expect.poll(workerPid).toBeGreaterThan(0);
+      hub.dispose();
+      // Only the worker's exit closes its inherited stderr and lets the slice settle.
+      await expect.poll(() => settled, { timeout: 10_000 }).toBe(true);
+      await expect(slicing).rejects.toThrow(/shut down/i);
+    } finally {
+      vi.unstubAllEnvs();
+      hub.dispose();
+      try {
+        if (workerPid()) process.kill(workerPid(), "SIGKILL");
+      } catch {
+        // Already stopped.
+      }
+    }
+  },
+);
+
 it("detects executable slicers and confines inputs to the project", () => {
   const dir = temp();
   const other = temp();

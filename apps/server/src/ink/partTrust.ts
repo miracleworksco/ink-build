@@ -1,6 +1,12 @@
 import { decodePartTrust, partImportPath, type PartTrust } from "@t3tools/contracts";
 
-import { inkSourceIdentity, isRecord, parseJsonEnvelope, type CliRun } from "./inkUtil.ts";
+import {
+  describeRunFailure,
+  inkSourceIdentity,
+  isRecord,
+  parseJsonEnvelope,
+  type CliRun,
+} from "./inkUtil.ts";
 
 export type PartsInfo = (imports: readonly string[]) => Promise<CliRun>;
 
@@ -178,12 +184,6 @@ export function attachPartTrust(
   };
 }
 
-function failure(run: CliRun): string {
-  if (run.timedOut) return "ink parts info timed out.";
-  const stderr = run.stderr.trim().split("\n").slice(-3).join(" ").trim();
-  return stderr || `ink parts info exited with code ${run.code ?? "unknown"}.`;
-}
-
 // Delete with pre-Wave-6 support. Only the old all-or-nothing envelope names a
 // missing helper in prose. Never retry a structured response or guess a path.
 function legacyMissingPart(answer: Record<string, unknown> | null, paths: readonly string[]) {
@@ -223,7 +223,11 @@ export async function gradeReport(
       const errors = answer?.errors;
       if (run.timedOut || (run.code !== 0 && !Array.isArray(errors))) {
         const index = run.timedOut ? -1 : legacyMissingPart(answer, batch);
-        if (index < 0) return { report: attachPartTrust(report, grades), error: failure(run) };
+        if (index < 0)
+          return {
+            report: attachPartTrust(report, grades),
+            error: describeRunFailure("ink parts info", run),
+          };
         batch.splice(index, 1);
         continue;
       }

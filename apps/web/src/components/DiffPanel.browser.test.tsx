@@ -540,6 +540,38 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   );
 });
 
+it("keeps the comparison target readable beside the diff tools in a narrow panel", async () => {
+  using context = setup("origin/orphan");
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path: "assemblies/wrist.ink", previousPath: null, additions: 12, deletions: 3 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ width: 400, height: 600 }}>
+        <DiffPanel
+          mode="sidebar"
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Collapse all files" })).toBeVisible();
+  const label = screen.getByText("main", { exact: true }).element();
+  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+  const picker = screen.getByRole("combobox", { name: /Change comparison target/ }).element();
+  expect(picker.getBoundingClientRect().right).toBeLessThanOrEqual(
+    picker.parentElement!.getBoundingClientRect().right + 0.5,
+  );
+});
+
 it("selects the first matching base ref on Enter after searching", async () => {
   using context = setup("origin/orphan");
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
@@ -567,6 +599,8 @@ it("selects the first matching base ref on Enter after searching", async () => {
     });
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(errorMessage);
+  expect(screen.container.textContent).not.toContain("No patch available for this selection.");
 });
 it("skips diff, patch, status, checkpoint, and ref queries while hidden and loads them on show", async () => {
   using context = setup("origin/orphan");

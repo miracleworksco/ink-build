@@ -43,6 +43,12 @@ export function currentStageFrame() {
   return useInkStageFrameStore.getState().frame;
 }
 
+/** A narrow window can put Details in a popover outside the measured chat lane. */
+export function stageDetailsRect(doc: Document) {
+  const card = doc.querySelector('[data-workspace-area="details"]')?.getBoundingClientRect();
+  return card && card.width > 0 && card.height > 0 ? card : null;
+}
+
 const activeProbes = new Set<() => void>();
 
 function fraction(value: number): number {
@@ -189,6 +195,7 @@ function writeStageBounds(element: HTMLElement | null, frame: InkStageFrame | nu
   // The open stage's bottom-right corner, for the overlay colorbar: clear of the details card, the
   // right panel and the composer even when the stage is too narrow for the centered top lane.
   if (frame) {
+    element.style.setProperty("--ink-stage-width", `${Math.max(0, frame.right - frame.left)}px`);
     element.style.setProperty(
       "--ink-stage-inset-right",
       `${Math.max(0, frame.width - frame.right)}px`,
@@ -198,6 +205,7 @@ function writeStageBounds(element: HTMLElement | null, frame: InkStageFrame | nu
       `${Math.max(0, frame.height - frame.bottom)}px`,
     );
   } else {
+    element.style.removeProperty("--ink-stage-width");
     element.style.removeProperty("--ink-stage-inset-right");
     element.style.removeProperty("--ink-stage-inset-bottom");
   }

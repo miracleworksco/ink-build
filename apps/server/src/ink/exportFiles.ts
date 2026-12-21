@@ -4,7 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
-import { bridgeFailure, rememberBounded, type BridgeAnswer } from "./inkUtil.ts";
+import {
+  bridgeFailure,
+  canonicalizePath,
+  isPathInsideDir,
+  rememberBounded,
+  type BridgeAnswer,
+} from "./inkUtil.ts";
 
 /**
  * The files export links serve: each run's own copy under `exports/.runs`, kept while a link
@@ -117,6 +123,7 @@ export function scanProjectArtifacts(
   const stem = NodePath.basename(fileAbs, NodePath.extname(fileAbs)).toLowerCase();
   const slug = modelSlug(fileAbs, modelName).toLowerCase();
 
+  const canonicalModelDir = canonicalizePath(modelDir);
   const searchDirs = [
     modelDir,
     NodePath.join(modelDir, "exports"),
@@ -128,6 +135,8 @@ export function scanProjectArtifacts(
   const seenPaths = new Set<string>();
 
   for (const dir of searchDirs) {
+    // Reject symlinked artifact subfolders (e.g. `docs -> /outside`) that escape the model folder.
+    if (dir !== modelDir && !isPathInsideDir(canonicalModelDir, dir)) continue;
     let entries: NodeFS.Dirent[];
     try {
       entries = NodeFS.readdirSync(dir, { withFileTypes: true });
@@ -276,7 +285,9 @@ export async function publish(
     for (const backup of backups) await NodeFS.promises.unlink(backup).catch(() => undefined);
     return true;
   } finally {
-    for (const { temp } of staged.slice(published)) await NodeFS.promises.rm(temp, { force: true });
+    for (const { temp } of staged.slice(published)) {
+      await NodeFS.promises.rm(temp, { force: true }).catch(() => undefined);
+    }
   }
 }
 
@@ -404,7 +415,8 @@ export function makeExportRunStore() {
         kept = true;
       });
     } finally {
-      if (!kept) await removeRunDir(runsDir, runDir, () => false);
+      // A failed delete (EBUSY on Windows) must not replace the answer; the next sweep retries.
+      if (!kept) await removeRunDir(runsDir, runDir, () => false).catch(() => undefined);
       // Released only once its download links are recorded, or its folder is gone.
       activeRunDirs.delete(runDir);
       await sweepRuns(runsDir, isLiveRunDir).catch(() => undefined);

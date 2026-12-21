@@ -1,5 +1,5 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -12,6 +12,7 @@ const actions = vi.hoisted(() => ({
 const settingsHooks = vi.hoisted(() => ({
   read: vi.fn(() => ({ providerInstances: {} })),
   mutate: vi.fn(),
+  update: vi.fn(),
   useMutation: vi.fn(),
 }));
 const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
@@ -35,6 +36,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: settingsHooks.read as never,
+  useUpdateEnvironmentSettings: () => settingsHooks.update,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
 vi.mock(import("../../state/session"), async (original) => {
@@ -86,6 +88,7 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ),
 }));
 
+import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
@@ -135,6 +138,18 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("returns focus to the invalid ID when Next is blocked", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Configure manually");
+    const id = input("#add-provider-instance-id");
+    await type("#add-provider-instance-id", "2 invalid");
+    await click("Next");
+    await expect.poll(() => document.activeElement === id).toBe(true);
+    expect(id.getAttribute("aria-invalid")).toBe("true");
+    expect(id.getAttribute("aria-describedby")).toBe("add-provider-instance-id-error");
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
@@ -236,4 +251,57 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
   });
+});
+
+it("keeps the endpoint available for retry until the server saves it", async () => {
+  setup();
+  const { update } = settingsHooks;
+  const close = vi.fn();
+  await using _screen = await render(
+    <AddUsageLimitSourceDialog
+      open
+      environmentId={remoteEnvironmentId}
+      environmentLabel="Remote device"
+      kind="http"
+      sources={{}}
+      onOpenChange={close}
+    />,
+  );
+  const url = page.getByLabelText("Endpoint URL");
+  const add = page.getByRole("button", { name: "Add source" });
+  await userEvent.fill(url, "example.com/quota");
+  await expect.element(url).toHaveAttribute("aria-invalid", "true");
+  await expect.element(add).toBeDisabled();
+  await userEvent.fill(url, "https://example.com/quota");
+  await click("Add source");
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => update.mock.calls[0]![1].onFailed());
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(url).toHaveValue("https://example.com/quota");
+  await click("Add source");
+  await act(async () => update.mock.calls[1]![1].onSaved());
+  expect(close).toHaveBeenCalledWith(false);
+});
+
+it("flags invalid hub URLs and keeps credentials out of the URL", async () => {
+  setup();
+  await using _screen = await render(
+    <AddUsageLimitSourceDialog
+      open
+      environmentId={remoteEnvironmentId}
+      environmentLabel="Remote device"
+      sources={{}}
+      onOpenChange={actions.onOpenChange}
+    />,
+  );
+  const url = page.getByLabelText("Hub URL");
+  await userEvent.fill(url, "hub.example.com");
+  await expect.element(url).toHaveAttribute("aria-invalid", "true");
+  await userEvent.fill(url, "https://user@hub.example.com");
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent("Remove the username and password from the URL.");
+  await userEvent.fill(url, "https://hub.example.com");
+  await expect.element(url).toHaveAttribute("aria-invalid", "false");
+  await expect.element(page.getByRole("button", { name: "Add hub" })).toBeDisabled();
 });

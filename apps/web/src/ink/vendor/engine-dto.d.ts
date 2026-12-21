@@ -506,7 +506,7 @@ export interface SubsystemDto {
 }
 
 /**
- * Motion report status from ink-verify/src/poses/pair.rs (Verdict::judge).
+ * Motion verification verdict status.
  * This is a verify result, separate from the checks and build status in /state.
  */
 export type MotionVerdict = "certified" | "sampled" | "clash" | "failed" | "uncertified";

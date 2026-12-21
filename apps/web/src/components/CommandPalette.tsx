@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { brandAppText } from "../ink/features";
+import { brandAppText, INK_UI_FEATURES } from "../ink/features";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -1254,6 +1254,7 @@ function OpenCommandPaletteDialog(props: {
         direction: source.selectionDirection,
       };
     }
+    setWorkspaceFolderError(null);
     setQuery(resolvedQuery);
     if (nextQuery === "" && currentView?.initialQuery) {
       popView();
@@ -1340,24 +1341,26 @@ function OpenCommandPaletteDialog(props: {
     void navigate({ to: "/settings/source-control" });
   };
 
+  const openFolderItem = (environmentId: EnvironmentId): CommandPaletteActionItem => {
+    const value = `action:add-project:${environmentId}:local`;
+    return {
+      kind: "action",
+      value,
+      searchTerms: ["open folder", "local folder", "open project", "directory", "browse"],
+      title: gt`Open folder`,
+      description: gt`Add an existing project`,
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      keepOpen: true,
+      run: () => startAddProjectBrowse(environmentId, value),
+    };
+  };
+
   const buildAddProjectSourceGroups = (
     environmentId: EnvironmentId,
     readinessBySource: AddProjectRemoteSourceReadiness,
   ): CommandPaletteView["groups"] => {
-    const localFolderItemValue = `action:add-project:${environmentId}:local`;
     const sourceItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [
-      {
-        kind: "action",
-        value: localFolderItemValue,
-        searchTerms: ["local", "folder", "directory", "browse"],
-        title: gt`Local folder`,
-        description: gt`Browse a folder on disk`,
-        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
-        keepOpen: true,
-        run: async () => {
-          await startAddProjectBrowse(environmentId, localFolderItemValue);
-        },
-      },
+      openFolderItem(environmentId),
     ];
 
     if (newProjectsRootFor(environmentId) !== null) {
@@ -1366,7 +1369,7 @@ function OpenCommandPaletteDialog(props: {
         value: `action:add-project:${environmentId}:new`,
         searchTerms: ["new project", "create", "empty", "repository", "git init"],
         title: gt`New project`,
-        description: gt`Start a new Git repository from a name`,
+        description: gt`Start with an empty folder`,
         icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
         run: async () => {
@@ -1377,7 +1380,10 @@ function OpenCommandPaletteDialog(props: {
 
     const orderedSources: ReadonlyArray<AddProjectRemoteSource> = [
       "url",
-      ...sortAddProjectProviderSources(readinessBySource, offeredProvidersFor(environmentId)),
+      ...sortAddProjectProviderSources(
+        readinessBySource,
+        offeredProvidersFor(environmentId),
+      ).filter((source) => INK_UI_FEATURES.codeWorkflow || readinessBySource(source).ready),
     ];
 
     for (const source of orderedSources) {
@@ -1401,7 +1407,7 @@ function OpenCommandPaletteDialog(props: {
                   openSourceControlSettings();
                 }}
               >
-                <T>Setup Required</T>
+                <T>Set up</T>
               </Button>
             }
             label={
@@ -1444,7 +1450,7 @@ function OpenCommandPaletteDialog(props: {
       });
     }
 
-    return [{ value: `sources:${environmentId}`, label: gt`Sources`, items: sourceItems }];
+    return [{ value: `sources:${environmentId}`, label: gt`Add project`, items: sourceItems }];
   };
 
   const startAddProjectSourceSelection = (environmentId: EnvironmentId): void => {
@@ -1823,6 +1829,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    INK_UI_FEATURES.codeWorkflow &&
     activeThread !== null &&
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
@@ -1964,11 +1971,16 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (addProjectEntry.kind === "choose-source") {
+    actionItems.push(openFolderItem(addProjectEntry.environmentId));
+  }
+
   const addProjectAction: CommandPaletteActionItem = {
     kind: "action",
     value: "action:add-project",
     searchTerms: [
       "add project",
+      ...(addProjectEntry.kind === "choose-source" ? [] : ["open folder", "open project"]),
       "folder",
       "directory",
       "browse",
@@ -2018,7 +2030,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
-  if (boringSidebarEnabled !== null) {
+  if (!INK_UI_FEATURES.botSidebar && boringSidebarEnabled !== null) {
     actionItems.push({
       kind: "action",
       value: "action:toggle-boring-sidebar",
@@ -2034,7 +2046,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
+  if (
+    INK_UI_FEATURES.codeWorkflow &&
+    environments.some((environment) => environment.serverConfig !== null)
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
@@ -2063,6 +2078,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    INK_UI_FEATURES.codeWorkflow &&
     environments.some(
       (environment) => environment.serverConfig?.environment.capabilities.issues === true,
     )
@@ -3098,6 +3114,11 @@ function OpenCommandPaletteDialog(props: {
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
 
+  const invalidFolderPath =
+    !isBrowsing &&
+    (Boolean(currentView?.initialQuery) ||
+      workspaceFolder !== null ||
+      addProjectCloneFlow?.step === "confirm");
   const inputPlaceholder =
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
@@ -3645,6 +3666,27 @@ function OpenCommandPaletteDialog(props: {
       />
     ) : null;
 
+  const folderError = workspaceFolderError ?? browseAccessError;
+  const loadingFolders = isBrowsePending && browseResult === null;
+  const hasRows = resultRows.rows.length > 0;
+  const showResults = hasRows || (!folderError && !loadingFolders);
+  const emptyStateMessage = (() => {
+    if (hasRows) return;
+    if (invalidFolderPath)
+      return gt`Enter a full folder path or start with ~/ for your home folder.`;
+    if (relativePathNeedsActiveProject) return gt`Relative paths require an active project.`;
+    if (addProjectCloneFlow?.step === "repository") {
+      return addProjectCloneFlow.source === "url"
+        ? gt`Enter a Git clone URL and press Enter to continue.`
+        : gt`Enter a repository path and press Enter to look it up.`;
+    }
+    if (isCloneDestinationStep) return gt`Choose a destination path and press Enter to clone.`;
+    if (willCreateProjectPath)
+      return gt`Press Enter to create this folder and add it as a project.`;
+    if (isBrowsing) return gt`No subfolders found.`;
+    if (isThreadSearchPending) return gt`Searching thread messages…`;
+    if (isThreadSearchFailed) return gt`Couldn't search thread messages.`;
+  })();
   const footerActionLabel =
     newProjectFlow !== null
       ? highlightedItemValue === null
@@ -3654,7 +3696,7 @@ function OpenCommandPaletteDialog(props: {
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
         ? (remoteProjectButtonLabel ?? gt`Continue`)
-        : !canSubmitBrowsePath || hasHighlightedBrowseItem
+        : hasRows && (!canSubmitBrowsePath || hasHighlightedBrowseItem)
           ? gt`Select`
           : undefined;
 
@@ -3744,7 +3786,8 @@ function OpenCommandPaletteDialog(props: {
       onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
       pendingSelectionRef={remountSelectionRef}
       escapeLabel={isSubmenu ? gt`Back` : undefined}
-      showBackHint={isSubmenu}
+      showNavigation={hasRows}
+      showBackHint={isSubmenu && query === ""}
       value={query}
     >
       {newProjectPathPreview !== null ? (
@@ -3764,50 +3807,28 @@ function OpenCommandPaletteDialog(props: {
           description={addProjectCloneFlow.repository?.url ?? addProjectCloneFlow.remoteUrl}
         />
       ) : null}
-      {workspaceFolderError ? (
-        <div role="alert" className="px-4 py-3 text-sm text-destructive">
-          {workspaceFolderError}
+      {folderError ? (
+        <div role="alert" className="wrap-anywhere px-4 py-3 text-sm text-destructive-foreground">
+          {folderError}
         </div>
-      ) : null}
-      {browseAccessError ? (
-        <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
-          {browseAccessError}
-        </div>
-      ) : isBrowsePending && browseResult === null ? (
+      ) : loadingFolders ? (
         <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
-          <T>Loading folders...</T>
+          <T>Loading folders…</T>
         </div>
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
-        <CommandPaletteVirtualizedResults
-          rows={resultRows.rows}
-          listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
-          pendingItemValue={pendingBrowseItemValue}
-          isActionsOnly={isActionsOnly}
-          keybindings={keybindings}
-          onExecuteItem={executeItem}
-          {...(addProjectCloneFlow?.step === "repository"
-            ? {
-                emptyStateMessage:
-                  addProjectCloneFlow.source === "url"
-                    ? gt`Enter a Git clone URL and press Enter to continue.`
-                    : gt`Enter a repository path and press Enter to look it up.`,
-              }
-            : addProjectCloneFlow?.step === "confirm"
-              ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }
-              : relativePathNeedsActiveProject
-                ? { emptyStateMessage: gt`Relative paths require an active project.` }
-                : willCreateProjectPath
-                  ? {
-                      emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
-                    }
-                  : isThreadSearchPending
-                    ? { emptyStateMessage: gt`Searching thread messages…` }
-                    : isThreadSearchFailed
-                      ? { emptyStateMessage: gt`Couldn't search thread messages.` }
-                      : {})}
-        />
+        {showResults && (
+          <CommandPaletteVirtualizedResults
+            rows={resultRows.rows}
+            listRef={resultListRef}
+            highlightedItemValue={highlightedItemValue}
+            pendingItemValue={pendingBrowseItemValue}
+            isActionsOnly={isActionsOnly}
+            keybindings={keybindings}
+            onExecuteItem={executeItem}
+            {...(emptyStateMessage ? { emptyStateMessage } : {})}
+          />
+        )}
       </CommandPaletteThreadQueryContext>
     </CommandPaletteContent>
   );

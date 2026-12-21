@@ -30,7 +30,7 @@ export function ProblemList({
   const collapsible = warningCount === problems.length && warningCount > 1;
   const showList = !collapsible || expanded;
   return (
-    <div data-ink-vendor-problems className={cn("flex flex-col gap-1", className)}>
+    <div data-ink-vendor-problems className={cn("flex min-w-0 flex-col gap-1", className)}>
       {collapsible ? (
         <button
           type="button"
@@ -49,7 +49,7 @@ export function ProblemList({
           )}
         >
           <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
-          <span className="min-w-0 flex-1 truncate tabular-nums">
+          <span className="min-w-0 flex-1 wrap-anywhere tabular-nums">
             {gt`${plural(
               { count: warningCount },
               {
@@ -68,7 +68,7 @@ export function ProblemList({
         </button>
       ) : null}
       {showList ? (
-        <ul aria-label={gt`Vendor checks`} className="flex flex-col gap-1 text-xs">
+        <ul aria-label={gt`Vendor checks`} className="flex flex-col gap-2 text-xs leading-relaxed">
           {problems.map((problem) => {
             const Icon = problem.tone === "error" ? CircleAlertIcon : TriangleAlertIcon;
             return (
@@ -80,11 +80,13 @@ export function ProblemList({
                 <Icon
                   aria-label={problem.tone === "error" ? gt`Error` : gt`Warning`}
                   className={cn(
-                    "mt-0.5 size-3 shrink-0",
-                    problem.tone === "error" ? "text-destructive" : "text-warning-foreground",
+                    "mt-px size-3.5 shrink-0",
+                    problem.tone === "error"
+                      ? "text-destructive-foreground"
+                      : "text-warning-foreground",
                   )}
                 />
-                <span className="min-w-0 wrap-anywhere text-foreground/80">
+                <span className="min-w-0 wrap-anywhere text-foreground">
                   {showParts && problem.parts.length > 0 ? (
                     <span className="font-medium text-foreground">
                       {problem.parts.length > 3

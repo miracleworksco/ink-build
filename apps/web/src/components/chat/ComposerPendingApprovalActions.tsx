@@ -86,7 +86,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const content = (
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span>{option.label}</span>
+            <span className="min-w-0 wrap-anywhere">{option.label}</span>
           </>
         );
         const button = (
@@ -94,6 +94,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             key={option.decision}
             {...buttonProps}
             size="sm-multiline"
+            className="max-w-full"
             variant={option.decision === "accept" ? "default" : "outline"}
           >
             {content}

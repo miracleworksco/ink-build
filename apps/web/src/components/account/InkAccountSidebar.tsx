@@ -22,13 +22,15 @@ function ConfiguredInkAccountSidebar({ compact }: { compact: boolean }) {
   const { startingSignIn, signIn } = useInkSignIn();
   if (!isLoaded) return null;
 
-  const name = identity?.name ?? identity?.email;
+  const name = identity?.name?.trim() || identity?.email;
+  const details =
+    name && identity?.email && name !== identity.email ? `${name} · ${identity.email}` : name;
   const label = isSignedIn ? gt`Ink account` : gt`Sign in to Ink Account`;
   const button = (
     <SidebarMenuButton
       size={compact ? "icon" : "default"}
-      aria-label={compact || isSignedIn ? label : undefined}
-      title={!compact && isSignedIn ? (identity?.email ?? undefined) : undefined}
+      aria-label={compact || isSignedIn ? label : gt`Sign in to your Ink account`}
+      title={!compact && isSignedIn ? (details ?? undefined) : undefined}
       disabled={startingSignIn}
       onClick={isSignedIn ? () => accountPage.open?.("account") : signIn}
     >
@@ -38,9 +40,7 @@ function ConfiguredInkAccountSidebar({ compact }: { compact: boolean }) {
         <LogInIcon />
       )}
       {!compact && (
-        <span className="truncate">
-          {isSignedIn ? (name ?? label) : <T>Sign in to your Ink account</T>}
-        </span>
+        <span className="truncate">{isSignedIn ? (name ?? label) : <T>Sign in</T>}</span>
       )}
     </SidebarMenuButton>
   );

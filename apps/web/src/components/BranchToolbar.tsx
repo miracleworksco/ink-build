@@ -474,9 +474,17 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                          <SharedTooltipTrigger
+                            render={
+                              <span
+                                className="min-w-0 flex-1 truncate"
+                                dir={textDirection(env.label)}
+                              />
+                            }
+                            label={env.label}
+                          >
                             {env.label}
-                          </span>
+                          </SharedTooltipTrigger>
                           <ProjectPinButton
                             name={env.label}
                             pinned={env.pinned === true}
@@ -507,9 +515,17 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                          <span className="min-w-0 truncate" dir={textDirection(target.label)}>
+                          <SharedTooltipTrigger
+                            render={
+                              <span
+                                className="min-w-0 truncate"
+                                dir={textDirection(target.label)}
+                              />
+                            }
+                            label={target.label}
+                          >
                             {target.label}
-                          </span>
+                          </SharedTooltipTrigger>
                         </span>
                       </MenuItem>
                     ))}

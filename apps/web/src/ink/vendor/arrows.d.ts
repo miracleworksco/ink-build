@@ -65,6 +65,6 @@ export declare class ArrowOverlay {
     /** The arrows' 4x MSAA depth, colour, and composite pipelines (arrows.wgsl), made with the first arrows shown. */
     private ensurePipes;
     /** The arrows drawn into the first `tw` x `th` of `dispTex` (`dispTexSize` its texture's) from `v`, depth-tested against `gbuf`. */
-    encode(enc: GPUCommandEncoder, dispTex: GPUTexture, dispTexSize: [number, number], gbuf: GPUBuffer, tw: number, th: number, v: ArrowView): void;
+    encode(enc: GPUCommandEncoder, dispTex: GPUTexture, dispTexSize: [number, number], gbuf: GPUBuffer, tw: number, th: number, v: ArrowView, orthoDistance?: number): void;
     destroy(): void;
 }

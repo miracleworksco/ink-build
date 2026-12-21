@@ -1,11 +1,11 @@
 import { useGT } from "gt-react";
 import { ArrowLeftRightIcon, PauseIcon, PlayIcon, RepeatIcon } from "lucide-react";
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 
-import { Button } from "../components/ui/button";
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
+import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
+import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { useInkMarkupStore } from "./inkMarkupStore";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { formatMotionReadout, motionKeyStep, motionProgress, motionStep } from "./inkMotion.logic";
 import { InkJointControlsPanel } from "./viewer/InkJointControlsPanel";
 import { selectManualJointsActive, useInkViewerStore } from "./viewer/viewerStore";
@@ -80,23 +80,20 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
 
   const playLabel = playing ? gt`Pause` : gt`Play`;
   const loop = mode === "loop";
+  const readout = formatMotionReadout(time, span);
 
   return (
-    <div data-ink-motion-bar="" className="flex min-w-0 items-center gap-1.5 px-1">
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="shrink-0"
-            data-ink-motion-play={playing ? "playing" : "paused"}
-            aria-label={playLabel}
-            aria-pressed={playing}
-            onClick={toggleMotionPlaying}
-          />
-        }
-        label={
+    <div
+      data-ink-motion-bar=""
+      className="@container/motion flex min-w-0 flex-wrap items-center gap-x-1.5 px-1"
+    >
+      <ViewerToolButton
+        className="shrink-0"
+        data-ink-motion-play={playing ? "playing" : "paused"}
+        aria-label={playLabel}
+        aria-pressed={playing}
+        onClick={toggleMotionPlaying}
+        tooltip={
           hasJoints
             ? playing
               ? gt`Pause demo routine (Space)`
@@ -114,26 +111,24 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
         ) : (
           <PlayIcon className="size-3.5 translate-x-px fill-current text-foreground" />
         )}
-      </SharedTooltipTrigger>
+      </ViewerToolButton>
       <input
         type="range"
         data-ink-motion-scrubber=""
         aria-label={gt`Motion time`}
-        aria-valuetext={formatMotionReadout(time, span)}
-        className="ink-motion-range min-w-0 flex-1"
+        aria-valuetext={readout}
+        className={`ink-motion-range min-w-0 flex-1 rounded-sm ${INK_INSET_FOCUS_RING}`}
         min={span[0]}
         max={span[1]}
         step={motionStep(span)}
         value={time}
-        style={
-          {
-            "--ink-motion-progress": `${(motionProgress(time, span) * 100).toFixed(3)}%`,
-          } as CSSProperties
-        }
-        onPointerDown={beginPointerScrub}
+        style={rangeProgress(motionProgress(time, span))}
+        onPointerDown={(event) => {
+          if (event.button === 0) beginPointerScrub();
+        }}
         // Arrow and Home/End keys scrub too; each keypress commits like a released drag.
         onKeyDown={(event) => {
-          if (!isScrubKey(event.key)) return;
+          if (!SCRUB_KEYS.has(event.key)) return;
           if (!event.repeat) beginMotionScrub();
           const step = motionKeyStep(event.key, event.shiftKey, span);
           if (step === null) return;
@@ -141,30 +136,24 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
           setMotionTime(useInkViewerStore.getState().motion.time + step);
         }}
         onKeyUp={(event) => {
-          if (isScrubKey(event.key)) endMotionScrub();
+          if (SCRUB_KEYS.has(event.key)) endMotionScrub();
         }}
         onBlur={endMotionScrub}
         onChange={(event) => setMotionTime(event.currentTarget.valueAsNumber)}
       />
       <span
         data-ink-motion-readout=""
-        className="shrink-0 whitespace-pre text-2xs text-muted-foreground tabular-nums"
+        className="text-center text-xs text-foreground tabular-nums @max-[17rem]/motion:order-last @max-[17rem]/motion:basis-full"
       >
-        {formatMotionReadout(time, span)}
+        {readout}
       </span>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost-muted"
-            className="shrink-0"
-            data-ink-motion-mode={mode}
-            aria-label={loop ? gt`Playback mode: Loop` : gt`Playback mode: Ping-pong`}
-            onClick={toggleMotionMode}
-          />
-        }
-        label={
+      <ViewerToolButton
+        variant="ghost-muted"
+        className="shrink-0"
+        data-ink-motion-mode={mode}
+        aria-label={loop ? gt`Playback mode: Loop` : gt`Playback mode: Ping-pong`}
+        onClick={toggleMotionMode}
+        tooltip={
           loop
             ? gt`Loop: restarts at the end (click for ping-pong)`
             : gt`Ping-pong: plays back and forth (click for loop)`
@@ -172,7 +161,7 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
         side="top"
       >
         {loop ? <RepeatIcon className="size-3.5" /> : <ArrowLeftRightIcon className="size-3.5" />}
-      </SharedTooltipTrigger>
+      </ViewerToolButton>
     </div>
   );
 }
@@ -187,7 +176,3 @@ const SCRUB_KEYS = new Set([
   "PageUp",
   "PageDown",
 ]);
-
-function isScrubKey(key: string): boolean {
-  return SCRUB_KEYS.has(key);
-}

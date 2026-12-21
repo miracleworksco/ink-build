@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { mm } from "./inkMeasure.logic";
 import {
   formatSectionOffset,
   sectionCutPlane,
@@ -51,6 +52,25 @@ describe("section cut", () => {
     store().toggle();
     expect(store().active).toBe(false);
     expect(sectionCutPlane()).toBeNull();
+  });
+
+  it("resets a flipped cut on the chosen axis using the current camera", () => {
+    const store = useInkSectionCutStore.getState;
+    store().toggle();
+    store().setAxis(2);
+    store().place(BOX, [0, 0, 1]);
+    store().setPosition(10.125);
+    store().flip();
+    store().reset();
+    expect(sectionCutPlane()).toBeNull();
+    store().place(BOX, [0, 0, 1]);
+    expect(sectionCutPlane()).toEqual({ origin: [0, 0, 36], normal: [0, 0, -1] });
+  });
+
+  it("shows world millimetres without floating point noise", () => {
+    expect(mm(-3.125)).toBe("-3.125 mm");
+    expect(mm(0.1 + 0.2)).toBe("0.3 mm");
+    expect(mm(-0.00001)).toBe("0 mm");
   });
 
   it("reads the offset from the mid-plane in millimetres", () => {

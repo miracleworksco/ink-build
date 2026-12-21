@@ -66,7 +66,7 @@ const ROW_HOVER = "cursor-pointer hover:bg-black/[0.035] dark:hover:bg-white/[0.
 
 function GroupLabel({ children }: { readonly children: ReactNode }) {
   return (
-    <h3 className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground select-none">
+    <h3 className="px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground select-none">
       {children}
     </h3>
   );
@@ -75,8 +75,8 @@ function GroupLabel({ children }: { readonly children: ReactNode }) {
 function RowText({ label, detail }: { readonly label: string; readonly detail?: string | null }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className="truncate text-sm font-medium text-foreground/85">{label}</span>
-      {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+      <span className="text-sm font-medium wrap-anywhere text-foreground/85">{label}</span>
+      {detail ? <span className="wrap-anywhere text-xs text-foreground/75">{detail}</span> : null}
     </span>
   );
 }
@@ -206,7 +206,13 @@ function RunNote({
         <p className="flex min-w-0 flex-wrap items-center gap-1.5 ps-9 pe-2 pb-1 text-xs text-muted-foreground">
           <SharedTooltipTrigger
             render={
-              <span className="min-w-0 cursor-default truncate font-medium text-foreground/80" />
+              <span
+                tabIndex={0}
+                className={cn(
+                  INK_INSET_FOCUS_RING,
+                  "min-w-0 cursor-help rounded-sm font-medium text-foreground/80",
+                )}
+              />
             }
             label={gt`${{ summary: run.result.summary }} in ${{ folder: run.result.relativeDir }}`}
             side="bottom"
@@ -292,7 +298,7 @@ function RunNote({
     const reason = run.refused ? run.error.trim() : plainExportReason(run.error);
     return (
       <div className="flex min-w-0 flex-col items-start gap-0.5 ps-9 pe-2 pb-1 text-xs">
-        <InkClampedText full={reason ?? ""} className="text-destructive">
+        <InkClampedText full={reason ?? ""} className="text-destructive-foreground">
           {reason || gt`Export failed`}
         </InkClampedText>
         {run.refused ? (
@@ -333,43 +339,42 @@ function ExportRow({
     <button
       type="button"
       aria-disabled={blocked || running || undefined}
+      aria-busy={running || undefined}
       data-recommended={option.recommended || undefined}
       data-export-kind={option.id}
       className={cn(
         ROW,
-        blocked ? "cursor-default opacity-55" : ROW_HOVER,
+        blocked ? "cursor-default [&_svg]:opacity-60" : running ? "cursor-progress" : ROW_HOVER,
         option.recommended && !blocked && "bg-black/[0.03] dark:bg-white/[0.06]",
       )}
       onClick={() => {
         if (!blocked && !running) onRun(option.id);
       }}
     >
-      <Icon
-        aria-hidden
-        className={cn(
-          "size-4 shrink-0",
-          option.recommended && !blocked ? "text-foreground/80" : "text-muted-foreground",
-        )}
-      />
+      {running ? (
+        <Spinner size="md" />
+      ) : run?.status === "done" ? (
+        run.result.warnings.length ||
+        run.result.missingParts.length ||
+        run.result.drawing?.uncalledHoles.length ? (
+          <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
+        ) : (
+          <CheckIcon aria-hidden className="size-4 shrink-0 text-success-foreground" />
+        )
+      ) : (
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0",
+            option.recommended && !blocked ? "text-foreground/80" : "text-muted-foreground",
+          )}
+        />
+      )}
       <RowText
         label={option.label}
         detail={blocked && option.unavailableHint ? option.unavailableHint : option.detail}
       />
-      <span className="flex h-5 shrink-0 items-center text-2xs text-muted-foreground tabular-nums">
-        {running ? (
-          <Spinner size="sm" />
-        ) : run?.status === "done" ? (
-          run.result.warnings.length ||
-          run.result.missingParts.length ||
-          run.result.drawing?.uncalledHoles.length ? (
-            <TriangleAlertIcon aria-hidden className="size-3.5 text-warning" />
-          ) : (
-            <CheckIcon aria-hidden className="size-3.5 text-success" />
-          )
-        ) : (
-          option.format
-        )}
-      </span>
+      <span className="shrink-0 font-mono text-xs text-foreground/75">{option.format}</span>
     </button>
   );
   return (
@@ -471,27 +476,27 @@ export function InkExportList({
       ) : null;
 
     if (state.status === "error") {
+      const reason = plainExportReason(state.error);
       return (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="flex items-center gap-2 px-2 py-2 text-xs">
-            <SharedTooltipTrigger
-              render={<span className="cursor-default text-muted-foreground" />}
-              label={state.error}
-              side="bottom"
-            >
-              {gt`Couldn't load exports`}
-            </SharedTooltipTrigger>
-            <InlineButton tone="muted" onClick={onReload}>
-              {gt`Try again`}
-            </InlineButton>
-          </p>
+          <div className="flex flex-col items-start gap-1 p-2 text-xs">
+            <div role="alert" className="w-full">
+              <p className="font-medium">{gt`Couldn't load exports`}</p>
+              {reason && (
+                <InkClampedText full={reason} className="mt-1 text-muted-foreground">
+                  {reason}
+                </InkClampedText>
+              )}
+            </div>
+            <InlineButton onClick={onReload}>{gt`Try again`}</InlineButton>
+          </div>
           {fallbackRuns}
         </div>
       );
     }
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        <div aria-busy className="space-y-2 px-2 py-2">
+        <div role="status" aria-label={gt`Loading`} aria-busy className="space-y-2 px-2 py-2">
           <Skeleton className="h-8" />
           <Skeleton className="h-8" />
           <Skeleton className="h-8" />
@@ -527,12 +532,12 @@ export function InkExportList({
           </ul>
         </>
       ) : (
-        <p className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
+        <p className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-xs text-muted-foreground">
           <span>{gt`Exports need the ink CLI.`}</span>
           {state.status === "loading" ? (
             <Spinner tone="muted" />
           ) : (
-            <InlineButton tone="muted" onClick={onReload}>{gt`Try again`}</InlineButton>
+            <InlineButton onClick={onReload}>{gt`Try again`}</InlineButton>
           )}
         </p>
       )}
@@ -713,12 +718,13 @@ export function InkExportControl() {
         <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{gt`Export…`}</span>
       </PopoverTrigger>
       <PopoverPopup
+        data-ink-solid-surface=""
         dynamicHeight
         side="left"
         align="start"
         sideOffset={14}
         padding="compact"
-        className="w-[18.75rem]"
+        className="w-80 max-w-[calc(100vw-2rem)]"
         aria-label={gt`Export`}
       >
         <InkExportList

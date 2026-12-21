@@ -19,7 +19,7 @@ import {
   runInkCli,
   type RunCli,
 } from "./inkUtil.ts";
-import type { InkToolbeltEnv } from "./toolbelt.ts";
+import { WINDOWS_EXE_EXTENSIONS, hasWindowsExeExtension, type InkToolbeltEnv } from "./toolbelt.ts";
 
 const INK_COMMAND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u;
 // Command entries in `ink --help` start at column 2; long names like `print-check` have a single space before their summary.
@@ -28,7 +28,6 @@ const LOCAL_PROBE_TIMEOUT_MS = 5_000;
 const LOCAL_PROBE_MAX_BUFFER = 512 * 1024;
 const MAX_CAPABILITY_CACHE_ENTRIES = 64;
 const MAX_FINGERPRINT_RETRIES = 1;
-const WINDOWS_EXE_EXTENSIONS = [".exe", ".cmd", ".bat"] as const;
 
 export interface LocalInkBinaryCapabilities {
   readonly binary: string;
@@ -348,10 +347,7 @@ function resolveCandidateExecutablePaths(
   const base = joinManifestExecutable(baseDir, rawExecutable);
   const paths = [base];
   if (platform === "win32") {
-    const lower = base.path.toLowerCase();
-    const hasExt =
-      WINDOWS_EXE_EXTENSIONS.some((ext) => lower.endsWith(ext)) || lower.endsWith(".ps1");
-    if (!hasExt) {
+    if (!hasWindowsExeExtension(base.path)) {
       for (const ext of WINDOWS_EXE_EXTENSIONS) {
         const segs =
           base.relativeSegments && base.relativeSegments.length > 0
@@ -513,6 +509,18 @@ function buildLocalInkSubprocessEnv(
   return sanitized;
 }
 
+/** The home, XDG config and `INK_PLUGINS` values `ink` reads to find plugins. */
+function readPluginEnv(probeEnv: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  return {
+    homeDir:
+      readEnvValue(probeEnv, "HOME", platform) ||
+      readEnvValue(probeEnv, "USERPROFILE", platform) ||
+      NodeOS.homedir(),
+    xdgConfigHome: readEnvValue(probeEnv, "XDG_CONFIG_HOME", platform) || "",
+    inkPluginsEnv: readEnvValue(probeEnv, "INK_PLUGINS", platform) ?? "",
+  };
+}
+
 /** Collects plugin directories and manifest paths from all locations `ink` scans. */
 function discoverLocalPluginLocations(input: {
   readonly inkBin: string | null;
@@ -521,12 +529,7 @@ function discoverLocalPluginLocations(input: {
   readonly platform: NodeJS.Platform;
 }): { readonly pluginDirs: readonly string[]; readonly manifestPaths: readonly string[] } {
   const { inkBin, toolbelt, probeEnv, platform } = input;
-  const homeDir =
-    readEnvValue(probeEnv, "HOME", platform) ||
-    readEnvValue(probeEnv, "USERPROFILE", platform) ||
-    NodeOS.homedir();
-  const xdgConfigHome = readEnvValue(probeEnv, "XDG_CONFIG_HOME", platform) || "";
-  const inkPluginsEnv = readEnvValue(probeEnv, "INK_PLUGINS", platform) ?? "";
+  const { homeDir, xdgConfigHome, inkPluginsEnv } = readPluginEnv(probeEnv, platform);
 
   const pluginDirs = new Set<string>();
   const manifestPaths = new Set<string>();
@@ -590,13 +593,8 @@ function computeLocalProbeFingerprint(input: {
 
   const canonicalBin = canonicalizePath(inkBin);
   const linkStat = statToken(inkBin, false);
-  const homeDir =
-    readEnvValue(probeEnv, "HOME", platform) ||
-    readEnvValue(probeEnv, "USERPROFILE", platform) ||
-    NodeOS.homedir();
-  const xdgConfigHome = readEnvValue(probeEnv, "XDG_CONFIG_HOME", platform) || "";
+  const { homeDir, xdgConfigHome, inkPluginsEnv } = readPluginEnv(probeEnv, platform);
   const inkNoPlugins = readEnvValue(probeEnv, "INK_NO_PLUGINS", platform) ?? "";
-  const inkPluginsEnv = readEnvValue(probeEnv, "INK_PLUGINS", platform) ?? "";
   const pathEnv = readEnvValue(probeEnv, "PATH", platform) ?? "";
   const { pluginDirs, manifestPaths } = discoverLocalPluginLocations({
     inkBin,

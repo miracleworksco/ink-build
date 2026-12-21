@@ -2,17 +2,23 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { frozenShopProfileSnapshot } from "@t3tools/provider-core/server/inkShopProfile";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { vi } from "vite-plus/test";
+import {
+  formatShopProfileSnapshot,
+  frozenShopProfileSnapshot,
+  parseShopMarkdown,
+  renderShopMarkdown,
+} from "@t3tools/provider-core/server/inkShopProfile";
 
 import {
   BenchValidationError,
   applyShopProfileAction,
   buildShopProfileResponsePayload,
-  formatShopProfileSnapshot,
-  parseShopMarkdown,
+  makeShopProfileHttpHandler,
   readActiveShopProfile,
   readSourcingRegion,
-  renderShopMarkdown,
   resolveBenchPath,
   withSourcingRegion,
 } from "./benchStore.ts";
@@ -160,6 +166,57 @@ describe("Shop Profile Markdown", () => {
       "machine-shop",
     ]);
   });
+
+  it.effect("accepts only one of two HTTP saves based on the same snapshot", () =>
+    Effect.gen(function* () {
+      const location = tempHome();
+      vi.stubEnv("INK_BUILDER_ALTITUDE", "adaptive");
+      const handler = makeShopProfileHttpHandler({
+        authorize: () => Effect.succeed(null),
+        resolveProjectRoot: () => Effect.succeed(null),
+        location,
+      });
+      const request = Effect.fnUntraced(function* (save?: object) {
+        const req = new Request(
+          "http://localhost/api/ink/shop-profile",
+          save && {
+            method: "POST",
+            body: JSON.stringify({ action: "save", ...save }),
+          },
+        );
+        const response = yield* handler.pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(req),
+          ),
+        );
+        const body = yield* Effect.promise(() => HttpServerResponse.toWeb(response).json());
+        return { status: response.status, body: body as Record<string, unknown> };
+      });
+      try {
+        const { version } = (yield* request()).body;
+        const saves = yield* Effect.forEach(
+          ["Lathe", "Mill"],
+          (name) => request({ name, expectedVersion: version }),
+          { concurrency: 2 },
+        );
+        expect(saves.map((r) => r.status).toSorted()).toEqual([200, 409]);
+        const winner = saves.find((r) => r.status === 200)!.body;
+        const conflict = saves.find((r) => r.status === 409)!.body;
+        expect(winner.version).toBeTypeOf("string");
+        expect(winner.version).not.toBe(version);
+        expect(conflict.current).toEqual(winner);
+        expect((yield* request()).body).toEqual(winner);
+        expect((yield* request({ name: "Legacy" })).status).toBe(200);
+        expect((yield* request({ name: "Stale", expectedVersion: winner.version })).status).toBe(
+          409,
+        );
+        expect(readActiveShopProfile(location).profile.name).toBe("Legacy");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }),
+  );
 
   it("saves, switches, remembers, and deletes profiles through the POST actions", () => {
     const { homeDir, env, ink } = tempHome();

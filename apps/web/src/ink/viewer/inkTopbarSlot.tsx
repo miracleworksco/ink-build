@@ -6,12 +6,13 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Toggle } from "../../components/ui/toggle";
 import { ExplodeIcon } from "../InkExplodeBar";
 import { useInkMarkupStore } from "../inkMarkupStore";
+import { InkShareControl } from "../share/InkShareControl";
 import { CLEARED_MEASURE, useInkViewerStore } from "./viewerStore";
 import { observeResize } from "~/lib/observeResize";
 
 /**
- * The spot in the top bar, just left of the panel toggles, where the viewer's tools (Measure, Explode, Annotate,
- * Section cut, the redline toolbar) render while the stage is up. The stage mounts at the layout
+ * The spot in the top bar, just left of the panel toggles, where the viewer's tools (Measure, Explode, Section cut,
+ * Annotate, the redline toolbar) render while the stage is up. The stage mounts at the layout
  * root, so the tools reach the bar through a portal into this element.
  */
 const useInkTopbarSlotStore = create<{ readonly slot: HTMLElement | null }>(() => ({ slot: null }));
@@ -61,12 +62,23 @@ export function InkTopbarToolsSlot() {
       className="group/ink-topbar flex h-full shrink-0 items-center empty:hidden"
     >
       {visible ? (
-        // The redline tools arrive by portal, in whatever order they mount; these lead the
-        // group so the divider after Section cut still separates the viewer from the panels.
-        <div className="order-first flex items-center gap-1 pr-1">
-          <InkMeasureToggle />
-          <InkExplodeToggle />
-        </div>
+        <>
+          {/* The redline tools arrive by portal, in whatever order they mount; Measure and Explode
+              lead the inspection tools, while Print (order-1) and Share (order-2) sit before the
+              hairline separating the viewer from the panels. */}
+          <div className="order-first flex items-center gap-1 pr-1">
+            <InkMeasureToggle />
+            <InkExplodeToggle />
+          </div>
+          <div className="order-2 flex items-center gap-1 pl-1">
+            <InkShareControl />
+            <span
+              aria-hidden="true"
+              data-ink-topbar-divider=""
+              className="mx-1 h-4 w-px shrink-0 bg-border"
+            />
+          </div>
+        </>
       ) : null}
     </div>
   );
@@ -90,6 +102,7 @@ function InkMeasureToggle() {
           className="pointer-events-auto shrink-0 [-webkit-app-region:no-drag]"
           pressed={active}
           aria-label={gt`Measure`}
+          aria-keyshortcuts="M"
           onPressedChange={setInkMeasuring}
         />
       }
@@ -115,6 +128,7 @@ function InkExplodeToggle() {
           className="pointer-events-auto shrink-0 [-webkit-app-region:no-drag]"
           pressed={active}
           aria-label={gt`Explode`}
+          aria-keyshortcuts="E"
           data-ink-explode-toggle=""
           onPressedChange={() => useInkViewerStore.getState().toggleExplode()}
         />

@@ -91,7 +91,7 @@ const harness = Effect.gen(function* () {
   const wire = { status: 204 };
   const delivery = Store.layerWithSender((report) =>
     sendInkFeedback(report, async (url, init) => {
-      expect(url).toBe("https://ink.build/api/v1/studio-feedback");
+      expect(url).toBe("https://inkbuild.com/api/v1/studio-feedback");
       expect(init?.credentials).toBe("omit");
       expect(init?.redirect).toBe("error");
       expect(init?.headers).toEqual({ "content-type": "application/json" });

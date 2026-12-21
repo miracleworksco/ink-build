@@ -174,5 +174,41 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await checkPortIsFree(orphan.port);
       assert.equal(native.read(live.pid), live.token);
     });
+
+    it("falls back to execPath when APPIMAGE points to a missing file", async () => {
+      if (NodeProcess.platform !== "linux") return;
+      await using cleanup = new AsyncDisposableStack();
+      const appDataDirectory = await NodeFSP.mkdtemp(
+        NodePath.join(NodeOS.tmpdir(), "t3-backend-recovery-stale-appimage-"),
+      );
+      cleanup.defer(() => NodeFSP.rm(appDataDirectory, { recursive: true, force: true }));
+      const stateDir = NodePath.join(appDataDirectory, "home", "userdata");
+      await NodeFSP.mkdir(stateDir, { recursive: true });
+      const missingAppImage = NodePath.join(appDataDirectory, "deleted.AppImage");
+      const orphan = await spawnTrackedBackend(appDataDirectory, stateDir, cleanup, {
+        env: { ...NodeProcess.env, APPIMAGE: missingAppImage },
+      });
+      await orphan.stopLauncher();
+
+      const previousAppImage = NodeProcess.env.APPIMAGE;
+      NodeProcess.env.APPIMAGE = missingAppImage;
+      cleanup.defer(() => {
+        if (previousAppImage === undefined) delete NodeProcess.env.APPIMAGE;
+        else NodeProcess.env.APPIMAGE = previousAppImage;
+      });
+      const recovered: number[] = [];
+      const errors: unknown[] = [];
+      const recovery = make({
+        appDataDirectory,
+        stateDir,
+        launcherPid: NodeProcess.pid,
+        onRecovery: (pid) => recovered.push(pid),
+        onError: (_, error) => errors.push(error),
+      });
+      await recovery.recover();
+      assert.deepEqual(errors, []);
+      assert.deepEqual(recovered, [orphan.pid]);
+      await checkPortIsFree(orphan.port);
+    });
   },
 );

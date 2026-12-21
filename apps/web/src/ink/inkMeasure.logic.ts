@@ -10,6 +10,7 @@ export function distance(a: Point, b: Point) {
   return { total: Math.hypot(...delta), delta };
 }
 
+/** Viewer precision without trailing zeros or negative zero. */
 export function mm(value: number) {
   return Number(value.toFixed(3)) + " mm";
 }
@@ -21,7 +22,7 @@ export function projectPoint(point: Point, camera: Camera, width: number, height
     (point[0] - camera.eye[0]) * axis[0] +
     (point[1] - camera.eye[1]) * axis[1] +
     (point[2] - camera.eye[2]) * axis[2];
-  const depth = -along(toEye);
+  const depth = camera.orthographic ? distance(camera.eye, camera.center).total : -along(toEye);
   if (depth <= 0 || !width || !height) return null;
   const scale = height / (2 * Math.tan(Math.PI / 12) * depth);
   return {

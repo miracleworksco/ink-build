@@ -73,7 +73,7 @@ export function SecretProviderDialog({
           <DialogTitle>
             {existing ? gt`Edit ${{ label: existing.config.label }}` : gt`Add a 1Password provider`}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="wrap-anywhere">
             <T>
               Provider variables on <Var>{environmentLabel}</Var> can read values from it by name.
               Values are read with the op CLI on that server when a provider starts.
@@ -109,7 +109,7 @@ export function SecretProviderDialog({
                 <p
                   id="secret-provider-name-error"
                   role="alert"
-                  className="text-xs text-destructive"
+                  className="text-xs text-destructive-foreground"
                 >
                   {nameError}
                 </p>
@@ -135,7 +135,7 @@ export function SecretProviderDialog({
                 <p
                   id="secret-provider-account-error"
                   role="alert"
-                  className="text-xs text-destructive"
+                  className="text-xs text-destructive-foreground"
                 >
                   {accountError}
                 </p>

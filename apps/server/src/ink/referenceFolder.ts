@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { canonicalizePath, isDir, isPathInsideDir } from "./inkUtil.ts";
+import { canonicalizePath, existingPathInside, isDir, isFile } from "./inkUtil.ts";
 
 /**
  * A project may keep original aerospace or legacy blueprints and PDFs under a `reference/` (or
@@ -42,12 +42,17 @@ function classifyReferenceFile(name: string): ExtEntry | null {
   return VIEWABLE_EXTENSIONS.get(NodePath.extname(name).toLowerCase()) ?? null;
 }
 
-/** The absolute paths of each reference subfolder that exists under `projectRoot`. */
+/**
+ * The canonical absolute paths of each reference subfolder that exists under `projectRoot` and
+ * resolves strictly inside `projectRoot` (rejecting symlinks like `reference -> /outside`).
+ */
 function existingReferenceDirs(projectRoot: string): string[] {
+  const canonicalRoot = canonicalizePath(projectRoot);
   const dirs: string[] = [];
   for (const name of REFERENCE_FOLDER_NAMES) {
-    const candidate = NodePath.join(projectRoot, name);
-    if (isDir(candidate)) dirs.push(candidate);
+    const candidate = NodePath.join(canonicalRoot, name);
+    const realDir = existingPathInside(canonicalRoot, candidate);
+    if (realDir && isDir(realDir)) dirs.push(realDir);
   }
   return dirs;
 }
@@ -77,7 +82,7 @@ function naturalCompare(a: string, b: string): number {
  * metadata like `SHA256SUMS` or `.json` are skipped so the viewer never offers a blank card.
  */
 export function listReferenceFiles(projectRoot: string): ReferenceFileEntry[] {
-  const resolvedRoot = NodePath.resolve(projectRoot);
+  const resolvedRoot = canonicalizePath(projectRoot);
   if (!isDir(resolvedRoot)) return [];
   const out: ReferenceFileEntry[] = [];
   for (const dir of existingReferenceDirs(resolvedRoot)) {
@@ -92,9 +97,11 @@ export function listReferenceFiles(projectRoot: string): ReferenceFileEntry[] {
       const classified = classifyReferenceFile(name);
       if (!classified) continue;
       const full = NodePath.join(dir, name);
+      const realPath = existingPathInside(dir, full);
+      if (!realPath) continue;
       let stat: NodeFS.Stats;
       try {
-        stat = NodeFS.statSync(full);
+        stat = NodeFS.statSync(realPath);
       } catch {
         continue;
       }
@@ -127,7 +134,6 @@ function folderRank(relPath: string): number {
 export interface ResolvedReferenceFile {
   readonly absPath: string;
   readonly contentType: string;
-  readonly kind: ReferenceFileKind;
 }
 
 /**
@@ -140,7 +146,13 @@ export function resolveReferenceFile(
   projectRoot: string,
   relPath: string,
 ): ResolvedReferenceFile | null {
-  if (!relPath || relPath.includes("\0") || NodePath.isAbsolute(relPath)) return null;
+  if (
+    !relPath ||
+    relPath.includes("\0") ||
+    NodePath.isAbsolute(relPath) ||
+    /^[A-Za-z]:/.test(relPath)
+  )
+    return null;
   const resolvedRoot = canonicalizePath(projectRoot);
   if (!isDir(resolvedRoot)) return null;
   const joined = NodePath.join(resolvedRoot, relPath);
@@ -152,22 +164,9 @@ export function resolveReferenceFile(
   if (!base || base.startsWith(".")) return null;
   const classified = classifyReferenceFile(base);
   if (!classified) return null;
-  let realPath: string;
-  try {
-    realPath = NodeFS.realpathSync(beforeReal);
-  } catch {
+  const realPath = existingPathInside(resolvedRoot, beforeReal);
+  if (!realPath || !isFile(realPath)) return null;
+  if (!existingReferenceDirs(resolvedRoot).some((dir) => existingPathInside(dir, realPath)))
     return null;
-  }
-  // Must be a plain file.
-  try {
-    if (!NodeFS.statSync(realPath).isFile()) return null;
-  } catch {
-    return null;
-  }
-  // The real path (symlinks resolved) must stay strictly inside one of the reference subfolders.
-  const okFolder = existingReferenceDirs(resolvedRoot).some((dir) =>
-    isPathInsideDir(dir, realPath),
-  );
-  if (!okFolder) return null;
-  return { absPath: realPath, contentType: classified.contentType, kind: classified.kind };
+  return { absPath: realPath, contentType: classified.contentType };
 }

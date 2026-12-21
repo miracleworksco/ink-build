@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { textContrast } from "../../../test/contrast";
 import { fakeTimers, render } from "../../../test/render";
 import { InkMarkupControls } from "../InkMarkupOverlay";
 import { InkModelLoadingBar } from "../InkModelLoadingBar";
@@ -165,7 +166,7 @@ function StageControls() {
  * The viewport's overlay colorbar as it mounts beside the full-window canvas, with the inline
  * styles the vendored `ColorbarHud` gives it (title, then a 160px gradient with its tick labels).
  */
-function SimColorbar() {
+function SimColorbar({ title = "Speed (mm/s)" }: { title?: string }) {
   return (
     <div className="fixed inset-0 z-0">
       <div className="absolute inset-0">
@@ -185,7 +186,7 @@ function SimColorbar() {
             lineHeight: 1,
           }}
         >
-          <div>Speed (mm/s)</div>
+          <div>{title}</div>
           <div style={{ display: "flex", gap: 6, height: 160 }}>
             <div style={{ position: "relative", height: 160, minWidth: 36 }} />
             <div style={{ width: 10, height: 160 }} />
@@ -508,6 +509,28 @@ describe("Ink Build viewer framing", () => {
     await vi.waitFor(() => {
       expect(rectOf("[data-ink-stage-error]").width).toBeGreaterThanOrEqual(300);
     });
+  });
+
+  it("wraps a long scalar title inside even a narrow stage and shields it from the model", async () => {
+    await page.viewport(640, 600);
+    const title = "GearboxHousingOutletVelocity".repeat(3) + " (mm/s)";
+    await using screen = await render(
+      <Stage layout={{ sidebar: 120, rightPanel: 280 }} viewportRef={{ current: null }}>
+        <SimColorbar title={title} />
+      </Stage>,
+    );
+    const label = screen.getByText(title).element();
+    await vi.waitFor(() => {
+      const frame = rectOf("[data-ink-stage-frame-probe]");
+      const box = label.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(frame.left);
+      expect(box.right).toBeLessThanOrEqual(frame.right);
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    });
+    expect(getComputedStyle(label).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(textContrast(label)).toBeGreaterThanOrEqual(4.5);
+    expect(rectOf(".ink-sim-colorbar > :last-child").height).toBeLessThan(160);
+    expect(getComputedStyle(label).fontSize).toBe("11px");
   });
 
   it("keeps the overlay colorbar in the open stage's corner, clear of the panels, card and composer", async () => {

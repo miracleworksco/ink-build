@@ -42,7 +42,7 @@ export declare const ROUND_ONE_LAYER = 2147483648;
 /** The most bytes one binding of `device` may hold. */
 export declare function bindLimit(device: GPUDevice): number;
 /** `cam` (80 bytes): the eye, its right, up and (jittered) forward, the lens, and the pixels drawn. */
-export declare function packCam(eye: V3, r: V3, u: V3, f: V3, lensScale: number, aspect: number, w: number, h: number): ArrayBuffer;
+export declare function packCam(eye: V3, r: V3, u: V3, f: V3, lensScale: number, aspect: number, w: number, h: number, orthoDistance?: number): ArrayBuffer;
 /** `round` (48 bytes): the rows `[y0, y0 + rows)` a band draws, its switches (`ROUND_*`) and LOD radius. */
 export declare function packRound(y0: number, rows: number, frame?: Frame): ArrayBuffer;
 /** `lay` (48 bytes): where the scene's sections are in `geo` and the tables, and `sum` in `image`. */

@@ -334,7 +334,7 @@ export function ArchivedThreadsPanel() {
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
-        className="rounded-none"
+        className="rounded-none wrap-anywhere"
         onContextMenu={(event) => {
           event.preventDefault();
           void handleContextMenu(
@@ -345,8 +345,10 @@ export function ArchivedThreadsPanel() {
         }}
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
-          <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
+          <span>
+            {hasMultipleEnvironments ? (
+              <span className="block">{thread.environmentLabel}</span>
+            ) : null}
             <T>
               Archived{" "}
               <Var>
@@ -410,7 +412,7 @@ export function ArchivedThreadsPanel() {
               <PageEmptyTile
                 icon={<CheckCheckIcon />}
                 title={gt`Settled threads`}
-                description={gt`Cleared from Settled.`}
+                description={gt`Clear a thread from Settled to archive it.`}
               />
             </PageEmptyTiles>
           </PageEmptyState>
@@ -433,7 +435,22 @@ export function ArchivedThreadsPanel() {
                   : gt`Could not load archived threads`}
               </span>
             }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
+            description={
+              isLoadingArchive ? (
+                gt`Checking connected environments.`
+              ) : (
+                <span role="alert" className="wrap-anywhere text-error-foreground">
+                  {archiveError}
+                </span>
+              )
+            }
+            control={
+              !isLoadingArchive && (
+                <Button size="sm" variant="outline" onClick={() => refreshArchivedThreads()}>
+                  <T>Try again</T>
+                </Button>
+              )
+            }
           />
         </SettingsSection>
       ) : (
@@ -496,7 +513,15 @@ export function ArchivedThreadsPanel() {
             </div>
           ) : (
             filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
-              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
+              <SettingsSection
+                key={key}
+                title={
+                  <span dir={textDirection(title)} className="wrap-anywhere">
+                    {title}
+                  </span>
+                }
+                icon={<ProjectFavicon project={project} />}
+              >
                 {Array.from(
                   { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
                   (_, chunkIndex) => {

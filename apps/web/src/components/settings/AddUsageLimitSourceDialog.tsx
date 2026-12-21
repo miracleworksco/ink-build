@@ -38,6 +38,8 @@ export function AddUsageLimitSourceDialog({
   const gt = useGT();
   const formId = useId();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "failed">("idle");
+  const saving = saveState === "saving";
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
   const secretSources = useSecretSources(environmentId);
@@ -47,16 +49,17 @@ export function AddUsageLimitSourceDialog({
   const trimmedUrl = url.trim();
   const http = kind === "http";
   const endpoint = parseUrl(trimmedUrl);
-  const canSave =
-    keyValid &&
-    (http
-      ? endpoint !== null &&
-        /^https?:$/.test(endpoint.protocol) &&
-        !endpoint.username &&
-        !endpoint.password
-      : trimmedUrl.length > 0 && managementKey !== "");
+  const urlError =
+    !endpoint || !/^https?:$/.test(endpoint.protocol)
+      ? gt`Enter a full HTTP or HTTPS URL, including the protocol.`
+      : endpoint.username || endpoint.password
+        ? gt`Remove the username and password from the URL.`
+        : null;
+  const showUrlError = trimmedUrl !== "" && urlError !== null;
+  const canSave = keyValid && !urlError && (http || managementKey !== "");
 
   const reset = () => {
+    setSaveState("idle");
     setLabel("");
     setUrl("");
     setKeyDraft("");
@@ -64,32 +67,43 @@ export function AddUsageLimitSourceDialog({
   };
 
   const save = () => {
-    if (!canSave) return;
+    if (!canSave || saving) return;
+    setSaveState("saving");
     const id = sourceIdFromUrl(trimmedUrl, sources, kind);
-    updateSettings({
-      usageLimitSources: {
-        [id]: {
-          kind,
-          ...(label.trim() ? { label: label.trim() } : {}),
-          url: trimmedUrl,
-          managementKey,
-          enabled: true,
+    updateSettings(
+      {
+        usageLimitSources: {
+          [id]: {
+            kind,
+            ...(label.trim() ? { label: label.trim() } : {}),
+            url: trimmedUrl,
+            managementKey,
+            enabled: true,
+          },
         },
       },
-    });
-    reset();
-    onOpenChange(false);
+      {
+        onSaved: () => {
+          reset();
+          onOpenChange(false);
+        },
+        onFailed: () => {
+          setSaveState("failed");
+        },
+      },
+    );
   };
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (saving) return;
         if (!next) reset();
         onOpenChange(next);
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="max-w-md" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>
             {http ? <T>Add an HTTP quota source</T> : <T>Add a CLIProxyAPI hub</T>}
@@ -101,8 +115,8 @@ export function AddUsageLimitSourceDialog({
               </T>
             ) : (
               <T>
-                Show the quota of every Codex, Claude, and Grok account the hub pools, next to the
-                providers on <Var>{environmentLabel}</Var>. The key stays on that server.
+                Show usage limits for pooled Codex, Claude, and Grok accounts on{" "}
+                <Var>{environmentLabel}</Var>. The key stays on that server.
               </T>
             )}
           </DialogDescription>
@@ -122,11 +136,25 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-url"
-                placeholder="https://hub.example.ts.net:8318"
+                disabled={saving}
+                placeholder={http ? "https://example.com/quota" : "https://hub.example.ts.net:8318"}
+                inputMode="url"
+                spellCheck={false}
+                aria-invalid={showUrlError}
+                aria-describedby={showUrlError ? "usage-source-url-error" : undefined}
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
                 autoFocus
               />
+              {showUrlError ? (
+                <p
+                  id="usage-source-url-error"
+                  role="status"
+                  className="text-xs text-error-foreground"
+                >
+                  {urlError}
+                </p>
+              ) : null}
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="usage-source-key">
@@ -134,6 +162,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <SecretSourceInput
                 id="usage-source-key"
+                disabled={saving}
                 aria-label={http ? gt`Bearer token (optional)` : gt`Management key`}
                 value={keyDraft}
                 sources={secretSources}
@@ -149,17 +178,24 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-label"
+                disabled={saving}
                 dir="auto"
-                placeholder={gt`Defaults to the hub's host name`}
+                placeholder={gt`Defaults to the source URL`}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />
             </div>
+            {saveState === "failed" ? (
+              <p role="alert" className="text-xs text-error-foreground">
+                <T>Could not save this source. Your changes are still here. Try again.</T>
+              </p>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button
             variant="outline"
+            disabled={saving}
             onClick={() => {
               reset();
               onOpenChange(false);
@@ -167,8 +203,8 @@ export function AddUsageLimitSourceDialog({
           >
             <T>Cancel</T>
           </Button>
-          <Button type="submit" form={formId} disabled={!canSave}>
-            {http ? <T>Add source</T> : <T>Add hub</T>}
+          <Button type="submit" form={formId} disabled={!canSave || saving}>
+            {saving ? <T>Saving…</T> : http ? <T>Add source</T> : <T>Add hub</T>}
           </Button>
         </DialogFooter>
       </DialogPopup>

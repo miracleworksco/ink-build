@@ -309,11 +309,11 @@ export interface AsyncOverlayJobHooks {
 
 export interface OverlayBridge {
   readonly available: (ctx: OverlayContext) => Promise<BridgeAnswer>;
-  readonly runVerify: (ctx: OverlayContext, engine: EngineRequest) => Promise<BridgeAnswer>;
   /**
    * Starts verification asynchronously (returning `202 { jobId }` immediately) unless already
    * cached in the engine (returns `200 { overlay }`). Progress and completion are emitted as
-   * `overlay_progress` / `overlay_ready` / `overlay_failed` SSE events.
+   * `overlay_progress` / `overlay_ready` / `overlay_failed` SSE events. Jobs for the same scene
+   * share one `ink verify` run, which stops only when every one of them is cancelled.
    */
   readonly startVerify: (
     ctx: OverlayContext,
@@ -327,6 +327,13 @@ export interface OverlayBridge {
   ) => Promise<BridgeAnswer>;
   /** Cancels either an active server-side verify job or an engine solve job by ID. */
   readonly cancelJob: (jobId: string, engine: EngineRequest) => Promise<BridgeAnswer>;
+}
+
+/** One run shared by every request for the same key while it is in flight. */
+interface SharedRun {
+  readonly answer: Promise<BridgeAnswer>;
+  readonly abort: AbortController;
+  subscribers: number;
 }
 
 export interface OverlayBridgeOptions {
@@ -346,7 +353,7 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
   const env = options.env ?? process.env;
   const tmpDir = options.tmpDir ?? (() => NodeOS.tmpdir());
   const overlayCache = new Map<string, CachedOverlay>();
-  const inFlight = new Map<string, Promise<BridgeAnswer>>();
+  const inFlight = new Map<string, SharedRun>();
   const activeVerifyJobs = new Map<string, { readonly cancel: () => void }>();
 
   const revisionKey = (ctx: OverlayContext & { readonly fileAbs: string }) =>
@@ -362,12 +369,36 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
   const engineHolds = (ctx: OverlayContext, id: string) =>
     ctx.overlayIds === undefined || ctx.overlayIds.includes(id);
 
-  const once = (key: string, run: () => Promise<BridgeAnswer>): Promise<BridgeAnswer> => {
-    const pending = inFlight.get(key);
-    if (pending) return pending;
-    const promise = run().finally(() => inFlight.delete(key));
-    inFlight.set(key, promise);
-    return promise;
+  /**
+   * Joins the run in flight for `key`, or starts one. `leave` withdraws this subscriber; the last
+   * one to leave aborts the run, and a later request starts afresh rather than joining it.
+   */
+  const once = (key: string, run: (signal: AbortSignal) => Promise<BridgeAnswer>) => {
+    let shared = inFlight.get(key);
+    if (!shared) {
+      const abort = new AbortController();
+      const entry: SharedRun = {
+        answer: run(abort.signal).finally(() => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+        }),
+        abort,
+        subscribers: 0,
+      };
+      inFlight.set(key, entry);
+      shared = entry;
+    }
+    const joined = shared;
+    joined.subscribers += 1;
+    let left = false;
+    const leave = () => {
+      if (left) return;
+      left = true;
+      joined.subscribers -= 1;
+      if (joined.subscribers > 0) return;
+      joined.abort.abort();
+      if (inFlight.get(key) === joined) inFlight.delete(key);
+    };
+    return { answer: joined.answer, leave };
   };
 
   /**
@@ -418,12 +449,14 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
   const verifyNow = async (
     ctx: OverlayContext & { readonly fileAbs: string },
     engine: EngineRequest,
+    signal?: AbortSignal,
   ): Promise<BridgeAnswer & { readonly cached?: CachedOverlay }> => {
     const command = verifyCommand(ctx, env);
     if (!command) return bridgeFailure(501, "Install the Ink Verify plugin to see checks in 3D.");
     const dir = await NodeFS.promises.mkdtemp(NodePath.join(tmpDir(), "ink-verify-"));
     const reportPath = NodePath.join(dir, "report.json");
     try {
+      signal?.throwIfAborted();
       const beforeSource = inkSourceIdentity(ctx.fileAbs, { env });
       if (ctx.sourceIdentity != null && beforeSource !== ctx.sourceIdentity) {
         return bridgeFailure(409, STALE_REPORT);
@@ -440,7 +473,11 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
           reportPath,
           "--json",
         ],
-        { cwd: ctx.project ?? NodePath.dirname(ctx.fileAbs), timeoutMs: VERIFY_TIMEOUT_MS },
+        {
+          cwd: ctx.project ?? NodePath.dirname(ctx.fileAbs),
+          timeoutMs: VERIFY_TIMEOUT_MS,
+          ...(signal ? { signal } : {}),
+        },
       );
       if (run.timedOut) return bridgeFailure(504, "Ink Verify timed out.");
       // If disk sources changed while `ink-verify` ran, refuse to stamp the engine's prior identity.
@@ -477,10 +514,36 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
         }
         return bridgeFailure(422, message);
       }
+      // The child may already have exited when cancellation arrives during the report read.
+      signal?.throwIfAborted();
       return await register(ctx, engine, report, clearanceTitle(stdoutEnvelope));
     } finally {
       await NodeFS.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
+  };
+
+  /** The scene's cache key and a cached report the engine still holds, if any. */
+  const lookup = (ctx: OverlayContext & { readonly fileAbs: string }) => {
+    const key = `verify\0${revisionKey(ctx)}`;
+    const cached = overlayCache.get(key);
+    const hit = cached && engineHolds(ctx, cached.summary.id) ? cached.summary : null;
+    return { key, cached, hit };
+  };
+
+  /** Re-registers a cached report or runs `ink verify`, then updates the cache from the answer. */
+  const produce = async (
+    ctx: OverlayContext & { readonly fileAbs: string },
+    engine: EngineRequest,
+    key: string,
+    cached: CachedOverlay | undefined,
+    signal?: AbortSignal,
+  ): Promise<BridgeAnswer> => {
+    const answer = cached?.json
+      ? await register(ctx, engine, cached.json)
+      : await verifyNow(ctx, engine, signal);
+    if (answer.cached && !signal?.aborted) remember(overlayCache, key, answer.cached);
+    else if (answer.status === 409) overlayCache.delete(key);
+    return { status: answer.status, body: answer.body };
   };
 
   return {
@@ -489,44 +552,27 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
       body: { studies: ctx.fileAbs ? formatStudyDescriptors(ctx.studies ?? []) : [] },
     }),
 
-    runVerify: (ctx, engine) => {
-      const fileAbs = ctx.fileAbs;
-      if (!fileAbs) return Promise.resolve(bridgeFailure(404, "Open a model to run checks."));
-      const key = `verify\0${revisionKey({ ...ctx, fileAbs })}`;
-      return once(key, async () => {
-        const cached = overlayCache.get(key);
-        if (cached && engineHolds(ctx, cached.summary.id)) {
-          return { status: 200, body: { overlay: cached.summary } };
-        }
-        const answer = cached?.json
-          ? await register(ctx, engine, cached.json)
-          : await verifyNow({ ...ctx, fileAbs }, engine);
-        if (answer.cached) remember(overlayCache, key, answer.cached);
-        else if (answer.status === 409) overlayCache.delete(key);
-        return { status: answer.status, body: answer.body };
-      });
-    },
-
     startVerify: async (ctx, engine, hooks) => {
       const fileAbs = ctx.fileAbs;
       if (!fileAbs) return bridgeFailure(404, "Open a model to run checks.");
-      const key = `verify\0${revisionKey({ ...ctx, fileAbs })}`;
-      const cached = overlayCache.get(key);
-      if (cached && engineHolds(ctx, cached.summary.id)) {
-        return { status: 200, body: { overlay: cached.summary } };
-      }
+      const scene = { ...ctx, fileAbs };
+      const { key, cached, hit } = lookup(scene);
+      if (hit) return { status: 200, body: { overlay: hit } };
       if (!cached?.json && !verifyCommand(ctx, env)) {
         return bridgeFailure(501, "Install the Ink Verify plugin to see checks in 3D.");
       }
 
       const jobId = `verify-${NodeCrypto.randomUUID().replace(/-/g, "")}`;
-      let cancelled = false;
+      const run = once(key, (signal) => produce(scene, engine, key, cached, signal));
       const releaseJob = hooks.trackJob?.();
+      let cancelled = false;
       activeVerifyJobs.set(jobId, {
         cancel: () => {
           if (cancelled) return;
           cancelled = true;
           activeVerifyJobs.delete(jobId);
+          // The last job to leave stops `ink verify` now rather than at its timeout.
+          run.leave();
           hooks.emitEvent({
             type: "overlay_failed",
             jobId,
@@ -543,53 +589,43 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
         message: "Running Ink Verify…",
       });
 
-      void (async () => {
-        try {
-          const answer = cached?.json
-            ? await register(ctx, engine, cached.json)
-            : await verifyNow({ ...ctx, fileAbs }, engine);
-          // Evict a rejected cached report even if the job was cancelled before the 409 arrived.
-          if (answer.status === 409) overlayCache.delete(key);
-          if (cancelled) return;
-          activeVerifyJobs.delete(jobId);
-          if (answer.cached) remember(overlayCache, key, answer.cached);
-          const body = isRecord(answer.body) ? answer.body : null;
-          const overlay = answer.status === 200 && body ? asSummary(body.overlay) : null;
-          if (overlay) {
-            hooks.emitEvent({ type: "overlay_ready", jobId, overlay });
-          } else if (answer.status === 409) {
-            // Superseded by a newer scene, not a failure worth a toast.
+      void run.answer
+        .then(
+          (answer) => {
+            if (cancelled) return;
+            activeVerifyJobs.delete(jobId);
+            const body = isRecord(answer.body) ? answer.body : null;
+            const overlay = answer.status === 200 && body ? asSummary(body.overlay) : null;
+            if (overlay) {
+              hooks.emitEvent({ type: "overlay_ready", jobId, overlay });
+            } else if (answer.status === 409) {
+              // Superseded by a newer scene, not a failure worth a toast.
+              hooks.emitEvent({
+                type: "overlay_failed",
+                jobId,
+                error: STALE_REPORT,
+                cancelled: true,
+              });
+            } else {
+              const errMsg =
+                typeof body?.error === "string"
+                  ? body.error
+                  : `Verification failed (${answer.status}).`;
+              hooks.emitEvent({ type: "overlay_failed", jobId, error: errMsg, cancelled: false });
+            }
+          },
+          (error: unknown) => {
+            if (cancelled) return;
+            activeVerifyJobs.delete(jobId);
             hooks.emitEvent({
               type: "overlay_failed",
               jobId,
-              error: STALE_REPORT,
-              cancelled: true,
-            });
-          } else {
-            const errMsg =
-              typeof body?.error === "string"
-                ? body.error
-                : `Verification failed (${answer.status}).`;
-            hooks.emitEvent({
-              type: "overlay_failed",
-              jobId,
-              error: errMsg,
+              error: formatInkError(error),
               cancelled: false,
             });
-          }
-        } catch (error) {
-          if (cancelled) return;
-          activeVerifyJobs.delete(jobId);
-          hooks.emitEvent({
-            type: "overlay_failed",
-            jobId,
-            error: formatInkError(error),
-            cancelled: false,
-          });
-        } finally {
-          releaseJob?.();
-        }
-      })();
+          },
+        )
+        .finally(() => releaseJob?.());
 
       return { status: 202, body: { jobId, status: "accepted" } };
     },
@@ -637,7 +673,7 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
           return engineFailure(result, req.flow ? "Solving the flow" : "Solving the study");
         remember(overlayCache, key, { summary });
         return { status: 200, body: { overlay: summary } };
-      });
+      }).answer;
     },
 
     cancelJob: async (jobId, engine) => {

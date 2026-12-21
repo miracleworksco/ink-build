@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   MAX_CODE_FONT_SIZE,
@@ -461,6 +461,7 @@ function FontFamilySettingsRow({
     const committed = pending !== null && pending.value === value && commitDraft(draft);
     if (committed || draftTrimmed === value) setDraft(draftTrimmed);
   };
+  const errorId = useId();
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
   const resetToDefault = () => {
     cancelPendingCommit();
@@ -489,6 +490,7 @@ function FontFamilySettingsRow({
         size="sm"
         aria-label={gt`${{ title }} family`}
         aria-invalid={draftPending || undefined}
+        aria-describedby={draftPending ? errorId : undefined}
         autoCapitalize="off"
         autoComplete="off"
         className="min-w-0 flex-1"
@@ -539,7 +541,9 @@ function FontFamilySettingsRow({
     );
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
-      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
+      <div className="min-w-36 flex-1 @min-[32rem]/settings-row:w-56 @min-[32rem]/settings-row:flex-none">
+        {familyControl}
+      </div>
       <Select
         value={String(size.value)}
         onValueChange={(next) => {
@@ -550,7 +554,7 @@ function FontFamilySettingsRow({
           }
         }}
       >
-        <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
+        <SelectTrigger size="sm" className="w-22 min-w-0! shrink-0" aria-label={size.label}>
           <SelectValue>{size.value} px</SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -573,7 +577,22 @@ function FontFamilySettingsRow({
       resetAction={resetAction}
       control={control}
     >
-      {preview}
+      {draftPending && fontEnumeration.status !== "granted" ? (
+        <>
+          <p
+            id={errorId}
+            role="alert"
+            className="mt-1 text-end text-xs text-destructive wrap-anywhere"
+          >
+            {requireMonospace && isFontFamilyAvailable(draftTrimmed)
+              ? gt`"${{ font: draftTrimmed }}" isn't monospace`
+              : gt`The font is unavailable.`}
+          </p>
+          {preview}
+        </>
+      ) : (
+        preview
+      )}
     </SettingsRow>
   );
 }

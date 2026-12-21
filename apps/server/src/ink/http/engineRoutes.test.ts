@@ -13,7 +13,7 @@ import { makeExportBridge } from "../export.ts";
 import { scanProjectArtifacts } from "../exportFiles.ts";
 import type { OverlayContext } from "../overlays.ts";
 import { makeProcurementBridge, type ProcurementContext } from "../procurement.ts";
-import { createTempDirTracker } from "../testHelpers.ts";
+import { cliRun, createTempDirTracker, ownerSession } from "../testHelpers.ts";
 import { engineBundlePath, switchProject } from "./engineRoutes.ts";
 import { makeOverlayExportHandlers } from "./overlaysAndExport.ts";
 import {
@@ -148,12 +148,31 @@ describe("switchProject", () => {
       }),
   );
 
+  it.effect("rejects an escaping explicit model before switching the engine", () =>
+    Effect.gen(function* () {
+      const project = makeTempDir();
+      const outside = makeTempDir();
+      NodeFS.writeFileSync(NodePath.join(outside, "model.ink"), "(assembly secret)");
+      NodeFS.symlinkSync(outside, NodePath.join(project, "parts"));
+      const { handle, calls } = fakeEngine({});
+      const response = yield* switchProject(
+        handle,
+        JSON.stringify({ project, model: "parts/model.ink" }),
+      );
+      expect(response.status).toBe(403);
+      expect(calls).toEqual([]);
+    }),
+  );
+
   it.effect("falls back to the engine's catalog entry when disk scan finds nothing", () =>
     Effect.gen(function* () {
       // Opened through a symlink, like macOS temp folders (/var -> /private/var).
       const project = NodePath.join(makeTempDir(), "linked-project");
       NodeFS.symlinkSync(makeTempDir(), project, "junction");
-      const catalogModel = NodePath.join(project, "nested", "arbor.ink");
+      // A real model deeper than Home's shallow scan.
+      const catalogModel = NodePath.join(project, "nested", "parts", "arbor.ink");
+      NodeFS.mkdirSync(NodePath.dirname(catalogModel), { recursive: true });
+      NodeFS.writeFileSync(catalogModel, "(assembly arbor)");
       const { handle, calls } = fakeEngine({
         project,
         file: null,
@@ -289,12 +308,12 @@ it.effect(
       NodeFS.writeFileSync(NodePath.join(project, "next", "wiring.html"), "project sheet");
       const oldId = scanProjectArtifacts(old, null)[0]!.artifact.id;
       const handlers = makeOverlayExportHandlers({
-        auth: { getSessionState: () => Effect.succeed({ authenticated: true }) },
+        auth: { getSessionState: () => Effect.succeed(ownerSession) },
         signer: Option.none(),
         exporter: makeExportBridge({
           runCli: async (_cli, args) => {
             if (args[0] === "mesh") NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "mesh");
-            return { code: 0, stdout: "{}", stderr: "", timedOut: false };
+            return cliRun("{}");
           },
         }),
       } as unknown as InkHttpDeps);
@@ -342,6 +361,29 @@ it.effect(
         artifact: 404,
         run: 200,
       });
+
+      // Cross-project exportFile isolation and sandboxed CSP headers on exported downloads.
+      const runBody = (yield* Effect.promise(() => HttpServerResponse.toWeb(run).json())) as {
+        files: Array<{ downloadUrl: string }>;
+      };
+      const fileId = new URLSearchParams(runBody.files[0]!.downloadUrl.split("?", 2)[1]).get("id")!;
+      const otherProject = makeTempDir();
+      const ownHandle = { projectRoot: project } as unknown as EngineHandle;
+      const otherHandle = { projectRoot: otherProject } as unknown as EngineHandle;
+      const crossProjectFile = yield* handlers.exportFile(
+        otherHandle,
+        "proj-other",
+        request(`file?id=${encodeURIComponent(fileId)}`),
+      );
+      expect(crossProjectFile.status).toBe(404);
+      const ownProjectFile = yield* handlers.exportFile(
+        ownHandle,
+        "proj-own",
+        request(`file?id=${encodeURIComponent(fileId)}`),
+      );
+      expect(ownProjectFile.status).toBe(200);
+      expect(ownProjectFile.headers["x-content-type-options"]).toBe("nosniff");
+      expect(ownProjectFile.headers["content-security-policy"]).toContain("sandbox");
     }),
 );
 
@@ -359,7 +401,7 @@ it.effect(
         return { status: 200, body: {} };
       };
       const handlers = makeOverlayExportHandlers({
-        auth: { getSessionState: () => Effect.succeed({ authenticated: true }) },
+        auth: { getSessionState: () => Effect.succeed(ownerSession) },
         signer: Option.none(),
         procurement: { bom: record, plan: record, exportPacket: record },
       } as unknown as InkHttpDeps);
@@ -387,7 +429,7 @@ it.effect("refuses a live quote for a model the server has already switched away
     const engine = switchedEngine(project, confirmed, current);
     const runs: Array<readonly string[]> = [];
     const handlers = makeOverlayExportHandlers({
-      auth: { getSessionState: () => Effect.succeed({ authenticated: true }) },
+      auth: { getSessionState: () => Effect.succeed(ownerSession) },
       signer: Option.none(),
       procurement: makeProcurementBridge(async (_cli, args) => {
         if (args[1] !== "--version") runs.push(args);

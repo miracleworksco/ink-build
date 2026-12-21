@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 
+import { toastManager } from "../components/ui/toast";
 import { render } from "../../test/render";
 import { InkSectionCutBar } from "./InkSectionCutBar";
 import { useInkSectionCutStore } from "./inkSectionCut";
@@ -18,9 +19,10 @@ function fakeViewport(camera: { yaw: number; pitch: number; eye: number[] }) {
     player: {
       getCameraState: () => ({ ...camera, center: [0, 0, 0], radius: 300, time: 0 }),
       state: {
+        bundle: { manifest: { lo: [-20, 0, 10], hi: [340, 162, 62] } },
         sweptBounds: () => [
-          [-20, 0, 10],
-          [340, 162, 62],
+          [-30, -5, 0],
+          [400, 200, 80],
         ],
       },
     },
@@ -42,6 +44,29 @@ function stageRefs(viewport: ViewportHandle) {
 }
 
 describe("view cube", () => {
+  it("copies the viewport PNG on click and downloads the same image from the menu", async () => {
+    const { viewport } = fakeViewport({ yaw: 0, pitch: 0, eye: [1, 0, 0] });
+    const image = new Blob(["pixels"], { type: "image/png" });
+    const capture = vi.fn(async () => image);
+    Object.assign(viewport.player, { captureCanvasPng: capture });
+    using write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined);
+    using toast = vi.spyOn(toastManager, "add").mockReturnValue("snapshot");
+    using download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    using url = vi.spyOn(URL, "createObjectURL");
+    await using view = await render(
+      <InkViewCube viewportRef={{ current: viewport }} onSetView={vi.fn()} onResetView={vi.fn()} />,
+    );
+    await view.getByRole("button", { name: "Copy image" }).click();
+    const png = await write.mock.calls[0]![0][0]!.getType("image/png");
+    expect(await png.text()).toBe("pixels");
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Viewport image copied" }));
+    await view.getByRole("button", { name: "Snapshot options" }).click();
+    await page.getByRole("menuitem", { name: "Save PNG…" }).click();
+    expect(url).toHaveBeenCalledWith(image);
+    expect(download.mock.instances[0]).toMatchObject({ download: "viewport.png" });
+    expect(capture).toHaveBeenCalledTimes(2);
+  });
+
   it("turns with the camera and flies to faces, corners and Home", async () => {
     await page.viewport(1000, 700);
     const camera = { yaw: -55, pitch: 30, eye: [170, -245, 150] };
@@ -94,6 +119,9 @@ describe("view cube", () => {
       .filter((button) => button.tabIndex === 0)
       .map((button) => button.getAttribute("aria-label"));
     expect(focusable).toEqual(["Front view"]);
+    expect(
+      document.querySelectorAll('[data-ink-view-cube-hotspot="face"][aria-hidden="true"]'),
+    ).toHaveLength(5);
 
     // Hovering the cube shows Home beside it.
     const home = view.getByRole("button", { name: "Home view" });
@@ -143,6 +171,11 @@ describe("view cube", () => {
     lane.style.display = "block";
     await expect.poll(() => Math.round(box().top)).toBe(64 + 36 + 12);
 
+    // The cube itself clears this row, but the camera tools below it would collide.
+    const item = document.querySelector<HTMLElement>("[data-lane-item]")!;
+    item.style.marginTop = "90px";
+    await expect.poll(() => box().top).toBe(item.getBoundingClientRect().bottom + 12);
+
     // Home tucks onto the cube's top-left corner.
     const home = document
       .querySelector<HTMLElement>("[data-ink-view-cube-home]")!
@@ -171,16 +204,23 @@ describe("section cut", () => {
     useInkSectionCutStore.getState().toggle();
     await expect.element(view.getByRole("toolbar", { name: "Section cut" })).toBeVisible();
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 81, 0], normal: [0, 1, 0] });
-    await expect.element(view.getByText("0.0 mm")).toBeVisible();
+    await expect.element(view.getByText("81 mm")).toBeVisible();
 
     const slider = view.getByRole("slider", { name: "Section position along Y" });
     await slider.click();
     await userEvent.keyboard("{End}");
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, 1, 0] });
-    await expect.element(view.getByText("+81.0 mm")).toBeVisible();
+    await expect.element(view.getByText("162 mm")).toBeVisible();
 
     await view.getByRole("button", { name: "Flip section" }).click();
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, -1, 0] });
+
+    await view.getByRole("button", { name: "Reset section cut" }).click();
+    expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 81, 0], normal: [0, 1, 0] });
+    await expect.element(slider).toHaveAttribute("aria-valuetext", "81 mm");
+    slider.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(slider).toHaveAttribute("aria-valuetext", "81.4 mm");
 
     // Z re-centres on the box, keeping the half below a camera that looks down.
     await view.getByRole("button", { name: "Cut across Z" }).click();

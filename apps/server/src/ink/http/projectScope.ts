@@ -4,12 +4,14 @@ import type * as Scope from "effect/Scope";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { ENGINE_JSON_POST_ROUTES, type EngineHandlers } from "./engineRoutes.ts";
+import type { makePrintRoutes } from "./printRoutes.ts";
 import type { OverlayExportHandlers } from "./overlaysAndExport.ts";
+import type { InkShareHandlers } from "./shareRoutes.ts";
 import {
-  NO_STORE,
+  decodeSingleSegment,
+  jsonError,
   parseProjectScopedInkPath,
-  requireAuthenticatedSession,
-  unauthorized,
+  authorizeSession,
   type EngineHandle,
   type InkHttpDeps,
   type Request,
@@ -29,6 +31,8 @@ export function makeProjectScopedDispatcher(
   deps: InkHttpDeps,
   engineHandlers: EngineHandlers,
   h: OverlayExportHandlers,
+  print: ReturnType<typeof makePrintRoutes>["handle"],
+  shareHandlers: InkShareHandlers,
 ) {
   const { auth, engine, resolveProjectRoot } = deps;
   const e = engineHandlers;
@@ -43,7 +47,7 @@ export function makeProjectScopedDispatcher(
     "/overlays/available": (handle, _id, r) => h.overlaysAvailable(handle, r),
     "/export/options": (handle, id, r) => h.exportOptions(handle, id, r),
     "/export/artifact": (handle, id, r) => h.exportArtifact(handle, id, r),
-    "/export/file": (_handle, id, r) => h.exportFile(id, r),
+    "/export/file": (handle, id, r) => h.exportFile(handle, id, r),
     "/bom": (handle, id, r) => h.bom(handle, id, r),
     "/part-thumbnail": (handle, id, r) => h.partThumbnail(handle, id, r),
   };
@@ -60,16 +64,14 @@ export function makeProjectScopedDispatcher(
     "/export/run": (handle, id, r) => h.exportRun(handle, id, r),
     "/buy/plan": (handle, id, r) => h.buyPlan(handle, id, r),
     "/buy/export": (handle, id, r) => h.buyExport(handle, id, r),
+    "/share": (handle, _id, r) => shareHandlers.createShare(handle, r),
   };
 
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const parsed = parseProjectScopedInkPath(request.url);
     if (!parsed) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "Invalid project-scoped Ink path." },
-        { status: 400, headers: NO_STORE },
-      );
+      return jsonError(400, "Invalid project-scoped Ink path.");
     }
     const { projectId, subPath } = parsed;
     const method = request.method;
@@ -77,15 +79,21 @@ export function makeProjectScopedDispatcher(
     if (!workspaceRoot) {
       // Verify session before leaking project existence on non-signed routes.
       if (!(method === "GET" && SIGNED_GET_ROUTES.has(subPath))) {
-        const authenticated = yield* requireAuthenticatedSession(auth, request);
-        if (!authenticated) return unauthorized();
+        const denied = yield* authorizeSession(auth, request, null);
+        if (denied) return denied;
       }
-      return HttpServerResponse.jsonUnsafe(
-        { error: `Unknown project: ${projectId}` },
-        { status: 404, headers: NO_STORE },
-      );
+      return jsonError(404, `Unknown project: ${projectId}`);
     }
     const handle = engine.forProject(workspaceRoot);
+    if (subPath.startsWith("/print/")) {
+      return yield* print(
+        handle,
+        projectId,
+        request,
+        subPath.slice("/print/".length),
+        workspaceRoot,
+      );
+    }
     const projectPrefix = `/api/ink/p/${encodeURIComponent(projectId)}`;
     const overlayPrefix = `${projectPrefix}/overlay/`;
     const snapshotPrefix = `${projectPrefix}/snapshot-bundle/`;
@@ -103,7 +111,8 @@ export function makeProjectScopedDispatcher(
     if (method === "POST") {
       const route = exactPost[subPath];
       if (route) return yield* route(handle, projectId, request);
-      if (JSON_POST_ROUTES.has(subPath)) return yield* e.handleJsonPost(handle, request, subPath);
+      if (JSON_POST_ROUTES.has(subPath))
+        return yield* e.handleJsonPost(handle, request, subPath, handle.projectRoot);
       if (subPath.startsWith("/overlay/")) {
         return yield* h.overlayPostSubpath(handle, request, overlayPrefix);
       }
@@ -113,6 +122,12 @@ export function makeProjectScopedDispatcher(
       if (subPath === "/overlay") return yield* h.overlaysClear(handle, request);
       if (subPath.startsWith("/overlay/")) {
         return yield* h.overlayDelete(handle, request, overlayPrefix);
+      }
+      if (subPath.startsWith("/share/")) {
+        return yield* shareHandlers.deleteShare(
+          request,
+          decodeSingleSegment(subPath.slice("/share/".length)),
+        );
       }
     }
 

@@ -13,7 +13,7 @@ import type * as Electron from "electron";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import * as DesktopAppImageRelaunch from "../appImageRelaunch.ts";
+import * as DesktopAppImageRelaunch from "./DesktopAppImageRelaunch.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
@@ -405,6 +405,63 @@ describe("DesktopLifecycle", () => {
           assert.equal(prevented, 4);
         }),
       ).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("absorbs activate failures and still quits if before-quit flush defects", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const quitRequested = yield* Deferred.make<void>();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "darwin",
+        isDevelopment: false,
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Deferred.succeed(quitRequested, undefined).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(
+          layerDesktopWindow({
+            activate: Effect.die(new Error("window creation failed")),
+            flushMainWindowBounds: Effect.die(new Error("bounds flush crashed")),
+          }),
+        ),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          yield* lifecycle.register;
+
+          appListeners.get("activate")?.();
+          appListeners.get("before-quit")?.({ preventDefault: () => undefined } as Electron.Event);
+          yield* Deferred.await(quitRequested);
+          yield* Effect.yieldNow;
+          yield* Effect.promise(() => Promise.resolve());
+
+          assert.deepEqual(unhandled, []);
+        }),
+      ).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            process.removeListener("unhandledRejection", onUnhandled);
+          }),
+        ),
+      );
     }),
   );
 });

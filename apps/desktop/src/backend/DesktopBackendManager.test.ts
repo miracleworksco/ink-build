@@ -398,15 +398,20 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect("reports child exit before waiting for trailing output to drain", () =>
+  it.effect("reports exit and stops accepting readiness while trailing output drains", () =>
     Effect.gen(function* () {
       const exitObserved = yield* Deferred.make<void>();
       const finishOutputDrain = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
       const layerSpawner = Layer.succeed(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make(() =>
           Effect.succeed(
             makeProcess({
+              getOutputFd: (fd) =>
+                Stream.fromEffect(Deferred.await(exitObserved)).pipe(
+                  Stream.flatMap(() => readyControlChannel(fd)),
+                ),
               stdout: Stream.fromEffect(
                 Deferred.await(finishOutputDrain).pipe(
                   Effect.as(new TextEncoder().encode("trailing output\n")),
@@ -422,6 +427,7 @@ describe("DesktopBackendManager", () => {
         ...baseConfig,
         desktopTelemetryStream: Stream.empty,
         onExitObserved: () => Deferred.succeed(exitObserved, void 0).pipe(Effect.asVoid),
+        onReady: () => Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -434,10 +440,49 @@ describe("DesktopBackendManager", () => {
       );
 
       yield* Deferred.await(exitObserved);
+      yield* TestClock.adjust(Duration.zero);
       assert.isUndefined(runFiber.pollUnsafe());
+      assert.isFalse(yield* Deferred.isDone(ready));
 
       yield* Deferred.succeed(finishOutputDrain, void 0);
       assert.equal((yield* Fiber.join(runFiber)).code.pipe(Option.getOrUndefined), 1);
+    }),
+  );
+
+  it.effect("withdraws readiness as soon as a running backend exits, before logs drain", () =>
+    Effect.gen(function* () {
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const drained = yield* Deferred.make<void>();
+      let shutdowns = 0;
+      const instance = yield* makeTestInstance({
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              makeProcess({
+                exitCode: Deferred.await(exit),
+                stdout: Stream.fromEffect(Deferred.await(drained)).pipe(Stream.drain),
+              }),
+            ),
+          ),
+        ),
+        onShutdown: Effect.sync(() => {
+          shutdowns += 1;
+        }),
+      });
+      yield* instance.start;
+      assert.isTrue(yield* instance.waitForReady(Duration.seconds(1)));
+      yield* Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(Duration.zero);
+      const draining = yield* instance.snapshot;
+      assert.isFalse(draining.ready);
+      assert.isFalse(draining.restartScheduled);
+      assert.equal(shutdowns, 1);
+
+      yield* Deferred.succeed(drained, undefined);
+      yield* TestClock.adjust(Duration.zero);
+      assert.isTrue((yield* instance.snapshot).restartScheduled);
+      assert.equal(shutdowns, 1);
     }),
   );
 
@@ -1032,6 +1077,52 @@ describe("DesktopBackendManager", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       yield* Fiber.join(quitFiber);
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("retries with backoff when initial configResolve fails transiently", () =>
+    Effect.gen(function* () {
+      let resolveAttempts = 0;
+      const ready = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const instance = yield* makeTestInstance({
+        configResolve: Effect.suspend(() => {
+          resolveAttempts += 1;
+          if (resolveAttempts === 1) {
+            return Effect.fail(
+              PlatformError.systemError({
+                module: "FileSystem",
+                method: "readFileString",
+                _tag: "Busy",
+                pathOrDescriptor: "/tmp/settings.json",
+              }),
+            );
+          }
+          return Effect.succeed(baseConfig);
+        }),
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.acquireRelease(
+              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
+              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+            ),
+          ),
+        ),
+      });
+
+      yield* instance.start;
+      const failingSnapshot = yield* instance.snapshot;
+      assert.equal(resolveAttempts, 1);
+      assert.isTrue(failingSnapshot.desiredRunning);
+      assert.isTrue(failingSnapshot.restartScheduled);
+
+      yield* TestClock.adjust(Duration.millis(500));
+      yield* Deferred.await(ready);
+      assert.equal(resolveAttempts, 2);
+      assert.isTrue((yield* instance.snapshot).ready);
+      yield* instance.stop();
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });

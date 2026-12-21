@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { MoveIcon } from "lucide-react";
+import { MoveIcon, TriangleAlertIcon } from "lucide-react";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
@@ -73,8 +73,10 @@ async function checkMotion(range: InkMotionSpan, stale: string) {
 export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
   const gt = useGT();
   const check = useInkViewerStore((state) => state.motionCheck);
+  const opening = useInkViewerStore((state) => !!state.openingModelPath);
   const busy = check?.status === "running";
   const result = check && "poses" in check ? check : null;
+  const warning = result?.status === "clash" || result?.status === "failed";
   return (
     <div className="min-w-0 text-xs text-muted-foreground">
       <SharedTooltipTrigger
@@ -84,7 +86,7 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
           <ThreadDetailsControl
             variant="ghost"
             size="sm"
-            disabled={busy}
+            disabled={busy || opening}
             onClick={() => void checkMotion(range, gt`The model changed. Check motion again.`)}
           />
         }
@@ -92,12 +94,23 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
         {busy ? <Spinner tone="muted" /> : <MoveIcon className="size-3.5" />}
         {busy ? gt`Checking motion…` : gt`Check motion`}
       </SharedTooltipTrigger>
-      <div role="status" className="mx-2.5 break-words">
+      <div
+        role="status"
+        className="mx-2.5 space-y-0.5 wrap-anywhere text-foreground/85 tabular-nums"
+      >
         {check?.status === "error" ? (
-          checkText(check.message) || gt`Motion inconclusive`
+          <span className="text-foreground">
+            {checkText(check.message) || gt`Motion inconclusive`}
+          </span>
         ) : result ? (
           <>
-            <span className={result.status === "clash" ? "text-destructive" : "text-foreground"}>
+            <span className="font-medium text-foreground">
+              {warning ? (
+                <TriangleAlertIcon
+                  aria-hidden="true"
+                  className="mr-1 inline size-3.5 text-destructive"
+                />
+              ) : null}
               {result.status === "clash"
                 ? gt`Motion clash`
                 : result.status === "certified"
@@ -108,14 +121,17 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
                       ? gt`Motion check failed`
                       : gt`Motion inconclusive`}
             </span>
-            {" · "}
-            {gt`Poses checked · ${{ count: result.poses }}`}
-            {result.status !== "certified" && result.pair ? (
-              <p>
+            {result.status !== "certified" && (result.pair || result.time !== null) ? (
+              <p className="text-balance">
                 {result.pair}
-                {result.time !== null ? ` · ≈ ${Number(result.time.toPrecision(4))} s` : null}
+                {result.time !== null ? (
+                  <span className="whitespace-nowrap">
+                    {result.pair ? " · " : ""}≈ {Number(result.time.toPrecision(4))} s
+                  </span>
+                ) : null}
               </p>
             ) : null}
+            <p>{gt`Poses checked · ${{ count: result.poses }}`}</p>
           </>
         ) : null}
       </div>

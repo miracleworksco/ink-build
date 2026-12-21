@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 
 /**
- * A plain-English problem with the host's own wording kept one hover away, so Ink settings never
+ * A plain-English problem with the host's own wording kept available on hover or focus, so Ink settings never
  * put raw server or CLI errors in the main copy.
  */
 export function InkErrorDetail({
@@ -19,10 +20,15 @@ export function InkErrorDetail({
   return (
     <SharedTooltipTrigger
       label={detail}
+      className="max-w-xs wrap-anywhere"
       render={
         <span
           data-ink-error-detail
-          className={className ? `cursor-help ${className}` : "cursor-help"}
+          tabIndex={0}
+          className={cn(
+            "cursor-help underline decoration-dotted underline-offset-4 focus-visible:outline-ring",
+            className,
+          )}
         />
       }
     >

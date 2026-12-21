@@ -93,7 +93,7 @@ export function ToolsSettingsPanel() {
     return (
       <SettingsPageContainer>
         <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
-          {null}
+          <SettingsRow title={<T>Select an environment to see its MCP servers.</T>} />
         </SettingsSection>
       </SettingsPageContainer>
     );
@@ -300,7 +300,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               <>
                 <T>Only agents working in this project get these.</T>
                 {projects.length > 1 ? (
-                  <span className="block truncate font-mono text-xs">{project.workspaceRoot}</span>
+                  <span className="block wrap-anywhere font-mono text-xs">
+                    {project.workspaceRoot}
+                  </span>
                 ) : null}
               </>
             }
@@ -358,6 +360,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             return (
               <SettingsRow
                 key={codexMcpToolApprovalKey(approval)}
+                className="wrap-anywhere"
                 title={approval.tool}
                 description={detail}
                 control={
@@ -482,7 +485,11 @@ function McpServerRows({
         ) : (
           <SettingsRow
             title={<T>Couldn't check your MCP servers</T>}
-            description={<span role="alert">{query.error}</span>}
+            description={
+              <span role="alert" className="wrap-anywhere text-error-foreground">
+                {query.error}
+              </span>
+            }
             control={
               <Button variant="outline" size="sm" onClick={() => query.refresh()}>
                 <T>Try again</T>
@@ -501,7 +508,7 @@ function McpServerRows({
           title={<T>No MCP servers</T>}
           description={
             canManage ? (
-              <T>Add one here, or from the servers your agents use below.</T>
+              <T>Add a server here or import one from your agents.</T>
             ) : (
               <T>No MCP servers configured on this environment.</T>
             )
@@ -527,7 +534,7 @@ function McpServerRows({
           <div
             aria-hidden
             className={cn(
-              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
               !hasTopBanner && "rounded-t-xl",
               SUBGRID_ROW,
             )}
@@ -953,7 +960,7 @@ function McpGatewayServerRow({
             </SharedTooltipTrigger>
           )}
           {noteBadge === null ? null : (
-            <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
+            <span className="inline-flex max-w-[50%] shrink-0 @min-[42rem]/tools-table:hidden">
               {noteBadge}
             </span>
           )}
@@ -983,11 +990,11 @@ function McpGatewayServerRow({
   );
 }
 
-const NOTE_DOT_CLASSNAME: Readonly<Record<McpServerNoteTone, string>> = {
-  ready: "bg-muted-foreground/45",
-  muted: "bg-muted-foreground/30",
-  warning: "bg-warning",
-  error: "bg-destructive",
+const NOTE_CLASSNAME: Readonly<Record<McpServerNoteTone, string>> = {
+  ready: "bg-muted text-foreground",
+  muted: "bg-muted text-muted-foreground",
+  warning: "bg-warning-surface text-warning-foreground",
+  error: "bg-error-surface text-error-foreground",
 };
 
 function McpServerNoteBadge({
@@ -1005,16 +1012,15 @@ function McpServerNoteBadge({
       render={
         <span
           tabIndex={0}
-          className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className={cn(
+            "inline-flex max-w-full cursor-default items-center rounded-full px-2 text-xs leading-5 font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            NOTE_CLASSNAME[note.tone],
+          )}
         />
       }
       label={detail}
     >
-      <span
-        aria-hidden
-        className={cn("size-2 shrink-0 rounded-full", NOTE_DOT_CLASSNAME[note.tone])}
-      />
-      <span className="truncate">{label}</span>
+      {label}
     </SharedTooltipTrigger>
   );
 }
@@ -1084,14 +1090,9 @@ function mcpServerNoteCopy(
 
 function ServerAddressText({ summary }: { readonly summary: string }) {
   return (
-    <SharedTooltipTrigger
-      render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
-      label={summary}
-      align="start"
-      variant="code"
-    >
+    <span className="block font-mono text-xs leading-5 wrap-anywhere text-foreground/80">
       {summary}
-    </SharedTooltipTrigger>
+    </span>
   );
 }
 
@@ -1232,7 +1233,11 @@ function AgentMcpServerRows({
       ) : (
         <SettingsRow
           title={<T>Couldn't read your agents' configs</T>}
-          description={<span role="alert">{query.error}</span>}
+          description={
+            <span role="alert" className="wrap-anywhere text-error-foreground">
+              {query.error}
+            </span>
+          }
           control={
             <Button variant="outline" size="sm" onClick={() => query.refresh()}>
               <T>Try again</T>
@@ -1266,9 +1271,7 @@ function AgentMcpServerRows({
     return section(
       <SettingsRow
         title={<T>No MCP servers found</T>}
-        description={
-          <T>None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.</T>
-        }
+        description={<T>No MCP servers are configured in your agents’ settings.</T>}
       />,
     );
   }
@@ -1308,7 +1311,7 @@ function AgentMcpServerRows({
         <div
           aria-hidden
           className={cn(
-            "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+            "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
             SUBGRID_ROW,
           )}
         >
@@ -1356,7 +1359,7 @@ function AgentMcpServerRows({
                 {summary !== undefined ? (
                   <ServerAddressText summary={summary} />
                 ) : server.unsupported === "sse" ? (
-                  <span className="block truncate text-xs leading-5 text-muted-foreground">
+                  <span className="block text-xs leading-5 text-muted-foreground">
                     <T>SSE transport</T>
                   </span>
                 ) : null}
@@ -1374,7 +1377,7 @@ function AgentMcpServerRows({
                   className="whitespace-pre-line"
                 >
                   <AgentIcons sources={server.sources} dimmed={quiet} />
-                  <span className="truncate">{compactSources}</span>
+                  <span className="wrap-anywhere">{compactSources}</span>
                 </SharedTooltipTrigger>
               </div>
 
@@ -1465,20 +1468,14 @@ function McpServerTitle({
         command={command}
         className={cn("size-4", dimmed && "opacity-55")}
       />
-      <SharedTooltipTrigger
-        render={
-          <span
-            className={cn(
-              "min-w-0 truncate text-sm leading-5 font-medium",
-              dimmed ? "text-muted-foreground" : "text-foreground",
-            )}
-          />
-        }
-        label={name}
-        align="start"
+      <span
+        className={cn(
+          "min-w-0 text-sm leading-5 font-medium wrap-anywhere",
+          dimmed ? "text-muted-foreground" : "text-foreground",
+        )}
       >
         {name}
-      </SharedTooltipTrigger>
+      </span>
     </span>
   );
 }

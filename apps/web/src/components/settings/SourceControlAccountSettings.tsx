@@ -59,7 +59,7 @@ function RedactedLogin(props: {
   return props.onToggle ? (
     <button
       type="button"
-      className="min-w-0 cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="flex min-w-0 max-w-full cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       aria-label={
         props.revealed
           ? gt`Toggle source control account visibility: ${{ account: props.account }}`
@@ -162,7 +162,7 @@ function AccountOverrideRow(props: {
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs text-foreground">{props.name}</p>
         {stale ? (
-          <p className="text-2xs text-warning">
+          <p className="text-2xs text-warning-foreground">
             <T>
               This login is no longer signed in, so <Var>{props.name}</Var> uses the default
               account.
@@ -308,7 +308,7 @@ export function SourceControlAccountSettings({
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid min-w-0 gap-4">
       <div className="flex items-center justify-between gap-3">
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
           <T>
@@ -343,10 +343,12 @@ export function SourceControlAccountSettings({
           (group.selectable.length > 1 || overrides.length > 0);
         const candidates = accountRuleCandidates(definition.kind, group.host, identities, choice);
         return (
-          <div key={group.host} className="grid gap-2">
+          <div key={group.host} className="grid min-w-0 gap-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 space-y-0.5">
-                <span className="text-xs font-medium text-foreground">{group.host}</span>
+                <span className="wrap-anywhere text-xs font-medium text-foreground">
+                  {group.host}
+                </span>
                 {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
                   <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                     <span>
@@ -443,7 +445,7 @@ export function SourceControlAccountSettings({
             ) : null}
             {stalePin ? (
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-warning">
+                <p className="text-xs text-warning-foreground">
                   <T>
                     The chosen login is no longer signed in, so the active <Var>{cliName}</Var>{" "}
                     login is used.
@@ -462,7 +464,7 @@ export function SourceControlAccountSettings({
             {group.broken.map((entry) => (
               <p
                 key={entry.account}
-                className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground/70"
+                className="flex min-w-0 items-start gap-1 text-xs wrap-anywhere text-warning-foreground"
               >
                 {entry.error ? (
                   <T>
@@ -557,7 +559,7 @@ export function SourceControlAccountSettings({
               </div>
             ) : null}
             {group.environmentVariable ? (
-              <p className="text-xs text-warning">
+              <p className="text-xs text-warning-foreground">
                 <T>
                   <Var>{group.environmentVariable}</Var> is set on the server, so it overrides the
                   account chosen here until it is unset.

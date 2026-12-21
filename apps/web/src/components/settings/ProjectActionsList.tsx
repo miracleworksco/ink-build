@@ -31,12 +31,17 @@ export function ProjectActionsList({
     return (
       <SettingsRow
         key={script.id}
-        className="group py-2"
+        className="py-2"
         title={
-          <span className="flex min-w-0 items-center gap-2">
-            <ScriptIcon icon={script.icon} className="size-4 shrink-0 text-muted-foreground" />
-            <span dir={textDirection(script.name)} className="min-w-0 truncate">
-              {script.name}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="flex min-w-0 items-start gap-2">
+              <ScriptIcon
+                icon={script.icon}
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+              <span dir={textDirection(script.name)} className="min-w-0 wrap-anywhere">
+                {script.name}
+              </span>
             </span>
             {script.runOnWorktreeCreate ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground">
@@ -55,23 +60,25 @@ export function ProjectActionsList({
             ) : null}
           </span>
         }
-        description={<code className="block max-w-full truncate font-mono">{script.command}</code>}
+        description={
+          <code className="block whitespace-pre-wrap wrap-anywhere font-mono">
+            {script.command}
+          </code>
+        }
         control={
           <>
             {shortcutLabel ? (
               <span className="text-xs text-muted-foreground">{shortcutLabel}</span>
             ) : null}
-            <span className="flex shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt`Edit ${{ name: script.name }}`}
-                disabled={disabled}
-                onClick={() => onEdit(script)}
-              >
-                <SettingsIcon className="size-3.5" />
-              </Button>
-            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Edit ${{ name: script.name }}`}
+              disabled={disabled}
+              onClick={() => onEdit(script)}
+            >
+              <SettingsIcon className="size-3.5" />
+            </Button>
           </>
         }
       />

@@ -1,7 +1,4 @@
-/**
- * Ink HTTP layer; route modules live in `./http/`: `shared.ts`, `projects.ts`, `engineRoutes.ts`,
- * `overlaysAndExport.ts`, `cloudRoutes.ts`, `vendorCredentials.ts` and `projectScope.ts` (`/api/ink/p/:projectId/*`).
- */
+/** Ink HTTP layer; route modules live in `./http/` (`projectScope.ts` serves `/api/ink/p/:projectId/*`). */
 import { ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -17,6 +14,7 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeExportBridge } from "./export.ts";
+import { makePrintRoutes } from "./http/printRoutes.ts";
 import { makePrinterRoutes } from "./printersRoutes.ts";
 import { makeCloudRoutes } from "./http/cloudRoutes.ts";
 
@@ -26,6 +24,7 @@ import { collectStartupThumbnailModels, makeProjectRoutes } from "./http/project
 import { makeProjectScopedDispatcher } from "./http/projectScope.ts";
 import { makeProjectFolderRoutes } from "./http/projectFolders.ts";
 import { makeReferenceRoutes } from "./http/referenceRoutes.ts";
+import { makeShareHandlers, makeShareRoutes } from "./http/shareRoutes.ts";
 import { makeVendorCredentialRoutes } from "./http/vendorCredentials.ts";
 import type { InkHttpDeps, InkHttpOptions } from "./http/shared.ts";
 import * as InkEngineService from "./InkEngineService.ts";
@@ -112,7 +111,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         const prewarmOnStartup = Effect.gen(function* () {
           // Yield past layer construction so HTTP listen and initial requests never wait on disk scans.
           yield* Effect.yieldNow;
-          if (typeof engine.status !== "function") return;
           const status = engine.status();
           if (!status.inkCli) return;
           const registeredRoots = Option.isSome(projectService)
@@ -139,6 +137,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
       }
 
       const printers = makePrinterRoutes(deps);
+      const print = makePrintRoutes(deps);
       const unregisterShop = registerShopRuntime({
         baseDir: config.baseDir,
         printers: printers.hub,
@@ -149,17 +148,26 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         Effect.sync(() => {
           unregisterShop();
           printers.dispose();
+          print.dispose();
         }),
       );
       const engineHandlers = makeEngineHandlers(deps);
       const overlayExportHandlers = makeOverlayExportHandlers(deps);
+      const shareHandlers = makeShareHandlers(deps, options.share);
 
       return Layer.mergeAll(
         printers.layer,
+        print.layer,
         HttpRouter.add(
           "*",
           "/api/ink/p/*",
-          makeProjectScopedDispatcher(deps, engineHandlers, overlayExportHandlers),
+          makeProjectScopedDispatcher(
+            deps,
+            engineHandlers,
+            overlayExportHandlers,
+            print.handle,
+            shareHandlers,
+          ),
         ),
         makeProjectRoutes(deps),
         makeProjectFolderRoutes(deps),
@@ -167,6 +175,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         makeEngineRoutes(deps, engineHandlers),
         makeOverlayExportRoutes(deps, overlayExportHandlers),
         makeCloudRoutes(deps, options.cloud),
+        makeShareRoutes(deps, shareHandlers),
         makeVendorCredentialRoutes(deps, vendorSecrets),
       );
     }),

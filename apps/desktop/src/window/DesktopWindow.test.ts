@@ -76,6 +76,9 @@ function makeFakeBrowserWindow() {
     id: 1,
     session: {
       setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+      setDevicePermissionHandler: vi.fn(),
+      on: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
       setSpellCheckerLanguages: vi.fn(),
@@ -121,6 +124,7 @@ function makeFakeBrowserWindow() {
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => true),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -876,11 +880,13 @@ describe("DesktopWindow", () => {
           ["t3code-dev://app/threads?id=1#latest", false],
           ["t3code-dev://other/", true],
           ["t3code://app/", true],
+          ["vscode://file/home/user/project/readme.md", true],
         ] as const) {
           const preventDefault = vi.fn();
           willNavigate({ preventDefault }, url);
           assert.equal(preventDefault.mock.calls.length, expectedPrevented ? 1 : 0, url);
         }
+        yield* Effect.promise(() => Promise.resolve());
         assert.deepEqual(openedExternalUrls, []);
 
         let prevented = false;
@@ -896,6 +902,46 @@ describe("DesktopWindow", () => {
 
         assert.isTrue(prevented);
         assert.deepEqual(openedExternalUrls, ["https://accounts.microsoft.com/oauth"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps redirects in the app and thread pop-outs on their original document", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const openedExternalUrls: unknown[] = [];
+      const layer = layerTest({
+        window: main.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        openedExternalUrls,
+      });
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.webContentsListeners.get("did-create-window")!(popout.window, {
+          frameName: "t3-thread-popout:1",
+        });
+        for (const [target, url, isMainFrame, blocked] of [
+          [main, "t3code-dev://app/threads", true, false],
+          [main, "https://example.com/", true, true],
+          [main, "https://example.com/", false, false],
+          [popout, "t3code-dev://app/threads", true, true],
+          [popout, "https://example.com/", false, false],
+        ] as const) {
+          const preventDefault = vi.fn();
+          target.webContentsListeners.get("will-redirect")!({ preventDefault, url, isMainFrame });
+          assert.equal(preventDefault.mock.calls.length, blocked ? 1 : 0, url);
+        }
+        const navigate = popout.webContentsListeners.get("will-navigate")!;
+        for (const url of ["vscode://file/home/user/project/readme.md", "https://example.com/"]) {
+          const preventDefault = vi.fn();
+          navigate({ preventDefault }, url);
+          assert.equal(preventDefault.mock.calls.length, 1);
+        }
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(openedExternalUrls, ["https://example.com/"]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -972,6 +1018,46 @@ describe("DesktopWindow", () => {
           return callback.mock.lastCall?.[0];
         });
         assert.deepEqual(answers, [false, true]);
+        // Electron's default permission check (which denies deprecated-sync-clipboard-read)
+        // stays in force; WebHID needs only the device handler below.
+        assert.strictEqual(
+          vi.mocked(fakeWindow.window.webContents.session.setPermissionCheckHandler).mock.calls
+            .length,
+          0,
+        );
+
+        // This environment runs the development build, whose renderer origin is t3code-dev://app.
+        const devicePermHandler = vi.mocked(
+          fakeWindow.window.webContents.session.setDevicePermissionHandler,
+        ).mock.lastCall?.[0];
+        if (!devicePermHandler) {
+          return yield* Effect.die("device permission handler was not registered");
+        }
+        assert.strictEqual(
+          devicePermHandler({
+            deviceType: "hid",
+            origin: "t3code-dev://app",
+            device: { vendorId: 0x256f, productId: 0xc632, name: "SpaceMouse Pro Wireless" },
+          } as Electron.DevicePermissionHandlerHandlerDetails),
+          true,
+        );
+        assert.strictEqual(
+          devicePermHandler({
+            deviceType: "hid",
+            origin: "t3code-dev://app",
+            device: { vendorId: 0x256f, productId: 0xc651, name: "CadMouse Wireless" },
+          } as Electron.DevicePermissionHandlerHandlerDetails),
+          false,
+        );
+        // The main session also serves pages Ink did not write; they never inherit the grant.
+        assert.strictEqual(
+          devicePermHandler({
+            deviceType: "hid",
+            origin: "http://127.0.0.1:3773",
+            device: { vendorId: 0x256f, productId: 0xc632, name: "SpaceMouse Pro Wireless" },
+          } as Electron.DevicePermissionHandlerHandlerDetails),
+          false,
+        );
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1159,6 +1245,101 @@ describe("DesktopWindow", () => {
         assert.deepEqual(fakeWindow.send.mock.calls, [
           [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it("rejects negative, NaN, sub-minimum, and off-screen bounds or zero-sized displays", () => {
+    const primary = [{ x: 0, y: 0, width: 1920, height: 1080 }];
+    const invalidBounds: ReadonlyArray<DesktopAppSettings.DesktopWindowBounds> = [
+      { x: 100, y: 100, width: -500, height: 780 },
+      { x: 100, y: 100, width: 1100, height: 0 },
+      { x: 100, y: 100, width: 200, height: 780 },
+      { x: Number.NaN, y: 100, width: 1100, height: 780 },
+      { x: 100, y: Number.POSITIVE_INFINITY, width: 1100, height: 780 },
+      // Saved on a secondary monitor that is now disconnected.
+      { x: 2000, y: 100, width: 1100, height: 780 },
+    ];
+    for (const bounds of invalidBounds) {
+      assert.deepEqual(
+        DesktopWindow.resolveInitialMainWindowBounds(bounds, primary),
+        DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
+      );
+    }
+    assert.deepEqual(
+      DesktopWindow.resolveInitialMainWindowBounds({ x: 100, y: 100, width: 1100, height: 780 }, [
+        { x: 0, y: 0, width: 0, height: 0 },
+      ]),
+      DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE,
+    );
+  });
+
+  it.effect("skips destroyed thread popouts during zoom and handles display-lookup errors", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const destroyPopout = vi.fn();
+      (popout.window as unknown as { destroy: typeof destroyPopout }).destroy = destroyPopout;
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
+        }
+        didCreateWindow(popout.window, { frameName: "t3-thread-popout:destroyed" });
+        popout.setZoomLevel.mockClear();
+        popout.isDestroyed.mockReturnValue(true);
+
+        // Must not call setZoomLevel or destroy on an already-destroyed popout.
+        yield* desktopWindow.zoomMain("in");
+        assert.equal(popout.setZoomLevel.mock.calls.length, 0);
+        fakeWindow.webContentsListeners.get("did-navigate")?.();
+        assert.equal(destroyPopout.mock.calls.length, 0);
+
+        // setWindowOpenHandler survives screen.getDisplayMatching throwing or tiny workAreaSize.
+        const openHandler = fakeWindow.window.webContents.setWindowOpenHandler as ReturnType<
+          typeof vi.fn
+        >;
+        const handler = openHandler.mock.calls.at(-1)?.[0] as
+          | ((details: { url: string; frameName: string }) => {
+              action: string;
+              overrideBrowserWindowOptions?: { width?: number; height?: number };
+            })
+          | undefined;
+        assert.isDefined(handler);
+        const getDisplayMatching = vi.mocked(Electron.screen.getDisplayMatching);
+
+        yield* desktopWindow.allowThreadPopout("t3-thread-popout:throw");
+        getDisplayMatching.mockImplementationOnce(() => {
+          throw new Error("display disconnected");
+        });
+        const onThrow = handler({ url: "about:blank", frameName: "t3-thread-popout:throw" });
+        assert.equal(onThrow.action, "allow");
+        assert.equal(onThrow.overrideBrowserWindowOptions?.width, 1080);
+        assert.equal(onThrow.overrideBrowserWindowOptions?.height, 800);
+
+        yield* desktopWindow.allowThreadPopout("t3-thread-popout:tiny");
+        getDisplayMatching.mockReturnValueOnce({
+          workAreaSize: { width: 120, height: 100 },
+        } as Electron.Display);
+        const onTiny = handler({ url: "about:blank", frameName: "t3-thread-popout:tiny" });
+        assert.equal(onTiny.action, "allow");
+        assert.equal(
+          onTiny.overrideBrowserWindowOptions?.width,
+          DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+        );
+        assert.equal(
+          onTiny.overrideBrowserWindowOptions?.height,
+          DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+        );
       }).pipe(Effect.provide(layer));
     }),
   );

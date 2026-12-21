@@ -296,13 +296,16 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
               tooltipText={gt`Link created at ${{ time: formatAccessTimestamp(pairingLink.createdAt, timestampFormat) }}`}
               dotClassName="bg-warning"
             />
-            <h3 data-broadcast-private className="text-sm font-medium text-foreground">
+            <h3
+              data-broadcast-private
+              className="wrap-anywhere text-sm font-medium text-foreground"
+            >
               {primaryLabel}
             </h3>
           </div>
@@ -314,15 +317,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <AccessScopeSummary scopes={pairingLink.scopes} label={gt`Pairing link scopes`} />
           </p>
           {!credential ? (
-            <p className="text-2xs text-muted-foreground/70">
+            <p className="text-xs text-muted-foreground">
               <T>Create a new link to share from this client.</T>
             </p>
           ) : shareablePairingUrl === null ? (
-            <p className="text-2xs text-muted-foreground/70">
-              <T>
-                Copy the token and pair from another client using this backend&apos;s reachable
-                host.
-              </T>
+            <p className="text-xs text-muted-foreground">
+              <T>On the other device, enter this machine’s address and the pairing code.</T>
             </p>
           ) : null}
         </div>
@@ -431,7 +431,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 role="radiogroup"
                 aria-label={gt`Endpoint the pairing QR code and URL use`}
               >
-                <p className="text-2xs text-muted-foreground/70">
+                <p className="text-xs text-muted-foreground">
                   <T>Reach this machine via</T>
                 </p>
                 {endpointCopyOptions.map((option) => {
@@ -458,7 +458,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       >
                         {option.label}
                       </span>
-                      <span className="min-w-0 truncate text-2xs text-muted-foreground/70">
+                      <span className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
                         {option.detail}
                       </span>
                     </button>
@@ -471,7 +471,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 render={
                   <code
                     data-broadcast-private
-                    className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground"
+                    className="min-w-0 flex-1 wrap-anywhere font-mono text-xs text-foreground"
                   >
                     {qrPairingUrl}
                   </code>
@@ -505,7 +505,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             </div>
           ) : (
             <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
-              <p className="text-center text-2xs text-muted-foreground/70">
+              <p className="text-center text-xs text-muted-foreground">
                 <T>
                   No QR for this endpoint. Another device scanning a loopback link would dial
                   itself; copy the URL for use on this machine instead.
@@ -574,7 +574,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
-        <div data-broadcast-private className="min-w-0 flex-1 space-y-1">
+        <div data-broadcast-private className="min-w-0 flex-1 space-y-1 wrap-anywhere">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
               tooltipText={statusLabel}
@@ -583,14 +583,12 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
                   <ConnectedDurationTooltip lastConnectedAt={lastConnectedAt} />
                 ) : null
               }
-              dotClassName={isLive ? "bg-success" : "bg-muted-foreground/30"}
+              dotClassName={isLive ? "bg-success" : "bg-muted-foreground"}
             />
-            <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
-            {clientSession.current ? (
-              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
-                <T>This device</T>
-              </span>
-            ) : null}
+            <h3 className="wrap-anywhere text-sm font-medium text-foreground">{primaryLabel}</h3>
+            <span className="shrink-0 rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-2xs font-medium text-foreground">
+              {clientSession.current ? gt`This device` : isLive ? gt`Connected` : gt`Offline`}
+            </span>
           </div>
           <p className="text-xs text-muted-foreground">
             {deviceInfoBits.length > 0 ? (
@@ -756,10 +754,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
               <T>Create pairing link</T>
             </DialogTitle>
             <DialogDescription>
-              <T>
-                Generate a one-time link that another device can use to pair with this backend as an
-                authorized client.
-              </T>
+              <T>Create a one-time link to give another device access to this environment.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -848,12 +843,12 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                           {m(description)}
                         </span>
                         {terminalSelected && scope === AuthTerminalOperateScope ? (
-                          <span className="block text-xs text-warning">
+                          <span className="block text-xs text-warning-foreground">
                             {gt`Terminal commands can read or change files within the server account’s permissions.`}
                           </span>
                         ) : null}
                         {relayAdminSelected && scope === AuthRelayConfigureScope ? (
-                          <span className="block text-xs text-warning">
+                          <span className="block text-xs text-warning-foreground">
                             {gt`This client can change who can issue pairing credentials.`}
                           </span>
                         ) : null}
@@ -863,11 +858,11 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 )}
               </div>
               {selectedScopes.length === 0 ? (
-                <p className="text-xs text-destructive">
+                <p role="alert" className="text-xs text-error-foreground">
                   <T>Select at least one permission.</T>
                 </p>
               ) : selectedScopes.includes(AuthAccessWriteScope) ? (
-                <p className="text-xs text-warning">
+                <p className="text-xs text-warning-foreground">
                   <T>This client can create or revoke access for other devices.</T>
                 </p>
               ) : null}
@@ -959,8 +954,12 @@ export const PairingClientsList = memo(function PairingClientsList({
 
       {pairingLinks.length === 0 && clientSessions.length === 0 && !isLoading ? (
         <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-muted-foreground/60">
-            <T>No pairing links or client sessions.</T>
+          <p className="text-xs text-muted-foreground">
+            {canRevokeRow ? (
+              <T>Create a link to give another device access.</T>
+            ) : (
+              <T>No pairing links or authorized devices.</T>
+            )}
           </p>
         </div>
       ) : null}
@@ -1006,7 +1005,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
           {shouldShowEndpointUrl ? (
             <SharedTooltipTrigger
               render={
-                <p className="min-w-0 truncate text-xs leading-5 text-muted-foreground">
+                <p className="min-w-0 wrap-anywhere text-xs leading-5 text-muted-foreground">
                   {endpoint.httpBaseUrl}
                 </p>
               }
@@ -1014,14 +1013,14 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
             />
           ) : null}
           {!isAvailable ? (
-            <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/70 px-1.5 text-3xs text-muted-foreground">
+            <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/70 px-1.5 text-2xs text-muted-foreground">
               <T>Setup required</T>
             </span>
           ) : null}
         </div>
         <div className="ml-auto flex min-h-7 shrink-0 items-center justify-end gap-2">
           {isDefault ? (
-            <span className="inline-flex h-6 items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 text-3xs text-primary">
+            <span className="inline-flex h-6 items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 text-2xs text-primary">
               {gt({ context: "default endpoint badge" })`Default`}
             </span>
           ) : null}
@@ -1033,7 +1032,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
                 onClick={() => onSetupTailscaleServe(endpoint)}
                 disabled={isUpdatingTailscaleServe || remoteDenial !== undefined}
               >
-                {isUpdatingTailscaleServe ? gt`Restarting…` : gt({ context: "verb" })`Setup`}
+                {isUpdatingTailscaleServe ? gt`Restarting…` : gt({ context: "verb" })`Set up`}
               </Button>
             </ManagedControl>
           ) : null}
@@ -1078,7 +1077,7 @@ export function NetworkAccessDescription({
 
   const summary = (
     <>
-      <span className="min-w-0 truncate">{endpoint.httpBaseUrl}</span>
+      <span className="min-w-0 wrap-anywhere">{endpoint.httpBaseUrl}</span>
       {hiddenEndpointCount > 0 ? (
         <span className="shrink-0 text-xs font-medium">
           {expanded ? gt`Hide` : `+${hiddenEndpointCount}`}
@@ -1095,7 +1094,7 @@ export function NetworkAccessDescription({
       {hiddenEndpointCount > 0 ? (
         <button
           type="button"
-          className="inline-flex min-w-0 max-w-full items-baseline gap-2 border-b border-dotted border-muted-foreground/60 text-left text-muted-foreground underline-offset-4 hover:border-foreground hover:text-foreground"
+          className="inline-flex min-w-0 max-w-full items-baseline gap-2 border-b border-dotted border-muted-foreground/60 text-left text-muted-foreground underline-offset-4 hover:border-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onClick={onToggleExpanded}
           aria-expanded={expanded}
         >

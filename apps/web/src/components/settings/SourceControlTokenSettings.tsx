@@ -86,7 +86,7 @@ export function SourceControlTokenSettings({
 
   return (
     <form
-      className="grid gap-3"
+      className="@container grid min-w-0 gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (normalizedHost && submission !== "") void save(normalizedHost, submission);
@@ -122,8 +122,8 @@ export function SourceControlTokenSettings({
             </InlineButton>
           ) : null}
         </p>
-        <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
-          <div className="grid gap-1.5">
+        <div className="grid gap-3 @min-[28rem]:grid-cols-[12rem_minmax(0,1fr)]">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${definition.kind}-token-host-${environmentId}`}>
               <T>Host</T>
             </Label>
@@ -136,7 +136,7 @@ export function SourceControlTokenSettings({
               onChange={(event) => setHost(event.target.value)}
             />
           </div>
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 gap-1.5">
             <Label htmlFor={`${definition.kind}-token-${environmentId}`}>
               <T>Token</T>
             </Label>
@@ -153,13 +153,13 @@ export function SourceControlTokenSettings({
             />
           </div>
         </div>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 flex-[1_1_14rem] wrap-anywhere text-xs text-muted-foreground">
             {savedHosts.length === 0
               ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
               : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
-          <div className="flex shrink-0 gap-2">
+          <div className="ms-auto flex shrink-0 gap-2">
             {isSaved ? (
               <Button
                 size="xs"

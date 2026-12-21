@@ -22,8 +22,13 @@ import { parseEngineReadyLine, resolveInkEngineLaunch } from "./engine/spawn.ts"
 import { makeInkHttpLayer } from "./http.ts";
 import { fetchInkCloudStatus, resolveInkCloudConfig } from "./inkCloud.ts";
 import { InkEngineService } from "./InkEngineService.ts";
-import type { CliRun, RunCli } from "./inkUtil.ts";
-import { createTempDirTracker, inkTestProcessRunnerLayer } from "./testHelpers.ts";
+import type { RunCli } from "./inkUtil.ts";
+import {
+  cliRun,
+  createTempDirTracker,
+  inkTestProcessRunnerLayer,
+  ownerSession,
+} from "./testHelpers.ts";
 import {
   clearLocalInkCapabilitiesCache,
   parseInkHelpCapabilities,
@@ -241,12 +246,8 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-function okResult(stdout: string): CliRun {
-  return { code: 0, stdout, stderr: "", timedOut: false };
-}
-
 function manifestResult(digest: string, commands: readonly string[], operations: unknown[] = []) {
-  return okResult(
+  return cliRun(
     JSON.stringify({
       ok: true,
       schema_version: 1,
@@ -277,11 +278,11 @@ function legacyProbe(respond: RunCli) {
 
 function makeStubProbeRunner(helpStdout: string, pluginsStdout?: string): RunCli {
   return legacyProbe(async (_cli, args) => {
-    if (args[0] === "--help") return okResult(helpStdout);
+    if (args[0] === "--help") return cliRun(helpStdout);
     if (args[0] === "plugins" && args[1] === "list" && args[2] === "--json") {
       return pluginsStdout !== undefined
-        ? okResult(pluginsStdout)
-        : { code: 1, stdout: "", stderr: "unknown command 'plugins'", timedOut: false };
+        ? cliRun(pluginsStdout)
+        : cliRun("", 1, "unknown command 'plugins'");
     }
     return {
       code: 1,
@@ -369,7 +370,7 @@ describe("local binary capability probing", () => {
         manifestResult("digest", ["check", "plugins", "pcb", "faulty", "pcb_extra"]),
       )
       .mockResolvedValueOnce(
-        okResult(
+        cliRun(
           JSON.stringify({
             ok: true,
             disabled: false,
@@ -396,11 +397,11 @@ describe("local binary capability probing", () => {
     const toolbelt = makeToolbelt(makeFakeBinary());
     const runner = vi
       .fn<RunCli>()
-      .mockResolvedValueOnce(okResult("broken"))
+      .mockResolvedValueOnce(cliRun("broken"))
       .mockResolvedValueOnce(
-        okResult(JSON.stringify({ ok: true, schema_version: 2, commands: ["check"] })),
+        cliRun(JSON.stringify({ ok: true, schema_version: 2, commands: ["check"] })),
       )
-      .mockResolvedValueOnce({ ...okResult(""), code: 1, stderr: "failed to load plugin" });
+      .mockResolvedValueOnce({ ...cliRun(""), code: 1, stderr: "failed to load plugin" });
     for (let i = 0; i < 3; i++) {
       expect((await probeLocalInkCapabilities({ toolbelt, runCli: runner }))?.probed).toBe(false);
     }
@@ -496,7 +497,7 @@ describe("local binary capability probing", () => {
     const probe = vi
       .fn<RunCli>()
       .mockResolvedValueOnce(manifestResult("local", ["flow", "verify", "plugins"]))
-      .mockResolvedValueOnce(okResult(UNIFIED_PLUGINS_JSON));
+      .mockResolvedValueOnce(cliRun(UNIFIED_PLUGINS_JSON));
     const fetchImpl = vi.fn<typeof globalThis.fetch>(async () =>
       jsonResponse(platformCapabilitiesReply({ staff: true })),
     );
@@ -515,7 +516,11 @@ describe("local binary capability probing", () => {
             EnvironmentAuth.EnvironmentAuth,
             EnvironmentAuth.EnvironmentAuth.of({
               getSessionState: (req: { readonly headers: Record<string, string | undefined> }) =>
-                Effect.succeed({ authenticated: req.headers.authorization === SESSION } as never),
+                Effect.succeed(
+                  (req.headers.authorization === SESSION
+                    ? ownerSession
+                    : { authenticated: false }) as never,
+                ),
             } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
           ),
           Layer.succeed(
@@ -566,6 +571,94 @@ describe("local binary capability probing", () => {
     }
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
+
+  it("uses default inkbuild.com endpoint when x-ink-cloud-token is sent to a host without server WorkOS env, while honoring INK_CLOUD_API_URL=off", async () => {
+    const projectRoot = makeProject();
+    const bin = makeFakeBinary("ink", "#!/bin/sh\n");
+    const probe = vi.fn<RunCli>(async () =>
+      cliRun(
+        JSON.stringify({
+          ok: true,
+          schema_version: 1,
+          manifest_digest: "local",
+          binary_version: "0.3.0",
+          commands: ["check"],
+          operations: [],
+        }),
+      ),
+    );
+    const seenUrls: string[] = [];
+    const fetchImpl = vi.fn<typeof globalThis.fetch>(async (url) => {
+      seenUrls.push(String(url));
+      return jsonResponse(platformCapabilitiesReply({ staff: false }));
+    });
+    const handle = { projectRoot, getToolbelt: () => makeToolbelt(bin) };
+    const makeHandler = (env: Record<string, string | undefined>) => {
+      const appLayer = makeInkHttpLayer({
+        cloud: { probeRunCli: probe, fetch: fetchImpl, env },
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            inkTestProcessRunnerLayer,
+            Layer.succeed(
+              EnvironmentAuth.EnvironmentAuth,
+              EnvironmentAuth.EnvironmentAuth.of({
+                getSessionState: (req: { readonly headers: Record<string, string | undefined> }) =>
+                  Effect.succeed(
+                    (req.headers.authorization === SESSION
+                      ? ownerSession
+                      : { authenticated: false }) as never,
+                  ),
+              } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
+            ),
+            Layer.succeed(
+              ServerConfig.ServerConfig,
+              ServerConfig.ServerConfig.of({
+                cwd: projectRoot,
+                baseDir: makeTempDir("state-"),
+              } as unknown as ServerConfig.ServerConfig["Service"]),
+            ),
+            Layer.succeed(
+              InkEngineService,
+              InkEngineService.of({ ...handle, forProject: () => handle } as never),
+            ),
+          ),
+        ),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(appLayer);
+      disposers.push(dispose);
+      return handler;
+    };
+
+    const bareHost = makeHandler({});
+    const withToken = await bareHost(
+      new Request("http://localhost/api/ink/cloud/status", {
+        headers: { authorization: SESSION, "x-ink-cloud-token": WORKOS_TOKEN },
+      }),
+    );
+    expect(withToken.status).toBe(200);
+    expect(await withToken.json()).toMatchObject({
+      configured: true,
+      authenticated: true,
+      authSource: "token",
+      status: "ready",
+      endpoint: "https://inkbuild.com/api/v1",
+    });
+    expect(seenUrls).toEqual(["https://inkbuild.com/api/v1/capabilities"]);
+
+    const optedOutHost = makeHandler({ INK_CLOUD_API_URL: "off" });
+    const optedOut = await optedOutHost(
+      new Request("http://localhost/api/ink/cloud/status", {
+        headers: { authorization: SESSION, "x-ink-cloud-token": WORKOS_TOKEN },
+      }),
+    );
+    expect(optedOut.status).toBe(200);
+    expect(await optedOut.json()).toMatchObject({
+      configured: false,
+      status: "not-configured",
+    });
+    expect(seenUrls).toHaveLength(1);
+  });
   it("caches probes by binary + plugin stamps, invalidates on replacement, never caches failures, and strips INK_CLOUD_API_KEY", async () => {
     const projectRoot = makeProject();
     const bin = makeFakeBinary("ink", "#!/bin/sh\n# v1\n");
@@ -580,8 +673,8 @@ describe("local binary capability probing", () => {
       if (failProbe) {
         return { code: null, stdout: "", stderr: "timed out", timedOut: true };
       }
-      if (args[0] === "--help") return okResult(helpText);
-      return okResult(KERNEL_PLUGINS_JSON);
+      if (args[0] === "--help") return cliRun(helpText);
+      return cliRun(KERNEL_PLUGINS_JSON);
     });
 
     const toolbelt = makeToolbelt(bin);
@@ -640,12 +733,12 @@ describe("local binary capability probing", () => {
     const bin = makeFakeBinary("ink");
     let timeoutPluginsOnce = true;
     const runner = legacyProbe(async (_cli, args) => {
-      if (args[0] === "--help") return okResult(UNIFIED_HELP_WITH_ELECTRONICS);
+      if (args[0] === "--help") return cliRun(UNIFIED_HELP_WITH_ELECTRONICS);
       if (timeoutPluginsOnce) {
         timeoutPluginsOnce = false;
         return { code: null, stdout: "", stderr: "timed out", timedOut: true };
       }
-      return okResult(
+      return cliRun(
         JSON.stringify({
           ok: true,
           action: "list",
@@ -702,8 +795,8 @@ describe("local binary capability probing", () => {
 
     let pcbHealth = "packages missing";
     const runner = legacyProbe(async (_cli, args) => {
-      if (args[0] === "--help") return okResult(UNIFIED_HELP_WITH_ELECTRONICS);
-      return okResult(
+      if (args[0] === "--help") return cliRun(UNIFIED_HELP_WITH_ELECTRONICS);
+      return cliRun(
         JSON.stringify({
           ok: true,
           action: "list",
@@ -769,9 +862,9 @@ describe("local binary capability probing", () => {
           NodeFS.unlinkSync(linkPath);
           NodeFS.symlinkSync(kernelBin, linkPath);
         }
-        return okResult(isUnified ? UNIFIED_HELP_NO_PLUGINS : KERNEL_HELP_OUTPUT);
+        return cliRun(isUnified ? UNIFIED_HELP_NO_PLUGINS : KERNEL_HELP_OUTPUT);
       }
-      return okResult(KERNEL_PLUGINS_JSON);
+      return cliRun(KERNEL_PLUGINS_JSON);
     });
     const result = await probeLocalInkCapabilities({
       projectRoot,
@@ -787,7 +880,7 @@ describe("local binary capability probing", () => {
     const probeEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
     const probeRunner = legacyProbe(async (_cli, args, opts) => {
       probeEnvs.push(opts.env);
-      return okResult(args[0] === "--help" ? KERNEL_HELP_OUTPUT : KERNEL_PLUGINS_JSON);
+      return cliRun(args[0] === "--help" ? KERNEL_HELP_OUTPUT : KERNEL_PLUGINS_JSON);
     });
     await probeLocalInkCapabilities({
       projectRoot,
@@ -818,10 +911,10 @@ describe("local binary capability probing", () => {
     const replies = ['{"ok":true}', '{"ok":true,"plugins":{}}', UNIFIED_PLUGINS_JSON];
     let idx = 0;
     const runner = legacyProbe(async (_cli, args) => {
-      if (args[0] === "--help") return okResult(UNIFIED_HELP_WITH_ELECTRONICS);
+      if (args[0] === "--help") return cliRun(UNIFIED_HELP_WITH_ELECTRONICS);
       const reply = replies[Math.min(idx, replies.length - 1)]!;
       idx += 1;
-      return okResult(reply);
+      return cliRun(reply);
     });
 
     const first = await probeLocalInkCapabilities({
@@ -972,10 +1065,10 @@ describe("local binary capability probing", () => {
     const bin = makeFakeBinary("ink");
     let badOnce = true;
     const runner = legacyProbe(async (_cli, args) => {
-      if (args[0] === "--help") return okResult(UNIFIED_HELP_WITH_ELECTRONICS);
+      if (args[0] === "--help") return cliRun(UNIFIED_HELP_WITH_ELECTRONICS);
       if (badOnce) {
         badOnce = false;
-        return okResult(
+        return cliRun(
           JSON.stringify({
             ok: true,
             builtin: [],
@@ -984,7 +1077,7 @@ describe("local binary capability probing", () => {
           }),
         );
       }
-      return okResult(UNIFIED_PLUGINS_JSON);
+      return cliRun(UNIFIED_PLUGINS_JSON);
     });
 
     const first = await probeLocalInkCapabilities({
@@ -1030,8 +1123,8 @@ describe("local binary capability probing", () => {
 
     let health = "packages missing";
     const runner = legacyProbe(async (_cli, args) => {
-      if (args[0] === "--help") return okResult(UNIFIED_HELP_WITH_ELECTRONICS);
-      return okResult(
+      if (args[0] === "--help") return cliRun(UNIFIED_HELP_WITH_ELECTRONICS);
+      return cliRun(
         JSON.stringify({
           ok: true,
           builtin: [{ name: "verify", commands: ["verify"], aliases: [] }],

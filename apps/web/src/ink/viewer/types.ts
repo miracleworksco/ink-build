@@ -1,3 +1,4 @@
+import type { InkJointDescriptor } from "@t3tools/shared/inkJoints";
 import type { RefObject } from "react";
 
 import type { InkApiTarget } from "../inkApi";
@@ -236,36 +237,7 @@ export const IDLE_MOTION: InkMotionState = {
   timeCommitSeq: 0,
 };
 
-/** One movable joint of the open model, as `GET /api/ink/joints` describes it. */
-export interface InkJointDescriptor {
-  readonly id: string;
-  readonly name: string;
-  readonly label: string;
-  readonly subsystem: string | null;
-  readonly kind: "turn" | "slide";
-  readonly axis: "x" | "y" | "z";
-  readonly worldOrigin: readonly [number, number, number];
-  readonly worldAxis: readonly [number, number, number];
-  /** `bounded` joints get a position slider; `continuous` ones are drives with a spin toggle. */
-  readonly controlKind: "bounded" | "continuous";
-  /** Degrees for `turn`, millimetres for `slide`. */
-  readonly defaultValue: number;
-  readonly limits: readonly [number, number] | null;
-  /** Degrees or millimetres per second. */
-  readonly speedLimits: readonly [number, number] | null;
-  readonly defaultSpeed: number;
-  readonly readsT: boolean;
-  readonly affectedParts: readonly string[];
-  readonly parentJointId: string | null;
-}
-
-export interface InkJointsResponse {
-  readonly ok: boolean;
-  readonly file: string | null;
-  readonly bundleRevision: number | null;
-  readonly joints: readonly InkJointDescriptor[];
-  readonly error?: string;
-}
+export type { InkCoupledJointDescriptor, InkJointDescriptor } from "@t3tools/shared/inkJoints";
 
 export const NO_JOINTS: readonly InkJointDescriptor[] = [];
 

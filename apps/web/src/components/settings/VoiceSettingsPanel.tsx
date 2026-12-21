@@ -197,7 +197,7 @@ type ModelCardProps = {
 
 function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) {
   return (
-    <SharedTooltipTrigger render={<Badge variant="outline" />} label={props.tooltip}>
+    <SharedTooltipTrigger render={<Badge variant="outline" tabIndex={0} />} label={props.tooltip}>
       {props.icon}
       {props.label}
     </SharedTooltipTrigger>
@@ -222,7 +222,7 @@ function ModelCard(props: ModelCardProps) {
             "@min-[28rem]/model:flex-row @min-[28rem]/model:items-start @min-[28rem]/model:gap-4",
         )}
       >
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 wrap-anywhere">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {props.recommendation ? (
@@ -447,7 +447,7 @@ function DictionaryEditor(props: {
           {words.map(({ term, aliases }) => (
             <li
               key={term}
-              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
+              className="flex max-w-full items-center gap-1 rounded-md border border-border/60 bg-muted/30 wrap-anywhere py-0.5 pl-2 pr-0.5 text-xs"
             >
               <bdi dir={textDirection(term)} className="font-medium">
                 {term}
@@ -840,7 +840,11 @@ function SpeechModelMemoryRow({
   return (
     <SettingsRow
       title={gt`Model memory`}
-      description={<span aria-live="polite">{description}</span>}
+      description={
+        <span aria-live="polite" className="wrap-anywhere">
+          {description}
+        </span>
+      }
       control={
         <Button
           variant="outline"
@@ -1039,7 +1043,7 @@ function SpeechModelSummaryRow({
     <SettingsRow
       title={title}
       description={
-        <span aria-live="polite">
+        <span aria-live="polite" className="wrap-anywhere">
           {model.name} · {formatSize(model.size)}
           {stateLabel ? (
             <>
@@ -1184,7 +1188,7 @@ function SpeechModelBrowser(props: {
         onDownloadedOnly={setDownloadedOnly}
       />
       <div
-        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
+        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
         aria-label={gt`Transcription models`}
         tabIndex={0}
@@ -1761,6 +1765,7 @@ export function VoiceSettingsPanel() {
         {(model || destination.cloudProvider || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
+            className="wrap-anywhere"
             title={gt`Language`}
             description={
               destination.device

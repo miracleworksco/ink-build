@@ -27,7 +27,6 @@ import {
   type InkEngineLaunchSpec,
   type InkRuntimeMode,
   type SpawnInkEngineOptions,
-  type StderrRingBuffer,
 } from "./types.ts";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
@@ -103,7 +102,12 @@ function newestExecutable(candidates: readonly string[], platform: NodeJS.Platfo
   for (const candidate of candidates) {
     const resolved = resolveExecutablePath(candidate, platform);
     if (!resolved) continue;
-    const mtimeMs = NodeFS.statSync(resolved).mtimeMs;
+    let mtimeMs: number;
+    try {
+      mtimeMs = NodeFS.statSync(resolved).mtimeMs;
+    } catch {
+      continue;
+    }
     if (!newest || mtimeMs > newest.mtimeMs) {
       newest = { path: resolved, mtimeMs };
     }
@@ -207,6 +211,9 @@ export function classifyEngineFailureHint(
 ): string {
   const lower = message.toLowerCase();
   if (lower.includes(NO_ENGINE_COMMAND)) return NO_ENGINE_HINT;
+  if (lower.includes("project folder no longer exists")) {
+    return "The project folder may have been moved or deleted. Restore the folder or open another project from Home.";
+  }
   if (platform === "win32") {
     if (lower.includes("did not report ready") || lower.includes("timed out")) {
       return binaryPath
@@ -304,7 +311,6 @@ export function spawnInkEngine(
 ): Promise<{
   readonly child: NodeChildProcess.ChildProcess;
   readonly endpoint: InkEngineEndpoint;
-  readonly stderrBuffer: StderrRingBuffer;
 }> {
   const { platform } = options;
   const env = buildInkSubprocessEnv(options.env ?? process.env, options.logicalCores);
@@ -343,6 +349,15 @@ export function spawnInkEngine(
       return;
     }
 
+    if (!isDir(project)) {
+      fail(`Project folder no longer exists on disk: ${project}`, {
+        timedOut: false,
+        exitCode: null,
+        signal: null,
+      });
+      return;
+    }
+
     const args = [...prefixArgs, "--project", project, "--port", "0", "--exit-on-stdin-eof"];
     const initialModel =
       options.resumeModel === undefined && options.includeInitialModel !== false
@@ -352,16 +367,13 @@ export function spawnInkEngine(
       args.push("--model", stripSurroundingQuotes(initialModel));
     }
 
-    const spawnCwd =
-      options?.cwd && isDir(options.cwd) ? options.cwd : isDir(project) ? project : undefined;
-
     // Keep stdin piped (not ignored) so parent process death closes the pipe and the engine exits cleanly.
     // windowsHide prevents console window flashes / focus theft on Windows.
     const child = NodeChildProcess.spawn(binary, args, {
       stdio: ["pipe", "pipe", "pipe"],
       env,
       windowsHide: true,
-      ...(spawnCwd ? { cwd: spawnCwd } : {}),
+      cwd: project,
     });
 
     let settled = false;
@@ -408,12 +420,9 @@ export function spawnInkEngine(
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    if (child.stderr) {
-      const rlErr = NodeReadline.createInterface({ input: child.stderr });
-      rlErr.on("line", (line) => {
-        stderrBuffer.push(line);
-      });
-    }
+    NodeReadline.createInterface({ input: child.stderr }).on("line", (line) => {
+      stderrBuffer.push(line);
+    });
 
     child.on("error", (error) => {
       finish(() =>
@@ -456,17 +465,6 @@ export function spawnInkEngine(
       );
     });
 
-    if (!child.stdout) {
-      finish(() =>
-        fail("ink-engine spawned without stdout pipe", {
-          timedOut: false,
-          exitCode: null,
-          signal: null,
-        }),
-      );
-      return;
-    }
-
     const rl = NodeReadline.createInterface({ input: child.stdout });
     rl.on("line", (line) => {
       const endpoint = parseEngineReadyLine(line, {
@@ -476,7 +474,7 @@ export function spawnInkEngine(
         elapsedMs: performance.now() - startedAt,
       });
       if (endpoint) {
-        finish(() => resolve({ child, stderrBuffer, endpoint }));
+        finish(() => resolve({ child, endpoint }));
       } else if (line.includes(NO_ENGINE_COMMAND)) {
         missingEngineCommand = true;
       }

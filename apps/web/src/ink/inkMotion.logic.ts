@@ -141,7 +141,10 @@ export function viewerKeyBlocked(event: KeyboardEvent, toggleStage = false): boo
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return true;
   if (event.key === "Escape" && event.repeat) return true;
   const target = event.target;
-  if (!toggleStage && isEditableKeyTarget(target)) return true;
+  // A dragged slider keeps focus but never reads Escape, so Escape still steps the stage back.
+  const sliderEscape =
+    event.key === "Escape" && target instanceof HTMLInputElement && target.type === "range";
+  if (!toggleStage && !sliderEscape && isEditableKeyTarget(target)) return true;
   if (target instanceof Element) {
     if (!toggleStage && target.closest("[data-preview-panel-mode]")) return true;
     if (target.closest('[data-keybinding-capture], [role="listbox"]')) return true;

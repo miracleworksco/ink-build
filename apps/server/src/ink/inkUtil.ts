@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 /**
  * Low-core machines (<= 8 logical CPUs, e.g. 4-core Windows laptops) can starve the Node/Electron
@@ -43,6 +44,18 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function formatInkError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A CLI run's failure in one line: timeout, the envelope's `error`, its last stderr lines, or exit code. */
+export function describeRunFailure(
+  label: string,
+  run: CliRun,
+  envelope: Record<string, unknown> | null = null,
+): string {
+  if (run.timedOut) return `${label} timed out.`;
+  if (envelope && typeof envelope.error === "string") return envelope.error;
+  const stderr = run.stderr.trim().split("\n").slice(-3).join(" ").trim();
+  return stderr || `${label} exited with code ${run.code ?? "unknown"}.`;
 }
 
 /** Parses the one JSON document a `--json` plugin run prints, tolerating stray log lines. */
@@ -144,6 +157,25 @@ export function canonicalizePath(candidate: string): string {
     const parent = NodePath.dirname(resolved);
     if (parent === resolved) return resolved;
     return NodePath.join(canonicalizePath(parent), NodePath.basename(resolved));
+  }
+}
+
+/** For reads, require real targets. canonicalizePath's fallback is only safe for prospective paths. */
+export function existingPathInside(
+  root: string,
+  candidate: string,
+  allowRoot = false,
+): string | null {
+  try {
+    const base = NodeFS.realpathSync.native(root);
+    const target = NodeFS.realpathSync.native(candidate);
+    const rel = NodePath.relative(base, target);
+    if (!rel) return allowRoot ? target : null;
+    return rel === ".." || rel.startsWith(`..${NodePath.sep}`) || NodePath.isAbsolute(rel)
+      ? null
+      : target;
+  } catch {
+    return null;
   }
 }
 
@@ -634,45 +666,79 @@ export function buildInkBackgroundSubprocessEnv(
   return { ...baseEnv, RAYON_NUM_THREADS: String(computeInkBackgroundRayonThreads(cores)) };
 }
 
-/** Runs an `ink` CLI subprocess with bounded timeout, hidden Windows console, and Rayon core cap. */
+/**
+ * Runs an `ink` CLI subprocess with bounded timeout, bounded output, hidden Windows console, and
+ * Rayon core cap. `ink` runs plugins as child processes, so on POSIX each run gets its own process
+ * group and a timeout, cancel or output overflow stops the whole group, not just `ink`.
+ */
 export const runInkCli: RunCli = (cli, args, { cwd, timeoutMs, stdin, env, maxBuffer, signal }) =>
   new Promise((resolve) => {
-    const child = NodeChildProcess.execFile(
-      cli,
-      [...args],
-      {
-        cwd,
-        env: buildInkSubprocessEnv(env),
-        timeout: timeoutMs,
-        maxBuffer: maxBuffer ?? DEFAULT_CLI_MAX_BUFFER,
-        windowsHide: true,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve({ code: 0, stdout, stderr, timedOut: false });
+    const group = HostProcess.Platform.defaultValue() !== "win32";
+    const limit = maxBuffer ?? DEFAULT_CLI_MAX_BUFFER;
+    const child = NodeChildProcess.spawn(cli, [...args], {
+      cwd,
+      env: buildInkSubprocessEnv(env),
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: group,
+      windowsHide: true,
+    });
+    const output = { stdout: "", stderr: "" };
+    let failure = "";
+    let timedOut = false;
+    let settled = false;
+    const stop = () => {
+      if (group && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
           return;
+        } catch {
+          // The group is gone; fall back to the direct child.
         }
-        const err = error as NodeChildProcess.ExecFileException;
-        resolve({
-          code: typeof err.code === "number" ? err.code : null,
-          stdout: stdout ?? "",
-          stderr: stderr || (typeof err.code === "string" ? err.message : ""),
-          timedOut: err.killed === true && !signal?.aborted,
-        });
-      },
-    );
-    // Wait for execFile's close callback before releasing the export directory. Its native
-    // signal option can report AbortError while the child still has files open.
-    if (signal) {
-      const abort = () => child.kill();
-      if (signal.aborted) abort();
-      else signal.addEventListener("abort", abort, { once: true });
-      child.once("close", () => signal.removeEventListener("abort", abort));
+      }
+      child.kill("SIGKILL");
+    };
+    for (const name of ["stdout", "stderr"] as const) {
+      child[name]?.setEncoding("utf8");
+      child[name]?.on("data", (text: string) => {
+        if (failure) return;
+        const room = limit - output[name].length;
+        output[name] += text.slice(0, room);
+        if (text.length > room) {
+          failure = `${name} maxBuffer length exceeded`;
+          stop();
+        }
+      });
     }
-    if (stdin !== undefined) {
-      child.stdin?.end(stdin);
-    }
+    // oxlint-disable-next-line effecttsgo/global-timers -- Cleared when the run settles.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
+    // Settle on close, once every process holding our pipes has exited, so callers never
+    // release an export directory a plugin still has open.
+    const settle = (code: number | null, error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      if (error) failure ||= error.message;
+      resolve({
+        code: failure ? null : code,
+        stdout: output.stdout,
+        stderr: output.stderr || failure,
+        timedOut,
+      });
+    };
+    child.once("close", (code) => settle(code));
+    // A failed spawn has no process to wait for; a failed kill leaves the run to close.
+    child.on("error", (error) => {
+      if (child.pid === undefined) settle(null, error);
+    });
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+    // A CLI that exits before reading its input breaks the pipe; its exit status says why.
+    child.stdin?.on("error", () => undefined);
+    if (stdin !== undefined) child.stdin?.end(stdin);
   });
 
 /** Mechanical capabilities the unified `ink` binary ships as built-in subcommands. */

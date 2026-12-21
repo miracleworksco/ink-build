@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+
 import { render } from "../../../test/render";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 
@@ -35,7 +37,7 @@ it("collapses a long plan whose lines end in bare carriage returns", async () =>
   await expect.element(screen.getByText("Step 21")).toBeVisible();
 });
 
-it("lays out a right-to-left plan title from the right so truncation keeps its opening words", async () => {
+it("lays out a right-to-left plan title from the right", async () => {
   await using screen = await render(
     <ProposedPlanCard
       planMarkdown={"# خطة ترحيل قاعدة البيانات إلى الإصدار الجديد\n\n- الخطوة الأولى"}
@@ -46,4 +48,23 @@ it("lays out a right-to-left plan title from the right so truncation keeps its o
   );
 
   await expect.element(screen.getByRole("heading", { level: 3 })).toHaveAttribute("dir", "rtl");
+});
+
+it("keeps plan actions beside the complete title in a split pane", async () => {
+  await using screen = await render(
+    <div style={{ width: 380 }}>
+      <ProposedPlanCard
+        planMarkdown={
+          "# Verify the rear motor bracket before sending it for machining\n\n- Check clearance"
+        }
+        environmentId={EnvironmentId.make("environment-local")}
+        cwd="/workspace"
+        workspaceRoot="/workspace"
+      />
+    </div>,
+  );
+  const title = screen.getByRole("heading", { level: 3 }).element();
+  const actions = screen.getByRole("button", { name: "Plan actions" }).element();
+  expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+  expect(actions.getBoundingClientRect().top).toBeLessThan(title.getBoundingClientRect().bottom);
 });

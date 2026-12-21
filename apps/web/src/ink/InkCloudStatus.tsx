@@ -85,12 +85,15 @@ function useInkCloudDetail(status: InkCloudStatusPayload | null) {
   if (parts.length === 0 && typeof status.latencyMs === "number") {
     parts.push(gt`${{ ms: status.latencyMs }} ms`);
   }
+  const value = available ?? (percent !== null ? remaining : null);
+  const primaryWidth = value == null ? null : Math.min(100, value);
+  const heldWidth = available !== null && held ? Math.min(Math.max(0, 100 - available), held) : 0;
   const reset = balance?.resetsAt ? new Date(balance.resetsAt) : null;
   return {
     plan: status.authSource === "api-key" ? null : planLabel,
     summary: parts.join(" · "),
-    percent: available ?? (percent !== null ? remaining : null),
-    held: available !== null ? held : null,
+    primaryWidth,
+    heldWidth,
     reset:
       reset && Number.isFinite(reset.getTime())
         ? reset.toLocaleString(locale, {
@@ -218,17 +221,17 @@ function CloudBalance({
           ) : null}
         </div>
       </div>
-      {detail?.percent != null ? (
+      {detail?.primaryWidth != null ? (
         <div
           role="progressbar"
           aria-label={gt`Weekly limit remaining`}
-          aria-valuenow={Math.min(100, detail.percent)}
+          aria-valuenow={detail.primaryWidth}
           aria-valuetext={detail.summary}
           className="flex h-1.5 overflow-hidden rounded-full bg-foreground/10"
         >
-          <div className="bg-primary" style={{ width: `${Math.min(100, detail.percent)}%` }} />
-          {detail.held ? (
-            <div className="bg-warning" style={{ width: `${Math.min(100, detail.held)}%` }} />
+          <div className="shrink-0 bg-primary" style={{ width: `${detail.primaryWidth}%` }} />
+          {detail.heldWidth > 0 ? (
+            <div className="shrink-0 bg-warning" style={{ width: `${detail.heldWidth}%` }} />
           ) : null}
         </div>
       ) : null}

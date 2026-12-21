@@ -1118,6 +1118,16 @@ export function useInkViewportLifecycle({
           onPick: (hit) => {
             if (!superseded()) handlePick(hit);
           },
+          onSpaceMouseInput: (phase) => {
+            if (superseded()) return;
+            if (phase === "move") {
+              camera.interrupt();
+              stopFollowing();
+              stageActions.cancelPendingFocus();
+            } else {
+              camera.reportLocalMove();
+            }
+          },
           onError: (message) => {
             if (superseded()) return;
             // Device loss arrives here too; it reboots the viewport instead of showing raw text.
@@ -1149,6 +1159,7 @@ export function useInkViewportLifecycle({
         loadedBundleKeyRef.current = null;
         handle.setStudio(studioForTheme(resolvedThemeRef.current));
         adoptInkViewportQuality(handle);
+        if (useInkViewerStore.getState().orthographic) handle.player.setOrthographic(true);
         adoptInkStageFraming(handle);
         useInkViewerStore
           .getState()

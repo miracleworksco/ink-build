@@ -293,6 +293,8 @@ export function useInkMotionController({
       // H and R go home; F frames the selected part, or the whole model, the way CAD tools do.
       if (key === "h" || key === "r") act(() => useInkViewerStore.getState().actions.resetView());
       else if (key === "f") act(() => useInkViewerStore.getState().actions.frameSelection());
+      else if (key === "p" && toolsShown && !markup.active)
+        act(() => useInkViewerStore.getState().toggleProjection());
       else if (key === "s") act(() => viewport.cycleStudio());
       else if (key === "e" && toolsShown) act(() => useInkViewerStore.getState().toggleExplode());
       else if (key === "x" && toolsShown) act(() => useInkSectionCutStore.getState().toggle());

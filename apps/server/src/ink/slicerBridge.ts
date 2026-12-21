@@ -4,10 +4,11 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as zip from "yauzl";
 import { refusal, type Printer } from "./printersStore.ts";
-import { isRecord } from "./inkUtil.ts";
+import { isRecord, parseJsonEnvelope } from "./inkUtil.ts";
 
 export function detectSlicers(env: NodeJS.ProcessEnv = process.env) {
   const dirs = (env.PATH ?? "").split(NodePath.delimiter).filter(NodePath.isAbsolute);
@@ -93,13 +94,8 @@ function finite(value: unknown): number | null {
 
 /** Reads `ink-slicer --json` output: layers, time, filament and risk counts. */
 function inkSlicerStats(stdout: string): Omit<SliceStats, "slicer"> | null {
-  let data: unknown;
-  try {
-    data = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (!isRecord(data)) return null;
+  const data = parseJsonEnvelope(stdout);
+  if (!data) return null;
   const summary = isRecord(data.summary) ? data.summary : {};
   const risks = isRecord(data.risk_counts) ? data.risk_counts : {};
   const seconds = finite(summary.estimated_time_s);
@@ -181,7 +177,10 @@ function inspectPackage(file: string, model: Printer["model"] | undefined) {
           }
           const bytes: Buffer[] = [];
           stream
-            .on("error", reject)
+            .on("error", (streamError) => {
+              archive.close();
+              reject(streamError);
+            })
             .on("data", (b: Buffer) => bytes.push(b))
             .on("end", () => {
               const content = Buffer.concat(bytes);
@@ -218,7 +217,9 @@ export async function slice(
   file: string,
   printer?: SliceTarget,
   material: unknown = "pla",
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   if (material !== "pla" && material !== "petg" && material !== "abs") throw Error();
   const input = projectInput(root, file);
   const { ink, studio } = detectSlicers();
@@ -260,12 +261,27 @@ export async function slice(
           input,
         ];
     const stdout = await new Promise<string>((resolve, reject) => {
+      // Installed slicers are often wrapper scripts. Give each its own process group so a
+      // cancel or timeout also stops the real slicer, which holds our pipes open.
+      const group = HostProcess.Platform.defaultValue() !== "win32";
       const child = NodeChildProcess.spawn(bin, args, {
         cwd: dir,
         stdio: ["ignore", direct ? "pipe" : "ignore", "pipe"],
-        timeout: 180000,
-        killSignal: "SIGKILL",
+        detached: group,
       });
+      const kill = () => {
+        if (group && child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+            return;
+          } catch {
+            // The group is gone; fall back to the direct child.
+          }
+        }
+        child.kill("SIGKILL");
+      };
+      // oxlint-disable-next-line effecttsgo/global-timers -- Cleared when the slicer closes.
+      const timer = setTimeout(kill, 180000);
       const chunks: Buffer[] = [];
       // The slicer's own last words, kept short: why a slice failed.
       let stderr = "";
@@ -277,7 +293,19 @@ export async function slice(
         size += chunk.length;
         if (size <= 8 * 1024 * 1024) chunks.push(chunk);
       });
-      child.once("error", reject).once("close", (code) => {
+      // Wait for close before cleaning up the directory the child writes into.
+      signal?.addEventListener("abort", kill, { once: true });
+      const settle = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", kill);
+      };
+      child.once("error", (error) => {
+        settle();
+        reject(error);
+      });
+      child.once("close", (code) => {
+        settle();
+        if (signal?.aborted) return reject(signal.reason);
         const text = Buffer.concat(chunks).toString();
         if (code === 0) resolve(text);
         else {
@@ -308,6 +336,7 @@ export async function slice(
     };
     const hash = NodeCrypto.createHash("md5");
     for await (const chunk of NodeFS.createReadStream(output)) hash.update(chunk);
+    signal?.throwIfAborted();
     return {
       id,
       printer: printer?.id,

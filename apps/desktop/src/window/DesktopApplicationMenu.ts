@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
@@ -505,16 +506,18 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const scope = yield* Scope.Scope;
   yield* frontend.onChange(() => runFork(configure));
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (rebuildsOnLocaleChange) return;
           rebuildsOnLocaleChange = true;
-          onLocaleChange(() => runFork(configure));
+          const unsubscribe = onLocaleChange(() => runFork(configure));
+          yield* Scope.addFinalizer(scope, Effect.sync(unsubscribe));
         }),
       ),
     ),

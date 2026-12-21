@@ -230,9 +230,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   };
 
   const submit = async () => {
-    if (!project || !target || submitting) return;
+    if (!project || !target || unavailable || submitting) return;
     if (destinationPath.trim().length === 0) {
-      setError(gt`Choose a folder on the other machine.`);
+      setError(gt`Enter a destination folder.`);
       return;
     }
     setSubmitting(true);
@@ -294,10 +294,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <DialogTitle>
               <T>Add to another machine</T>
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-anywhere">
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Add a copy of{" "}
+                <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> from its
+                repository.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -318,15 +319,16 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 </span>
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
+                <span>
+                  <T>Project</T>
+                </span>
                 <span className="flex w-full items-center">
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
                 </span>
                 <span>
                   {selectedFiles.size === 0
-                    ? gt`no files`
+                    ? gt`No extra files`
                     : gt`${plural(
                         { count: selectedFiles.size },
                         {
@@ -385,7 +387,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
 
             <div className="flex flex-col gap-1.5">
               <Label>
-                <T>Clone over</T>
+                <T>Repository</T>
               </Label>
               {sshUrl && httpsUrl ? (
                 <ToggleGroup
@@ -402,7 +404,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   <Toggle value="https">HTTPS</Toggle>
                 </ToggleGroup>
               ) : null}
-              <span className="truncate font-mono text-muted-foreground text-xs">{remoteUrl}</span>
+              <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
+                <MiddleTruncate value={remoteUrl} />
+              </span>
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -414,6 +418,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               <Input
                 id={`${id}-path`}
                 value={destinationPath}
+                aria-invalid={Boolean(error && !destinationPath.trim())}
+                aria-describedby={error ? `${id}-error` : undefined}
                 onChange={(event) => {
                   setPathOverride(resolvePastedPath(destinationPath, event.target.value));
                   setError(null);
@@ -423,6 +429,15 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               />
             </div>
 
+            {error ? (
+              <p
+                role="alert"
+                id={`${id}-error`}
+                className="wrap-anywhere text-destructive-foreground text-sm"
+              >
+                {error}
+              </p>
+            ) : null}
             {canListFiles ? (
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-2">
@@ -470,7 +485,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   />
                 ) : null}
                 {ignoredFiles.error ? (
-                  <p className="text-destructive-foreground text-xs">{ignoredFiles.error}</p>
+                  <p role="alert" className="wrap-anywhere text-destructive-foreground text-xs">
+                    {ignoredFiles.error}
+                  </p>
                 ) : files.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     {!ignoredFiles.isSuccess
@@ -513,25 +530,25 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 ) : null}
                 <p className="text-muted-foreground text-xs">
                   <T>
-                    Files are copied after the clone finishes. Folders git ignores whole, like
-                    node_modules, are left out.
+                    Selected files are copied after the project downloads. Entire ignored folders
+                    are skipped.
                   </T>
                 </p>
               </div>
             ) : null}
-
-            {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={unavailable || submitting}>
-              {submitting
-                ? gt`Starting…`
-                : target
-                  ? gt`Clone to ${{ machine: target.label }}`
-                  : gt`Clone to machine`}
+            <Button type="submit" className="min-w-0 shrink" disabled={unavailable || submitting}>
+              <span className="truncate">
+                {submitting
+                  ? gt`Starting…`
+                  : target
+                    ? gt`Add to ${{ machine: target.label }}`
+                    : gt`Add project`}
+              </span>
             </Button>
           </DialogFooter>
         </form>
@@ -572,7 +589,9 @@ function IgnoredFileRow({
         disabled={tooLarge || disabled}
         onCheckedChange={onCheckedChange}
       />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
+      <span className="flex min-w-0 flex-1 font-mono text-xs">
+        <MiddleTruncate value={file.path} />
+      </span>
       <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
         {tooLarge ? gt`Over 1 MB` : formatBytes(file.byteLength)}
       </span>

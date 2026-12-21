@@ -4,7 +4,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -83,9 +83,7 @@ function validateInstanceId(
   if (id.length === 0) return resolve(msg("Instance ID is required."));
   if (id.length > 64) return resolve(msg("Instance ID must be 64 characters or fewer."));
   if (!INSTANCE_ID_PATTERN.test(id)) {
-    return resolve(
-      msg("Instance ID must start with a letter and use only letters, digits, '-', or '_'."),
-    );
+    return resolve(msg("Use a letter first, then only letters, numbers, hyphens or underscores."));
   }
   if (existing.has(id)) return resolve(msg`An instance named '${{ id }}' already exists.`);
   return null;
@@ -117,7 +115,7 @@ function ProviderOptionGrid({
         <RadioPrimitive.Root
           key={option.driverKind}
           value={option.driverKind}
-          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
+          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-border hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/15 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
@@ -239,6 +237,7 @@ export function AddProviderInstanceDialog({
     );
   const driverSettingsFields = deriveProviderSettingsFields(driverOption, undefined, m);
   const instanceIdError = validateInstanceId(instanceId, existingIds, m);
+  const instanceIdInput = useRef<HTMLInputElement>(null);
   const showInstanceIdError = hasAttemptedSubmit && instanceIdError !== null;
   const identityStep = 1;
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
@@ -289,6 +288,11 @@ export function AddProviderInstanceDialog({
     if (isSaving || isPreparingRegistryAgent || createdInstanceId) return;
     if (navigation.kind === "blocked") {
       setHasAttemptedSubmit(true);
+      if (navigation.step === identityStep) {
+        requestAnimationFrame(() => instanceIdInput.current?.focus());
+      } else {
+        setShowMoreProviders(true);
+      }
     }
     if (isAcpRegistry && !isLocalAcp && navigation.kind === "navigate" && navigation.step === 2) {
       void handleSave();
@@ -507,7 +511,7 @@ export function AddProviderInstanceDialog({
                 <ProviderOptionGrid
                   options={featuredDriverOptions}
                   value={driver}
-                  disabled={isPreparingRegistryAgent}
+                  disabled={isSaving || isPreparingRegistryAgent}
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
@@ -543,7 +547,7 @@ export function AddProviderInstanceDialog({
                       <ProviderOptionGrid
                         options={moreDriverOptions}
                         value={driver}
-                        disabled={isPreparingRegistryAgent}
+                        disabled={isSaving || isPreparingRegistryAgent}
                         onValueChange={selectDriver}
                         aria-label={gt`More providers`}
                       />
@@ -599,7 +603,7 @@ export function AddProviderInstanceDialog({
                             ) : null}
                           </SettingsGroup>
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p role="alert" className="text-2xs text-destructive">
+                            <p role="alert" className="text-xs text-error-foreground">
                               {acpSelectionError}
                             </p>
                           ) : null}
@@ -615,7 +619,7 @@ export function AddProviderInstanceDialog({
                             onLocalConfiguration={handleLocalAcpConfiguration}
                           />
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p role="alert" className="mt-2 text-2xs text-destructive">
+                            <p role="alert" className="mt-2 text-xs text-error-foreground">
                               {acpSelectionError}
                             </p>
                           ) : null}
@@ -699,16 +703,21 @@ export function AddProviderInstanceDialog({
                     </label>
                   }
                   description={
-                    <span id="add-provider-instance-id-description">
-                      <T>Letters, digits, '-', or '_'.</T>
-                    </span>
+                    showInstanceIdError ? undefined : (
+                      <span id="add-provider-instance-id-description">
+                        <T>
+                          Start with a letter. Use up to 64 letters, numbers, hyphens or
+                          underscores.
+                        </T>
+                      </span>
+                    )
                   }
                   status={
                     showInstanceIdError ? (
                       <span
                         id="add-provider-instance-id-error"
                         role="alert"
-                        className="text-destructive"
+                        className="wrap-anywhere text-error-foreground"
                       >
                         {instanceIdError}
                       </span>
@@ -717,9 +726,10 @@ export function AddProviderInstanceDialog({
                   control={
                     <Input
                       id="add-provider-instance-id"
+                      ref={instanceIdInput}
                       aria-describedby={
                         showInstanceIdError
-                          ? "add-provider-instance-id-description add-provider-instance-id-error"
+                          ? "add-provider-instance-id-error"
                           : "add-provider-instance-id-description"
                       }
                       size="sm"
@@ -765,7 +775,7 @@ export function AddProviderInstanceDialog({
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted-foreground">
-                    <T>This driver has no required configuration. You can add the instance now.</T>
+                    <T>This provider is ready to add. No extra settings are required.</T>
                   </p>
                 </div>
               ) : null}
@@ -788,7 +798,12 @@ export function AddProviderInstanceDialog({
               </Button>
               {wizardStep === 0 && driver === "codex" ? (
                 <>
-                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isSaving}
+                    onClick={() => navigateToStep(1)}
+                  >
                     <T>Configure manually</T>
                   </Button>
                   <Button
@@ -802,7 +817,7 @@ export function AddProviderInstanceDialog({
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"
-                  disabled={isPreparingRegistryAgent}
+                  disabled={isSaving || isPreparingRegistryAgent}
                   onClick={() => navigateToStep(wizardStep + 1)}
                 >
                   <T>Next</T>

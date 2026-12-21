@@ -162,6 +162,12 @@ export function listenForCanvasCameraInput(
 
 type SceneBounds = readonly [readonly number[], readonly number[]];
 
+/** Slice the model itself. The camera's swept box also includes travel over the animation. */
+export function readSectionBounds(viewport: ViewportHandle): SceneBounds | null {
+  const manifest = playerFrame(viewport.player)?.state?.bundle?.manifest;
+  return manifest ? [manifest.lo, manifest.hi] : null;
+}
+
 /** A copy of the [lo, hi] box the viewport fits for the scene shown, or null without one. */
 export function readSceneBounds(viewport: ViewportHandle | null): SceneBounds | null {
   const bounds = viewport && playerFrame(viewport.player)?.state?.sweptBounds?.();

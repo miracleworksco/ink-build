@@ -811,7 +811,7 @@ export function buildBrowseGroups(
       kind: "action",
       value: "browse:up",
       searchTerms: [input.browseQuery, ".."],
-      title: "..",
+      title: resolve(msg("Parent folder")),
       icon: input.upIcon,
       keepOpen: true,
       run: async () => {
@@ -834,7 +834,7 @@ export function buildBrowseGroups(
     });
   }
 
-  return [{ value: "directories", label: resolve(msg("Directories")), items }];
+  return [{ value: "directories", label: resolve(msg("Folders")), items }];
 }
 
 export function filterPinnedBrowseEntries(input: {
@@ -900,11 +900,11 @@ export function getCommandPaletteInputPlaceholder(
     case "root":
       return resolve(msg("Search commands, projects, and threads..."));
     case "root-browse":
-      return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
+      return resolve(msg("Enter project path (e.g. ~/Designs/Lamp)"));
     case "submenu":
       return resolve(msg("Search..."));
     case "submenu-browse":
-      return resolve(msg("Enter path (e.g. ~/projects/my-app)"));
+      return resolve(msg("Enter path (e.g. ~/Designs/Lamp)"));
   }
 }
 

@@ -26,6 +26,7 @@ import {
 import { toastManager } from "../components/ui/toast";
 import { cn, randomUUID } from "../lib/utils";
 import { inkApiTarget, inkFetch } from "./inkApi";
+import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { normalizePath } from "./inkProjectsHome.logic";
 
 type Folder = { id: string; name: string };
@@ -188,19 +189,28 @@ export function ProjectFolderBar({
               type="button"
               aria-pressed={active === id}
               className={cn(
-                "flex h-8 min-w-0 items-center gap-1.5 rounded-full pl-3 pointer-coarse:h-11",
-                !folder && "pr-3",
+                INK_INSET_FOCUS_RING,
+                "flex min-h-8 min-w-0 items-center gap-1.5 rounded-full py-1 pl-3 text-start pointer-coarse:min-h-11",
+                folder ? "pr-2" : "pr-3",
               )}
               onClick={() => select(id)}
             >
-              <span className="truncate">{folder?.name ?? gt`All`}</span>
-              <span className="text-2xs font-normal tabular-nums opacity-75">({count})</span>
+              <span className="min-w-0 wrap-anywhere">{folder?.name ?? gt`All`}</span>
+              <span className="shrink-0 text-2xs font-normal tabular-nums">({count})</span>
             </button>
             {folder && (
               <Menu>
                 <MenuTrigger
                   aria-label={gt`Folder actions for ${{ folder: folder.name }}`}
-                  className="grid size-8 shrink-0 place-items-center pointer-coarse:size-11"
+                  render={
+                    <button
+                      type="button"
+                      className={cn(
+                        INK_INSET_FOCUS_RING,
+                        "grid size-8 shrink-0 place-items-center rounded-full pointer-coarse:size-11",
+                      )}
+                    />
+                  }
                 >
                   <EllipsisIcon className="size-4" />
                 </MenuTrigger>
@@ -254,7 +264,11 @@ function FolderDialog({ controls, edit }: { controls: Controls; edit: Edit }) {
         if (!open) close();
       }}
     >
-      <DialogPopup bottomStickOnMobile={false} className="sm:max-w-sm">
+      <DialogPopup
+        data-ink-solid-surface=""
+        bottomStickOnMobile={false}
+        className="overflow-hidden sm:max-w-sm"
+      >
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -270,8 +284,11 @@ function FolderDialog({ controls, edit }: { controls: Controls; edit: Edit }) {
                   ? gt`New folder`
                   : gt`Rename folder`}
             </DialogTitle>
+            {edit.kind === "rename" && (
+              <DialogDescription className="wrap-anywhere">{edit.folder.name}</DialogDescription>
+            )}
             {deleting && (
-              <DialogDescription className="break-words">{gt`Only “${{ folder: edit.folder.name }}” will be removed. Your projects stay in All and on disk.`}</DialogDescription>
+              <DialogDescription className="wrap-anywhere">{gt`Only “${{ folder: edit.folder.name }}” will be removed. Your projects stay in All and on disk.`}</DialogDescription>
             )}
           </DialogHeader>
           {!deleting && (
@@ -285,7 +302,7 @@ function FolderDialog({ controls, edit }: { controls: Controls; edit: Edit }) {
                 onChange={(event) => setValue(event.target.value)}
               />
               {duplicate && (
-                <p className="mt-2 text-xs text-destructive">
+                <p className="mt-2 text-xs text-destructive-foreground">
                   <T>This folder name is already in use.</T>
                 </p>
               )}
@@ -297,7 +314,7 @@ function FolderDialog({ controls, edit }: { controls: Controls; edit: Edit }) {
             </Button>
             <Button
               type="submit"
-              variant={deleting ? "destructive" : "default"}
+              variant={deleting ? "destructive-outline" : "default"}
               disabled={!name || duplicate || controls.saving}
             >
               {deleting ? gt`Delete folder` : edit.kind === "create" ? gt`Create folder` : gt`Save`}

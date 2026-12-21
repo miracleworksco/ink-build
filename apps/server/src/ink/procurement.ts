@@ -9,6 +9,7 @@ import {
   bridgeFailure,
   buildInkBackgroundSubprocessEnv,
   createConcurrencyLimiter,
+  describeRunFailure,
   inkSourceIdentity,
   isRecord,
   makePngCache,
@@ -21,7 +22,6 @@ import {
 } from "./inkUtil.ts";
 import {
   bomArgs,
-  describeRunFailure,
   makeOrderPacketWriter,
   PROCUREMENT_SCOPE,
   keepEarlierLiveQuotes,
@@ -301,7 +301,8 @@ interface PartThumbnail {
   readonly etag: string;
 }
 
-const VALID_TARGET = /^[A-Za-z0-9._:/ -]{1,160}$/;
+// A target never starts with a dash or whitespace, so it can never read as a CLI option.
+const VALID_TARGET = /^[A-Za-z0-9._:/][A-Za-z0-9._:/ -]{0,159}$/;
 
 /** Render targets of the `custom:` parts a BOM or plan payload lists, in payload order. */
 function customPartTargets(body: unknown, limit: number): string[] {
@@ -343,7 +344,7 @@ export function makeProcurementBridge(
   const cache = new Map<string, BridgeAnswer>();
   const bomJsonCache = new Map<string, string>();
   const inFlight = new Map<string, Promise<BridgeAnswer>>();
-  const prewarmedRevisions = new Set<string>();
+  const prewarmedRevisions = new Map<string, true>();
   const liveProjects = new Set<string>();
   const thumbnailCache = makePngCache(
     options.baseDir ? NodePath.join(options.baseDir, "cache", "part-thumbnails") : null,
@@ -472,17 +473,17 @@ export function makeProcurementBridge(
       if (cached) return cached;
     }
     const execute = async (): Promise<BridgeAnswer> => {
+      const env = modelCliEnv(gate.fileAbs, gate.cli, process.env);
       const run = await runCli(gate.cli, bomArgs({ ...ctx, fileAbs: gate.fileAbs }, query), {
         cwd: gate.cwd,
         timeoutMs: PROCUREMENT_TIMEOUTS_MS.bom,
-        env: modelCliEnv(gate.fileAbs, gate.cli, process.env),
+        env,
       });
       const envelope = parseJsonEnvelope(run.stdout);
       if (run.code !== 0 || !envelope || !Array.isArray(envelope.buy_by_vendor)) {
         return bridgeFailure(502, describeRunFailure("ink bom", run, envelope));
       }
       const report = stripEnvelope(envelope);
-      const env = modelCliEnv(gate.fileAbs, gate.cli, process.env);
       const imports = beforeBench.cacheable
         ? modelPartImports(report, gate.fileAbs, env, gate.cli)
         : [];
@@ -733,11 +734,7 @@ export function makeProcurementBridge(
     if (!ctx.inkCli || !ctx.fileAbs) return;
     const key = revisionKey(ctx);
     if (prewarmedRevisions.has(key)) return;
-    if (prewarmedRevisions.size >= MAX_CACHE_ENTRIES) {
-      const oldest = prewarmedRevisions.values().next().value;
-      if (oldest !== undefined) prewarmedRevisions.delete(oldest);
-    }
-    prewarmedRevisions.add(key);
+    rememberBounded(prewarmedRevisions, key, true, MAX_CACHE_ENTRIES);
     void bom(ctx, { bench: true, volume: true })
       .then((bomAnswer) => {
         if (bomAnswer.status !== 200) return;

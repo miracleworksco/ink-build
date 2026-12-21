@@ -106,17 +106,20 @@ export function clearTimer(timer: number | null): null {
   return null;
 }
 
+interface BootInkViewportInput {
+  readonly theme: string;
+  readonly onPick: (hit: PickResult | null) => void;
+  readonly onError: (message: string) => void;
+  readonly onSpaceMouseInput?: (phase: "move" | "end" | "action") => void;
+}
+
 /**
  * Boots the stage's WebGPU viewport, or resolves "timeout" when it does not come up in time. A
  * viewport that finishes booting after its timeout is never adopted, so it is freed.
  */
 export async function bootInkViewport(
   canvas: HTMLCanvasElement,
-  input: {
-    readonly theme: string;
-    readonly onPick: (hit: PickResult | null) => void;
-    readonly onError: (message: string) => void;
-  },
+  input: BootInkViewportInput,
 ): Promise<ViewportHandle | "timeout"> {
   let bootTimer: number | null = null;
   try {
@@ -131,6 +134,7 @@ export async function bootInkViewport(
       keyboard: false,
       onPick: input.onPick,
       onError: input.onError,
+      ...(input.onSpaceMouseInput ? { onSpaceMouseInput: input.onSpaceMouseInput } : {}),
     });
     const handleOrTimeout = await Promise.race([
       booting,
@@ -141,8 +145,30 @@ export async function bootInkViewport(
     bootTimer = clearTimer(bootTimer);
     if (handleOrTimeout === "timeout") {
       void booting.then((late) => late.destroy()).catch(() => undefined);
+      return handleOrTimeout;
     }
-    return handleOrTimeout;
+    const bridge = typeof window !== "undefined" ? window.desktopBridge?.spaceMouse : undefined;
+    if (!bridge) {
+      return handleOrTimeout;
+    }
+    const unsubscribe = bridge.onEvent((event) => {
+      if (event.type === "state") {
+        handleOrTimeout.spaceMouse.setExternalActive(event.connected);
+      } else {
+        handleOrTimeout.spaceMouse.pushExternalInput(event.axes, event.buttons);
+      }
+    });
+    const baseDestroy = handleOrTimeout.destroy.bind(handleOrTimeout);
+    return {
+      ...handleOrTimeout,
+      get bundleRevision() {
+        return handleOrTimeout.bundleRevision;
+      },
+      destroy() {
+        unsubscribe();
+        baseDestroy();
+      },
+    };
   } catch (error) {
     clearTimer(bootTimer);
     throw error;

@@ -79,7 +79,9 @@ function CheckoutWorktreeLayout({
       <SettingsSection id="project-worktree-layout" title={gt`Worktree layout`}>
         <SettingsRow
           title={gt`Could not load the worktree layout commands`}
-          description={query.error}
+          description={
+            <span className="wrap-anywhere text-destructive-foreground">{query.error}</span>
+          }
           control={
             <Button size="xs" variant="outline" onClick={query.refresh}>
               <T>Retry</T>
@@ -125,7 +127,7 @@ function CheckoutWorktreeLayout({
           </T>
         )}
         {showCheckout ? (
-          <span className="mt-1 block truncate">
+          <span className="mt-1 block wrap-anywhere font-mono">
             {member.environmentLabel ?? gt`Environment`} · {member.workspaceRoot}
           </span>
         ) : null}
@@ -134,8 +136,8 @@ function CheckoutWorktreeLayout({
         <SettingsRow
           key={command.kind}
           title={
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate">{m(COMMAND_TITLES[command.kind])}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 wrap-anywhere">{m(COMMAND_TITLES[command.kind])}</span>
               {policyDenial !== undefined ? (
                 <Badge size="sm" variant="outline">
                   <T>Off</T>
@@ -185,7 +187,7 @@ function CheckoutWorktreeLayout({
         </p>
       ) : null}
       {query.error ? (
-        <p role="alert" className="px-3 py-2 text-xs text-warning-foreground sm:px-4">
+        <p role="alert" className="wrap-anywhere px-3 py-2 text-xs text-warning-foreground sm:px-4">
           {query.error}
         </p>
       ) : null}

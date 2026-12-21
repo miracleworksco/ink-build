@@ -37,6 +37,7 @@ export function AddProviderInstanceWizardSteps({
       steps={steps.map((step) => m(step))}
       currentStep={currentStep}
       summaries={summaries}
+      showSummaries
       isStepDisabled={() => disabled}
       onStepChange={(requestedStep) =>
         onNavigation(

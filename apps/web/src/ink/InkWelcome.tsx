@@ -46,14 +46,14 @@ export function InkWelcome({
                 disabled={busy}
                 onClick={() => onSignIn("sign-in")}
               >
-                <T>Sign in</T>
+                {gt`Sign in to Ink Account`}
               </Button>
             </div>
             <div className="mt-2 flex justify-center text-sm [@media(max-height:30rem)]:mt-0.5">
               <InlineButton tone="muted" onClick={onSkip}>
-                {/* Always underlined; the span also gives Skip its 44px target. */}
+                {/* Always underlined; the span also gives the link its 44px target. */}
                 <span className="flex min-h-11 items-center px-3 sm:text-base underline decoration-current/50 underline-offset-2 [@media(max-height:30rem)]:min-h-9">
-                  {gt`Skip for now`}
+                  {gt`Skip to agent setup`}
                 </span>
               </InlineButton>
             </div>

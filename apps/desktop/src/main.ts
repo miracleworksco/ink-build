@@ -144,10 +144,10 @@ const layerElectron = Layer.mergeAll(
   ElectronTheme.layer,
   ElectronUpdater.layer,
   ElectronWindow.layer,
-  DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
 );
 
 const layerDesktopFoundation = Layer.mergeAll(
+  DesktopIpc.layer(Electron.ipcMain),
   MacPermissions.layer,
   DesktopManagedPolicy.layer,
   DesktopState.layer,

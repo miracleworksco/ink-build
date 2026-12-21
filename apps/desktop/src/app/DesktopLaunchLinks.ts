@@ -46,19 +46,49 @@ export const desktopAuthkitHostname = (() => {
   return domain === null ? undefined : new URL(domain).hostname;
 })();
 
+const AUTHKIT_CALLBACK_ALLOWED_PARAMS = new Set([
+  "code",
+  "state",
+  "iss",
+  "error",
+  "error_description",
+]);
+const MAX_ACCOUNT_CALLBACK_URL_LENGTH = 16_384;
+
 /**
  * The renderer uses hash history, so AuthKit's `<origin>/auth/callback?…` would mount "/". Move
- * the route into the fragment and keep the query where the callback page reads code and state.
+ * the route into the fragment and keep only allowlisted OAuth callback params where the callback
+ * page reads code and state.
  */
 function desktopAccountCallbackUrl(
   value: string | undefined,
   isDevelopment: boolean,
 ): string | null {
-  if (!value) return null;
+  if (!value || value.length > MAX_ACCOUNT_CALLBACK_URL_LENGTH) return null;
+  const url = URL.parse(value);
+  const scheme = `${ElectronProtocol.getDesktopScheme(isDevelopment)}:`;
+  if (
+    url === null ||
+    url.protocol !== scheme ||
+    url.host !== "app" ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.pathname !== AUTHKIT_CALLBACK_PATH
+  ) {
+    return null;
+  }
+  const filtered = new URLSearchParams();
+  for (const [key, paramValue] of url.searchParams.entries()) {
+    if (AUTHKIT_CALLBACK_ALLOWED_PARAMS.has(key) && !filtered.has(key)) {
+      filtered.set(key, paramValue);
+    }
+  }
+  const hasState = (filtered.get("state") ?? "").length > 0;
+  const hasOutcome =
+    (filtered.get("code") ?? "").length > 0 || (filtered.get("error") ?? "").length > 0;
+  if (!hasState || !hasOutcome) return null;
   const origin = ElectronProtocol.getDesktopOrigin(isDevelopment);
-  if (!value.startsWith(`${origin}${AUTHKIT_CALLBACK_PATH}?`)) return null;
-  const search = new URL(value).search;
-  return `${origin}/${search}#${AUTHKIT_CALLBACK_PATH}`;
+  return `${origin}/?${filtered.toString()}#${AUTHKIT_CALLBACK_PATH}`;
 }
 
 // Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
@@ -146,7 +176,7 @@ export const make = Effect.gen(function* () {
       };
       const resumeProviderAuth = (value: string | undefined) => {
         const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+        const expectedOrigin = ElectronProtocol.getDesktopOrigin(environment.isDevelopment);
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {

@@ -83,14 +83,14 @@ export function InkChatShadeToggle({
           translate: minimized ? "0 calc(100% - 1.75rem)" : "0 0px",
         }}
       >
-        <div className="chat-composer-lane flex w-full justify-center [-webkit-app-region:no-drag]">
+        <div className="chat-composer-lane @container/shade flex w-full justify-center [-webkit-app-region:no-drag]">
           <SharedTooltipTrigger
             render={
               <Button
                 type="button"
                 size="sm-pill"
                 variant="glass"
-                className="pointer-events-auto"
+                className="pointer-events-auto max-w-full"
                 data-ink-chat-toggle={minimized ? "minimized" : "open"}
                 aria-label={label}
                 onClick={onToggle}
@@ -117,7 +117,7 @@ export function InkChatShadeToggle({
             {shortcutLabel ? (
               <kbd
                 aria-hidden
-                className="rounded bg-foreground/5 px-1 font-mono text-2xs leading-4 text-muted-foreground"
+                className="rounded bg-foreground/5 px-1 font-mono text-2xs leading-4 text-foreground/80 @max-[14rem]/shade:hidden"
               >
                 {shortcutLabel}
               </kbd>
@@ -129,9 +129,11 @@ export function InkChatShadeToggle({
               />
             ) : null}
             {minimized && hasError ? (
-              <span className="text-xs font-medium text-destructive">· {gt`Error`}</span>
+              <span className="text-xs font-medium text-destructive-foreground">· {gt`Error`}</span>
             ) : minimized && needsAttention ? (
-              <span className="text-xs font-medium text-warning">· {gt`Needs input`}</span>
+              <span className="text-xs font-medium text-warning-foreground">
+                · {gt`Needs input`}
+              </span>
             ) : minimized && isWorking ? (
               <span className="text-xs text-muted-foreground">· {gt`Working`}</span>
             ) : null}

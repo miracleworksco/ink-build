@@ -993,6 +993,68 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect("does not overwrite a newer offer when an interrupted check unwinds", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const checkFiber = yield* updates.check("manual").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+          assert.equal((yield* updates.getState).status, "checking");
+
+          // A check event updates state before the check fiber is interrupted.
+          yield* nextPublishedState(() => harness.emit("update-available", { version: "1.2.4" }));
+          yield* Fiber.interrupt(checkFiber);
+
+          const state = yield* updates.getState;
+          assert.equal(state.status, "available");
+          assert.equal(state.availableVersion, "1.2.4");
+          assert.isFalse(yield* updates.isActionActive);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
+  it.effect("ignores a concurrent check while another check holds the reservation", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+          Effect.andThen(Effect.sync(() => harness.emit("update-not-available"))),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const first = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+
+          const concurrent = yield* updates.check("menu");
+          assert.isFalse(concurrent.checked);
+          assert.equal(harness.checkCount(), 1);
+
+          yield* Deferred.succeed(releaseCheck, undefined);
+          assert.isTrue((yield* Fiber.join(first)).checked);
+          assert.equal((yield* updates.getState).status, "up-to-date");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
 });
 
 describe("describeUpdateErrorCause", () => {

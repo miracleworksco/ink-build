@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { InkApiTarget } from "../inkApi";
 import type { InkOverlaySummary } from "../inkOverlays.logic";
-import type { SimOverlay, ViewportHandle } from "../vendor/ink-viewport.js";
+import type { SimOverlay } from "../vendor/ink-viewport.js";
 import { useInkSectionCutStore } from "../inkSectionCut";
 import { setShownExplosion } from "./explodeState";
 import { pushActiveOverlays, syncPartOverrides } from "./overlayController";
-import type { InkStageRefs } from "./types";
+import { makeStageRefs } from "./stageTestHelpers";
 import { useInkViewerStore } from "./viewerStore";
 
 // The fake `.inkv` body is the overlay's JSON; freezing it makes any mutation of a cached decode throw.
@@ -73,19 +73,7 @@ function stage(target: InkApiTarget | null = null) {
     setPartOverrides: vi.fn(),
     clearPartOverrides: vi.fn(),
   };
-  const refs = {
-    viewportRef: { current: viewport as unknown as ViewportHandle },
-    activeTargetRef: { current: target },
-    loadedBundleKeyRef: { current: "inst-1:1" as string | null },
-    pushedOverlayKeyRef: { current: null },
-    flowVisualActiveRef: { current: false },
-    decodedOverlaysRef: { current: new Map() },
-    overlayPushGenerationRef: { current: 0 },
-    visualOverridesRef: { current: null },
-    jointOverridesRef: { current: new Map() },
-    playbackReplyRef: { current: null },
-    motionStopsRef: { current: null },
-  } satisfies InkStageRefs;
+  const refs = makeStageRefs(viewport, "inst-1:1", target);
   const lastPushed = () => (viewport.setSimOverlays.mock.lastCall?.[0] ?? []) as SimOverlay[];
   return { refs, viewport, lastPushed };
 }

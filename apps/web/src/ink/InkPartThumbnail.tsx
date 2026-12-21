@@ -156,7 +156,7 @@ export function InkPartThumbnail({
         "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg ring-1 ring-inset ring-black/5 dark:ring-white/10",
         showPicture
           ? "ink-part-photo-tile p-1"
-          : "bg-foreground/5 text-foreground/60 dark:bg-foreground/8",
+          : "bg-foreground/5 text-foreground/75 dark:bg-foreground/10",
         className,
       )}
     >

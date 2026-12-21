@@ -159,6 +159,16 @@ function isLegacyQuality(value: string): value is LegacyQualityTier {
   return Object.hasOwn(LEGACY_QUALITY_MAP, value);
 }
 
+const PROJECTION_KEY = "ink.viewport.projection";
+
+function readOrthographic() {
+  try {
+    return browserStorage()?.getItem(PROJECTION_KEY) === "orthographic";
+  } catch {
+    return false;
+  }
+}
+
 type QualityStorage = Pick<Storage, "getItem" | "setItem">;
 
 function browserStorage(): QualityStorage | null {
@@ -390,6 +400,8 @@ interface InkViewerStore {
 
   /** The quality the user picked, saved on this device. */
   readonly quality: InkViewportQuality;
+  readonly orthographic: boolean;
+  readonly toggleProjection: () => void;
   /** The tier the viewport draws moving views at now, as it reports. */
   readonly resolvedQuality: InkResolvedViewportQuality;
   readonly setQuality: (quality: InkViewportQuality) => void;
@@ -855,6 +867,17 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     set((state) => (Object.keys(state.jointSpins).length > 0 ? { jointSpins: NO_FLAGS } : state)),
   setControlsOpen: (controlsOpen) => set({ controlsOpen }),
 
+  orthographic: readOrthographic(),
+  toggleProjection: () =>
+    set((state) => {
+      const orthographic = !state.orthographic;
+      try {
+        browserStorage()?.setItem(PROJECTION_KEY, orthographic ? "orthographic" : "perspective");
+      } catch {
+        // Storage can be disabled. Keep the choice for this session.
+      }
+      return { orthographic };
+    }),
   ...qualityState(readInkViewportQuality()),
   setQuality: (quality) =>
     set((state) => {

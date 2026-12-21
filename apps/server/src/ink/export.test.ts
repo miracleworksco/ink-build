@@ -21,7 +21,7 @@ import {
 import { scanProjectArtifacts, type OpenedServeFile } from "./exportFiles.ts";
 import { serveStoredFile } from "./http/overlaysAndExport.ts";
 import type { ProcurementContext, RunCli } from "./procurement.ts";
-import { createTempDirTracker } from "./testHelpers.ts";
+import { cliRun, createTempDirTracker } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-export-");
 afterEach(cleanup);
@@ -81,12 +81,12 @@ describe("ink export bridge", () => {
 
     const fakeRunCli: RunCli = async (_cli, args) => {
       if (args[0] === "help" && args[1] === "slicer") {
-        return { code: 0, stdout: "slicer help", stderr: "", timedOut: false };
+        return cliRun("slicer help");
       }
       if (args[0] === "help" && args[1] === "step") {
-        return { code: 0, stdout: "step help", stderr: "", timedOut: false };
+        return cliRun("step help");
       }
-      return { code: 1, stdout: "", stderr: "no command", timedOut: false };
+      return cliRun("", 1, "no command");
     };
 
     const bridge = makeExportBridge({ runCli: fakeRunCli });
@@ -183,14 +183,14 @@ describe("ink export bridge", () => {
     const run: RunCli = (_cli, args) => {
       if (args[0] === "help") {
         helps.push(args[1]!);
-        return Promise.resolve({ code: 0, stdout: "", stderr: "", timedOut: false });
+        return Promise.resolve(cliRun());
       }
       return new Promise((resolve) => {
         meshes.push({
           model: NodePath.basename(args[1]!),
           finish: (bytes) => {
             NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, bytes);
-            resolve({ code: 0, stdout: '{"ok":true}', stderr: "", timedOut: false });
+            resolve(cliRun('{"ok":true}'));
           },
         });
         onMesh?.();
@@ -276,7 +276,7 @@ describe("ink export bridge", () => {
           for (const file of files)
             if (file && NodePath.isAbsolute(file)) NodeFS.writeFileSync(file, "selected body");
         }
-        return { code: 0, stdout: "{}", stderr: "", timedOut: false };
+        return cliRun("{}");
       },
     });
     const simple = await bridge.run({ ...ctx, target: "case-panel" }, "step");
@@ -504,7 +504,7 @@ describe("ink export bridge", () => {
       const runCli: RunCli = async (_cli, args) => {
         meshes += 1;
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "bytes");
-        return { code: 0, stdout: '{"ok":true}', stderr: "", timedOut: false };
+        return cliRun('{"ok":true}');
       };
       const bridge = makeExportBridge({ runCli });
       const runsDir = NodePath.join(dir, "exports", ".runs");
@@ -764,9 +764,7 @@ describe("ink export bridge", () => {
     const cli = heldMeshCli();
     const bridge = makeExportBridge({
       runCli: async (bin, args, options) =>
-        args[0] === "check"
-          ? { code: 0, stdout: '{"ok":true,"sources":"shown"}', stderr: "", timedOut: false }
-          : cli.run(bin, args, options),
+        args[0] === "check" ? cliRun('{"ok":true,"sources":"shown"}') : cli.run(bin, args, options),
     });
     let shown = modelCtx(file, { buildState: "ok", sourceFingerprint: "shown" });
     const current = async () => shown;
@@ -963,7 +961,7 @@ describe("ink export bridge", () => {
           NodeFS.writeFileSync(NodePath.join(folder, "bracket.svg"), "next");
           if (writeDxf) NodeFS.writeFileSync(NodePath.join(folder, "bracket.dxf"), "0\nEOF\n");
         }
-        return { code: 0, stdout: "{}", stderr: "", timedOut: false };
+        return cliRun("{}");
       },
     });
     const ctx = modelCtx(NodePath.join(dir, "bracket.ink"));
@@ -993,9 +991,7 @@ describe("ink export bridge", () => {
     const fakeRunCli: RunCli = async (_cli, args) => {
       calls.push([...args]);
       if (args[0] === "help") {
-        return args[1] === "draw"
-          ? { code: 0, stdout: "draw help", stderr: "", timedOut: false }
-          : { code: 1, stdout: "", stderr: "unknown command", timedOut: false };
+        return args[1] === "draw" ? cliRun("draw help") : cliRun("", 1, "unknown command");
       }
       if (args[0] === "draw") {
         const outDir = args[args.indexOf("--out") + 1]!;
@@ -1019,7 +1015,7 @@ describe("ink export bridge", () => {
           timedOut: false,
         };
       }
-      return { code: 1, stdout: "", stderr: "unexpected", timedOut: false };
+      return cliRun("", 1, "unexpected");
     };
 
     const bridge = makeExportBridge({ runCli: fakeRunCli });
@@ -1055,5 +1051,23 @@ describe("ink export bridge", () => {
       "<svg/>",
     );
     expect(calls.some((args) => args[0] === "drawing")).toBe(false);
+  });
+
+  it("ignores symlinked artifact subfolders escaping the model folder", () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    const modelFile = NodePath.join(dir, "demo.ink");
+    NodeFS.writeFileSync(modelFile, "(body root (box 1 1 1))\n", "utf8");
+    NodeFS.writeFileSync(
+      NodePath.join(outside, "demo-wiring.html"),
+      "<!doctype html><title>wiring sheet</title><script>alert(1)</script>",
+      "utf8",
+    );
+    try {
+      NodeFS.symlinkSync(outside, NodePath.join(dir, "docs"));
+    } catch {
+      return;
+    }
+    expect(scanProjectArtifacts(modelFile, "demo")).toEqual([]);
   });
 });

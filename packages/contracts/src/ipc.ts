@@ -37,6 +37,23 @@ export interface ContextMenuItem<T extends string = string> {
   children?: readonly ContextMenuItem<T>[];
 }
 
+export type DesktopSpaceMouseEvent =
+  | {
+      readonly type: "state";
+      /**
+       * The native bridge owns SpaceMouse input, so the viewer must ignore WebHID and Gamepad.
+       * Stays true across window blur while the helper lives; the device itself is closed then.
+       */
+      readonly connected: boolean;
+      /** The device is exclusively grabbed/seized right now (only while the app is focused). */
+      readonly grabbed: boolean;
+    }
+  | {
+      readonly type: "input";
+      readonly axes: readonly [number, number, number, number, number, number];
+      readonly buttons: readonly number[];
+    };
+
 export type QuitShortcutHintEvent =
   | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }
   | { readonly state: "up" };
@@ -1303,6 +1320,10 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  /** Native focus-gated 3Dconnexion SpaceMouse stream (Linux evdev+EVIOCGRAB, macOS IOKit seize). */
+  spaceMouse?: {
+    onEvent: (listener: (event: DesktopSpaceMouseEvent) => void) => () => void;
   };
 }
 

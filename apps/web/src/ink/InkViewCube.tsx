@@ -16,7 +16,8 @@ import {
   type ViewCubeHotspot,
 } from "./inkViewCube.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
-import { currentStageFrame } from "./viewer/stageFrame";
+import { InkCameraTools } from "./viewer/InkCameraTools";
+import { currentStageFrame, stageDetailsRect } from "./viewer/stageFrame";
 import type { InkStageActions } from "./viewer/types";
 
 /** Cube edge in CSS pixels; the box around it fits the cube's widest silhouette. */
@@ -35,24 +36,39 @@ const LANE_GAP_PX = 12;
  * floating details card's top, stepping left of the card whenever it is open beside the stage, and
  * dropping under the top lane's controls if a narrow stage brings them across.
  */
-function cubeCorner(doc: Document): { right: number; top: number } {
+function cubeCorner(root: HTMLElement): { right: number; top: number } {
+  const doc = root.ownerDocument;
   const view = doc.documentElement;
+  // The camera strip extends beyond the cube on both sides, especially in translation.
+  const tools = root.querySelector<HTMLElement>("[data-ink-camera-tools]");
+  const overhang = Math.max(0, ((tools?.offsetWidth ?? 0) - BOX_PX) / 2);
+  const height = BOX_PX + (tools?.offsetHeight ?? 0);
   const frame = currentStageFrame();
-  let right = (frame ? frame.right : view.clientWidth) - EDGE_GAP_PX;
+  const inset = Math.max(EDGE_GAP_PX, overhang + 4);
+  const stageRight = (frame?.right ?? view.clientWidth) - inset;
+  let right = stageRight;
   let top = (frame?.top ?? 48) + TOP_GAP_PX;
-  const card = doc.querySelector('[data-workspace-area="details"]')?.getBoundingClientRect();
-  if (card && card.width > 0 && card.height > 0 && card.left < right + EDGE_GAP_PX) {
-    right = Math.min(right, card.left - CARD_GAP_PX);
+  const card = stageDetailsRect(doc);
+  if (card && card.left < right + inset) {
+    right = Math.min(right, card.left - Math.max(CARD_GAP_PX, inset));
     top = card.top;
   }
-  right = Math.max(right, (frame?.left ?? 0) + BOX_PX + EDGE_GAP_PX);
+  right = Math.max(right, (frame?.left ?? 0) + BOX_PX + inset);
+  // A short floating card can leave more room below it than the stacked controls beside it.
+  let belowCard =
+    card && stageRight - BOX_PX - overhang >= card.left ? card.bottom + LANE_GAP_PX : Infinity;
   for (const item of doc.querySelectorAll<HTMLElement>("[data-ink-stage-top-lane] > *")) {
     const box = item.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) continue;
-    const overlapsX = box.right > right - BOX_PX - LANE_GAP_PX && box.left < right;
-    const overlapsY = box.bottom > top && box.top < top + BOX_PX;
+    const overlapsX =
+      box.right > right - BOX_PX - overhang - LANE_GAP_PX && box.left < right + overhang;
+    const overlapsY = box.bottom > top && box.top < top + height + LANE_GAP_PX;
     if (overlapsX && overlapsY) top = box.bottom + LANE_GAP_PX;
+    if (box.right > stageRight - BOX_PX - overhang - LANE_GAP_PX) {
+      belowCard = Math.max(belowCard, box.bottom + LANE_GAP_PX);
+    }
   }
+  if (belowCard < top) return { right: Math.round(stageRight), top: Math.round(belowCard) };
   return { right: Math.round(right), top: Math.round(top) };
 }
 const CELLS = [-1, 0, 1] as const;
@@ -99,7 +115,7 @@ export function InkViewCube({
     let corner = "";
     const tick = () => {
       frameId = requestAnimationFrame(tick);
-      const place = cubeCorner(root.ownerDocument);
+      const place = cubeCorner(root);
       const nextCorner = `${place.right} ${place.top}`;
       if (nextCorner !== corner) {
         corner = nextCorner;
@@ -125,7 +141,7 @@ export function InkViewCube({
         const facing =
           toEye[0] * face.normal[0] + toEye[1] * face.normal[1] + toEye[2] * face.normal[2] > 0.2;
         button.tabIndex = facing ? 0 : -1;
-        button.toggleAttribute("aria-hidden", !facing);
+        button.ariaHidden = facing ? null : "true";
       }
     };
     tick();
@@ -144,16 +160,18 @@ export function InkViewCube({
       style={{ right: 16, top: 60, width: BOX_PX, height: BOX_PX }}
       onPointerLeave={() => setHovered(null)}
     >
+      <InkCameraTools viewportRef={viewportRef} />
       <SharedTooltipTrigger
         render={
           <button
             type="button"
             aria-label={gt`Home view`}
+            aria-keyshortcuts="H"
             data-ink-view-cube-home=""
             onClick={onResetView}
             className={cn(
               INK_INSET_FOCUS_RING,
-              "surface-glass pointer-events-auto absolute top-0 left-0 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-lg border border-border/60 text-muted-foreground shadow-xs transition-[opacity,color,scale] duration-150 ease-out hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3",
+              "surface-glass pointer-events-auto absolute top-0 left-0 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-lg border border-border/60 text-foreground/85 shadow-xs transition-[opacity,color,scale] duration-150 ease-out hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3",
               "-translate-x-1/4 -translate-y-1/4 scale-90 opacity-0 group-focus-within/view-cube:scale-100 group-focus-within/view-cube:opacity-100 group-hover/view-cube:scale-100 group-hover/view-cube:opacity-100",
             )}
           />
@@ -213,7 +231,7 @@ function CubeFace({
   return (
     <div
       data-ink-view-cube-face={face.name}
-      className="ink-view-cube-face absolute inset-0 grid overflow-hidden rounded-md text-muted-foreground"
+      className="ink-view-cube-face absolute inset-0 grid overflow-hidden rounded-md text-foreground/85"
       style={{ transform: viewCubeFaceTransform(face, CUBE_PX / 2) }}
     >
       {CELLS.map((row) =>

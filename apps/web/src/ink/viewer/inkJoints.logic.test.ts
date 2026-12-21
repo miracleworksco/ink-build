@@ -129,6 +129,229 @@ describe("computeJointPartOverrides", () => {
     const b = joint({ id: "b", parentJointId: "a", affectedParts: ["b"] });
     expect(computeJointPartOverrides([a, b], { a: 10 }).size).toBe(2);
   });
+
+  it("moves Limestone intake deploy (arm + nonlinear pin-in-slot hopper + gears) in exact lockstep and composes nested rollers", () => {
+    const HOPPER_EXPR =
+      "(let ((a (deg->rad (* -1 (- deploy 130))))) (+ 124.838713 (* 146.64208 (- (* 0.240079 (sin a)) (cos a))) (* 90.817561 (+ (* 0.240079 (cos a)) (sin a)))))";
+    const deploy = joint({
+      id: "intake#deploy",
+      label: "Deploy",
+      subsystem: "Intake",
+      defaultValue: 130,
+      limits: [-12, 142],
+      affectedParts: ["arm", "hopper", "line140", "line143", "line156", "motor2", "roller"],
+      coupledJoints: [
+        {
+          id: "j-arm",
+          kind: "turn",
+          worldOrigin: [100, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(* -1 (- deploy 130))",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["arm", "roller"],
+          parentJointId: null,
+        },
+        {
+          id: "j-hopper",
+          kind: "slide",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 1, 0],
+          defaultValue: 0,
+          driveExpr: HOPPER_EXPR,
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["hopper"],
+          parentJointId: null,
+        },
+        {
+          id: "j-line-140",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* 5 (* -1 (- deploy 130))) 3)",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["line140"],
+          parentJointId: null,
+        },
+        {
+          id: "j-line-143",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* -170 (* -1 (- deploy 130))) 27)",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["line143"],
+          parentJointId: null,
+        },
+        {
+          id: "j-line-156",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* 2635 (* -1 (- deploy 130))) 54)",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["line156"],
+          parentJointId: null,
+        },
+        {
+          id: "motor-2/rotor",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* 2635 (* -1 (- deploy 130))) 54)",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["motor2"],
+          parentJointId: null,
+        },
+      ],
+    });
+    const rollers = joint({
+      id: "intake#rollers",
+      label: "Rollers",
+      subsystem: "Intake",
+      controlKind: "continuous",
+      defaultValue: 0,
+      limits: null,
+      speedLimits: [-36000, 36000],
+      defaultSpeed: 360,
+      affectedParts: ["roller"],
+      coupledJoints: [
+        {
+          id: "j-line-137",
+          kind: "turn",
+          worldOrigin: [110, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* 8 rollers) 15)",
+          paramControlIds: { rollers: "intake#rollers" },
+          affectedParts: ["roller"],
+          parentJointId: "j-arm",
+        },
+      ],
+    });
+
+    // Exact default pose yields zero overrides.
+    expect(computeJointPartOverrides([deploy, rollers], {}).size).toBe(0);
+    expect(
+      computeJointPartOverrides([deploy, rollers], { "intake#deploy": 130, "intake#rollers": 0 })
+        .size,
+    ).toBe(0);
+
+    // Full sweep: verify every coupled part (especially nonlinear hopper) moves in lockstep < 1e-6.
+    const hopperAt = (d: number) => {
+      const aRad = (-1 * (d - 130) * Math.PI) / 180;
+      return (
+        124.838713 +
+        146.64208 * (0.240079 * Math.sin(aRad) - Math.cos(aRad)) +
+        90.817561 * (0.240079 * Math.cos(aRad) + Math.sin(aRad))
+      );
+    };
+    const hopperHome = hopperAt(130);
+    for (const d of [-12, 0, 65, 142]) {
+      const overrides = computeJointPartOverrides([deploy, rollers], { "intake#deploy": d });
+      const aDeg = -1 * (d - 130);
+      const aRad = (aDeg * Math.PI) / 180;
+      const expectedHopperDelta = hopperAt(d) - hopperHome;
+      expectPoint(placed(overrides.get("hopper"), [0, 0, 0]), [0, expectedHopperDelta, 0]);
+      expectPoint(placed(overrides.get("arm"), [110, 0, 0]), [
+        100 + 10 * Math.cos(aRad),
+        10 * Math.sin(aRad),
+        0,
+      ]);
+      const r140 = (((5 * aDeg) / 3) * Math.PI) / 180;
+      expectPoint(placed(overrides.get("line140"), [1, 0, 0]), [Math.cos(r140), Math.sin(r140), 0]);
+      const r156 = (((2635 * aDeg) / 54) * Math.PI) / 180;
+      expectPoint(placed(overrides.get("motor2"), [1, 0, 0]), [Math.cos(r156), Math.sin(r156), 0]);
+    }
+
+    // Composing deploy (arm +90° at deploy=40) AND rollers (+168.75° -> j-line-137 +90°):
+    // point [111, 0, 0] rotates +90° around roller pivot [110, 0, 0] -> [110, 1, 0],
+    // then +90° around arm pivot [100, 0, 0] -> [99, 10, 0].
+    const composed = computeJointPartOverrides([deploy, rollers], {
+      "intake#deploy": 40,
+      "intake#rollers": 168.75,
+    });
+    expectPoint(placed(composed.get("roller"), [111, 0, 0]), [99, 10, 0]);
+  });
+
+  it("evaluates multi-parameter coupled joints (e.g. swerve heading + roll) once with both inputs", () => {
+    const sharedX60 = {
+      id: "x60/rotor",
+      kind: "turn" as const,
+      worldOrigin: [0, 0, 0] as const,
+      worldAxis: [0, 0, 1] as const,
+      defaultValue: 0,
+      driveExpr: "(+ (* 2 roll) (* 4.5 (- heading 45)))",
+      paramControlIds: { roll: "swerve#roll", heading: "swerve#heading" },
+      affectedParts: ["x60-rotor"],
+      parentJointId: null,
+    };
+    const heading = joint({
+      id: "swerve#heading",
+      controlKind: "continuous",
+      defaultValue: 45,
+      limits: null,
+      speedLimits: [-1000, 1000],
+      affectedParts: ["steer", "wheel", "x60-rotor"],
+      coupledJoints: [
+        {
+          id: "j-steer",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(- heading 45)",
+          paramControlIds: { heading: "swerve#heading" },
+          affectedParts: ["steer", "wheel"],
+          parentJointId: null,
+        },
+        sharedX60,
+      ],
+    });
+    const roll = joint({
+      id: "swerve#roll",
+      controlKind: "continuous",
+      defaultValue: 0,
+      limits: null,
+      speedLimits: [-1000, 1000],
+      affectedParts: ["wheel", "x60-rotor"],
+      coupledJoints: [
+        {
+          id: "j-wheel",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [1, 0, 0],
+          defaultValue: 0,
+          driveExpr: "roll",
+          paramControlIds: { roll: "swerve#roll" },
+          affectedParts: ["wheel"],
+          parentJointId: "j-steer",
+        },
+        sharedX60,
+      ],
+    });
+
+    // Heading +20° (to 65) and roll +30° => x60 turns 2*30 + 4.5*20 = 150°!
+    const overrides = computeJointPartOverrides([heading, roll], {
+      "swerve#heading": 65,
+      "swerve#roll": 30,
+    });
+    const rad = (150 * Math.PI) / 180;
+    expectPoint(placed(overrides.get("x60-rotor"), [1, 0, 0]), [Math.cos(rad), Math.sin(rad), 0]);
+    // Wheel spins 30° around +x then steers 20° around +z.
+    const hRad = (20 * Math.PI) / 180;
+    const rRad = (30 * Math.PI) / 180;
+    // Point [0, 1, 0] -> rotX(30) = [0, cos30, sin30] -> rotZ(20) = [-cos30*sin20, cos30*cos20, sin30]
+    expectPoint(placed(overrides.get("wheel"), [0, 1, 0]), [
+      -Math.cos(rRad) * Math.sin(hRad),
+      Math.cos(rRad) * Math.cos(hRad),
+      Math.sin(rRad),
+    ]);
+  });
 });
 
 describe("mergePartOverrides", () => {
@@ -195,13 +418,96 @@ describe("drives and readouts", () => {
     defaultSpeed: 18_000,
   });
 
-  it("spins only running drives, wrapping turns into one revolution", () => {
+  it("spins only running drives, wrapping uncoupled turns and keeping coupled drives continuous", () => {
     const hood = joint({ id: "hood" });
-    const values = { flywheel: 350, hood: 30 };
-    const next = advanceSpinningJoints([flywheel, hood], values, { flywheel: true }, {}, 0.01);
+    const coupledRoller = joint({
+      id: "rollers",
+      controlKind: "continuous",
+      limits: null,
+      speedLimits: [-36_000, 36_000],
+      defaultSpeed: 18_000,
+      coupledJoints: [
+        {
+          id: "j-roller",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(/ (* 8 rollers) 15)",
+          paramControlIds: { rollers: "rollers" },
+          affectedParts: ["roller"],
+          parentJointId: null,
+        },
+      ],
+    });
+    const values = { flywheel: 350, rollers: 350, hood: 30 };
+    const next = advanceSpinningJoints(
+      [flywheel, coupledRoller, hood],
+      values,
+      { flywheel: true, rollers: true },
+      {},
+      0.01,
+    );
     expect(next.flywheel).toBeCloseTo(170, 9);
+    // Coupled drives do NOT wrap mod 360 so fractional gear/belt ratios (8/15) never jump.
+    expect(next.rollers).toBeCloseTo(530, 9);
     expect(next.hood).toBe(30);
     expect(advanceSpinningJoints([flywheel], values, {}, {}, 0.01)).toBe(values);
+  });
+
+  it("keeps a joint two drives share within its own speed limit", () => {
+    // A differential wrist: pitch is (a + b) / 2 and roll is (a - b) / 2, each limited to 90°/s,
+    // so either motor alone may run at 180°/s.
+    const shared = (id: string, driveExpr: string, speedLimits?: readonly [number, number]) => ({
+      id,
+      kind: "turn" as const,
+      worldOrigin: [0, 0, 0] as const,
+      worldAxis: [0, 0, 1] as const,
+      defaultValue: 0,
+      driveExpr,
+      paramControlIds: { a: "a", b: "b" },
+      affectedParts: [id],
+      parentJointId: null,
+      ...(speedLimits ? { speedLimits } : {}),
+    });
+    const wrist = (limit?: readonly [number, number]) =>
+      ["a", "b"].map((id) =>
+        joint({
+          id,
+          controlKind: "continuous",
+          limits: null,
+          speedLimits: [-180, 180],
+          defaultSpeed: 180,
+          coupledJoints: [
+            shared("pitch", "(/ (+ a b) 2)", limit),
+            shared("roll", "(/ (- a b) 2)", limit),
+          ],
+        }),
+      );
+    const motors = wrist([-90, 90]);
+    const both = { a: true, b: true };
+    // Together at full speed, pitch would turn 18° in 0.1 s; both slow so it turns 9°.
+    expect(advanceSpinningJoints(motors, {}, both, { a: 180, b: 180 }, 0.1)).toEqual({
+      a: 9,
+      b: 9,
+    });
+    // Opposite spins drive roll the same way.
+    expect(advanceSpinningJoints(motors, {}, both, { a: 180, b: -180 }, 0.1)).toEqual({
+      a: 9,
+      b: -9,
+    });
+    // One motor alone keeps its full rate: pitch and roll each turn their allowed 9°.
+    expect(advanceSpinningJoints(motors, {}, { a: true }, { a: 180 }, 0.1)).toEqual({ a: 18 });
+    // Slower than the limit together: untouched.
+    expect(advanceSpinningJoints(motors, {}, both, { a: 60, b: 60 }, 0.1)).toEqual({ a: 6, b: 6 });
+    // Without the joint's own limit there is nothing to hold it to.
+    expect(advanceSpinningJoints(wrist(), {}, both, { a: 180, b: 180 }, 0.1)).toEqual({
+      a: 18,
+      b: 18,
+    });
+    expect(parseJointsResponse({ ok: true, joints: motors })[0]?.coupledJoints?.[0]).toEqual(
+      motors[0]!.coupledJoints![0],
+    );
   });
 
   it("formats positions at the slider's precision and fast drives in RPM", () => {
@@ -313,6 +619,42 @@ describe("parseJointsResponse", () => {
     expect(parsed[0]?.label).toBe("lift");
     expect(parseJointsResponse({ ok: false, joints: [LIFT] })).toEqual([]);
     expect(parseJointsResponse(null)).toEqual([]);
+  });
+
+  it("validates coupledJoints strictly and drops the entire control if any coupled entry is malformed", () => {
+    const validCoupled = joint({
+      id: "intake#deploy",
+      label: "Deploy",
+      coupledJoints: [
+        {
+          id: "j-arm",
+          kind: "turn",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          defaultValue: 0,
+          driveExpr: "(* -1 (- deploy 130))",
+          paramControlIds: { deploy: "intake#deploy" },
+          affectedParts: ["arm"],
+          parentJointId: null,
+        },
+      ],
+    });
+    const brokenExpr = {
+      ...validCoupled,
+      id: "broken-expr",
+      coupledJoints: [{ ...validCoupled.coupledJoints![0]!, driveExpr: "(+ 1 2" }],
+    };
+    const emptyCoupled = {
+      ...validCoupled,
+      id: "empty-coupled",
+      coupledJoints: [],
+    };
+    const parsed = parseJointsResponse({
+      ok: true,
+      joints: [validCoupled, brokenExpr, emptyCoupled],
+    });
+    expect(parsed.map((j) => j.id)).toEqual(["intake#deploy"]);
+    expect(parsed[0]?.coupledJoints).toHaveLength(1);
   });
 });
 

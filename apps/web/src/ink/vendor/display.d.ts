@@ -129,7 +129,7 @@ export declare class DisplayTargets {
     ensureHiRes(cw: number, ch: number, src: DisplaySources): boolean;
     /** The composite (display.wgsl) into `out`, reading the history `histRead` and its meta, writing the others. */
     private dispGroupOf;
-    private blitGroupOf;
+    blitGroupOf(view: GPUTextureView): GPUBindGroup;
     /**
      * The blit's uniform (blit.wgsl `Blit`): `bw` x `bh` of a `texW` x `texH` texture to the canvas,
      * RCAS-sharpened by `rcas`.

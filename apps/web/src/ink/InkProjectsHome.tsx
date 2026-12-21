@@ -3,22 +3,15 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
-import { FolderOpenIcon, LayoutGridIcon, PlusIcon, SearchIcon } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type RefObject,
-} from "react";
+import { FolderOpenIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { revealInFileExplorerLabel } from "../components/preview/fileExplorerLabel";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
-import { Kbd } from "../components/ui/kbd";
 import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
+import { InkSearch } from "./InkSearch";
 import { InkBuildWordmark } from "./InkLogo";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
@@ -440,7 +433,9 @@ export function InkProjectsHome() {
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {showFind ? (
-                  <ProjectFind
+                  <InkSearch
+                    label={gt`Find a project`}
+                    className="w-full sm:w-56"
                     inputRef={findRef}
                     query={query}
                     onQueryChange={setQuery}
@@ -477,7 +472,7 @@ export function InkProjectsHome() {
               {startersFailed && (
                 <div
                   role="status"
-                  className="flex items-center gap-2 text-sm text-muted-foreground"
+                  className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
                 >
                   {gt`Couldn’t load starter projects.`}
                   <Button size="sm" variant="ghost" onClick={retryStarters}>{gt`Try again`}</Button>
@@ -505,7 +500,7 @@ export function InkProjectsHome() {
                 getInk ? (
                   <GetInkForStarters />
                 ) : (
-                  <NoProjectsYet onCreate={() => setNewProject({ kind: "blank" })} />
+                  <NoProjectsYet />
                 )
               ) : shownProjects.length === 0 ? (
                 <NoProjectsMatch
@@ -518,7 +513,7 @@ export function InkProjectsHome() {
               ) : (
                 <ul
                   ref={projectsGridRef}
-                  className={GRID_CLASS}
+                  className={cn(GRID_CLASS, starterView && "sm:grid-cols-1 md:grid-cols-3")}
                   onKeyDown={(event) =>
                     moveFocusInGrid(event, showFind ? () => findRef.current?.focus() : undefined)
                   }
@@ -532,6 +527,7 @@ export function InkProjectsHome() {
                           title={item.title}
                           environmentId={host}
                           preview={item.kind === "example" ? item.preview : undefined}
+                          starterView={starterView}
                           markStarter={
                             !starterView && item.kind === "example" && Boolean(item.starterId)
                           }
@@ -579,62 +575,5 @@ export function InkProjectsHome() {
         onOpen={openFolder}
       />
     </SidebarInset>
-  );
-}
-
-function ProjectFind({
-  inputRef,
-  query,
-  onQueryChange,
-  onOpenFirst,
-  onFocusFirst,
-}: {
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly query: string;
-  readonly onQueryChange: (query: string) => void;
-  readonly onOpenFirst: () => void;
-  readonly onFocusFirst: () => void;
-}) {
-  const gt = useGT();
-  const label = gt`Find a project`;
-  return (
-    <InputGroup role="search" aria-label={label} className="w-full sm:w-56">
-      <InputGroupAddon>
-        <SearchIcon aria-hidden />
-      </InputGroupAddon>
-      <InputGroupInput
-        ref={inputRef}
-        type="search"
-        size="sm"
-        value={query}
-        aria-label={label}
-        aria-keyshortcuts="/"
-        placeholder={label}
-        maxLength={120}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={(event) => {
-          // Enter and Escape mid-composition belong to the input method, not to Find.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Escape" && query) {
-            event.preventDefault();
-            event.stopPropagation();
-            onQueryChange("");
-          } else if (event.key === "Enter" && query.trim()) {
-            event.preventDefault();
-            onOpenFirst();
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            onFocusFirst();
-          }
-        }}
-      />
-      {query ? null : (
-        <InputGroupAddon align="inline-end" className="pointer-coarse:hidden">
-          <Kbd aria-hidden>/</Kbd>
-        </InputGroupAddon>
-      )}
-    </InputGroup>
   );
 }

@@ -133,8 +133,15 @@ export interface SceneDelta extends Motion {
     patch: Uint8Array<ArrayBuffer>;
 }
 /**
+ * The most one gzip inflates to: 256 MiB, WebGPU's baseline `maxBufferSize`. The largest real
+ * models inflate to far less (2026-12: desktop-cnc's payload 76 MiB, the DIN cabinet's 41 MiB),
+ * while a small hostile file could inflate past what a tab can hold.
+ */
+export declare const GUNZIP_MOST: number;
+/**
  * `bytes` inflated (RFC 1952 gzip, one member), by the platform's `DecompressionStream`, into
- * a buffer of the size the gzip's trailer gives.
+ * a buffer of the size the gzip's trailer gives; refused, its stream cancelled, as soon as it
+ * inflates past `GUNZIP_MOST`.
  */
 export declare function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
 export declare function checkGeometry(manifest: SceneManifest, binLen: number): void;

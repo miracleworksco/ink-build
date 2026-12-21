@@ -92,7 +92,7 @@ function PartTrustBadge({ trust }: { readonly trust: PartTrust }) {
           ? gt`Unverified`
           : names[provenance.best_source];
   return (
-    <span className="ms-2 inline-flex items-center gap-1 rounded bg-foreground/5 px-1.5 py-px text-2xs font-medium text-foreground/75">
+    <span className="inline-flex max-w-full items-center wrap-anywhere gap-1 rounded bg-foreground/5 px-1.5 py-px text-2xs font-medium text-foreground/75">
       {label}
       <PartConflict trust={trust} />
     </span>
@@ -107,9 +107,11 @@ export function PartTrustDetails({ trust }: { readonly trust: PartTrust }) {
   );
   return (
     <details className="mt-3 rounded-lg bg-muted/40 px-3 py-2 text-xs">
-      <summary className="cursor-pointer font-medium">
-        {gt`Catalog sources and coverage`}
-        <PartTrustBadge trust={trust} />
+      <summary className="cursor-pointer font-medium wrap-anywhere">
+        <span className="inline-flex max-w-[calc(100%-1.25rem)] flex-wrap items-center gap-x-2 gap-y-1 align-top">
+          {gt`Catalog sources and coverage`}
+          <PartTrustBadge trust={trust} />
+        </span>
       </summary>
       <div className="mt-2">
         <Breakdown trust={trust} />
@@ -120,7 +122,7 @@ export function PartTrustDetails({ trust }: { readonly trust: PartTrust }) {
                 <dt className="wrap-anywhere text-muted-foreground first-letter:uppercase">
                   {field.replaceAll(/[._-]/g, " ")}
                 </dt>
-                <dd className="shrink-0">{names[citation.tier]}</dd>
+                <dd className="text-end wrap-anywhere">{names[citation.tier]}</dd>
               </div>
             ))}
           </dl>

@@ -42,6 +42,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -1373,6 +1374,31 @@ async function renderApp(threadId: string) {
   const app = await render(<AppRoot router={router} />, { router: false });
   return { router, app };
 }
+
+it.each([
+  [true, "Set up a provider in Settings to send a message"],
+  [false, "Enable a provider in Settings to send a message"],
+] as const)("guides the composer when a missing CLI is enabled=%s", async (enabled, prompt) => {
+  const thread = threadWithHistory("missing-cli", 0);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { providerInstances: { codex: { driver: "codex", enabled } } },
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        enabled,
+        installed: false,
+        availability: "unavailable",
+        status: enabled ? "error" : "disabled",
+        models: [],
+      },
+    ],
+  });
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveAttribute("aria-placeholder", prompt);
+});
 
 const editorText = () =>
   (page.getByTestId("composer-editor").element() as HTMLElement).innerText.replace(/\n+/g, "\n");

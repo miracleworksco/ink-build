@@ -348,7 +348,11 @@ export function VendorQuoteFailure({
       data-ink-vendor-quote-failed
       className="mx-2 mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs"
     >
-      <OrderNotice label={gt`Quote failed`} reason={state.error} className="text-destructive" />
+      <OrderNotice
+        label={gt`Quote failed`}
+        reason={state.error}
+        className="text-destructive-foreground"
+      />
       <InlineButton
         tone="muted"
         disabled={ctx.live.status === "running"}
@@ -470,14 +474,19 @@ export function VendorQuote({
                 key={option.label}
                 data-in-total={option.inTotal || undefined}
                 className={cn(
-                  "flex min-w-0 items-baseline gap-2 py-0.5",
+                  "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 border-b border-border/60 py-1.5 last:border-0",
                   option.inTotal ? "text-foreground" : "text-muted-foreground",
                 )}
               >
-                <span className={cn("shrink-0", option.inTotal && "font-medium")}>
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-medium wrap-anywhere">
                   {option.label}
+                  {option.inTotal ? (
+                    <span className="shrink-0 rounded-full border border-border px-1.5 text-2xs font-medium text-foreground/80">
+                      {gt`In total`}
+                    </span>
+                  ) : null}
                 </span>
-                <span className="min-w-0 flex-1 truncate">
+                <span className="col-span-full text-foreground/75 wrap-anywhere">
                   {days !== null
                     ? gt`${plural(
                         { count: days },
@@ -488,18 +497,18 @@ export function VendorQuote({
                       )}`
                     : null}
                   {ships ? (
-                    <span className="hidden @sm/parts:inline">
+                    <span>
                       {days !== null ? " · " : null}
                       {gt`ships ${{ date: ships }}`}
                     </span>
                   ) : null}
                 </span>
-                {option.inTotal ? (
-                  <span className="shrink-0 rounded-full border border-border px-1.5 text-3xs font-medium text-foreground/80">
-                    {gt`In total`}
-                  </span>
-                ) : null}
-                <span className={cn("shrink-0", option.inTotal && "font-medium")}>
+                <span
+                  className={cn(
+                    "col-start-2 row-start-1 text-end",
+                    option.inTotal && "font-medium",
+                  )}
+                >
                   {formatMoney(option.total, option.currency)}
                 </span>
               </li>
@@ -603,7 +612,11 @@ export function OrderStatus({
   if (exported.status === "error") {
     return (
       <div className="flex min-w-0 items-center gap-2 text-xs">
-        <OrderNotice label={gt`Save failed`} reason={exported.error} className="text-destructive" />
+        <OrderNotice
+          label={gt`Save failed`}
+          reason={exported.error}
+          className="text-destructive-foreground"
+        />
         <InlineButton tone="muted" onClick={() => void exportPacket(exported.purpose)}>
           {gt`Retry`}
         </InlineButton>
@@ -635,7 +648,7 @@ export function OrderStatus({
         <OrderNotice
           label={gt`Refresh failed · Prices stale`}
           reason={gt`Prices are stale. ${{ reason: live.error }}`}
-          className="text-destructive"
+          className="text-destructive-foreground"
         />
         <InlineButton tone="muted" onClick={() => onLive({ refresh: true })}>
           {gt`Retry`}

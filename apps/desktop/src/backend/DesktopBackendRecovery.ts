@@ -198,7 +198,8 @@ export function make(input: {
       canonicalHome(input.stateDir),
       NodeFSP.realpath(NodeProcess.execPath),
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
-      appImage ? NodeFSP.realpath(appImage) : undefined,
+      // Fall back to execPath if APPIMAGE is stale or inherited from a removed image.
+      appImage ? NodeFSP.realpath(appImage).catch(() => undefined) : undefined,
     ]);
     const prefix = NodeCrypto.createHash("sha256")
       .update(JSON.stringify([home, installation ?? executable]))

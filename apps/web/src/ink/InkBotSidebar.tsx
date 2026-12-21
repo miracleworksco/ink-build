@@ -380,7 +380,7 @@ function PrimaryBotCard({
       </span>
     );
   return (
-    <div ref={cardRef} className="group/bot relative mx-auto mt-1 mb-1 w-36">
+    <div ref={cardRef} className="group/bot relative mx-auto my-1 w-full max-w-56">
       <button
         ref={botButtonRef}
         type="button"
@@ -403,7 +403,7 @@ function PrimaryBotCard({
           </span>
         )}
         {renaming ? null : (
-          <span className="w-full truncate text-center text-sm font-medium text-foreground">
+          <span className="line-clamp-2 w-full text-center text-sm wrap-anywhere font-medium text-foreground">
             {name}
           </span>
         )}
@@ -467,7 +467,7 @@ function PrimaryBotCard({
 }
 
 /** Specialist rows leave room on the left for the portrait, which is its own button. */
-const ROW_AVATAR_BUTTON_CLASS = "absolute top-1/2 left-1.5 size-11 -translate-y-1/2 rounded-full";
+const ROW_AVATAR_BUTTON_CLASS = "absolute top-1/2 left-1 size-11 -translate-y-1/2 rounded-full";
 const ROW_AVATAR_BADGE_CLASS = "-right-0.5 -bottom-0.5";
 
 function OwnerBotRow({
@@ -487,14 +487,16 @@ function OwnerBotRow({
   const name = actions.nameFor(thread);
   const look = actions.lookFor(thread, false);
   const rowClassName = cn(
-    "flex min-h-12 w-full items-center gap-3 rounded-xl py-2 pr-9 pl-15 text-left",
+    "flex min-h-12 w-full items-center gap-3 rounded-xl py-2 pr-9 pl-13 text-left",
     selected && "bg-sidebar-row-selected",
   );
   const subtitleLine = (
     <span
       className={cn(
-        "truncate text-sm leading-snug",
-        activity === "waiting" ? "text-warning-foreground" : "text-muted-foreground",
+        "text-xs leading-snug",
+        activity === "waiting"
+          ? "font-medium wrap-anywhere text-foreground"
+          : "truncate text-sidebar-muted-foreground",
       )}
     >
       {subtitle}
@@ -524,7 +526,9 @@ function OwnerBotRow({
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate text-sm font-medium text-foreground">{name}</span>
+              <span className="min-w-0 line-clamp-3 text-sm font-medium wrap-anywhere text-foreground">
+                {name}
+              </span>
               <ActivityIndicator activity={activity} />
             </span>
             {subtitleLine}
@@ -591,7 +595,7 @@ function NewBotRow({
         type="button"
         aria-current="page"
         className={cn(
-          "flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-xl bg-sidebar-row-selected py-2 pr-3 pl-15 text-left",
+          "flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-xl bg-sidebar-row-selected py-2 pr-3 pl-13 text-left",
           INK_INSET_FOCUS_RING,
         )}
         onClick={onFocus}
@@ -599,13 +603,13 @@ function NewBotRow({
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
             className={cn(
-              "min-w-0 truncate text-sm font-medium",
+              "min-w-0 line-clamp-3 text-sm font-medium wrap-anywhere",
               pendingName ? "text-foreground" : "text-muted-foreground",
             )}
           >
             {name}
           </span>
-          <span className="truncate text-sm leading-snug text-muted-foreground">
+          <span className="text-xs leading-snug text-sidebar-muted-foreground">
             <T>Pick a look, or type</T>
           </span>
         </span>
@@ -711,14 +715,14 @@ function HiddenBotRow({
         type="button"
         aria-current={selected ? "page" : undefined}
         className={cn(
-          "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg pr-9 pl-2.5 text-left transition-colors hover:bg-sidebar-row-hover",
+          "flex min-h-9 w-full py-1 cursor-pointer items-center gap-2.5 rounded-lg pr-9 pl-2.5 text-left transition-colors hover:bg-sidebar-row-hover",
           INK_INSET_FOCUS_RING,
           selected && "bg-sidebar-row-selected",
         )}
         onClick={() => actions.open(thread)}
       >
         <BotAvatar look={actions.lookFor(thread, false)} className="size-6" />
-        <span className="min-w-0 flex-1 truncate text-sm text-foreground/85">
+        <span className="min-w-0 flex-1 line-clamp-2 text-sm wrap-anywhere text-foreground/90">
           {actions.nameFor(thread)}
         </span>
         <ActivityIndicator activity={activity} />
@@ -729,6 +733,7 @@ function HiddenBotRow({
             <Button
               aria-label={gt`Show ${{ bot: actions.nameFor(thread) }} in the roster`}
               size="icon-xs-pill"
+              className="sm:size-6"
               variant="ghost-muted"
               onClick={() => actions.unhide(thread)}
             />

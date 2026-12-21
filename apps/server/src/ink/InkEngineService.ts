@@ -97,10 +97,8 @@ export const getActiveInkMcpServers = (
   const activeInkEngine = activePool?.service;
   if (!activeInkEngine) return [];
   // Never spawn an engine just to prepare an agent workspace.
-  if (projectRoot && activeInkEngine.activeProjectRoots().includes(canonicalizePath(projectRoot))) {
-    return activeInkEngine.forProject(projectRoot).getMcpServers();
-  }
-  return buildMcpServers(null, activeInkEngine.getToolbelt());
+  const running = projectRoot ? runningInkEngineFor(projectRoot) : null;
+  return running?.getMcpServers() ?? buildMcpServers(null, activeInkEngine.getToolbelt());
 };
 
 // Join only a matching in-flight start. A stalled viewer must not block a CLI session.

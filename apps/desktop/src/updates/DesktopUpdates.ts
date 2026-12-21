@@ -471,12 +471,13 @@ export const make = Effect.gen(function* () {
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
-    Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => {
-        const nextState = f(state);
-        return setState(nextState).pipe(Effect.as(nextState));
-      }),
-    );
+    stateMutex
+      .withPermits(1)(
+        Ref.updateAndGet(updateStateRef, f).pipe(
+          Effect.tap((nextState) => PubSub.publish(stateChanges, nextState)),
+        ),
+      )
+      .pipe(Effect.tap(() => emitState));
 
   const appUpdateYmlConfig = yield* fileSystem
     .readFileString(environment.appUpdateYmlPath, "utf-8")
@@ -678,26 +679,32 @@ export const make = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return false;
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
 
-    const state = yield* Ref.get(updateStateRef);
-    // A configured updater is disabled only by a channel the managed policy blocks.
-    if (state.status === "disabled") return false;
-    if (state.status === "downloading") {
-      yield* logUpdaterInfo("skipping update check while update is active", {
-        reason,
-        status: state.status,
-      });
-      return false;
-    }
-
     if (actionReservation === "acquire" && !(yield* tryStartUpdateAction("check"))) {
       yield* logUpdaterInfo("skipping update check while another update action runs", { reason });
       return false;
     }
 
+    let previousState: DesktopUpdateState | undefined;
     const check = Effect.gen(function* () {
+      if (yield* Ref.get(desktopState.quitting)) return false;
+      const state = yield* Ref.get(updateStateRef);
+      // A configured updater is disabled only by a channel the managed policy blocks.
+      if (state.status === "disabled") return false;
+      if (state.status === "downloading") {
+        yield* logUpdaterInfo("skipping update check while update is active", {
+          reason,
+          status: state.status,
+        });
+        return false;
+      }
+
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
-        yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
+        previousState = state;
+        const checkedAt = yield* currentIsoTimestamp;
+        yield* updateState((current) =>
+          isOffered(current) ? current : reduceDesktopUpdateStateOnCheckStart(current, checkedAt),
+        );
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
@@ -730,7 +737,13 @@ export const make = Effect.gen(function* () {
     return yield* actionReservation === "held"
       ? check
       : check.pipe(
-          Effect.onInterrupt(() => setState(state)),
+          Effect.onInterrupt(() =>
+            previousState === undefined
+              ? Effect.void
+              : updateState((current) =>
+                  current.status === "checking" ? previousState! : current,
+                ).pipe(Effect.asVoid),
+          ),
           Effect.ensuring(finishUpdateAction("check")),
         );
   });

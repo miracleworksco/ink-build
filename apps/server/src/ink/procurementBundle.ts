@@ -4,12 +4,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   bridgeFailure,
+  describeRunFailure,
   isRecord,
   parseJsonEnvelope,
   type RunCli,
   type BridgeAnswer,
 } from "./inkUtil.ts";
-import { bomArgs, describeRunFailure, slugifyAssembly } from "./procurementPacket.ts";
+import { bomArgs, slugifyAssembly } from "./procurementPacket.ts";
 
 /** Save exactly the server-held packet. Never call buy again or follow paths supplied by a client. */
 export async function saveViewedPacket(

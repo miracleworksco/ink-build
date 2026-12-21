@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { readShopProfileAtPath } from "./benchStore.ts";
+import { readShopProfileAtPath } from "@t3tools/provider-core/server/inkShopProfile";
 import {
   bridgeFailure,
   canonicalizePath,
@@ -380,17 +380,17 @@ export function makeExportBridge(
     const artifacts = scanProjectArtifacts(ctx.fileAbs, ctx.modelName).map((a) => a.artifact);
     const hasModel = Boolean(ctx.fileAbs);
     const cwd = ctx.fileAbs ? NodePath.dirname(ctx.fileAbs) : (ctx.project ?? process.cwd());
-
-    if (!ctx.inkCli) {
+    const answer = (list: InkExportOption[]): BridgeAnswer => {
       const payload: InkExportOptionsResponse = {
         modelName: ctx.modelName,
         hasModel,
         printer,
-        options: [],
+        options: list,
         artifacts,
       };
       return { status: 200, body: payload };
-    }
+    };
+    if (!ctx.inkCli) return answer([]);
 
     const [hasStep, hasDrawing, hasSlicer] = await Promise.all([
       probeCommand(ctx.inkCli, "step", cwd),
@@ -399,6 +399,8 @@ export function makeExportBridge(
     ]);
 
     const printLabel = "3D Print";
+    const noModel = hasModel ? null : "Open a model to export";
+    const needs = (has: boolean, plugin: string) => noModel ?? (has ? null : `Needs the ${plugin}`);
 
     const list: InkExportOption[] = [];
 
@@ -411,7 +413,7 @@ export function makeExportBridge(
         available: hasModel,
         recommended: Boolean(printer),
         printerName: printer?.name ?? null,
-        unavailableHint: hasModel ? null : "Open a model to export",
+        unavailableHint: noModel,
       });
     }
 
@@ -423,7 +425,7 @@ export function makeExportBridge(
       available: hasModel,
       recommended: Boolean(printer) && !hasSlicer,
       printerName: printer?.name ?? null,
-      unavailableHint: hasModel ? null : "Open a model to export",
+      unavailableHint: noModel,
     });
 
     list.push({
@@ -434,7 +436,7 @@ export function makeExportBridge(
       available: hasModel,
       recommended: false,
       printerName: null,
-      unavailableHint: hasModel ? null : "Open a model to export",
+      unavailableHint: noModel,
     });
 
     list.push({
@@ -445,11 +447,7 @@ export function makeExportBridge(
       available: hasModel && hasStep,
       recommended: false,
       printerName: null,
-      unavailableHint: !hasModel
-        ? "Open a model to export"
-        : hasStep
-          ? null
-          : "Needs the Ink STEP plugin",
+      unavailableHint: needs(hasStep, "Ink STEP plugin"),
     });
 
     list.push({
@@ -460,21 +458,10 @@ export function makeExportBridge(
       available: hasModel && hasDrawing,
       recommended: false,
       printerName: null,
-      unavailableHint: !hasModel
-        ? "Open a model to export"
-        : hasDrawing
-          ? null
-          : "Needs the Ink Drawings plugin",
+      unavailableHint: needs(hasDrawing, "Ink Drawings plugin"),
     });
 
-    const payload: InkExportOptionsResponse = {
-      modelName: ctx.modelName,
-      hasModel,
-      printer,
-      options: list,
-      artifacts,
-    };
-    return { status: 200, body: payload };
+    return answer(list);
   };
 
   const planExport = (
@@ -568,10 +555,10 @@ export function makeExportBridge(
     if (signal?.aborted) return Promise.resolve(bridgeFailure(499, "Export canceled"));
     const { inkCli, fileAbs } = ctx;
     if (!inkCli) {
-      return Promise.resolve({ status: 503, body: { error: "The ink CLI is not available." } });
+      return Promise.resolve(bridgeFailure(503, "The ink CLI is not available."));
     }
     if (!fileAbs) {
-      return Promise.resolve({ status: 400, body: { error: "Open a model before exporting." } });
+      return Promise.resolve(bridgeFailure(400, "Open a model before exporting."));
     }
     const stale = () => bridgeFailure(409, "Model changed before export started");
     if (!isEngineBuildHealthy(ctx)) return Promise.resolve(stale());

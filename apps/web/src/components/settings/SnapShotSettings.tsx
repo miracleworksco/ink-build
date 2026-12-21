@@ -152,8 +152,6 @@ export function SnapShotSettings() {
   const candidateConflict = shortcutChanged
     ? snapShotKeybindingConflict(candidate, keybindings)
     : null;
-  const canSaveShortcut =
-    shortcutChanged && candidateConflict === null && shortcutCheck.availability?.available === true;
   const soundSelection = settings.snapShotPlaySound ? settings.snapShotSound : "off";
   const soundLabel =
     soundSelection === "off"
@@ -256,10 +254,6 @@ export function SnapShotSettings() {
     disabled: setupBusy,
     allowModifierPairs: state?.mode !== "portal",
     onRecord: (shortcut) => void checkShortcut(shortcut),
-    onStart: () => {
-      shortcutCheckIdRef.current++;
-      setShortcutCheck({ status: "idle", availability: null });
-    },
     onError: (message) =>
       setShortcutCheck({
         status: "checked",
@@ -269,6 +263,14 @@ export function SnapShotSettings() {
       }),
   });
 
+  // Escape returns to the previous candidate and its check, even if the check just finished.
+  const canSaveShortcut =
+    !recording &&
+    shortcutChanged &&
+    candidateConflict === null &&
+    shortcutCheck.availability?.available === true;
+  const shortcutInvalid =
+    candidateConflict !== null || shortcutCheck.availability?.available === false;
   const shortcutStatus = recording
     ? (recordingHint ?? gt`Press your shortcut. Esc cancels.`)
     : candidateConflict
@@ -278,7 +280,8 @@ export function SnapShotSettings() {
         : shortcutCheck.availability
           ? shortcutCheck.availability.available
             ? gt`Ready to save.`
-            : shortcutCheck.availability.message
+            : shortcutCheck.availability.message ||
+              gt`This shortcut is unavailable. Try another combination.`
           : state?.mode === "portal" &&
               !state.shortcutLabel &&
               isModifierPairShortcut(displayShortcut)
@@ -371,6 +374,7 @@ export function SnapShotSettings() {
         <SettingsUnavailableGroup message={unavailableMessage}>
           <SettingsRow
             {...setting("snap-shot-enabled")}
+            className="wrap-anywhere"
             description={snapShotDescription(state, messages)}
             status={
               bridge
@@ -430,6 +434,7 @@ export function SnapShotSettings() {
               />
               <SettingsRow
                 {...setting("snap-shot-shortcut")}
+                className="wrap-anywhere"
                 description={
                   state?.linuxBackend === "picker"
                     ? gt`Choose a window to capture from any app.`
@@ -437,7 +442,18 @@ export function SnapShotSettings() {
                 }
                 status={
                   managedShortcut ? undefined : (
-                    <span role="status" className={shortcutStatus ? undefined : "sr-only"}>
+                    <span
+                      role="status"
+                      className={
+                        !shortcutStatus
+                          ? "sr-only"
+                          : recording
+                            ? "font-medium text-foreground"
+                            : shortcutInvalid
+                              ? "font-medium text-error-foreground"
+                              : undefined
+                      }
+                    >
                       {shortcutStatus}
                     </span>
                   )

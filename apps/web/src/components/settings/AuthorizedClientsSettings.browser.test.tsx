@@ -13,6 +13,7 @@ import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
+import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -20,7 +21,7 @@ const serviceId = EnvironmentId.make("service");
 const state = vi.hoisted(() => ({
   primaryEnvironmentId: null as string | null,
   policiesAtom: null as unknown,
-  createPairingCredential: vi.fn(),
+  runCommand: vi.fn(),
 }));
 
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -46,7 +47,7 @@ vi.mock(import("../../state/server"), async (original) => {
 });
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => state.createPairingCredential) as never,
+  useAtomCommand: (() => state.runCommand) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -94,8 +95,8 @@ describe("AuthorizedClientsHeaderAction", () => {
 
   it("creates the link when Enter is pressed in the client label field", async () => {
     setup([]);
-    state.createPairingCredential.mockReset();
-    state.createPairingCredential.mockReturnValue(new Promise(() => {}));
+    state.runCommand.mockReset();
+    state.runCommand.mockReturnValue(new Promise(() => {}));
     await using screen = await render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <AuthorizedClientsHeaderAction
@@ -113,8 +114,8 @@ describe("AuthorizedClientsHeaderAction", () => {
     await expect.element(label).toHaveFocus();
     await userEvent.keyboard("iPad{Enter}");
 
-    await vi.waitFor(() => expect(state.createPairingCredential).toHaveBeenCalledTimes(1));
-    expect(state.createPairingCredential).toHaveBeenCalledWith(
+    await vi.waitFor(() => expect(state.runCommand).toHaveBeenCalledTimes(1));
+    expect(state.runCommand).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
   });
@@ -129,6 +130,23 @@ describe("PairingClientsList", () => {
     // Far enough out that the row never expires mid-test.
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
+
+  it("shows the pending action on Deny and prevents a conflicting approval", async () => {
+    state.runCommand.mockReturnValueOnce(new Promise(() => {}));
+    await using screen = await render(
+      <ConnectDeviceApprovalSettings
+        environmentId={localId}
+        requests={[{ ...pairingLink, connectDeviceRequest: { verificationCode: "123456" } }]}
+        devices={[]}
+        canWrite
+        requestRevoke={() => {}}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Deny" }).click();
+    await expect.element(screen.getByRole("button", { name: "Denying…" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
 
   const list = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
     <PairingClientsList
@@ -150,6 +168,16 @@ describe("PairingClientsList", () => {
   );
   const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
     render(list(options));
+
+  it("keeps the full pairing URL visible beside the copy action", async () => {
+    const endpointUrl = "https://" + "workshop.".repeat(12) + "example.com";
+    await using screen = await renderList({ endpointUrl, shareOpen: true });
+    screen.container.style.width = "640px";
+    const url = screen.container.querySelector("code");
+    expect(decodeURIComponent(url!.textContent)).toContain(endpointUrl);
+    expect(url!.scrollWidth).toBeLessThanOrEqual(url!.clientWidth);
+    expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
+  });
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);

@@ -51,6 +51,7 @@ import {
   writeExecutableScript,
   writeTestFile,
   inkTestProcessRunnerLayer,
+  ownerSession,
 } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup: cleanupTempDirs } = createTempDirTracker("ink-engine-");
@@ -261,6 +262,59 @@ function recoveryPool() {
 }
 
 describe("engine recovery", () => {
+  effectIt.live("pauses repeated crashes just after ready even without a model to resume", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      cleanupFns.push(() => {
+        vi.useRealTimers();
+      });
+      const { engine, starts } = recoveryPool();
+      yield* engine.restart();
+      for (const [index, delay] of [1000, 2000, 4000, 8000, 60_000].entries()) {
+        expect(starts).toHaveLength(index + 1);
+        starts[index]!.child.emit("exit", 1, null);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(delay));
+      }
+      expect(starts).toHaveLength(5);
+      expect(engine.status().reason).toContain("Retry");
+      expect((yield* engine.proxyJson("GET", "/state")).status).toBe(503);
+      expect((yield* engine.restart()).available).toBe(true);
+      expect(starts).toHaveLength(6);
+    }),
+  );
+
+  effectIt.live("aborts the event handshake when the viewer leaves before headers arrive", () =>
+    Effect.gen(function* () {
+      const { engine } = recoveryPool();
+      const requested = Promise.withResolvers<AbortSignal>();
+      const response = Promise.withResolvers<Response>();
+      using _fetch = vi.spyOn(globalThis, "fetch").mockImplementationOnce((_url, init) => {
+        requested.resolve(init!.signal!);
+        return response.promise;
+      });
+      const opening = yield* Effect.forkChild(engine.openEventsStream());
+      const signal = yield* Effect.promise(() => requested.promise);
+      yield* Fiber.interrupt(opening);
+      response.resolve(new Response(null));
+      expect(signal.aborted).toBe(true);
+    }),
+  );
+
+  effectIt.live("clears the missing binary reason when Retry discovers an installed engine", () =>
+    Effect.gen(function* () {
+      const { engine, spawnEngine } = recoveryPool();
+      const pool = createInkEnginePool({
+        defaultProject: engine.projectRoot,
+        spawnEngine: null,
+        unavailableReason: "No engine installed",
+        rediscoverBinary: () => spawnEngine,
+      });
+      cleanupFns.push(() => pool.dispose());
+      expect(pool.service.status().reason).toBe("No engine installed");
+      expect(yield* pool.service.restart()).toMatchObject({ available: true, reason: null });
+    }),
+  );
+
   effectIt.live("orders delayed opens by state revision even while the bundle is unchanged", () =>
     Effect.gen(function* () {
       const { engine, main, lid, starts } = recoveryPool();
@@ -1013,7 +1067,7 @@ describe("InkEngineService", () => {
         getSessionState: (req: { readonly headers: Record<string, string | undefined> }) =>
           Effect.succeed(
             req.headers.authorization === authHeader
-              ? ({ authenticated: true } as never)
+              ? (ownerSession as never)
               : ({ authenticated: false } as never),
           ),
       } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
@@ -1154,6 +1208,8 @@ describe("InkEngineService", () => {
     expect(sheetRes.headers.get("content-disposition")).toBe(
       'inline; filename="model-wiring.html"',
     );
+    expect(sheetRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(sheetRes.headers.get("content-security-policy")).toContain("sandbox");
     expect(await sheetRes.text()).toBe(sheet);
     // An unreadable, deleted or replaced-by-a-folder sheet answers a clean 404.
     const sheetPath = NodePath.join(dirA, "model-wiring.html");
@@ -1178,6 +1234,55 @@ describe("InkEngineService", () => {
       body: JSON.stringify({ file: lid }),
     });
     expect(openA.status).toBe(200);
+
+    // Project-scoped /open and /project reject traversal, cross-project paths, escaping symlinks,
+    // null bytes, and Windows drive-relative paths.
+    const outsideModel = NodePath.join(dirB, "outside.ink");
+    NodeFS.writeFileSync(outsideModel, "(body x (shape (box 1 1 1)))\n");
+    const escapeLink = NodePath.join(dirA, "escape.ink");
+    let hasEscapeLink = false;
+    try {
+      NodeFS.symlinkSync(outsideModel, escapeLink);
+      hasEscapeLink = true;
+    } catch {
+      hasEscapeLink = false;
+    }
+    if (hasEscapeLink) {
+      NodeFS.symlinkSync("loop.ink", NodePath.join(dirA, "loop.ink"));
+      NodeFS.symlinkSync("missing", NodePath.join(dirA, "broken.ink"));
+      NodeFS.symlinkSync(dirB, NodePath.join(dirA, "linked"), "junction");
+    }
+    for (const [badFile, expectedStatus] of [
+      [outsideModel, 403],
+      ["../../outside.ink", 403],
+      ["bad\0.ink", 400],
+      ["C:drive-relative.ink", 400],
+      ...(hasEscapeLink
+        ? ([
+            [escapeLink, 403],
+            ["linked/outside.ink", 403],
+            ["loop.ink", 403],
+            ["broken.ink", 403],
+          ] as const)
+        : []),
+    ] as const) {
+      const badOpen = await authed("/api/ink/p/proj-a/open", {
+        method: "POST",
+        body: JSON.stringify({ file: badFile }),
+      });
+      expect(badOpen.status).toBe(expectedStatus);
+    }
+    const hijackProject = await authed("/api/ink/p/proj-a/project", {
+      method: "POST",
+      body: JSON.stringify({ project: dirB }),
+    });
+    expect(hijackProject.status).toBe(403);
+    const hijackModel = await authed("/api/ink/p/proj-a/project", {
+      method: "POST",
+      body: JSON.stringify({ project: dirA, model: outsideModel }),
+    });
+    expect(hijackModel.status).toBe(403);
+    if (hasEscapeLink) NodeFS.unlinkSync(escapeLink);
 
     // Opening Project B (Home → B) lands on its only model, and never touches Project A's engine.
     const espresso = NodePath.join(dirB, "espresso_press.ink");
@@ -1359,9 +1464,11 @@ describe("InkEngineService", () => {
             EnvironmentAuth.EnvironmentAuth,
             EnvironmentAuth.EnvironmentAuth.of({
               getSessionState: (req: { readonly headers: Record<string, string | undefined> }) =>
-                Effect.succeed({
-                  authenticated: req.headers.authorization === authHeader,
-                } as never),
+                Effect.succeed(
+                  (req.headers.authorization === authHeader
+                    ? ownerSession
+                    : { authenticated: false }) as never,
+                ),
             } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
           ),
           Layer.succeed(
@@ -1483,6 +1590,91 @@ describe("InkEngineService", () => {
     });
     const missing = await runInkCli(NodePath.join(makeTempDir("ink-missing-"), "ink"), [], options);
     expect(missing.stderr).toContain("ENOENT");
+  });
+
+  // `ink` runs plugins as child processes. Process groups are POSIX-only.
+  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stops a plugin the ink CLI launched",
+    () => {
+      const startWithPlugin = (beforeWait = "") => {
+        const dir = makeTempDir("ink-cli-plugin-");
+        const cli = NodePath.join(dir, "ink");
+        const pidFile = NodePath.join(dir, "plugin.pid");
+        const script = `#!/bin/sh\nsleep 300 &\necho $! > "${pidFile}"\n${beforeWait}wait\n`;
+        NodeFS.writeFileSync(cli, script, { mode: 0o755 });
+        const pluginPid = () => {
+          try {
+            return Number(NodeFS.readFileSync(pidFile, "utf8")) || 0;
+          } catch {
+            return 0;
+          }
+        };
+        const alive = (pid: number) => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        cleanupFns.push(() => {
+          try {
+            if (pluginPid()) process.kill(pluginPid(), "SIGKILL");
+          } catch {
+            // Already stopped.
+          }
+        });
+        return { cli, dir, pluginPid, alive };
+      };
+
+      it("on timeout", async () => {
+        const { cli, dir, pluginPid, alive } = startWithPlugin();
+        const run = await runInkCli(cli, ["export"], { cwd: dir, timeoutMs: 1_000 });
+        expect(run.timedOut).toBe(true);
+        expect(pluginPid()).toBeGreaterThan(0);
+        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+      });
+
+      it("on cancel, and settles without waiting for the plugin to finish", async () => {
+        const { cli, dir, pluginPid, alive } = startWithPlugin();
+        const controller = new AbortController();
+        let settled = false;
+        const running = runInkCli(cli, ["export"], {
+          cwd: dir,
+          timeoutMs: 600_000,
+          signal: controller.signal,
+        });
+        void running.finally(() => (settled = true));
+        await expect.poll(pluginPid).toBeGreaterThan(0);
+        controller.abort();
+        // The plugin inherits ink's stdout, so only its exit lets the run settle.
+        await expect.poll(() => settled, { timeout: 5_000 }).toBe(true);
+        expect((await running).timedOut).toBe(false);
+        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+      });
+
+      it("when its output overflows", async () => {
+        const { cli, dir, pluginPid, alive } = startWithPlugin("head -c 4096 /dev/zero\n");
+        const run = await runInkCli(cli, ["bom"], {
+          cwd: dir,
+          timeoutMs: 600_000,
+          maxBuffer: 1024,
+        });
+        expect(run).toMatchObject({ code: null, timedOut: false });
+        expect(run.stdout).toHaveLength(1024);
+        expect(run.stderr).toContain("maxBuffer");
+        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+      });
+    },
+  );
+
+  it("survives a CLI that exits without reading its input", async () => {
+    const run = await runInkCli(process.execPath, ["-e", "process.exit(3)"], {
+      cwd: process.cwd(),
+      timeoutMs: 10_000,
+      stdin: "x".repeat(8 * 1024 * 1024),
+    });
+    expect(run.code).toBe(3);
   });
 
   it("caps background thumbnail renders on every host, and runInkCli keeps that cap", async () => {
@@ -1726,6 +1918,98 @@ describe("unified ink runtime launch", () => {
       }
     }
   });
+
+  effectIt.effect(
+    "fails fast when a project folder is missing, times out hung proxy/SSE requests cleanly, and pauses failing project slots",
+    () =>
+      Effect.gen(function* () {
+        const missingDir = NodePath.join(makeTempDir("ink-missing-parent-"), "deleted-project");
+        const spawnErr: unknown = yield* Effect.promise(() =>
+          spawnInkEngine(process.execPath, missingDir, { platform: "linux" }).then(
+            () => null,
+            (error) => error,
+          ),
+        );
+        expect(spawnErr).toBeInstanceOf(InkEngineStartupError);
+        expect((spawnErr as InkEngineStartupError).message).toContain(
+          "Project folder no longer exists",
+        );
+        expect((spawnErr as InkEngineStartupError).hint).toContain("moved or deleted");
+
+        // Hung loopback server: never responds to /state or /events, and resets /crash.
+        const project = makeTempDir("ink-resilience-");
+        const hungServer = NodeHttp.createServer((req, res) => {
+          if (req.url === "/crash") {
+            res.socket?.destroy();
+            return;
+          }
+          // Leave /state and /events hanging intentionally.
+        });
+        yield* Effect.promise(
+          () => new Promise<void>((resolve) => hungServer.listen(0, "127.0.0.1", resolve)),
+        );
+        const port = (hungServer.address() as { readonly port: number }).port;
+        const pool = createInkEnginePool({
+          defaultProject: project,
+          platform: "linux",
+          proxyTimeoutMs: 120,
+          eventsConnectTimeoutMs: 120,
+          spawnEngine: async (root) => {
+            if (root !== NodeFS.realpathSync(project)) {
+              throw new Error("boom");
+            }
+            return {
+              child: null,
+              endpoint: {
+                apiUrl: `http://127.0.0.1:${port}`,
+                apiToken: "tok",
+                mcpUrl: `http://127.0.0.1:${port}/mcp`,
+                mcpToken: "mcp",
+                inkCli: "/usr/bin/ink",
+                project: root,
+                version: "0.3.0",
+                startupMs: 1,
+                instanceId: "hung-1",
+              },
+            };
+          },
+        });
+
+        try {
+          const timeoutRes = yield* pool.service.proxyJson("GET", "/state");
+          expect(timeoutRes.status).toBe(504);
+          expect(JSON.parse(new TextDecoder().decode(timeoutRes.body))).toMatchObject({
+            error: expect.stringContaining("timed out handling /state"),
+          });
+
+          const crashRes = yield* pool.service.proxyJson("GET", "/crash");
+          expect(crashRes.status).toBe(502);
+          expect(JSON.parse(new TextDecoder().decode(crashRes.body))).toMatchObject({
+            error: expect.stringContaining("disconnected while handling /crash"),
+          });
+
+          const eventsStream = yield* pool.service.openEventsStream();
+          expect(eventsStream).toBeNull();
+
+          // Non-default failing project slot pauses auto-restart after 5 failed attempts.
+          const brokenProject = makeTempDir("ink-broken-proj-");
+          const brokenHandle = pool.service.forProject(brokenProject);
+          for (let i = 0; i < 7; i++) {
+            const res = yield* brokenHandle.proxyJson("GET", "/state");
+            expect(res.status).toBe(503);
+          }
+          const st = brokenHandle.status();
+          expect(st.startupAttempts).toBe(5);
+          expect(st.reason).toContain("auto-restart paused");
+        } finally {
+          pool.dispose();
+          hungServer.closeAllConnections?.();
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => hungServer.close(() => resolve())),
+          );
+        }
+      }),
+  );
 
   effectIt.effect("aborts a stalled startup and launches a fresh attempt on restart", () =>
     Effect.gen(function* () {

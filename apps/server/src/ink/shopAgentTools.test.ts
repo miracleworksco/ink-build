@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Isolated temporary userdata, projects and a fake slicer.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, expect, it } from "@effect/vitest";
@@ -21,6 +20,7 @@ import { makePrinterHub, makePrinterRoutes, type Monitor } from "./printersRoute
 import { savePrivate } from "./printersStore.ts";
 import { InkShopToolkit, layer as shopToolsLayer, selectChecklistParts } from "./shopAgentTools.ts";
 import { inkShopAppContext, registerShopRuntime } from "./shopContext.ts";
+import { createTempDirTracker } from "./testHelpers.ts";
 import type { VendorSecrets } from "./vendorSecrets.ts";
 
 const threadId = ThreadId.make("thread:shop");
@@ -47,12 +47,7 @@ const PRINTERS = [
 ];
 const SECRET = "sk-live-fab-0123456789-WXYZ";
 
-const dirs: string[] = [];
-const temp = () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-shop-tools-"));
-  dirs.push(dir);
-  return dir;
-};
+const { makeTempDir: temp, cleanup } = createTempDirTracker("ink-shop-tools-");
 
 /** A stored (uncompressed) zip, enough for the slicer bridge's package check. */
 function zip(entries: Record<string, string>): Buffer {
@@ -199,7 +194,7 @@ afterEach(() => {
   world.hub.dispose();
   if (previousSlicer === undefined) delete process.env.INK_SLICER_BIN;
   else process.env.INK_SLICER_BIN = previousSlicer;
-  for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
+  cleanup();
 });
 
 const layerCaller = Layer.mergeAll(

@@ -112,7 +112,9 @@ function KeybindingPill({ shortcut }: { shortcut: KeybindingShortcut }) {
   return (
     <KbdGroup>
       {parts.map((part, index) => (
-        <Kbd key={index === parts.length - 1 ? "key" : part}>{part}</Kbd>
+        <Kbd variant="outline" key={index === parts.length - 1 ? "key" : part}>
+          {part}
+        </Kbd>
       ))}
     </KbdGroup>
   );
@@ -239,7 +241,7 @@ function WarningTooltipIcon({
           tabIndex={focusable ? 0 : undefined}
           aria-label={label}
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-warning/25",
+            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning-foreground outline-none transition-colors hover:bg-warning/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             className,
           )}
         />
@@ -681,8 +683,11 @@ function WhenExpressionBuilder({
           ) : null}
         </InputGroup>
         {parseError ? (
-          <div className="flex items-center gap-1.5 text-2xs text-destructive">
-            <CircleXIcon className="size-3.5" />
+          <div
+            role="alert"
+            className="flex items-center gap-1.5 text-xs text-error-foreground wrap-anywhere"
+          >
+            <CircleXIcon className="size-3.5 shrink-0" />
             {parseError}
           </div>
         ) : null}
@@ -713,7 +718,7 @@ function WhenExpressionBuilder({
           )}
         </div>
         {parseError ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-xs">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-error-foreground backdrop-blur-xs">
             <T>Fix the expression above to continue editing visually.</T>
           </div>
         ) : null}
@@ -915,7 +920,7 @@ function KeybindingKeyControl({
                 : formatShortcutLabel(row.binding.shortcut),
           }}`}
           className={cn(
-            "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
+            "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             pillClassName,
           )}
         >
@@ -1081,7 +1086,10 @@ function KeybindingSourceBadge({ source }: { source: KeybindingRow["source"] }) 
 function KeybindingRowTitle({ row }: { row: KeybindingRow }) {
   const m = useMessages();
   return (
-    <SharedTooltipTrigger render={<span className="flex items-center gap-2" />} label={row.command}>
+    <SharedTooltipTrigger
+      render={<span className="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere" />}
+      label={row.command}
+    >
       {commandLabel(row.command, m)}
       <KeybindingSourceBadge source={row.source} />
     </SharedTooltipTrigger>
@@ -1101,7 +1109,7 @@ function KeybindingRowWhen({
   const m = useMessages();
   return (
     <span className="flex h-6 items-center gap-1.5">
-      <span className="text-xs leading-none text-muted-foreground/70">
+      <span className="text-xs leading-none text-muted-foreground">
         {gt({ context: "heading for keybinding conditions" })`When`}
       </span>
       <WhenClauseControl
@@ -1310,7 +1318,7 @@ function NewKeybindingCommandSelect({
                   {shortcuts && (
                     <span className="flex shrink-0 flex-col items-end gap-1">
                       {shortcuts.map((shortcut) => (
-                        <Kbd key={shortcut.id} title={shortcut.when || undefined}>
+                        <Kbd variant="outline" key={shortcut.id} title={shortcut.when || undefined}>
                           {shortcut.label}
                         </Kbd>
                       ))}
@@ -1424,7 +1432,7 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
       title={gt`New keybinding`}
       description={
         <span className="flex h-6 items-center gap-1.5">
-          <span className="text-xs leading-none text-muted-foreground/70">
+          <span className="text-xs leading-none text-muted-foreground">
             {gt({ context: "heading for keybinding conditions" })`When`}
           </span>
           <NewKeybindingWhen draft={draft} variables={variables} />
@@ -1498,7 +1506,7 @@ function BrowserKeybindingNotice() {
         delay={200}
         render={
           <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
-            <TriangleAlertIcon className="size-3.5 text-warning" />
+            <TriangleAlertIcon className="size-3.5 text-warning-foreground" />
           </Button>
         }
       />

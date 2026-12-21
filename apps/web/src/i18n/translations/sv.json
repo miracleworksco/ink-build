@@ -11662,10 +11662,10 @@
   "3f61b603dad14a83": "Frånkopplad här, men Ink Connect listar den fortfarande. Ta bort den under Konto.",
   "8c3fb96483005cfa": "Logga in på Ink Connect innan du aktiverar det här.",
   "45efb6e2a49383c5": "Den här anslutningen behöver behörighet att konfigurera reläet för att konfigurera Ink Connect.",
-  "4dab407e4b5bb516": "Välj en mapp på den andra datorn.",
+  "28f46b21e531f849": "Ange en målmapp.",
   "36ece9a6a959f73c": "Kunde inte starta kloningen.",
   "26ae99e654c28a70": "Den här datorn",
-  "33571d2ca388952b": "inga filer",
+  "7894394c94669816": "Inga extra filer",
   "d5764e8fa31ebfde": [
     [
       "count",
@@ -11746,26 +11746,24 @@
     ]
   ],
   "3d7a303d3e2151e2": "Startar…",
-  "e49538809b0d2537": [
-    "Klona till ",
+  "aeeb85b19c6fd74f": [
+    "Lägg till på ",
     [
       "machine"
     ]
   ],
-  "302c4be415537a44": "Klona till dator",
   "db8a12ebaa37d796": "Över 1 MB",
   "dbb08d8033f0a1a8": "Lägg till på en annan dator",
-  "4ce53b9fc5d1a8ac": [
-    "Klona ",
+  "90614c678ef40e29": [
+    "Lägg till en kopia av ",
     {
       "i": 1,
       "v": "v"
     },
-    " och ta med de lokala filer som git inte spårar."
+    " från dess kodförråd."
   ],
-  "77494a56d6315a2e": "Klona via",
   "1c7a3992dd8e38af": "Kopiera ignorerade filer",
-  "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
+  "9c950918e6592bc5": "Valda filer kopieras när projektet har hämtats. Mappar som ignoreras helt hoppas över.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
   "cfbdf75fdb0c8102": "Anpassat gränssnitt",
@@ -12114,13 +12112,12 @@
   "ecba5df38e97ffdd": "Projekt",
   "5c9546c1890c92e4": "Inställningar",
   "12f9d264060c664a": "I meddelanden",
-  "f201ccf0028e4ba8": "Kataloger",
   "21909c9df33e218b": "Åtgärder",
   "3ec25100b0f3be83": "Senaste trådar",
   "44f7c61f6dae5296": "Sök kommandon, projekt och trådar...",
-  "12e3af154119250d": "Ange projektsökväg (t.ex. ~/projects/my-app)",
+  "8c60d8e88c8a034f": "Ange projektsökväg (t.ex. ~/Projekt/Lampa)",
   "01130a32d8feeee2": "Sök...",
-  "775104da56d9c000": "Ange sökväg (t.ex. ~/projects/my-app)",
+  "2927975b73c9f155": "Ange sökväg (t.ex. ~/Projekt/Lampa)",
   "68c3690b2351b448": "Ange Git-klonings-URL",
   "5b6e3b63f0dad1df": [
     "Ange ",
@@ -12138,10 +12135,10 @@
   "864582083b8105a8": "Sök i projektets innehåll",
   "80cd3498537b75c5": "Kommandopalett",
   "302a342c960809a4": "Den här anslutningen kan inte bläddra i värdens mappar.",
-  "49d1fea9aeb4b81f": "Lokal mapp",
-  "ea32f6cc2405afb2": "Bläddra till en mapp på disken",
+  "4a2bad8c7cc9ecbd": "Öppna mapp",
+  "cb1c8747a686ec03": "Lägg till befintligt projekt",
   "feb51d2aa0bc4416": "Nytt projekt",
-  "cf93d7faa23297bd": "Starta ett nytt Git-repo från ett namn",
+  "4e3be5d0c0b2ae3f": "Börja med en tom mapp",
   "51ad61d5f3c5a30e": [
     [
       "source"
@@ -12160,7 +12157,6 @@
     ]
   ],
   "7de91e99c8908488": "Öppna Inställningar -> Versionshantering och ärenden för att konfigurera den här leverantören.",
-  "98192642bb3e48bc": "Källor",
   "caa7eab3d2b45bf3": [
     [
       "environment"
@@ -12271,6 +12267,7 @@
   ],
   "3d7f0127e2fee356": "Sparar…",
   "3de978c3bdd21ee5": "Klonar",
+  "de33e1705b3ff05a": "Ange en fullständig sökväg eller börja med ~/ för din hemmapp.",
   "a43f59dc4c63b58f": "Växla",
   "31b2ff2fd55d999b": "Välj",
   "fbe4817d2282af64": [
@@ -12284,6 +12281,7 @@
   "1ba8526e25ddf11d": "Ange en reposökväg och tryck på Enter för att slå upp den.",
   "00db4a9a7aee6adb": "Välj en målsökväg och tryck på Enter för att klona.",
   "769c0da063acca07": "Tryck på Enter för att skapa den här mappen och lägga till den som ett projekt.",
+  "686100de4759440e": "Inga undermappar hittades.",
   "265b5694c307f960": "Söker i trådmeddelanden…",
   "e51036642a853dac": "Kunde inte söka i trådmeddelanden.",
   "1fe6afb5ec4534b7": "Konfiguration krävs",
@@ -12300,7 +12298,6 @@
     }
   ],
   "dbc0288da29ce1d4": "Söker i meddelanden…",
-  "360702bf29668cf7": "Läser in mappar...",
   "4ed38c1a6fa4aa3a": "Värd för det nya repot",
   "7c3adb711cde1998": [
     "Skapar ",
@@ -16819,6 +16816,7 @@
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
   "986d460ef539bde2": "Expandera inmatningsfältet",
   "8c0b1d41a7ce30df": "Aktivera en leverantör i Inställningar",
+  "7c58c1a171e7d08c": "Konfigurera en leverantör i Inställningar",
   "409d88c5c6a1eabc": "Fråga vad som helst...",
   "5f51a8d065816bd0": "Hittar pull request...",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
@@ -16837,6 +16835,7 @@
   "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
   "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
+  "8c3ebfa7967ee572": "Konfigurera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
   "6f4555929091e289": "Skydda nyckel",
   "c26bcadea290b1d5": [
@@ -18112,6 +18111,7 @@
   ],
   "535bc273a53519d4": "Inloggad i Ink Build",
   "584b9c2aef462a20": "Ink account",
+  "1e9ce9a9ed87b3ab": "Logga in på ditt Ink-konto",
   "97f55d5f29fd4454": "Logga in på Ink-kontot",
   "8e12707a1a3d6526": [
     "Inloggad som ",
@@ -22091,7 +22091,6 @@
     ]
   ],
   "35c3172513ded75b": "Specs / Datasheet",
-  "59877424aca6bc14": "In model",
   "e2999ac23686e4ca": "Leverantörens CAD",
   "389b2d00b4e1b435": "Tillverkarens tabell",
   "da8bd88d16c6e986": "Mediebibliotek",
@@ -22351,6 +22350,7 @@
   "c04fb5fe630921bd": "Bara UTF-8-text och bilder kan öppnas i ett arkiv.",
   "2bee8f4618e777e8": "Tillbaka till arkivet",
   "f22992613247c387": "Överordnad mapp",
+  "6e5a9f37b20607ca": "Mappar",
   "30dbdb9e875490a7": "Copy to a new project",
   "ff4fa20410506b3b": "Custom location",
   "6a24596e79466025": "Öppna den",
@@ -22380,6 +22380,8 @@
   "1a748826fc3dc7cf": "Arrow",
   "6e4d8086b1727192": "Redline markup on",
   "7843c569d81646fc": "Markup tool",
+  "d73eea1a42d7fc47": "Dra för att rita eller klicka för att markera en punkt",
+  "0614545104bf1cdb": "Dra för att rita en pil",
   "eef54f304dc4813e": [
     "Undo (",
     [
@@ -22438,6 +22440,7 @@
     ],
     ")"
   ],
+  "b7309efa2fa71d2a": "Välj första punkten",
   "5cad0fc4836d7a79": "Pick second point",
   "84aac33cfca615ef": "Clear measurement",
   "ab55ccd558b789f0": "Arkivets innehåll",
@@ -27475,6 +27478,7 @@
     ],
     " är redo via en SSH-hanterad tunnel."
   ],
+  "a79703d39658a31f": "Det gick inte att ansluta till den här miljön.",
   "1ccb63be368ad475": [
     [
       "environment"
@@ -27497,20 +27501,19 @@
       "environment"
     ]
   ],
-  "92d06a062c5b5236": "Lägg till miljö",
   "57523972fdd8efe5": "Parkoppla den här datorn igen via en annan adress, till exempel dess Tailscale-namn. Den ansluter till de befintliga rutterna i stället för att lägga till en andra dator.",
-  "063bcb497a48e505": [
-    "Skapa en parkopplingskod på ",
+  "2f48473d4036beac": [
+    "Öppna Inställningar → Delning och åtkomst på ",
     [
       "environment"
     ],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    " och skapa en länk. Ange parkopplingskoden här."
   ],
-  "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
-  "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
-  "b9ef8b708adba03c": "Använd lokal SSH-konfiguration, agent och tunnlar för backenden.",
+  "88d017884963c26c": "Anslut Ink Build till en annan dator.",
+  "16b3f3a0de19b6c5": "Använd en parkopplingslänk eller ange en värd och en kod.",
+  "9fcc8d1fd7932dd0": "Välj en sparad SSH-värd eller ange dess adress.",
   "e147ee6a5a38e6cd": "Värd",
-  "5e11277c0af743da": "Klistra in en fullständig parkopplings-URL här för att fylla i båda fälten automatiskt.",
+  "718d7e9c51b11aa6": "Klistra in en parkopplingslänk i fältet Värd för att fylla i båda fälten.",
   "b0fd30088a0042c9": "Den här datorn finns på ditt Ink Connect-konto. Använd den som reservväg.",
   "142d4180b3618cd3": "Lägg till Ink Connect",
   "5cb52026e1ff75f1": "SSH-värd eller alias",
@@ -27532,7 +27535,7 @@
   "9a31e29d56f5ffe8": "Logga in",
   "0e8544b32529eff2": "Instans-ID krävs.",
   "2769938afa6ea521": "Instans-ID får vara högst 64 tecken.",
-  "26be4b5c77d7d068": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
+  "b755e0ddd7a7cbac": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
   "1353c99d1abbf66b": [
     "En instans med namnet '",
     [
@@ -27620,12 +27623,14 @@
   "9588289bb956e0d6": "Dokumentation",
   "100e99f08fd3ab4b": "Visas i leverantörslistan.",
   "e628a0c1626b11b1": "Instans-ID",
-  "dc87902396b8ade4": "Bokstäver, siffror, '-' eller '_'.",
-  "251dfec07b7c3612": "Den här drivrutinen har ingen obligatorisk konfiguration. Du kan lägga till instansen nu.",
+  "5e441203fbe44b09": "Börja med en bokstav. Använd högst 64 bokstäver, siffror, bindestreck eller understreck.",
+  "e200aa78a313e2ed": "Den här drivrutinen har ingen obligatorisk konfiguration. Du kan lägga till instansen nu.",
   "08fe32f007e788f1": "Konfigurera manuellt",
+  "bad301fb7442cec6": "Ange en fullständig HTTP- eller HTTPS-adress med protokoll.",
+  "4204ad4d5361c43e": "Ta bort användarnamnet och lösenordet från webbadressen.",
   "bc6f486ec0d07be1": "Bearer-token (valfritt)",
   "31effb8eda96d61c": "Hanteringsnyckel",
-  "3c5d56cf95f2d856": "Standard är hubbens värdnamn",
+  "9625754ba34e6cf6": "Källans webbadress används som standard",
   "0c026221dcd2820b": "Lägg till en HTTP-källa för kvoter",
   "e3548407052e9e12": "Lägg till en CLIProxyAPI-hubb",
   "cedbce06121a1d2f": [
@@ -27636,7 +27641,7 @@
     },
     "."
   ],
-  "f371e2fcc7fad6bc": [
+  "aad73c74d8d1ef12": [
     "Visa kvoten för alla Codex-, Claude- och Grok-konton som hubben samlar, bredvid leverantörerna på",
     " ",
     {
@@ -27650,6 +27655,7 @@
   "e4e5b75bba51396c": "Bearer-token (valfritt)",
   "e62cedcbcdbafc75": "Hanteringsnyckel",
   "f1b3d0634ec035cb": "Etikett (valfritt)",
+  "f431224da6be7ba5": "Det gick inte att spara källan. Dina ändringar finns kvar. Försök igen.",
   "b35256ca61016104": "Lägg till källa",
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
@@ -27725,7 +27731,7 @@
   "478049513e5dde48": "Arkivera en tråd",
   "f0e943bdf993c7da": "Från dess meny i sidofältet.",
   "96e36e0333af5535": "Klara trådar",
-  "ce399c8daf2eb57c": "Rensad från Klara.",
+  "af1f0055e3d26a12": "Ta bort en tråd från Klara för att arkivera den.",
   "5792186af998d39a": [
     "Arkiverad ",
     {
@@ -27817,26 +27823,26 @@
   "cd904b1454c70227": "Den här klienten kan ändra vem som får utfärda parkopplingsuppgifter.",
   "83415d81aad5dbb9": "Skapar…",
   "d15bc134303f23f2": "Standard",
-  "814f90c6276141ed": "Konfigurera",
+  "4ed39e64d99fb554": "Konfigurera",
   "deac3ea8d60804a3": "Inaktivera",
   "568aae4a722512f5": "Beviljade omfång",
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
-  "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
+  "7dc5dd5321c23703": "Ange den här datorns adress och parkopplingskoden på den andra enheten.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
   "a04b8b310b86dada": "Kopiera bara koden",
   "ee9a4237b04b3cf5": "Ingen QR-kod för den här slutpunkten. En annan enhet som skannar en loopback-länk skulle ringa upp sig själv; kopiera URL:en för att använda den på den här datorn i stället.",
-  "415be9664d98e332": "Den här enheten",
   "ee9249732796c1e0": "Använd i en annan app (MCP)",
   "fd10d26cf062a1f3": "Skapa länk",
   "1565dfce5dec4b82": "Skapa parkopplingslänk",
-  "b40e476b23c85e10": "Generera en engångslänk som en annan enhet kan använda för att parkoppla med den här backenden som auktoriserad klient.",
+  "7e6d6f96208d79fc": "Skapa en engångslänk för att ge en annan enhet åtkomst till den här miljön.",
   "f9688fef8cc2ff10": "Klientetikett (valfritt)",
   "f65d50129cd76fd7": "Begränsa vad den parkopplade klienten kan göra.",
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
   "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
-  "d7b3a54919b1e460": "Inga parkopplingslänkar eller klientsessioner.",
+  "6b8615fd7bd2e4b8": "Skapa en länk för att ge en annan enhet åtkomst.",
+  "6db4aa9f292d9db9": "Inga parkopplingslänkar eller auktoriserade enheter.",
   "cbff27b770de81c2": "Konfiguration krävs",
   "1c5879d287821457": "Ange som standard",
   "4082cde5252183e6": "Nås på",
@@ -28180,7 +28186,7 @@
   "256a718904049152": "Kortkommando",
   "8e69f303e7e62311": "Tryck på ditt kortkommando. Esc avbryter.",
   "8ab8ef3dc5c9ccbe": "Bara de här ändringarna sparas. Vi behåller en säkerhetskopia.",
-  "bb7e468bacf9d703": "Låt Ink Build läsa dina skrivbordsinställningar. Du granskar eventuella ändringar här innan de sparas.",
+  "29d8a67e546f0923": "Ink Build läser dina skrivbordsinställningar och visar ändringarna innan de sparas.",
   "0f3ce8b38a3b806f": "Felsökning",
   "b472a7b2482b54bf": "Inställningsfil",
   "6094906491f98dd3": "Ink Build läser också alla filer som den här filen inkluderar.",
@@ -28281,6 +28287,7 @@
     " key."
   ],
   "51da8d58462eb405": "Vendor accounts",
+  "b19b11d48c61e75c": "Logga in eller skapa ett konto hos leverantören för att få API-uppgifter. Nycklarna stannar på den här värden.",
   "d5dc3e1bc45de4d0": "Ready · No key needed",
   "8bc7fed7854333a4": "Vendors ready without a key",
   "731d97b72d485f17": "Fram",
@@ -28451,6 +28458,8 @@
   ],
   "ce84e0c74d921247": "Använder ditt installerade Codex.",
   "66f98835467ce801": "Slutför inloggningen...",
+  "7d8fee458b98d2aa": "Logga in igen för att ansluta ditt ChatGPT-konto.",
+  "f437aece91c33c0c": "Inloggningen avbröts. Du kan börja om när du vill.",
   "222f13f4adfb81ed": [
     "Fortsätt som ",
     [
@@ -28474,7 +28483,10 @@
   "9556324c52e143d4": "Codex-konfiguration",
   "e9f0097131f9f67a": "Konfigurerar...",
   "06356117a40f80ea": "Återanslut konto",
+  "46ccb47f58947c8e": "Försök konfigurera igen",
   "564d9e9e3de4ea8d": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
+  "7412b174bd5e0a59": "Det gick inte att installera Codex. Försök igen eller använd ett installerat CLI.",
+  "621f40acdb36ae37": "Det gick inte att logga in på ChatGPT.",
   "9a12ec418f919ea5": "Sökväg till binärfil",
   "5154ad8f04662671": "Sökväg till Codex-binärfilen",
   "3dade534f028d632": "Kunde inte läsa sökvägen till körmiljön",
@@ -28497,7 +28509,7 @@
     },
     "."
   ],
-  "d39a0fd3ecd61b41": "Om inloggningen inte återvänder till Ink Build, klistra in URL:en från den sista localhost-sidan.",
+  "8534776f5f9c4a82": "Om du inte kommer tillbaka till Ink Build kopierar du hela webbadressen från den sista localhost-sidan och klistrar in den här, även om sidan inte laddas.",
   "90f46dbf8782cfde": "Anslut",
   "2c2103f711ffceb5": "Prova att logga in i webbläsaren",
   "f2400365e53495c3": "Andra sätt att ansluta",
@@ -28527,14 +28539,7 @@
       }
     }
   ],
-  "03bb02ededb84783": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Godkänn bara om enheten framför dig visar den här koden."
-  ],
-  "7c5eb60743d53f71": "Neka",
+  "602ed499adddadb6": "Godkänn bara om den andra enheten visar den här koden.",
   "4fc92c62a4361578": [
     "Betrodd sedan",
     " ",
@@ -31258,6 +31263,7 @@
   ],
   "7555b6af50e5a89b": "Vänd snitt",
   "cb1be30ee11fac24": "Vänd för att se andra halvan",
+  "cbc62c9c0102f237": "Återställ snitt",
   "b784607411696678": "Stäng snittvy",
   "067beea7d8f6e2c9": "Visa alla miljöer",
   "eb576a5feda7b535": "Öppna",
@@ -33910,6 +33916,7 @@
   ],
   "eb34ce091b425e55": "Kontrollerar kortkommandot…",
   "8babdbdd84de9c84": "Redo att spara.",
+  "bb6cea92123dd12d": "Kortkommandot är inte tillgängligt. Prova en annan kombination.",
   "3f6cbae9912730a2": "Prova ett kortkommando som Ctrl+Shift+2.",
   "2c6b81d2ab02f19e": "Kunde inte verifiera åtkomst för skärmfångst",
   "549d8157b9c49f9e": "Kunde inte stänga konfigurationen av skärmfångst",
@@ -34572,6 +34579,8 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Roterade loggar",
   "d2ec244eb75fd586": "Webbläsarartefakter",
+  "956adcc722552806": "Borttaget",
+  "04d01774687ef70c": "Behölls",
   "13e7faef464f6529": [
     [
       "omitted",
@@ -34692,6 +34701,8 @@
   "412ef0a0a8c7d228": "Slå på en rensningsregel för att använda detta.",
   "78b926809086135f": "Tar bort…",
   "13d078f8b571281a": "Ta bort nu",
+  "79762b03c9677e2b": "Kör rensningen nu?",
+  "1784828f8dcf4c92": "Ink Build tar permanent bort objekt som matchar de aktiverade rensningsreglerna på datorerna nedan.",
   "658e08b27c9e0eeb": "Senaste körning",
   "4b2f52e1b5de48cb": "Uppdatera de valda miljöerna för att använda lagringsrensning, eller välj en dator som stöder det.",
   "322ac4ef68a717f0": "Blandat bland valda datorer",
@@ -34764,6 +34775,7 @@
     " (saknas)"
   ],
   "9392b71e7d5b5747": "Valfritt · Installera lokalt",
+  "1692c50bec84f14b": "Detaljer och 1 kontroll",
   "1c256b40f5c01b2a": [
     "Detaljer och ",
     [
@@ -35687,10 +35699,11 @@
   "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "87f474254f5564fe": "Avstängd i inställningarna.",
+  "a024eeb22a43fa0c": "Välj en miljö för att se dess MCP-servrar.",
   "d7bf7c4fdd617190": "Kontrollerar dina MCP-servrar …",
   "0b5843cf39b250c2": "Kunde inte kontrollera dina MCP-servrar",
   "91024f68f8908901": "Inga MCP-servrar",
-  "cdbde8a55afbeccc": "Lägg till en här, eller från servrarna dina agenter använder nedan.",
+  "3cd98a174956cf26": "Lägg till en server här eller importera en från dina agenter.",
   "dd2e77252c30ab9d": "Inga MCP-servrar är konfigurerade i den här miljön.",
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Adress eller kommando",
@@ -35709,7 +35722,7 @@
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
-  "4002187b09b9de57": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
+  "ebff95708d913b55": "Inga MCP-servrar har konfigurerats i agenternas inställningar.",
   "3a47c1420ef44a91": "Alla agenter",
   "e9f4c03a60bb16e0": "Från",
   "1c5d25b5c3efcf91": "SSE-transport",
@@ -35797,7 +35810,8 @@
       "v": "v"
     }
   ],
-  "72c93eccca3a0af2": "Inga användningskällor har konfigurerats.",
+  "1cd1e5016f8b6e53": "Inga användningskällor har konfigurerats.",
+  "c6fb52b2865438bc": "Lägg till en CLIProxyAPI-hubb eller en HTTP-slutpunkt för att visa kontogränser bredvid dina leverantörer.",
   "2a942f0bc16dcc63": "HTTP-källa för kvoter",
   "d0c48c036ea14b08": [
     [
@@ -35970,7 +35984,7 @@
   "bad8d825cfbc6c4c": "Auto",
   "9dc1159d52228b32": "Prestanda",
   "805394818954722d": "Standard",
-  "153212c9315ae3d3": "Ink Build",
+  "2bef9cb3698c1e46": "Studio",
   "4836d7910be9a6ac": [
     "Just nu ",
     [
@@ -39274,6 +39288,12 @@
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
   "aee0d3fc14ca731a": "Ange en parkopplingstoken för att fortsätta.",
   "819c3ca502415a0b": "Den lokala miljön är inaktiverad.",
+  "b72e8f72cbb9e9b3": "Starta",
+  "201d23b39a70d0df": "Återuppta",
+  "ecb02f394442a1e2": "Ladda upp",
+  "b7db7e01129217cf": "Bekräfta att bädden är tom och att plattan, munstycket på 0,4 mm och filamentet stämmer. Den fysiska skrivaren startar.",
+  "86c810a98bf306f9": "Filen överförs och skrivaren förblir i vänteläge.",
+  "97dcd524ff2d57e1": "Utskriften stoppas och kan inte återupptas.",
   "4827fa870fcc4501": "Access code rejected",
   "042246ff15d3e029": "Skriver ut",
   "153dca26049e2574": "Klar",
@@ -39311,6 +39331,15 @@
   "dfcb9eed3c9bad22": "Höger",
   "9f90483c234c66f5": "Munstycke",
   "b6ebae671bbd12ab": "Bädd",
+  "ac28db6401dfc56d": "Kontrollerar måtten…",
+  "1ef8e4df4f201e56": "Ryms på bädden",
+  "fd863cab5f9efbd1": "För stor",
+  "f98188b2d865d02e": "Byggvolym",
+  "4a60f0faf05b4ef1": "Maskin",
+  "5213fe677fdf7297": "Standard",
+  "0f5b427987aa98b9": "Utkast",
+  "05e40da9b39e053b": "Fin",
+  "a1446e40912219d8": "Stark",
   "0914a3f3c2956c1e": "Kammare",
   "f464baaaa8a53fab": [
     "Ta bort ",
@@ -39409,6 +39438,18 @@
   "dbd0ed980bd1df6f": "Installera Ink Slicer, Bambu Studio eller OrcaSlicer för att slica den här delen.",
   "f2df28806f1c58c0": "Projektsökväg (.ink eller .stl)",
   "6edd3738e4d1347e": "Skrivare",
+  "647baae5a934db42": "Välj skrivare",
+  "ef10e5b79efa97be": "Kontrollerar skrivare…",
+  "7fb8d44b23d5808f": "Inga registrerade skrivare",
+  "36f314b9f4938e2b": "Inga skrivare hittades på nätverket",
+  "a7678731116a89c4": "Lägg till skrivare",
+  "5b9a76f37d014446": "Kontrollera adressen, lägg till skrivaren i den lokala tjänstens printers.json och starta om tjänsten. Bambu LAN kräver manuell parkoppling. Sök igen för att uppdatera.",
+  "82f6a1896a73011f": "Öppna hela modellen för att lägga till den i kön.",
+  "5fd3e9d8430ef53c": "I kö",
+  "479dba7802ffae95": "Lägg i kö",
+  "33ce108043b150dd": "Använd skrivarinställningar",
+  "aae8cb2668d0cb74": "Skriv ut",
+  "6856c4b238c0f46b": "Stäng utskriftspanelen",
   "371611e4773a2065": "Endast nedladdning",
   "291a1786a7544f4c": "X2D · Vänster 0,4 mm · Texturerad",
   "c1d1d49f5abe0718": "A1-profil",
@@ -39417,6 +39458,25 @@
   "3aa0a8d17dda5425": "Endast nedladdning. Ingen matchande utskriftsprofil.",
   "9b29457ed794b533": "Slicar…",
   "b8bf2f9df7f7e443": "Slica",
+  "c9b5e9fae2505e54": "Hämta 3MF",
+  "2cc75f8aa823326c": "Hämta G-kod",
+  "6554aa17e9978fb3": "Skrivare och kö",
+  "6bd07987f24eee95": "Sök",
+  "457399e706d4d0da": "Byt till perspektivvy",
+  "0e74f413e1da4ee4": "Byt till ortografisk vy",
+  "30fd8ef17cdb7e8c": "Vybilden har kopierats",
+  "38c6143242b23c52": "Det gick inte att spara vybilden",
+  "4590cb804cd203e5": "Det gick inte att kopiera bilden. Prova Spara PNG.",
+  "c571cbf6759823e3": [
+    [
+      "label"
+    ],
+    " (P)"
+  ],
+  "64e9726f7b3c129f": "Orto",
+  "5bd7f2766e47b982": "Persp",
+  "061b56343e043868": "Alternativ för ögonblicksbild",
+  "5a5c0662cd6f453e": "Spara PNG…",
   "8852bcbfcb8c2cf7": "Reglage · förhandsläge, inte kontrollerat mot den skrivna rörelsen",
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Reglagen förhandsvisar geometrin live. Det här läget kontrolleras inte mot den skrivna rörelsen eller dess krav.",
@@ -41048,6 +41108,23 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
+  "d0e177b4d1695b6d": "Ange minst en bokstav (A–Z) eller siffra.",
+  "a11739d39297b6f8": "Gå direkt till agentinställningarna",
+  "d84e402a7b7d8209": "Delningslänk kopierad",
+  "52b51907a193d565": "Kunde inte kopiera länken. Tillåt åtkomst till urklipp och försök igen.",
+  "919d86abe3011b15": "Delningslänk borttagen",
+  "6a46665bf291e113": "Dela",
+  "010ef744e7239cd5": "Dela 3D-länk",
+  "80b1f9a5aca4feca": "Din inloggning till Ink Account har gått ut. Logga in igen för att dela.",
+  "7868d92870568d75": "Logga in på ditt Ink Account för att skapa en delbar 3D-länk",
+  "d2cde869891e61bc": "Inloggning med Ink Account är inte konfigurerad i den här versionen.",
+  "8622d4c79d7b2881": "Interaktiv 3D-länk klar",
+  "b4ad44e0fd81b5b8": "Ta bort länk",
+  "d0d9c69b2d8345d7": "Skapa ny länk",
+  "9754415425d8e454": "Publicerar en interaktiv WebGPU 3D-vy och förhandsvisningskort på inkbuild.com. Alla med länken kan rotera, skära i sektion och inspektera delar.",
+  "db7cdbfb5e112ae5": "Skapar delningslänk…",
+  "c1ccc1af2163aa75": "Skapa delningslänk",
+  "4ccfe91c57ca0489": "Ink Cloud returnerade en ogiltig delningslänk.",
   "75b1e7b6fc043595": [
     [
       "organization"

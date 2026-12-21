@@ -1,13 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stores a small metadata snapshot under the server state directory.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { isRecord, writeFileAtomic } from "../inkUtil.ts";
 import {
+  authorizeSession,
+  jsonError,
   NO_STORE,
-  requireAuthenticatedSession,
-  unauthorized,
+  writeScope,
   type InkHttpDeps,
   type Request,
 } from "./shared.ts";
@@ -63,7 +65,12 @@ export const handleProjectFolders = Effect.fn("ink.http.projectFolders")(functio
   stateDir: string,
   request: Request,
 ) {
-  if (!(yield* requireAuthenticatedSession(auth, request))) return unauthorized();
+  const denied = yield* authorizeSession(
+    auth,
+    request,
+    writeScope(request, AuthSettingsWriteScope),
+  );
+  if (denied) return denied;
   const file = NodePath.join(stateDir, "ink-project-folders.json");
   const body =
     request.method === "PUT" ? yield* request.json.pipe(Effect.orElseSucceed(() => null)) : null;
@@ -71,11 +78,7 @@ export const handleProjectFolders = Effect.fn("ink.http.projectFolders")(functio
 });
 
 function processFolders(file: string, method: string, body: unknown) {
-  const failure = (status: number) =>
-    HttpServerResponse.jsonUnsafe(
-      { error: "Could not process project folders." },
-      { status, headers: NO_STORE },
-    );
+  const failure = (status: number) => jsonError(status, "Could not process project folders.");
   try {
     const current = readFolders(file);
     if (!current) return failure(500);

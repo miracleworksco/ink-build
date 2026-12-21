@@ -4,6 +4,9 @@ import type { ComponentProps } from "react";
 
 import "../index.css";
 
+import { applyThemePalette } from "../themePalette";
+import { refreshTheme } from "../hooks/useTheme";
+import { textContrast } from "../../test/contrast";
 import { render, stubGlobal } from "../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
@@ -77,6 +80,28 @@ describe("model card checks", () => {
     }
     await row.click();
     expect(screen.container.textContent).not.toContain(FAIL.detail);
+  });
+
+  it("keeps a narrow check summary inside its button above the findings", async () => {
+    await using screen = await render(
+      <div style={{ width: 196 }}>
+        <InkModelDetailsSections
+          modelName={null}
+          checks={[FAIL, OVERHANG, THIN_WALL]}
+          mass={null}
+          onAskBot={vi.fn()}
+        />
+      </div>,
+    );
+    const toggle = screen.getByRole("button", { name: /1 failed · 2 warnings/ });
+    await toggle.click();
+    const label = screen.getByText("1 failed · 2 warnings").element().getBoundingClientRect();
+    const bounds = toggle.element().getBoundingClientRect();
+    expect(label.top).toBeGreaterThanOrEqual(bounds.top);
+    expect(label.bottom).toBeLessThanOrEqual(bounds.bottom);
+    expect(bounds.bottom).toBeLessThanOrEqual(
+      screen.getByRole("list").element().getBoundingClientRect().top,
+    );
   });
 
   it("collapses again when a model or its warning changes, even without a 3D action", async () => {
@@ -247,7 +272,7 @@ describe("model card freshness", () => {
     await expect.element(screen.getByText("Checking model…")).toBeVisible();
     expect(summary()?.dataset.inkChecksSummary).not.toBe("pass");
     expect(page.getByText(/checks pass/).elements()).toHaveLength(0);
-    expect(screen.container.querySelector(".text-success")).toBeNull();
+    expect(screen.container.querySelector(".text-success, .text-success-foreground")).toBeNull();
 
     // Problems already found for this scene are real, so they show while the rest run.
     await screen.rerender(<Card checks={[PASS, FAIL]} checksState="pending" />);
@@ -259,6 +284,7 @@ describe("model card freshness", () => {
     await expect.element(screen.getByText("Model checks pass")).toBeVisible();
     await expect.element(screen.getByText("2/2")).toBeVisible();
     expect(summary()?.dataset.inkChecksSummary).toBe("pass");
+    expect(textContrast(summary()!.querySelector("svg")!)).toBeGreaterThanOrEqual(4.5);
     expect(page.getByText("All checks pass").elements()).toHaveLength(0);
     const trigger = summary()?.querySelector<HTMLElement>('[tabindex="0"]');
     expect(trigger).not.toBeNull();
@@ -533,6 +559,23 @@ describe("model card overlays", () => {
 });
 
 describe("model card model picker", () => {
+  it("wraps the active model name with and without a picker", async () => {
+    const name = "OutboardGearboxMountingPlateLeftHandAssemblyRevisionC";
+    await using screen = await render(<Card modelName={name} />);
+    const checkName = () => {
+      const label = screen.getByText(name).element();
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+      expect(label.getBoundingClientRect().height).toBeGreaterThan(
+        parseFloat(getComputedStyle(label).lineHeight),
+      );
+    };
+    checkName();
+    await screen.rerender(
+      <Card modelName={name} catalog={[{ name, path: "/proj/mount.ink" }]} onOpenModel={vi.fn()} />,
+    );
+    checkName();
+  });
+
   it("tells same-named models apart by folder and keeps unique names plain", async () => {
     const onOpenModel = vi.fn();
     await using screen = await render(
@@ -630,6 +673,44 @@ describe("model card export", () => {
     artifacts: [],
   };
 
+  it("keeps the recommended format, detail and saved check legible on the row tint", async () => {
+    const value = decodeExportOptions({
+      ...OPTIONS,
+      options: [{ ...OPTIONS.options[0], recommended: true }],
+    })!;
+    const result = decodeExportResult({
+      ok: true,
+      kind: "step",
+      files: [
+        { name: "part.step", downloadUrl: "/api/ink/export/file?id=step", openInline: false },
+      ],
+    })!;
+    await using screen = await render(
+      <div className="bg-popover text-popover-foreground">
+        <InkExportList
+          state={{ status: "ready", value }}
+          runs={{ step: { status: "done", result } }}
+          onRun={vi.fn()}
+          onFix={vi.fn()}
+          onReload={vi.fn()}
+        />
+      </div>,
+    );
+    const row = screen.container.querySelector("[data-recommended]")!;
+    using _theme = { [Symbol.dispose]: () => refreshTheme() };
+    for (const mode of ["light", "dark"] as const) {
+      document.documentElement.classList.toggle("dark", mode === "dark");
+      applyThemePalette("ink:orange", mode);
+      for (const element of [
+        row.querySelector("svg")!,
+        screen.getByText(".step").element(),
+        screen.getByText("Analytic CAD exchange").element(),
+      ]) {
+        expect(textContrast(element), mode).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it("keeps project sheets available while retrying after installing Ink", async () => {
     const artifacts = [
       { id: "wires", kind: "wiring-sheet", label: "Wiring", url: "/api/ink/export/file?id=wires" },
@@ -671,6 +752,7 @@ describe("model card export", () => {
       await screen.getByRole("button", { name: "Export…" }).click();
       await expect.element(page.getByRole("button", { name: /Certified STEP/ })).toBeVisible();
       const menu = page.getByRole("dialog", { name: "Export" }).element();
+      expect(getComputedStyle(menu).backdropFilter).toBe("none");
       await Promise.all(menu.getAnimations().map((animation) => animation.finished));
       const result = decodeExportResult({
         ok: true,
@@ -1284,6 +1366,10 @@ describe("model card evidence", () => {
       await expect
         .element(checks.getByText("Passed 39 · Not run 4", { exact: true }))
         .toBeVisible();
+      for (const text of ["Quick checks", "Passed 39 · Not run 4"]) {
+        const label = checks.getByText(text, { exact: true }).element();
+        expect(label.scrollWidth, text).toBeLessThanOrEqual(label.clientWidth);
+      }
       await checks.click();
       await expect.element(checks).toHaveAttribute("aria-expanded", "true");
       const card = checks.element().closest("[data-thread-details-card]")!;
@@ -1454,7 +1540,7 @@ describe("model card evidence", () => {
     );
     await expect.element(screen.getByText("Partial")).toBeVisible();
     expect(screen.container.textContent).not.toMatch(/Stopped early|interference/i);
-    expect(screen.container.querySelector(".text-success")).toBeNull();
+    expect(screen.container.querySelector(".text-success, .text-success-foreground")).toBeNull();
     await screen.getByRole("button", { name: /Quick checks/ }).click();
     await expect.element(screen.getByText("Stopped early")).toBeVisible();
     await expect.element(screen.getByText("Interference")).toBeVisible();
@@ -1508,7 +1594,7 @@ describe("model card evidence", () => {
         }}
       />,
     );
-    expect(screen.container.querySelector(".text-success")).toBeNull();
+    expect(screen.container.querySelector(".text-success, .text-success-foreground")).toBeNull();
     await screen.getByRole("button", { name: /Checks failed/ }).click();
     await expect.element(screen.getByText("Manufacturing")).toBeVisible();
   });
@@ -1677,7 +1763,11 @@ describe("model card evidence", () => {
       .element(screen.getByText("2 estimates at 1 pose · placement not checked"))
       .toBeVisible();
     expect(screen.getByText("All requirements proven").query()).toBeNull();
-    expect(screen.container.querySelector("[data-ink-requirements] .text-success")).toBeNull();
+    expect(
+      screen.container.querySelector(
+        "[data-ink-requirements] :is(.text-success, .text-success-foreground)",
+      ),
+    ).toBeNull();
     expect(screen.container.textContent).not.toContain("xy motor A");
     await userEvent.hover(screen.getByText("2 estimates at 1 pose · placement not checked"));
     await vi.waitFor(() =>

@@ -61,7 +61,7 @@ function SourceLabel(props: {
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <props.icon className="size-3.5 shrink-0" />
-      <span className="truncate">{props.label}</span>
+      <span className="wrap-anywhere whitespace-normal">{props.label}</span>
     </span>
   );
 }
@@ -326,7 +326,11 @@ export function SecretSourceInput({
           ) : null}
         </div>
         {rejectedReference !== null ? (
-          <p id={rejectedReferenceErrorId} role="alert" className="text-2xs text-destructive">
+          <p
+            id={rejectedReferenceErrorId}
+            role="alert"
+            className="wrap-anywhere text-xs text-destructive-foreground"
+          >
             {definition
               ? invalidSecretReferenceText(definition.invalidReferenceMessage, messages)
               : gt`Enter a valid secret reference.`}

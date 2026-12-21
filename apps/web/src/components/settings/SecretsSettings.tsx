@@ -45,7 +45,7 @@ export function SecretsSettingsPanel() {
       environment.serverConfig !== null &&
       environment.serverConfig.secretProviderSettings !== true ? (
         <SettingsSection {...setting("secret-providers")}>
-          <p className="px-4 py-3 text-sm text-muted-foreground">
+          <p className="px-4 py-3 wrap-anywhere text-sm text-muted-foreground">
             <T>
               Update Ink Build on <Var>{environment.label}</Var> to manage its secret providers.
             </T>
@@ -59,7 +59,7 @@ export function SecretsSettingsPanel() {
         />
       ) : (
         <SettingsSection {...setting("secret-providers")}>
-          <p className="px-4 py-3 text-sm text-muted-foreground">
+          <p className="px-4 py-3 wrap-anywhere text-sm text-muted-foreground">
             <T>
               Connect an environment to manage the secret providers its provider variables read
               from.
@@ -147,14 +147,14 @@ function EnvironmentSecretProviders({
                 }
                 description={
                   classified.kind === "one_password" && kind ? (
-                    <span className="flex min-w-0 items-center gap-1">
+                    <span className="flex min-w-0 items-baseline gap-1 rounded-sm -mx-1 px-1 has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring">
                       <span className="shrink-0">{kind.name} ·</span>
                       <RedactedSensitiveText
                         value={classified.account}
                         ariaLabel={gt`Toggle account visibility`}
                         revealTooltip={gt`Click to reveal account`}
                         hideTooltip={gt`Click to hide account`}
-                        className="max-w-full truncate"
+                        className="text-start wrap-anywhere focus-visible:outline-none"
                       />
                     </span>
                   ) : (

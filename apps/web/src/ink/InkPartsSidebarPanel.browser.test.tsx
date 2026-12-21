@@ -192,6 +192,9 @@ describe("Parts surface in the right panel", () => {
       expect(button.element().querySelector("svg")?.getBoundingClientRect().width).toBeGreaterThan(
         0,
       );
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await expect.element(button).toHaveFocus();
+      expect(getComputedStyle(button.element()).outlineOffset).toBe("-2px");
       await button.click();
       expect(close).toHaveBeenCalledOnce();
       await screen.rerender(sheet(false));
@@ -239,6 +242,10 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByText("Whole order", { exact: true })).toBeVisible();
     await expect.element(screen.getByText(/Partial cart/)).toBeVisible();
     await expect.element(screen.getByText(/key in Vendor accounts/)).toBeVisible();
+    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await expect.element(screen.getByText(/key in Vendor accounts/)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Add key" })).toBeVisible();
+    await screen.getByRole("button", { name: "By vendor" }).click();
     // The vendor's section links straight to where its key is added.
     await screen.getByRole("button", { name: "Add key" }).click();
     await expect
@@ -688,6 +695,30 @@ describe("Parts surface in the right panel", () => {
     expect(partRowNames(screen.container)).toHaveLength(8);
   });
 
+  it("wraps long part names and returns to Find a part after clearing an empty result", async () => {
+    const name = "ShoulderTransmissionBearingCarrierLeftHand";
+    using _offline = seed("vendor", {
+      ...BIG_REPORT,
+      print_3d: [{ ...REPORT.print_3d[0]!, name }],
+    });
+    await using screen = await render(<Surface width="14rem" />);
+    const search = screen.getByRole("searchbox");
+    await search.fill("shoulder");
+    for (const layout of ["By vendor", "Spreadsheet"]) {
+      await screen.getByRole("button", { name: layout }).click();
+      const label = screen.getByText(name, { exact: true }).element();
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+      expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight);
+    }
+    await search.fill(name + "Missing");
+    const empty = screen.getByText(/No parts match/).element();
+    expect(empty.scrollWidth).toBeLessThanOrEqual(empty.clientWidth);
+    (screen.getByRole("button", { name: "Clear search" }).element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(search).toHaveFocus();
+    await expect.element(search).toHaveValue("");
+  });
+
   it("shows readable model names in search, details and the spreadsheet", async () => {
     using _offline = seed("vendor", {
       ...BIG_REPORT,
@@ -885,6 +916,11 @@ describe("Parts surface in the right panel", () => {
     const panel = screen.container.querySelector<HTMLElement>("[data-ink-parts-panel]");
     expect(panel).not.toBeNull();
     expect(panel!.scrollWidth).toBeLessThanOrEqual(panel!.clientWidth);
+    for (const text of ["Ball bearing 608", "Buy · 5972K91", "M3 × 8 socket head screw"]) {
+      const label = screen.getByText(text, { exact: true }).element();
+      expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight);
+      expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    }
   });
 
   it("keeps typed search across concept BOM refresh and preserves part identity across catalog load", async () => {
@@ -1210,6 +1246,11 @@ describe("Parts surface in the right panel", () => {
       .element(oshCut.getByRole("link", { name: "Open cart" }))
       .toHaveAttribute("href", "https://app.oshcut.com/cart/O-7f3a9c21");
     const leadTimes = oshCut.getByRole("list", { name: "Lead time options" });
+    leadTimes.element().setAttribute("style", "width: 260px");
+    await expect.element(leadTimes.getByText(/ships Dec 22/)).toBeVisible();
+    for (const option of leadTimes.element().querySelectorAll("li")) {
+      expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
+    }
     expect(
       [...leadTimes.element().querySelectorAll("li")].map((option) => [
         option.textContent?.includes("In total") ?? false,

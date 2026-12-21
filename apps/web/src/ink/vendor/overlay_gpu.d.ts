@@ -71,5 +71,5 @@ export declare class SimOverlayGpu {
     private uploadU32;
     private rebuildCpuAndBuffers;
     encodeScalar(enc: GPUCommandEncoder, camBuf: GPUBuffer, litBuf: GPUBuffer, gbuf: GPUBuffer, veilBuf: GPUBuffer, imageBuf: GPUBuffer, roomPixels: number, srcW: number, srcH: number): void;
-    encode(enc: GPUCommandEncoder, dispTex: GPUTexture, dispTexSize: [number, number], tw: number, th: number, camBuf: GPUBuffer, litBuf: GPUBuffer, gbuf: GPUBuffer, veilBuf: GPUBuffer, eye: [number, number, number], r: [number, number, number], u: [number, number, number], f0: [number, number, number], lensScale: number, aspect: number, srcW: number, srcH: number, jx: number, jy: number, darkStudio: boolean, timeS: number): void;
+    encode(enc: GPUCommandEncoder, dispTex: GPUTexture, dispTexSize: [number, number], tw: number, th: number, camBuf: GPUBuffer, litBuf: GPUBuffer, gbuf: GPUBuffer, veilBuf: GPUBuffer, eye: [number, number, number], r: [number, number, number], u: [number, number, number], f0: [number, number, number], lensScale: number, aspect: number, srcW: number, srcH: number, jx: number, jy: number, darkStudio: boolean, timeS: number, orthoDistance?: number): void;
 }

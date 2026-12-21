@@ -85,7 +85,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
     const lockedRow = (
       <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
+        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
         <EnvironmentMachineIcon
@@ -201,9 +201,14 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                    <SharedTooltipTrigger
+                      render={
+                        <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)} />
+                      }
+                      label={env.label}
+                    >
                       {env.label}
-                    </span>
+                    </SharedTooltipTrigger>
                     <ProjectPinButton
                       name={env.label}
                       pinned={env.pinned === true}

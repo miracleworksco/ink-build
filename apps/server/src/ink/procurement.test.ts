@@ -20,7 +20,7 @@ import {
 } from "./procurementPacket.ts";
 import { procurementContext, type EngineHandle } from "./http/shared.ts";
 import { buildInkBackgroundSubprocessEnv } from "./inkUtil.ts";
-import { createTempDirTracker } from "./testHelpers.ts";
+import { cliRun as ok, createTempDirTracker } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-procurement-");
 afterEach(cleanup);
@@ -49,13 +49,6 @@ function liveProject() {
   NodeFS.writeFileSync(fileAbs, '(import "std")');
   return { model: { ...ctx, project, fileAbs }, body: { ...LIVE, expectedFileAbs: fileAbs } };
 }
-
-const ok = (stdout: string, code: number | null = 0): CliRun => ({
-  code,
-  stdout,
-  stderr: "",
-  timedOut: false,
-});
 
 const packetEnvelope = (passed: boolean) =>
   JSON.stringify({
@@ -1370,7 +1363,7 @@ describe("procurement bridge", () => {
   it("still answers the Parts list when grading fails, and says so", async () => {
     const cli = fakeCli((args) =>
       args[0] === "parts"
-        ? { code: 1, stdout: "", stderr: "ink parts: no catalog on INK_PATH", timedOut: false }
+        ? ok("", 1, "ink parts: no catalog on INK_PATH")
         : ok(
             JSON.stringify({
               command: "bom",
@@ -1474,6 +1467,8 @@ describe("procurement bridge", () => {
     const bridge = makeProcurementBridge(cli.run);
     expect(await bridge.partThumbnail(ctx, "../etc/passwd")).toBeNull();
     expect(await bridge.partThumbnail(ctx, "bad;rm -rf")).toBeNull();
+    expect(await bridge.partThumbnail(ctx, "--out")).toBeNull();
+    expect(await bridge.partThumbnail(ctx, "-v")).toBeNull();
     expect(cli.work()).toHaveLength(0);
   });
 

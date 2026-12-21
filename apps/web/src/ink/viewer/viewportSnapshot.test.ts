@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
+import { makeStageRefs } from "./stageTestHelpers";
 import type { LoadedViewportScene } from "../inkProjectsHome.logic";
 import type { SlicePlane, ViewportHandle } from "../vendor/ink-viewport.js";
-import type { InkEngineStateSummary, InkSseEventPayload } from "./types";
+import type { InkEngineStateSummary, InkSseEventPayload, InkStageRefs } from "./types";
 import { useInkViewerStore } from "./viewerStore";
 import { createBundleLoader } from "./viewportBundles";
 import { createSnapshotResponder } from "./viewportSnapshot";
@@ -63,16 +64,12 @@ function bundleResponse(revision: number) {
 }
 
 function testLoader(
-  viewport: ViewportHandle,
-  setLoadedScene: (scene: LoadedViewportScene) => void,
+  refs: InkStageRefs,
+  setLoadedScene: (scene: LoadedViewportScene) => void = vi.fn(),
   setLoadingBundle: (loading: boolean) => void = vi.fn(),
 ) {
   return createBundleLoader({
-    refs: {
-      viewportRef: { current: viewport },
-      activeTargetRef: { current: null },
-      loadedBundleKeyRef: { current: null },
-    },
+    refs,
     projectRoot: TEST_PROJECT,
     isDisposed: () => false,
     setLoadingBundle,
@@ -83,22 +80,41 @@ function testLoader(
   });
 }
 
-function isolatedScene(viewport = makeViewport(), target = () => bundleResponse(1)) {
-  const refs = {
-    viewportRef: { current: viewport },
-    activeTargetRef: { current: { projectId: "fixture" } },
-    loadedBundleKeyRef: { current: "inst-1:1" as string | null },
-  };
-  const bundles = createBundleLoader({
+function snapshotScene(serveBundle: () => Response) {
+  const viewport = makeViewport();
+  const refs = makeStageRefs(viewport, null, { environmentId: null });
+
+  const bundleRequests: string[] = [];
+  const snapshotReplies: Array<Record<string, unknown>> = [];
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/api/ink/bundle")) {
+      bundleRequests.push(url);
+      return serveBundle();
+    }
+    if (url.includes("/api/ink/snapshot-reply")) {
+      snapshotReplies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return Response.json({ ok: true });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+
+  const bundles = testLoader(refs);
+  const respond = createSnapshotResponder({
+    canvas: { width: 640, height: 480 },
     refs,
     projectRoot: TEST_PROJECT,
-    isDisposed: () => false,
-    setLoadingBundle: vi.fn(),
-    setLoadedScene: vi.fn(),
-    bumpSceneRevision: vi.fn(),
-    onLoadFailed: vi.fn(),
-    onSceneShown: vi.fn(),
+    copyRef: { current: TEST_COPY },
+    bundles,
   });
+
+  return { viewport, refs, bundles, respond, bundleRequests, snapshotReplies };
+}
+
+function isolatedScene(viewport = makeViewport(), target = () => bundleResponse(1)) {
+  const refs = makeStageRefs(viewport, "inst-1:1", { projectId: "fixture" });
+  const bundles = testLoader(refs);
   const respond = createSnapshotResponder({
     canvas: { width: 640, height: 480 },
     refs,
@@ -144,7 +160,7 @@ describe("viewportBundles and viewportSnapshot", () => {
   });
 
   it("keeps a clear behind a selection that is still reaching the engine", async () => {
-    const loader = testLoader(makeViewport(), vi.fn());
+    const loader = testLoader(makeStageRefs(makeViewport()));
     const expire = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(expire.signal);
     const slow = Promise.withResolvers<Response>();
@@ -192,11 +208,7 @@ describe("viewportBundles and viewportSnapshot", () => {
     });
     const respond = createSnapshotResponder({
       canvas,
-      refs: {
-        viewportRef: { current: viewport },
-        activeTargetRef: { current: null },
-        loadedBundleKeyRef: { current: null },
-      },
+      refs: makeStageRefs(viewport),
       projectRoot: TEST_PROJECT,
       copyRef: { current: TEST_COPY },
       bundles: { load: vi.fn() },
@@ -360,7 +372,7 @@ describe("viewportBundles and viewportSnapshot", () => {
       order.push(`end ${options?.revision}`);
     });
     const shown = vi.fn();
-    const loader = testLoader(viewport, shown);
+    const loader = testLoader(makeStageRefs(viewport), shown);
     let revision = 0;
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       const response = bundleResponse(++revision);
@@ -400,7 +412,7 @@ describe("viewportBundles and viewportSnapshot", () => {
     const viewport = makeViewport();
     const shown = vi.fn();
     const loading = vi.fn();
-    const loader = testLoader(viewport, shown, loading);
+    const loader = testLoader(makeStageRefs(viewport), shown, loading);
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(bundleResponse(1))
       .mockResolvedValueOnce(bundleResponse(3))
@@ -430,7 +442,7 @@ describe("viewportBundles and viewportSnapshot", () => {
 
   it("learns the file when its state event joins a snapshot upload before the next edit", async () => {
     const viewport = makeViewport();
-    const loader = testLoader(viewport, vi.fn());
+    const loader = testLoader(makeStageRefs(viewport));
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(bundleResponse(3))
       .mockResolvedValueOnce(bundleResponse(4));
@@ -450,11 +462,7 @@ describe("viewportBundles and viewportSnapshot", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     const respond = createSnapshotResponder({
       canvas: { width: 640, height: 480 },
-      refs: {
-        viewportRef: { current: makeViewport() },
-        activeTargetRef: { current: null },
-        loadedBundleKeyRef: { current: "inst-1:1" },
-      },
+      refs: makeStageRefs(makeViewport(), "inst-1:1"),
       projectRoot: TEST_PROJECT,
       copyRef: { current: TEST_COPY },
       bundles: { load },
@@ -465,50 +473,10 @@ describe("viewportBundles and viewportSnapshot", () => {
 
   it("rejects an older bundle revision for snapshots and still loads the real revision next", async () => {
     setEngineState(6);
-    const viewport = makeViewport();
-    const refs = {
-      viewportRef: { current: viewport as ViewportHandle | null },
-      activeTargetRef: { current: { environmentId: null, projectRoot: TEST_PROJECT } },
-      loadedBundleKeyRef: { current: null as string | null },
-    };
-
     let bundleRevisionToServe = 6;
-    const bundleRequests: string[] = [];
-    const snapshotReplies: Array<Record<string, unknown>> = [];
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/api/ink/bundle")) {
-        bundleRequests.push(url);
-        return new Response(new Uint8Array([0x49, 0x4e, 0x4b, 0x42]), {
-          status: 200,
-          headers: { "x-ink-bundle-revision": String(bundleRevisionToServe) },
-        });
-      }
-      if (url.includes("/api/ink/snapshot-reply")) {
-        snapshotReplies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const bundles = createBundleLoader({
-      refs,
-      projectRoot: TEST_PROJECT,
-      isDisposed: () => false,
-      setLoadingBundle: vi.fn(),
-      setLoadedScene: vi.fn(),
-      bumpSceneRevision: vi.fn(),
-      onLoadFailed: vi.fn(),
-      onSceneShown: vi.fn(),
-    });
-    const respond = createSnapshotResponder({
-      canvas: { width: 640, height: 480 },
-      refs,
-      projectRoot: TEST_PROJECT,
-      copyRef: { current: TEST_COPY },
-      bundles,
-    });
+    const { viewport, refs, bundles, respond, bundleRequests, snapshotReplies } = snapshotScene(
+      () => bundleResponse(bundleRevisionToServe),
+    );
 
     respond({
       type: "snapshot_request",
@@ -536,46 +504,7 @@ describe("viewportBundles and viewportSnapshot", () => {
 
   it("accepts a newer build revision when it satisfies min_bundle_revision", async () => {
     setEngineState(7);
-    const viewport = makeViewport();
-    const refs = {
-      viewportRef: { current: viewport as ViewportHandle | null },
-      activeTargetRef: { current: { environmentId: null, projectRoot: TEST_PROJECT } },
-      loadedBundleKeyRef: { current: null as string | null },
-    };
-    const snapshotReplies: Array<Record<string, unknown>> = [];
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/api/ink/bundle")) {
-        return new Response(new Uint8Array([0x49, 0x4e, 0x4b, 0x42]), {
-          status: 200,
-          headers: { "x-ink-bundle-revision": "8" },
-        });
-      }
-      if (url.includes("/api/ink/snapshot-reply")) {
-        snapshotReplies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const bundles = createBundleLoader({
-      refs,
-      projectRoot: TEST_PROJECT,
-      isDisposed: () => false,
-      setLoadingBundle: vi.fn(),
-      setLoadedScene: vi.fn(),
-      bumpSceneRevision: vi.fn(),
-      onLoadFailed: vi.fn(),
-      onSceneShown: vi.fn(),
-    });
-    const respond = createSnapshotResponder({
-      canvas: { width: 640, height: 480 },
-      refs,
-      projectRoot: TEST_PROJECT,
-      copyRef: { current: TEST_COPY },
-      bundles,
-    });
+    const { refs, respond, snapshotReplies } = snapshotScene(() => bundleResponse(8));
 
     respond({
       type: "snapshot_request",
@@ -595,24 +524,17 @@ describe("viewportBundles and viewportSnapshot", () => {
 
   it("uses the replacement viewport after a reboot during load and discards captures from a replaced handle", async () => {
     setEngineState(2);
-    let finishCapture!: () => void;
-    const captureGate = new Promise<void>((resolve) => {
-      finishCapture = resolve;
-    });
+    const captureGate = Promise.withResolvers<void>();
     const oldViewport = makeViewport({
       captureSnapshot: vi.fn(async () => ({ pngBase64: "b2xk", width: 100, height: 100 })),
     });
     const replacementViewport = makeViewport({
       captureSnapshot: vi.fn(async () => {
-        await captureGate;
+        await captureGate.promise;
         return { pngBase64: "bmV3", width: 200, height: 200 };
       }),
     });
-    const refs = {
-      viewportRef: { current: oldViewport as ViewportHandle | null },
-      activeTargetRef: { current: { environmentId: null, projectRoot: TEST_PROJECT } },
-      loadedBundleKeyRef: { current: null as string | null },
-    };
+    const refs = makeStageRefs(oldViewport, null, { environmentId: null });
     const snapshotReplies: Array<Record<string, unknown>> = [];
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -650,7 +572,7 @@ describe("viewportBundles and viewportSnapshot", () => {
 
     // Simulate a second reboot while captureSnapshot is in flight: stale PNG must be discarded.
     refs.viewportRef.current = makeViewport();
-    finishCapture();
+    captureGate.resolve();
     await vi.waitFor(() => {
       expect(snapshotReplies).toHaveLength(1);
     });
@@ -663,11 +585,7 @@ describe("viewportBundles and viewportSnapshot", () => {
   it("does not publish a bundle key onto a replacement viewport after a reboot mid-load", async () => {
     setEngineState(8);
     const replacementViewport = makeViewport();
-    const refs = {
-      viewportRef: { current: null as ViewportHandle | null },
-      activeTargetRef: { current: { environmentId: null, projectRoot: TEST_PROJECT } },
-      loadedBundleKeyRef: { current: null as string | null },
-    };
+    const refs = makeStageRefs(null, null, { environmentId: null });
     const oldViewport = makeViewport({
       load: vi.fn(async () => {
         // Queue a swap between completion of the upload and publication of the bundle key.
@@ -680,23 +598,9 @@ describe("viewportBundles and viewportSnapshot", () => {
     });
     refs.viewportRef.current = oldViewport;
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(new Uint8Array([0x49, 0x4e, 0x4b, 0x42]), {
-        status: 200,
-        headers: { "x-ink-bundle-revision": "8" },
-      }),
-    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(bundleResponse(8));
 
-    const bundles = createBundleLoader({
-      refs,
-      projectRoot: TEST_PROJECT,
-      isDisposed: () => false,
-      setLoadingBundle: vi.fn(),
-      setLoadedScene: vi.fn(),
-      bumpSceneRevision: vi.fn(),
-      onLoadFailed: vi.fn(),
-      onSceneShown: vi.fn(),
-    });
+    const bundles = testLoader(refs);
 
     await bundles.load("inst-1:8", TEST_FILE, TEST_PROJECT);
     expect(refs.loadedBundleKeyRef.current).toBeNull();
@@ -711,48 +615,10 @@ describe("viewportBundles and viewportSnapshot", () => {
       fileAbs: TEST_FILE,
       bundleRevision: 6,
     });
-    const viewport = makeViewport();
-    const refs = {
-      viewportRef: { current: viewport as ViewportHandle | null },
-      activeTargetRef: { current: { environmentId: null, projectRoot: TEST_PROJECT } },
-      loadedBundleKeyRef: { current: null as string | null },
-    };
-    const snapshotReplies: Array<Record<string, unknown>> = [];
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/api/ink/bundle")) {
-        return new Response(new Uint8Array([0x49, 0x4e, 0x4b, 0x42]), {
-          status: 200,
-          headers: {
-            "x-ink-bundle-revision": "8",
-            "x-ink-engine-instance": "new",
-          },
-        });
-      }
-      if (url.includes("/api/ink/snapshot-reply")) {
-        snapshotReplies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const bundles = createBundleLoader({
-      refs,
-      projectRoot: TEST_PROJECT,
-      isDisposed: () => false,
-      setLoadingBundle: vi.fn(),
-      setLoadedScene: vi.fn(),
-      bumpSceneRevision: vi.fn(),
-      onLoadFailed: vi.fn(),
-      onSceneShown: vi.fn(),
-    });
-    const respond = createSnapshotResponder({
-      canvas: { width: 640, height: 480 },
-      refs,
-      projectRoot: TEST_PROJECT,
-      copyRef: { current: TEST_COPY },
-      bundles,
+    const { viewport, refs, respond, snapshotReplies } = snapshotScene(() => {
+      const response = bundleResponse(8);
+      response.headers.set("x-ink-engine-instance", "new");
+      return response;
     });
 
     respond({

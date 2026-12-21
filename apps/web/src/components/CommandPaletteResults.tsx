@@ -43,7 +43,7 @@ interface CommandPaletteResultsProps {
 
 function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
   return (
-    <div className="py-10 text-center text-sm text-muted-foreground">
+    <div role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">
       {props.emptyStateMessage ??
         (props.isActionsOnly ? (
           <T>No matching actions.</T>
@@ -209,7 +209,7 @@ function ThreadRowContext({
     { key: "environment", label: item.threadSearch.environmentLabel },
   ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
   return parts.length > 0 ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground text-xs">
       {parts.map(({ key, label }, index) => (
         <Fragment key={key}>
           {index > 0 ? " · " : null}
@@ -241,7 +241,7 @@ function CommandPaletteResultContent({
     item.matchHint ? (
       <SearchMatchHintLine hint={item.matchHint} />
     ) : (
-      <span className="min-w-0 text-muted-foreground/70 text-xs">{item.description}</span>
+      <span className="min-w-0 text-muted-foreground text-xs">{item.description}</span>
     )
   ) : null;
 
@@ -259,7 +259,7 @@ function CommandPaletteResultContent({
             {title}
           </span>
           {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground text-xs">
               {inlineDescription}
             </span>
           ) : null}
@@ -342,13 +342,15 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         />
       ) : null}
       {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
+        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
           {props.item.timestamp}
         </span>
       ) : null}
-      {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
+      {shortcutLabel ? (
+        <CommandShortcut className="shrink-0">{shortcutLabel}</CommandShortcut>
+      ) : null}
       {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
+        <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground" />
       ) : null}
     </CommandItem>
   );

@@ -494,7 +494,7 @@ function ProjectDetail({
             <SettingsRow
               key={member.physicalProjectKey}
               title={member.environmentLabel ?? gt`Environment`}
-              description={member.workspaceRoot}
+              description={<span className="wrap-anywhere">{member.workspaceRoot}</span>}
               control={checkoutControls(member)}
             />
           ));
@@ -538,7 +538,7 @@ function ProjectDetail({
                   >
                     <SharedTooltipTrigger
                       render={
-                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
+                        <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground" />
                       }
                       label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                     >

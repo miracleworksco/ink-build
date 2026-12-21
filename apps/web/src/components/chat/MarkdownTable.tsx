@@ -9,6 +9,7 @@ import {
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "@t3tools/shared/markdownClipboard";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
@@ -71,9 +72,17 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   };
 
   return (
-    <div ref={containerRef} className="chat-markdown-table-container">
+    <div ref={containerRef} className="chat-markdown-table-container @container/table tabular-nums">
       <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
-        <table {...props}>{children}</table>
+        <table
+          {...props}
+          className={cn(
+            "@max-md/table:[&_tr>*:not(:first-child)]:ps-2! @max-md/table:[&_tr>*:not(:last-child)]:pe-2!",
+            props.className,
+          )}
+        >
+          {children}
+        </table>
       </ScrollArea>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
       <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">

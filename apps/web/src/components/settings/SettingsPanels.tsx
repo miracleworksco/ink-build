@@ -2643,7 +2643,7 @@ export function AboutSettingsPanel() {
   return (
     <SettingsPageContainer>
       {INK_UI_FEATURES.inkBranding && (
-        <div className="relative mx-auto grid aspect-[8/5] w-full max-w-xl place-items-center">
+        <div className="relative mx-auto grid aspect-[8/5] w-full max-w-xl place-items-center max-md:-my-2 max-md:max-w-md">
           <InkWorkshop />
           <InkBuildWordmark className="w-1/2" />
         </div>

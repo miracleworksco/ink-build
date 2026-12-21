@@ -279,10 +279,12 @@ describe("InkExportList", () => {
   it("shows a quiet spinner on the running format, then where the file went", () => {
     const running = render({ stl: { status: "running" } });
     expect(running).toContain('role="status"');
+    expect(running).toContain(">.stl<");
     expect(running).not.toContain("Saved");
 
     const result = decodeExportResult(STL_RUN)!;
     const done = render({ stl: { status: "done", result } });
+    expect(done).toContain(">.stl<");
     expect(done).toContain("Saved");
     expect(done).toContain("Copy path");
     expect(done).toContain('href="/api/ink/export/file?id=f1"');

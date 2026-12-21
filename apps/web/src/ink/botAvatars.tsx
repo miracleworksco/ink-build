@@ -173,7 +173,7 @@ export function BotAvatar({
   );
 }
 
-const pickerOptionClassName = `${INK_INSET_FOCUS_RING} flex cursor-pointer items-center justify-center transition-[background-color,box-shadow,scale] duration-150 active:scale-95`;
+const pickerOptionClassName = `${INK_INSET_FOCUS_RING} flex cursor-pointer items-center justify-center transition-[background-color,box-shadow,scale] duration-150 motion-safe:active:scale-95 motion-reduce:transition-none`;
 
 /** Shapes on top, colors below; every pick applies at once. */
 export function BotLookPicker({
@@ -201,7 +201,7 @@ export function BotLookPicker({
             className={cn(
               pickerOptionClassName,
               "h-9 w-full rounded-xl hover:bg-accent",
-              selected && "bg-accent ring-2 ring-muted-foreground/45 ring-inset",
+              selected && "bg-accent ring-2 ring-foreground/65 ring-inset",
             )}
             onClick={() => onChange({ shape: index, color })}
           />
@@ -235,7 +235,7 @@ export function BotLookPicker({
               className={cn(
                 pickerOptionClassName,
                 "size-8 rounded-full",
-                selected ? "ring-2 ring-muted-foreground/60 ring-inset" : "hover:bg-accent",
+                selected ? "ring-2 ring-foreground/65 ring-inset" : "hover:bg-accent",
               )}
               onClick={() => onChange({ shape, color: index })}
             >

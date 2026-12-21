@@ -22,6 +22,7 @@ interface InkSectionCutStore {
   readonly setAxis: (axis: SectionAxis) => void;
   readonly setPosition: (position: number) => void;
   readonly flip: () => void;
+  readonly reset: () => void;
   /** The stage's answer to a cut waiting for a place: the box, and which way the camera looks. */
   readonly place: (bounds: SceneBox, eyeDirection: readonly number[] | null) => void;
   /** A rebuilt scene: keeps the cut where it was, inside the new box. */
@@ -45,6 +46,8 @@ export const useInkSectionCutStore = create<InkSectionCutStore>((set, get) => ({
     set({ position: bounds ? clampToBox(position, bounds, axis) : position });
   },
   flip: () => set({ flipped: !get().flipped }),
+  // Ask the stage to re-center on this axis and choose the far half from the current view.
+  reset: () => set({ position: null }),
   place: (bounds, eyeDirection) => {
     const { axis } = get();
     set({
@@ -92,7 +95,7 @@ function keepsFarSideFlipped(axis: SectionAxis, eyeDirection: readonly number[] 
   return (eyeDirection?.[axis] ?? 0) > 1e-6;
 }
 
-/** Signed millimetres from the box's mid-plane, as the slider reads them out. */
+/** Signed millimetres from the box's mid-plane. */
 export function formatSectionOffset(position: number, bounds: SceneBox, axis: SectionAxis): string {
   const offset = position - midPlane(bounds, axis);
   const rounded = Math.abs(offset) < 0.05 ? 0 : offset;
@@ -100,7 +103,7 @@ export function formatSectionOffset(position: number, bounds: SceneBox, axis: Se
   return `${sign}${Math.abs(rounded).toFixed(1)} mm`;
 }
 
-/** A slider step fine enough for a smooth sweep: about 400 stops across the box, never under 0.01 mm. */
+/** A keyboard step for fine adjustment: about 400 stops across the box, never under 0.01 mm. */
 export function sectionSliderStep(bounds: SceneBox, axis: SectionAxis): number {
   const span = Math.abs((bounds[1][axis] ?? 0) - (bounds[0][axis] ?? 0));
   return Math.max(0.01, Number((span / 400).toPrecision(1)));

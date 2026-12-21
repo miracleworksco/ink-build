@@ -8,13 +8,7 @@ import {
   readPartsInfo,
   ungradedImports,
 } from "./partTrust.ts";
-
-const ok = (stdout: string, code: number | null = 0): InkUtil.CliRun => ({
-  code,
-  stdout,
-  stderr: "",
-  timedOut: false,
-});
+import { cliRun as ok } from "./testHelpers.ts";
 
 /** `ink parts info` for a drawing-cited part whose nested leaf has no mass. */
 const grade = (score: number, mass: "missing" | "covered") => ({

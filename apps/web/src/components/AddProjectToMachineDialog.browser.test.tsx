@@ -134,3 +134,20 @@ describe("AddProjectToMachineDialog", () => {
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
 });
+
+it("announces a blank folder, clears the error on edit and cancels on Escape", async () => {
+  project.setup(PROJECT);
+  clone.mockClear();
+  await using screen = await render(<AddProjectToMachineDialogHost />);
+  await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+  const input = screen.getByRole("textbox", { name: /^Folder on/ });
+  await input.fill("   ");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a destination folder.");
+  await input.fill("~/Designs/Lamp");
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+  expect(clone).not.toHaveBeenCalled();
+});

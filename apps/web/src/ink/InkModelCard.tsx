@@ -219,12 +219,7 @@ function InkModelPicker({
   if (catalog.length === 0 || !onOpenModel) {
     if (modelName) {
       return (
-        <span
-          className={cn(
-            "min-w-0 truncate text-sm font-medium text-foreground/85",
-            THREAD_DETAILS_PANEL_LABEL_CLASS,
-          )}
-        >
+        <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground/85">
           {modelName}
         </span>
       );
@@ -247,13 +242,7 @@ function InkModelPicker({
           />
         }
       >
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            THREAD_DETAILS_PANEL_LABEL_CLASS,
-            !displayLabel && "text-muted-foreground",
-          )}
-        >
+        <span className={cn("min-w-0 wrap-anywhere", !displayLabel && "text-muted-foreground")}>
           {displayLabel ?? gt`Choose a model`}
         </span>
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -560,11 +549,11 @@ function InkChecksSummary({
 
   const icon =
     tone === "fail" ? (
-      <XCircleIcon className="text-destructive" />
+      <XCircleIcon className="text-destructive-foreground" />
     ) : tone === "warn" ? (
-      <AlertTriangleIcon className="text-warning" />
+      <AlertTriangleIcon className="text-warning-foreground" />
     ) : tone === "pass" ? (
-      <CheckIcon className="text-success" />
+      <CheckIcon className="text-success-foreground" />
     ) : tone === "scoped" && !partial ? (
       <CheckIcon className="text-muted-foreground" />
     ) : pending ? (
@@ -575,16 +564,16 @@ function InkChecksSummary({
 
   const showCoverage = showSummary && pass === total && total > 0 && summarized.notRunGroups > 0;
   const meta = focusing ? (
-    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+    <span className="flex items-center gap-1 text-xs font-normal whitespace-normal text-foreground/70">
       <Spinner size="xs" />
       {gt`Checking…`}
     </span>
   ) : showCoverage ? (
-    <span className="shrink-0 text-2xs font-normal text-muted-foreground tabular-nums">
+    <span className="text-2xs font-normal whitespace-normal text-foreground/70 tabular-nums">
       {gt`Passed`} {pass} · {gt`Not run`} {summarized.notRunGroups}
     </span>
   ) : showSummary && total > 0 && problems.length === 0 ? (
-    <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+    <span className="shrink-0 text-xs font-normal text-foreground/70 tabular-nums">
       {pass}/{total}
     </span>
   ) : null;
@@ -592,26 +581,32 @@ function InkChecksSummary({
   const summary = (
     <>
       {icon}
-      <span
-        className={cn("min-w-0 flex-1 truncate tabular-nums", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-      >
-        {label}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1">
+        <span
+          className={cn(
+            "whitespace-normal tabular-nums wrap-anywhere",
+            THREAD_DETAILS_PANEL_LABEL_CLASS,
+          )}
+        >
+          {label}
+        </span>
+        {partial && !showCoverage ? (
+          <span className="text-2xs font-normal whitespace-normal text-foreground/70">{gt`Partial`}</span>
+        ) : null}
+        {meta}
       </span>
-      {partial && !showCoverage ? (
-        <span className="shrink-0 text-2xs font-normal text-muted-foreground">{gt`Partial`}</span>
-      ) : null}
-      {meta}
     </>
   );
 
   const lockedRowClass = cn(
     "flex items-center [&>svg]:size-4 [&>svg]:shrink-0",
     THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
+    "h-auto min-h-8 py-1.5 sm:h-auto",
   );
   return (
     <>
       <div
-        className="flex min-w-0 items-center gap-1"
+        className="flex min-w-0 flex-wrap items-center gap-x-1"
         data-ink-checks-summary={tone}
         data-ink-checks-state={checksState}
       >
@@ -625,7 +620,9 @@ function InkChecksSummary({
                 aria-controls={expanded ? listId : undefined}
                 aria-busy={focusing || undefined}
                 onClick={() => setExpandedKey(expanded ? null : problemsKey)}
-                className="min-w-0 flex-1"
+                part={showCoverage ? "coverage" : "row"}
+                multiline
+                className="w-auto min-w-0 flex-auto"
               />
             }
             label={scopeTooltip}
@@ -652,7 +649,7 @@ function InkChecksSummary({
           <ThreadDetailsControl
             part="meta"
             variant="ghost"
-            className="shrink-0"
+            className="ms-auto shrink-0"
             onClick={() => onAskBot(checksFixPrompt(problems))}
           >
             {!partial ? <MessageSquareIcon className="size-3.5" /> : null}
@@ -681,9 +678,9 @@ function InkChecksSummary({
                 return (
                   <li key={`${key}:${occurrence}`} className="flex items-start gap-1.5">
                     {check.status === "fail" ? (
-                      <XCircleIcon className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+                      <XCircleIcon className="mt-0.5 size-3.5 shrink-0 text-destructive-foreground" />
                     ) : (
-                      <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                      <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" />
                     )}
                     <p className="min-w-0 flex-1 wrap-anywhere text-muted-foreground">
                       {name || !detail ? (
@@ -782,8 +779,8 @@ function ChecksBreakdown({
           <span
             className={cn(
               "shrink-0 font-medium",
-              state === "failed" && "text-destructive",
-              state === "warning" && "text-warning",
+              state === "failed" && "text-destructive-foreground",
+              state === "warning" && "text-warning-foreground",
             )}
           >
             {labels[state]}
@@ -911,7 +908,7 @@ function InkRequirementsSummary({
   } else if (requirements.status === "error") {
     row = (
       <EvidenceRowContent
-        icon={<AlertTriangleIcon className="text-warning" />}
+        icon={<AlertTriangleIcon className="text-warning-foreground" />}
         label={gt`Requirements didn't finish`}
       />
     );
@@ -1095,7 +1092,7 @@ function InkRequirementsAnswer({
     const label = phrases.length > 0 ? `${failedLabel} · ${phrases[0]}` : failedLabel;
     const content = (
       <EvidenceRowContent
-        icon={<XCircleIcon className="text-destructive" />}
+        icon={<XCircleIcon className="text-destructive-foreground" />}
         label={label}
         meta={
           shownIndex >= 0 && focusableFailed.length > 1 ? (
@@ -1236,7 +1233,7 @@ function InkRequirementsAnswer({
             side="left"
           >
             <EvidenceRowContent
-              icon={<CheckIcon className="text-success" />}
+              icon={<CheckIcon className="text-success-foreground" />}
               label={gt`All requirements proven`}
               meta={<RowMeta>{answered}</RowMeta>}
             />

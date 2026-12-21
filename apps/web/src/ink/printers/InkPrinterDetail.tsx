@@ -306,14 +306,14 @@ function Prepared({
           )}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{file}</p>
-          <p className="truncate text-xs text-muted-foreground tabular-nums">
+          <p className="wrap-anywhere text-sm font-medium">{file}</p>
+          <p className="wrap-anywhere text-xs text-muted-foreground tabular-nums">
             {gt`Prepared by a bot`} · {facts.join(" · ")}
           </p>
         </div>
       </div>
       <SpoolPicker printer={p} value={spool} onChange={pick} />
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex flex-wrap items-center justify-end gap-1">
         {!stale && !ready && (
           <span className="me-auto text-xs text-muted-foreground">{notReady}</span>
         )}
@@ -475,8 +475,8 @@ export function InkPrinterDetail({
           <ArrowLeftIcon />
         </Button>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-medium">{p.name}</h2>
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <h2 className="wrap-anywhere text-sm font-medium">{p.name}</h2>
+          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             <span className="shrink-0">{p.model}</span>
             {!stale && <Status printer={p} percent={false} />}
           </p>
@@ -499,7 +499,7 @@ export function InkPrinterDetail({
       {menu && (
         <div className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-2">
           <form
-            className="flex items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               void act("rename", String(new FormData(event.currentTarget).get("name")));
@@ -507,6 +507,7 @@ export function InkPrinterDetail({
           >
             <Input
               nativeInput
+              className="min-w-0 flex-1 basis-32"
               size="compact"
               name="name"
               aria-label={gt`Printer name`}
@@ -539,9 +540,9 @@ export function InkPrinterDetail({
           <div className="flex items-center gap-2.5">
             <Plate printer={p} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{p.job || gt`Print job`}</p>
-              <p className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                <span className="min-w-0 flex-1 truncate">
+              <p className="wrap-anywhere text-sm font-medium">{p.job || gt`Print job`}</p>
+              <p className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span className="wrap-anywhere">
                   {[
                     p.mc_percent === undefined ? null : `${Math.round(p.mc_percent)}%`,
                     p.layer_num !== undefined && p.total_layer_num
@@ -558,29 +559,30 @@ export function InkPrinterDetail({
           <Progress printer={p} />
           <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
             <Temperatures printer={p} />
-            <span className="ms-auto" />
-            {p.state === "running" && (
-              <Button
-                size="compact"
-                variant="ghost"
-                disabled={busy || stale}
-                onClick={() => void act("pause")}
-              >
-                <PauseIcon />
-                {gt`Pause`}
-              </Button>
-            )}
-            {p.state !== "prepare" && (
-              <Button
-                size="compact"
-                variant="ghost-destructive"
-                disabled={busy || stale}
-                onClick={() => void act("stop")}
-              >
-                <SquareIcon />
-                {gt`Stop`}
-              </Button>
-            )}
+            <div className="ms-auto flex flex-wrap justify-end gap-1">
+              {p.state === "running" && (
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={busy || stale}
+                  onClick={() => void act("pause")}
+                >
+                  <PauseIcon />
+                  {gt`Pause`}
+                </Button>
+              )}
+              {p.state !== "prepare" && (
+                <Button
+                  size="compact"
+                  variant="ghost-destructive"
+                  disabled={busy || stale}
+                  onClick={() => void act("stop")}
+                >
+                  <SquareIcon />
+                  {gt`Stop`}
+                </Button>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -607,7 +609,7 @@ export function InkPrinterDetail({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="wrap-anywhere text-xs text-destructive-foreground">
           {error}
         </p>
       )}

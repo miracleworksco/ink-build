@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { InfoIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
+import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { InkPartsSidebarPanel } from "./InkPartsSidebarPanel";
 import { scopeCatalogToProject } from "./inkProjectsHome.logic";
 import type { BomReport, OrderPacket } from "./inkProcurement.types";
@@ -151,10 +152,7 @@ export function InkPartsSurface() {
   const conceptParts = collectConceptPartNames(bomReportOf(bomState));
 
   return (
-    <div
-      ref={panelRef}
-      className="flex min-h-0 flex-1 flex-col [&_[data-part-selected=true]]:bg-primary/10 [&_[data-part-selected=true]]:ring-1 [&_[data-part-selected=true]]:ring-primary/25 [&_[data-part-selected=true]]:ring-inset"
-    >
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col">
       {conceptParts.length > 0 ? (
         <div
           role="status"
@@ -163,7 +161,9 @@ export function InkPartsSurface() {
         >
           <InfoIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" />
           <details className="min-w-0 flex-1">
-            <summary className="cursor-pointer font-medium text-foreground/85">
+            <summary
+              className={`cursor-pointer rounded-sm font-medium text-foreground/85 ${INK_INSET_FOCUS_RING}`}
+            >
               {conceptParts.length === 1
                 ? gt`1 concept part · Not orderable`
                 : gt`${{ count: conceptParts.length }} concept parts · Not orderable`}

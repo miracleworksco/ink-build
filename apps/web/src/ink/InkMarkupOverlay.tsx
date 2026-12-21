@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Toggle } from "../components/ui/toggle";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { observeResize } from "../lib/observeResize";
 import { cn, isMacPlatform } from "../lib/utils";
 import {
@@ -33,6 +34,7 @@ import {
   type MarkupStroke,
   type MarkupTool,
 } from "./inkMarkup.logic";
+import { ViewerToolButton } from "./viewer/ViewerToolbar";
 import { attachInkMarkup, clearMarksWithUndoToast } from "./inkMarkupCapture";
 import { useInkMarkupStore } from "./inkMarkupStore";
 import { SectionCutIcon } from "./InkSectionCutBar";
@@ -189,11 +191,16 @@ export function InkMarkupControls({
   const canUndo = useInkMarkupStore((state) => state.history.length > 0);
   const compositing = useInkMarkupStore((state) => state.compositing);
   const sectionCut = useInkSectionCutStore((state) => state.active);
-  const slot = useInkTopbarSlot();
+  const topbar = useInkTopbarSlot();
+  // The expanded drawing tools and panel toggles no longer fit on one line.
+  const narrow = useMediaQuery("(width < 35rem)");
+  const slot = active && narrow ? null : topbar;
   const rootRef = useRef<HTMLDivElement>(null);
   const annotateRef = useRef<HTMLButtonElement>(null);
   /** Set as the toolbar or the idle controls leave with focus inside, so focus follows the swap. */
   const focusHandoffRef = useRef(false);
+
+  const selectedTool = '[role="radio"][aria-checked="true"]';
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus across the Annotate/toolbar swap so it never drops to the page body
   useLayoutEffect(() => {
@@ -201,10 +208,10 @@ export function InkMarkupControls({
     focusHandoffRef.current = false;
     if (!handoff || !visible) return;
     const target = active
-      ? rootRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
+      ? (slot ?? rootRef.current)?.querySelector<HTMLElement>(selectedTool)
       : annotateRef.current;
     target?.focus();
-  }, [active, visible]);
+  }, [active, visible, slot]);
 
   if (!visible) return null;
 
@@ -238,7 +245,7 @@ export function InkMarkupControls({
 
   // In the top bar the tools sit bare on the bar's glass, like the panel toggles beside them; on
   // their own they float as one glass group.
-  const groupClass = "pointer-events-auto flex items-center gap-1";
+  const groupClass = "pointer-events-auto flex flex-wrap items-center justify-center gap-1";
   const primary = active ? (
     <FocusHandoffGroup
       key="toolbar"
@@ -249,7 +256,7 @@ export function InkMarkupControls({
       <span
         role="status"
         aria-label={gt`Redline markup on`}
-        className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground tabular-nums"
+        className="flex items-center gap-1.5 px-2 text-xs font-medium whitespace-nowrap text-foreground tabular-nums"
       >
         <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
         {count > 0 ? (
@@ -278,48 +285,41 @@ export function InkMarkupControls({
                   INK_INSET_FOCUS_RING,
                   "inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors focus-visible:ring-offset-1 focus-visible:ring-offset-background sm:size-6 [&_svg]:size-3.5",
                   tool === value
-                    ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                    ? "bg-foreground text-background shadow-xs/10"
                     : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
                 )}
               />
             }
-            label={label}
+            label={value === "draw" ? gt`Drag to draw or click to pin` : gt`Drag to draw an arrow`}
             side="bottom"
           >
             <Icon />
           </SharedTooltipTrigger>
         ))}
       </div>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt`Undo`}
-            disabled={!canUndo}
-            onClick={() => store().undo()}
-          />
-        }
-        label={gt`Undo (${{ shortcut: undoShortcut }})`}
-        side="bottom"
+      <ViewerToolButton
+        aria-label={gt`Undo`}
+        disabled={!canUndo}
+        onClick={() => {
+          store().undo();
+          if (!store().history.length)
+            rootRef.current?.querySelector<HTMLElement>(selectedTool)?.focus();
+        }}
+        tooltip={gt`Undo (${{ shortcut: undoShortcut }})`}
       >
         <Undo2Icon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost-destructive"
-            size="icon-sm"
-            aria-label={gt`Clear marks`}
-            disabled={count === 0}
-            onClick={() => store().clearStrokes()}
-          />
-        }
-        label={gt`Clear marks`}
-        side="bottom"
+      </ViewerToolButton>
+      <ViewerToolButton
+        variant="ghost-destructive"
+        aria-label={gt`Clear marks`}
+        disabled={count === 0}
+        onClick={() => {
+          store().clearStrokes();
+          rootRef.current?.querySelector<HTMLElement>(selectedTool)?.focus();
+        }}
       >
         <Trash2Icon />
-      </SharedTooltipTrigger>
+      </ViewerToolButton>
       <SharedTooltipTrigger
         render={
           <Button
@@ -339,21 +339,14 @@ export function InkMarkupControls({
           {gt({ context: "verb, attaches markup to a chat message" })`Attach`}
         </span>
       </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt`Exit drawing`}
-            data-ink-markup-done=""
-            onClick={() => store().setActive(false)}
-          />
-        }
-        label={gt`Exit drawing (Esc)`}
-        side="bottom"
+      <ViewerToolButton
+        aria-label={gt`Exit drawing`}
+        data-ink-markup-done=""
+        onClick={() => store().setActive(false)}
+        tooltip={gt`Exit drawing (Esc)`}
       >
         <XIcon />
-      </SharedTooltipTrigger>
+      </ViewerToolButton>
     </FocusHandoffGroup>
   ) : (
     <FocusHandoffGroup key="idle" handoffRef={focusHandoffRef} className={groupClass}>
@@ -367,6 +360,7 @@ export function InkMarkupControls({
             pressed={false}
             aria-label={gt({ context: "button, starts drawing in the viewer" })`Annotate`}
             data-ink-markup-toggle="idle"
+            aria-keyshortcuts="A"
             onPressedChange={() => store().setActive(true)}
           />
         }
@@ -418,49 +412,30 @@ export function InkMarkupControls({
             data-ink-selected-part-pill=""
             className="surface-glass flex min-w-0 items-center gap-0.5 rounded-full border border-border/60 p-0.5 shadow-sm"
           >
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="xs-pill"
-                  aria-label={gt`Mention ${{ part: selectedPart }} in chat`}
-                  onClick={() => onAskAboutPart(selectedPart)}
-                />
-              }
-              label={selectedPart}
-              side="bottom"
+            <ViewerToolButton
+              size="xs-pill"
+              aria-label={gt`Mention ${{ part: selectedPart }} in chat`}
+              onClick={() => onAskAboutPart(selectedPart)}
+              tooltip={selectedPart}
             >
               <span className="max-w-48 truncate">{shortPartName(selectedPart)}</span>
-            </SharedTooltipTrigger>
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs-pill"
-                  aria-label={gt`Frame ${{ part: shortPartName(selectedPart) }}`}
-                  data-ink-frame-selection=""
-                  onClick={onFrameSelection}
-                />
-              }
-              label={gt`Frame in view (${{ shortcut: "F" }})`}
-              side="bottom"
+            </ViewerToolButton>
+            <ViewerToolButton
+              size="icon-xs-pill"
+              aria-label={gt`Frame ${{ part: shortPartName(selectedPart) }}`}
+              data-ink-frame-selection=""
+              onClick={onFrameSelection}
+              tooltip={gt`Frame in view (${{ shortcut: "F" }})`}
             >
               <FocusIcon />
-            </SharedTooltipTrigger>
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs-pill"
-                  aria-label={gt`Clear selection`}
-                  onClick={onClearSelection}
-                />
-              }
-              label={gt`Clear selection`}
-              side="bottom"
+            </ViewerToolButton>
+            <ViewerToolButton
+              size="icon-xs-pill"
+              aria-label={gt`Clear selection`}
+              onClick={onClearSelection}
             >
               <XIcon />
-            </SharedTooltipTrigger>
+            </ViewerToolButton>
           </div>
         ) : null}
       </FocusHandoffGroup>
@@ -474,6 +449,7 @@ export function InkMarkupControls({
           className="shrink-0"
           pressed={sectionCut}
           aria-label={gt`Section cut`}
+          aria-keyshortcuts="X"
           data-ink-section-cut-toggle=""
           onPressedChange={() => useInkSectionCutStore.getState().toggle()}
         />
@@ -492,21 +468,15 @@ export function InkMarkupControls({
     <div
       ref={rootRef}
       data-ink-markup-primary=""
+      data-compact={!slot && narrow ? "true" : undefined}
       className={cn(
         "pointer-events-auto flex items-center gap-1 [-webkit-app-region:no-drag]",
-        !slot && "surface-glass rounded-xl border border-border/60 p-0.5 shadow-sm",
+        !slot &&
+          "group/ink-topbar surface-glass max-w-full flex-wrap justify-center rounded-xl border border-border/60 p-0.5 shadow-sm",
       )}
     >
-      {primary}
       {sectionToggle}
-      {/* A hairline between the viewer's tools and the panel toggles that follow in the bar. */}
-      {slot ? (
-        <span
-          aria-hidden="true"
-          data-ink-topbar-divider=""
-          className="mx-1 h-4 w-px shrink-0 bg-border"
-        />
-      ) : null}
+      {primary}
     </div>
   );
 

@@ -9,6 +9,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import type { InkPartDetailPart } from "../InkPartDetail";
 import type { OrderLine } from "../inkProcurement.logic";
 import { useInkProcurementStore } from "../useInkProcurement";
+import { downloadBlob } from "../../components/media/mediaContent";
 import { spoolCheck, SpoolPicker, useSpoolChoice } from "./InkPrinterSpools";
 import { SELECT } from "./printerStyles";
 import { ask, request, type Host, type RequestError, useInkPrinters } from "./useInkPrinters";
@@ -164,7 +165,7 @@ export function Checklist({ host, projectId, part, printable }: Context & { prin
         )}
       </div>
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-destructive-foreground">
           {gt`Checklist unavailable`}
         </p>
       )}
@@ -227,11 +228,7 @@ function Slice({ host, projectId }: Omit<Context, "part">) {
         say(gt`Print accepted`);
       }
       if (action === "download") {
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(await response.blob());
-        link.download = job?.filename ?? "";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        downloadBlob(await response.blob(), job?.filename ?? "");
       }
     } catch (error) {
       const { status, reason, detail } = error as RequestError;

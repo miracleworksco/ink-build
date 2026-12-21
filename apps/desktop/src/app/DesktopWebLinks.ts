@@ -45,7 +45,22 @@ const make = Effect.gen(function* () {
       stopListening();
       return;
     }
-    for (const url of pending.splice(0)) listening.send(WEB_LINK_OPEN_CHANNEL, url);
+    // A renderer can disappear between the readiness check and send. Keep the
+    // unsent suffix for the next renderer, without replaying delivered links.
+    const target = listening;
+    const sent = yield* Effect.try({
+      try: () => {
+        while (pending.length > 0) {
+          target.send(WEB_LINK_OPEN_CHANNEL, pending[0]!);
+          pending.shift();
+        }
+      },
+      catch: () => "Could not deliver a desktop link. Waiting for the renderer." as const,
+    }).pipe(
+      Effect.tapError((message) => Effect.logWarning(message)),
+      Effect.isSuccess,
+    );
+    if (!sent) return stopListening();
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
 

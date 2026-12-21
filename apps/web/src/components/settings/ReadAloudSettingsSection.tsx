@@ -146,7 +146,7 @@ function LocalSpeechModel({
   return (
     <div className="px-3 py-3">
       <div className="flex flex-col gap-2.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-start @min-[28rem]/voice-models:gap-4">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 wrap-anywhere">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {recommended && (
@@ -201,7 +201,7 @@ function LocalSpeechModel({
             </div>
           )}
           {error && (
-            <p role="alert" className="mt-1 text-xs text-destructive">
+            <p role="alert" className="mt-1 text-xs wrap-anywhere text-error-foreground">
               {error}
             </p>
           )}
@@ -315,7 +315,7 @@ function WordTimingRow({
       title={gt`Word timing`}
       description={
         error ? (
-          <span role="alert" className="text-destructive">
+          <span role="alert" className="wrap-anywhere text-error-foreground">
             {error}
           </span>
         ) : downloading ? (
@@ -417,7 +417,7 @@ function LocalSpeechModelLink({
           onChange={(event) => setPath(event.target.value)}
         />
         {error && (
-          <p role="alert" className="mt-1 text-xs text-destructive">
+          <p role="alert" className="mt-1 text-xs wrap-anywhere text-error-foreground">
             {error}
           </p>
         )}
@@ -506,7 +506,7 @@ function LocalSpeechModelBrowser({
         onDownloadedOnly={setDownloadedOnly}
       />
       <div
-        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
+        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="region"
         aria-label={gt`Read-aloud models`}
         tabIndex={0}
@@ -660,13 +660,15 @@ export function ReadAloudSettingsSection() {
           title={gt`Speech provider`}
           description={
             keyMissing && cloudProvider ? (
-              <span className="text-destructive">
+              <span className="wrap-anywhere text-error-foreground">
                 {selectedEnvironment
                   ? gt`${{ environment: selectedEnvironment.label }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`
                   : gt`This environment has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`}
               </span>
             ) : remote && error ? (
-              <span className="text-destructive">{error}</span>
+              <span role="alert" className="wrap-anywhere text-error-foreground">
+                {error}
+              </span>
             ) : (
               gt`Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.`
             )

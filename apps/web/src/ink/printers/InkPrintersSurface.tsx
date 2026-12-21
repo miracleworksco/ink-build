@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, PlusIcon, RadioIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Spinner } from "../../components/ui/spinner";
@@ -41,6 +41,7 @@ function Connect({
   close: () => void;
 }) {
   const gt = useGT();
+  const accessHint = useId();
   const [device, choose] = useState<Device>();
   return (
     <form
@@ -54,7 +55,7 @@ function Connect({
         <Button variant="ghost" size="icon-sm" aria-label={gt`Back to printers`} onClick={close}>
           <ArrowLeftIcon />
         </Button>
-        <h2 className="flex-1 truncate text-sm font-medium">{gt`Connect printer`}</h2>
+        <h2 className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">{gt`Connect printer`}</h2>
         <Button
           type="button"
           size="compact"
@@ -104,7 +105,7 @@ function Connect({
           })}
         </ul>
       ) : null}
-      <fieldset key={device?.serial} className="space-y-2" disabled={busy}>
+      <fieldset key={device?.serial} className="min-w-0 space-y-2" disabled={busy}>
         <Input
           nativeInput
           size="compact"
@@ -115,7 +116,7 @@ function Connect({
           placeholder={gt`Printer name`}
           maxLength={80}
         />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 tabular-nums">
           <select
             name="model"
             aria-label={gt`Model`}
@@ -157,15 +158,16 @@ function Connect({
             minLength={8}
             maxLength={8}
             aria-label={gt`LAN access code`}
+            aria-describedby={accessHint}
             placeholder={gt`LAN access code`}
           />
         </div>
-        <p className="px-1 text-2xs text-muted-foreground">
+        <p id={accessHint} className="px-1 text-xs text-muted-foreground">
           {gt`The access code is in the printer’s network settings.`}
         </p>
       </fieldset>
       <div className="flex items-center gap-2">
-        <label className="me-auto cursor-pointer rounded-md px-1 text-xs text-muted-foreground transition-colors hover:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset">
+        <label className="me-auto inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 text-xs text-muted-foreground transition-colors hover:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset">
           {gt`Import JSON`}
           <input
             className="sr-only"
@@ -284,7 +286,7 @@ export default function InkPrintersSurface({ environmentId: host }: { environmen
           }}
         />
       ) : empty ? (
-        <div className="flex h-full flex-col items-center justify-center gap-4">
+        <div className="flex min-h-full flex-col items-center justify-center gap-4">
           <EmptyShop />
           <div className="flex flex-col items-center gap-1.5">
             <Button size="sm" onClick={() => add(true)}>
@@ -308,7 +310,7 @@ export default function InkPrintersSurface({ environmentId: host }: { environmen
               <InkPrinterCard key={p.id} printer={p} open={() => select(p.id)} />
             ))}
           </ul>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="ghost-muted" size="compact" onClick={() => add(true)}>
               <PlusIcon />
               {gt`Connect printer`}
@@ -323,7 +325,10 @@ export default function InkPrintersSurface({ environmentId: host }: { environmen
         </div>
       ) : null}
       {error && (
-        <p role="alert" className="mt-3 text-center text-xs text-destructive">
+        <p
+          role="alert"
+          className="mt-3 text-center wrap-anywhere text-xs text-destructive-foreground"
+        >
           {error}
         </p>
       )}

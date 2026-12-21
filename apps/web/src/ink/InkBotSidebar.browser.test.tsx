@@ -539,3 +539,35 @@ it("offers a look and a name for a new bot without taking the composer's focus",
   await expect.poll(() => roster().pendingNameByThreadId[newBotId]).toBeUndefined();
   expect(updateMetadata).toHaveBeenCalledTimes(1);
 });
+
+it("keeps names and approval requests readable beside the menu at 208 px", async () => {
+  const { threads } = setUpRoster(0);
+  using _restore = {
+    [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {} }),
+  };
+  const name = "Servo alignment";
+  vi.mocked(useVisibleThreadShells).mockReturnValue([
+    { ...threads[0]!, title: name, hasPendingApprovals: true },
+    { ...threads[1]!, title: "Gimbal assembly lead" },
+  ]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar collapsible="none" data-app-sidebar="" style={{ width: 208 }}>
+        <InkBotSidebar />
+      </Sidebar>
+    </SidebarProvider>,
+  );
+  const menu = screen.getByRole("button", { name: "Actions for Servo alignment" });
+  menu.element().focus();
+  await expect.element(menu).toHaveFocus();
+  for (const label of [name, "Needs your approval", "Gimbal assembly lead"]) {
+    const text = screen.getByText(label).element();
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
+    expect(text.scrollHeight).toBeLessThanOrEqual(text.clientHeight);
+    if (label !== "Gimbal assembly lead") {
+      expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(
+        menu.element().getBoundingClientRect().left,
+      );
+    }
+  }
+});

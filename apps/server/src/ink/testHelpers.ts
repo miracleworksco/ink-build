@@ -4,15 +4,34 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { AuthStandardClientScopes, mcpClientScopes } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 
 import * as ProcessRunner from "../processRunner.ts";
+import type { CliRun } from "./inkUtil.ts";
 
 /** The real process runner on Node, for Ink code and HTTP layers that run git. */
 export const inkTestProcessRunnerLayer = ProcessRunner.layer.pipe(
   Layer.provide(NodeServices.layer),
 );
+
+/** The session a paired browser or the desktop owner holds. */
+export const ownerSession = { authenticated: true, permissions: AuthStandardClientScopes } as const;
+
+/** The session a read-only agent token holds: it may look, never change, spend or publish. */
+export const readOnlySession = {
+  authenticated: true,
+  permissions: mcpClientScopes("read-only"),
+} as const;
+
+/** What a finished `ink` CLI run answers: its output and exit code, not timed out. */
+export const cliRun = (stdout = "", code: number | null = 0, stderr = ""): CliRun => ({
+  code,
+  stdout,
+  stderr,
+  timedOut: false,
+});
 
 /** Tracks temp directories created during a test suite and cleans them up in `afterEach`. */
 export function createTempDirTracker(defaultPrefix = "ink-test-"): {

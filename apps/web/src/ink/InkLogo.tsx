@@ -153,7 +153,7 @@ function Signature({ icon = false, nib = true }: { icon?: boolean; nib?: boolean
                       data-wave={index === 1 ? "" : undefined}
                       d="M-9 0C-9 -6 -5 -9 1 -9C6 -9 10 -5 10 0C10 6 6 9 -1 9Q-10 9 -9 0Z"
                       fill={paper}
-                      stroke={PORCELAIN.ink}
+                      stroke={edge}
                       strokeWidth="5.2"
                     />
                   </g>

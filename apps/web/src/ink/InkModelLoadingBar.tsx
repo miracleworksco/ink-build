@@ -136,17 +136,22 @@ function BlockingCard({
       <div
         data-ink-loading-bar="blocking"
         data-ink-loading-determinate={presentation.determinate ? "true" : "false"}
-        className="ink-loading-card surface-glass pointer-events-none flex w-[min(21rem,calc(100%-2rem))] flex-col gap-2.5 rounded-2xl border border-border/60 px-4 py-3 shadow-sm"
+        className="ink-loading-card surface-glass pointer-events-none flex w-full max-w-md flex-col gap-2.5 rounded-2xl border border-foreground/20 px-4 py-3 shadow-sm"
       >
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">{label}</span>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <span className="min-w-0 text-sm text-balance wrap-anywhere font-medium text-foreground">
+            {label}
+          </span>
           {counter ? (
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{counter}</span>
+            <span className="min-w-0 text-xs wrap-anywhere text-foreground/80 tabular-nums">
+              {counter}
+            </span>
           ) : null}
         </div>
         <ProgressTrack
           presentation={presentation}
           label={label}
+          counter={counter}
           className="h-1.5 w-full bg-foreground/[0.10] dark:bg-foreground/[0.14]"
         />
       </div>
@@ -174,16 +179,17 @@ function RefiningPill({ presentation }: { readonly presentation: InkStageLoading
       <div
         data-ink-loading-bar="refining"
         data-ink-loading-determinate={presentation.determinate ? "true" : "false"}
-        className="ink-loading-pill surface-glass pointer-events-none flex items-center gap-2.5 rounded-full border border-border/60 px-3 py-1.5 text-xs shadow-sm"
+        className="ink-loading-pill surface-glass pointer-events-none flex items-center gap-2.5 rounded-full border border-foreground/20 px-3 py-1.5 text-xs shadow-sm"
       >
         <ProgressTrack
           presentation={presentation}
           label={label}
-          className="h-[3px] w-10 bg-foreground/[0.14] dark:bg-foreground/[0.22]"
+          counter={counter}
+          className="h-1 w-12 bg-foreground/[0.14] dark:bg-foreground/[0.22]"
         />
         <span className="text-foreground/85">{label}</span>
         {counter ? (
-          <span className="text-2xs text-foreground/70 tabular-nums">{counter}</span>
+          <span className="text-xs text-foreground/80 tabular-nums">{counter}</span>
         ) : null}
       </div>
     </div>
@@ -193,20 +199,25 @@ function RefiningPill({ presentation }: { readonly presentation: InkStageLoading
 function ProgressTrack({
   presentation,
   label,
+  counter,
   className,
 }: {
   readonly presentation: InkStageLoadingPresentation;
   readonly label: string;
+  readonly counter: string | null;
   readonly className: string;
 }) {
   const percent =
     presentation.determinate && presentation.fraction !== null
-      ? Math.round(presentation.fraction * 100)
+      ? presentation.fraction === 1
+        ? 100
+        : Math.min(99, Math.round(presentation.fraction * 100))
       : null;
   return (
     <div
       role="progressbar"
       aria-label={label}
+      aria-valuetext={counter ?? undefined}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent ?? undefined}

@@ -11565,10 +11565,10 @@
   "3f61b603dad14a83": "Hier getrennt, aber Ink Connect führt sie noch. Entferne sie unter Konto.",
   "8c3fb96483005cfa": "Melde dich bei Ink Connect an, bevor du dies aktivierst.",
   "45efb6e2a49383c5": "Diese Verbindung benötigt die Berechtigung zur Relay-Konfiguration, um Ink Connect einzurichten.",
-  "4dab407e4b5bb516": "Wähle einen Ordner auf dem anderen Rechner.",
+  "28f46b21e531f849": "Zielordner eingeben.",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "26ae99e654c28a70": "Dieser Rechner",
-  "33571d2ca388952b": "keine Dateien",
+  "7894394c94669816": "Keine weiteren Dateien",
   "d5764e8fa31ebfde": [
     [
       "count",
@@ -11649,26 +11649,25 @@
     ]
   ],
   "3d7a303d3e2151e2": "Wird gestartet…",
-  "e49538809b0d2537": [
-    "Auf ",
+  "aeeb85b19c6fd74f": [
+    "Zu ",
     [
       "machine"
     ],
-    " klonen"
+    " hinzufügen"
   ],
-  "302c4be415537a44": "Auf Rechner klonen",
   "db8a12ebaa37d796": "Über 1 MB",
   "dbb08d8033f0a1a8": "Zu einem anderen Rechner hinzufügen",
-  "4ce53b9fc5d1a8ac": [
+  "90614c678ef40e29": [
+    "Eine Kopie von ",
     {
       "i": 1,
       "v": "v"
     },
-    " klonen und die lokalen Dateien mitnehmen, die git nicht verfolgt."
+    " aus dem Repository hinzufügen."
   ],
-  "77494a56d6315a2e": "Klonen über",
   "1c7a3992dd8e38af": "Ignorierte Dateien kopieren",
-  "7d4bb884e519b298": "Dateien werden nach dem Klonen kopiert. Ordner, die git komplett ignoriert, etwa node_modules, werden ausgelassen.",
+  "9c950918e6592bc5": "Die ausgewählten Dateien werden nach dem Herunterladen des Projekts kopiert. Komplett ignorierte Ordner werden übersprungen.",
   "10da7d087cc8511f": "Schließen",
   "68c3fc91482c027e": "Schließen (Esc)",
   "cfbdf75fdb0c8102": "Eigenes Frontend",
@@ -12012,13 +12011,12 @@
   "ecba5df38e97ffdd": "Projekte",
   "5c9546c1890c92e4": "Einstellungen",
   "12f9d264060c664a": "In Nachrichten",
-  "f201ccf0028e4ba8": "Verzeichnisse",
   "21909c9df33e218b": "Aktionen",
   "3ec25100b0f3be83": "Letzte Threads",
   "44f7c61f6dae5296": "Befehle, Projekte und Threads durchsuchen...",
-  "12e3af154119250d": "Projektpfad eingeben (z. B. ~/projects/my-app)",
+  "8c60d8e88c8a034f": "Projektpfad eingeben (z. B. ~/Designs/Lampe)",
   "01130a32d8feeee2": "Suchen...",
-  "775104da56d9c000": "Pfad eingeben (z. B. ~/projects/my-app)",
+  "2927975b73c9f155": "Pfad eingeben (z. B. ~/Designs/Lampe)",
   "68c3690b2351b448": "Git-Klon-URL eingeben",
   "5b6e3b63f0dad1df": [
     [
@@ -12035,10 +12033,10 @@
   "864582083b8105a8": "Projektinhalte durchsuchen",
   "80cd3498537b75c5": "Befehlspalette",
   "302a342c960809a4": "Diese Verbindung kann keine Host-Ordner durchsuchen.",
-  "49d1fea9aeb4b81f": "Lokaler Ordner",
-  "ea32f6cc2405afb2": "Einen Ordner auf der Festplatte durchsuchen",
+  "4a2bad8c7cc9ecbd": "Ordner öffnen",
+  "cb1c8747a686ec03": "Bestehendes Projekt hinzufügen",
   "feb51d2aa0bc4416": "Neues Projekt",
-  "cf93d7faa23297bd": "Ein neues Git-Repository mit einem Namen anlegen",
+  "4e3be5d0c0b2ae3f": "Mit leerem Ordner beginnen",
   "51ad61d5f3c5a30e": [
     [
       "source"
@@ -12056,7 +12054,6 @@
     ]
   ],
   "7de91e99c8908488": "Öffne Einstellungen -> Versionskontrolle & Issues, um diesen Anbieter zu konfigurieren.",
-  "98192642bb3e48bc": "Quellen",
   "caa7eab3d2b45bf3": [
     [
       "environment"
@@ -12168,6 +12165,7 @@
   ],
   "3d7f0127e2fee356": "Wird gespeichert…",
   "3de978c3bdd21ee5": "Wird geklont",
+  "de33e1705b3ff05a": "Gib einen vollständigen Ordnerpfad ein oder beginne mit ~/ für deinen persönlichen Ordner.",
   "a43f59dc4c63b58f": "Umschalten",
   "31b2ff2fd55d999b": "Auswählen",
   "fbe4817d2282af64": [
@@ -12182,6 +12180,7 @@
   "1ba8526e25ddf11d": "Gib einen Repository-Pfad ein und drücke Enter, um ihn nachzuschlagen.",
   "00db4a9a7aee6adb": "Wähle einen Zielpfad und drücke Enter zum Klonen.",
   "769c0da063acca07": "Drücke Enter, um diesen Ordner zu erstellen und als Projekt hinzuzufügen.",
+  "686100de4759440e": "Keine Unterordner gefunden.",
   "265b5694c307f960": "Thread-Nachrichten werden durchsucht…",
   "e51036642a853dac": "Thread-Nachrichten konnten nicht durchsucht werden.",
   "1fe6afb5ec4534b7": "Einrichtung erforderlich",
@@ -12198,7 +12197,6 @@
     }
   ],
   "dbc0288da29ce1d4": "Nachrichten werden durchsucht…",
-  "360702bf29668cf7": "Ordner werden geladen...",
   "4ed38c1a6fa4aa3a": "Host für das neue Repository",
   "7c3adb711cde1998": [
     "Erstellt ",
@@ -16805,6 +16803,7 @@
   "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
   "986d460ef539bde2": "Eingabefeld vergrößern",
   "8c0b1d41a7ce30df": "Aktiviere einen Anbieter in den Einstellungen",
+  "7c58c1a171e7d08c": "Richte einen Anbieter in den Einstellungen ein",
   "409d88c5c6a1eabc": "Frag einfach...",
   "5f51a8d065816bd0": "Pull Request wird gesucht...",
   "c1f54d3646d691c0": "Skills im Arbeitsbereich werden durchsucht...",
@@ -16823,6 +16822,7 @@
   "5ab6871c01dee1db": "Gib deine eigene Antwort ein oder lass das Feld leer, um die ausgewählte Option zu verwenden",
   "dda50387fe076103": "Wähle oben ein Projekt, um einen Thread zu starten",
   "94722bcbd8fb621e": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
+  "8c3ebfa7967ee572": "Richte einen Anbieter in den Einstellungen ein, um eine Nachricht zu senden",
   "aa043d5d3cbc027c": "Vorgeschlagenen Prompt verwenden",
   "6f4555929091e289": "Schlüssel schützen",
   "c26bcadea290b1d5": [
@@ -18099,6 +18099,7 @@
   ],
   "535bc273a53519d4": "Bei Ink Build angemeldet",
   "584b9c2aef462a20": "Ink account",
+  "1e9ce9a9ed87b3ab": "Mit deinem Ink-Konto anmelden",
   "97f55d5f29fd4454": "Beim Ink-Konto anmelden",
   "8e12707a1a3d6526": [
     "Angemeldet als ",
@@ -22123,7 +22124,6 @@
     ]
   ],
   "35c3172513ded75b": "Specs / Datasheet",
-  "59877424aca6bc14": "In model",
   "e2999ac23686e4ca": "Anbieter-CAD",
   "389b2d00b4e1b435": "Herstellertabelle",
   "da8bd88d16c6e986": "Mediathek",
@@ -22386,6 +22386,7 @@
   "c04fb5fe630921bd": "In einem Archiv können nur UTF-8-Text und Bilder geöffnet werden.",
   "2bee8f4618e777e8": "Zurück zum Archiv",
   "f22992613247c387": "Übergeordneter Ordner",
+  "6e5a9f37b20607ca": "Ordner",
   "30dbdb9e875490a7": "Copy to a new project",
   "ff4fa20410506b3b": "Custom location",
   "6a24596e79466025": "Öffnen",
@@ -22415,6 +22416,8 @@
   "1a748826fc3dc7cf": "Arrow",
   "6e4d8086b1727192": "Redline markup on",
   "7843c569d81646fc": "Markup tool",
+  "d73eea1a42d7fc47": "Zum Zeichnen ziehen oder zum Markieren klicken",
+  "0614545104bf1cdb": "Ziehen, um einen Pfeil zu zeichnen",
   "eef54f304dc4813e": [
     "Undo (",
     [
@@ -22473,6 +22476,7 @@
     ],
     ")"
   ],
+  "b7309efa2fa71d2a": "Ersten Punkt wählen",
   "5cad0fc4836d7a79": "Pick second point",
   "84aac33cfca615ef": "Clear measurement",
   "ab55ccd558b789f0": "Archivinhalt",
@@ -27520,6 +27524,7 @@
     ],
     " ist über einen SSH-verwalteten Tunnel bereit."
   ],
+  "a79703d39658a31f": "Verbindung mit dieser Umgebung fehlgeschlagen.",
   "1ccb63be368ad475": [
     [
       "environment"
@@ -27544,20 +27549,19 @@
     ],
     " verbinden"
   ],
-  "92d06a062c5b5236": "Umgebung hinzufügen",
   "57523972fdd8efe5": "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt einen zweiten Rechner anzulegen.",
-  "063bcb497a48e505": [
-    "Erstelle auf ",
+  "2f48473d4036beac": [
+    "Öffne auf ",
     [
       "environment"
     ],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " die Einstellungen → Freigabe & Zugriff und erstelle einen Link. Gib den Kopplungscode hier ein."
   ],
-  "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
-  "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
-  "b9ef8b708adba03c": "Lokale SSH-Konfiguration, Agent und Tunnel für das Backend verwenden.",
+  "88d017884963c26c": "Verbinde Ink Build mit einem anderen Computer.",
+  "16b3f3a0de19b6c5": "Verwende einen Kopplungslink oder gib Host und Code ein.",
+  "9fcc8d1fd7932dd0": "Wähle einen gespeicherten SSH-Host oder gib seine Adresse ein.",
   "e147ee6a5a38e6cd": "Host",
-  "5e11277c0af743da": "Füge hier eine vollständige Kopplungs-URL ein, um beide Felder automatisch auszufüllen.",
+  "718d7e9c51b11aa6": "Füge einen Kopplungslink in das Feld „Host“ ein, um beide Felder auszufüllen.",
   "b0fd30088a0042c9": "Dieser Rechner ist in deinem Ink-Connect-Konto. Verwende ihn als Ausweichroute.",
   "142d4180b3618cd3": "Ink Connect hinzufügen",
   "5cb52026e1ff75f1": "SSH-Host oder Alias",
@@ -27579,7 +27583,7 @@
   "9a31e29d56f5ffe8": "Anmelden",
   "0e8544b32529eff2": "Instanz-ID ist erforderlich.",
   "2769938afa6ea521": "Die Instanz-ID darf höchstens 64 Zeichen lang sein.",
-  "26be4b5c77d7d068": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
+  "b755e0ddd7a7cbac": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "1353c99d1abbf66b": [
     "Eine Instanz namens '",
     [
@@ -27667,12 +27671,14 @@
   "9588289bb956e0d6": "Doku",
   "100e99f08fd3ab4b": "Wird in der Anbieterliste angezeigt.",
   "e628a0c1626b11b1": "Instanz-ID",
-  "dc87902396b8ade4": "Buchstaben, Ziffern, '-' oder '_'.",
-  "251dfec07b7c3612": "Dieser Treiber erfordert keine Konfiguration. Du kannst die Instanz jetzt hinzufügen.",
+  "5e441203fbe44b09": "Beginne mit einem Buchstaben. Verwende bis zu 64 Buchstaben, Ziffern, Binde- oder Unterstriche.",
+  "e200aa78a313e2ed": "Dieser Treiber erfordert keine Konfiguration. Du kannst die Instanz jetzt hinzufügen.",
   "08fe32f007e788f1": "Manuell konfigurieren",
+  "bad301fb7442cec6": "Gib eine vollständige HTTP- oder HTTPS-URL mit Protokoll ein.",
+  "4204ad4d5361c43e": "Entferne Benutzername und Passwort aus der URL.",
   "bc6f486ec0d07be1": "Bearer-Token (optional)",
   "31effb8eda96d61c": "Verwaltungsschlüssel",
-  "3c5d56cf95f2d856": "Standardmäßig der Hostname des Hubs",
+  "9625754ba34e6cf6": "Standardmäßig die URL der Quelle",
   "0c026221dcd2820b": "HTTP-Kontingentquelle hinzufügen",
   "e3548407052e9e12": "CLIProxyAPI-Hub hinzufügen",
   "cedbce06121a1d2f": [
@@ -27683,7 +27689,7 @@
     },
     " abrufen."
   ],
-  "f371e2fcc7fad6bc": [
+  "aad73c74d8d1ef12": [
     "Zeige das Kontingent jedes Codex-, Claude- und Grok-Kontos, das der Hub bündelt, neben den Anbietern auf",
     " ",
     {
@@ -27697,6 +27703,7 @@
   "e4e5b75bba51396c": "Bearer-Token (optional)",
   "e62cedcbcdbafc75": "Verwaltungsschlüssel",
   "f1b3d0634ec035cb": "Bezeichnung (optional)",
+  "f431224da6be7ba5": "Die Quelle konnte nicht gespeichert werden. Deine Eingaben sind noch da. Versuche es erneut.",
   "b35256ca61016104": "Quelle hinzufügen",
   "52814dd6f7d0a15c": "Hub hinzufügen",
   "27b770d3402abfa2": "Erweitert",
@@ -27772,7 +27779,7 @@
   "478049513e5dde48": "Einen Thread archivieren",
   "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
   "96e36e0333af5535": "Erledigte Threads",
-  "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
+  "af1f0055e3d26a12": "Entferne einen Thread aus „Erledigt“, um ihn zu archivieren.",
   "5792186af998d39a": [
     "Archiviert ",
     {
@@ -27866,26 +27873,26 @@
   "cd904b1454c70227": "Dieser Client kann ändern, wer Kopplungsdaten ausstellen darf.",
   "83415d81aad5dbb9": "Wird erstellt…",
   "d15bc134303f23f2": "Standard",
-  "814f90c6276141ed": "Einrichten",
+  "4ed39e64d99fb554": "Einrichten",
   "deac3ea8d60804a3": "Deaktivieren",
   "568aae4a722512f5": "Erteilte Berechtigungen",
   "95e792b0c8b0121a": "Erstelle einen neuen Link, den du von diesem Client aus teilen kannst.",
-  "c70997735272aa6c": "Kopiere das Token und kopple von einem anderen Client über den erreichbaren Host dieses Backends.",
+  "7dc5dd5321c23703": "Gib auf dem anderen Gerät die Adresse dieses Computers und den Kopplungscode ein.",
   "13488d9b83ff07dc": "Teilen",
   "5adbfd44f824ee4e": "Diesen Rechner erreichen über",
   "a04b8b310b86dada": "Nur Code kopieren",
   "ee9a4237b04b3cf5": "Kein QR-Code für diesen Endpunkt. Ein anderes Gerät, das einen Loopback-Link scannt, würde sich selbst anwählen; kopiere stattdessen die URL zur Verwendung auf diesem Rechner.",
-  "415be9664d98e332": "Dieses Gerät",
   "ee9249732796c1e0": "In einer anderen App verwenden (MCP)",
   "fd10d26cf062a1f3": "Link erstellen",
   "1565dfce5dec4b82": "Kopplungslink erstellen",
-  "b40e476b23c85e10": "Einen Einmal-Link erzeugen, mit dem sich ein anderes Gerät als autorisierter Client mit diesem Backend koppeln kann.",
+  "7e6d6f96208d79fc": "Erstelle einen einmaligen Link, um einem anderen Gerät Zugriff auf diese Umgebung zu geben.",
   "f9688fef8cc2ff10": "Client-Bezeichnung (optional)",
   "f65d50129cd76fd7": "Einschränken, was der gekoppelte Client tun darf.",
   "4e3d361728cb9b37": "Nur lesen",
   "e9b142be5c4b1e9a": "Wähle mindestens eine Berechtigung.",
   "3ac47fc45cfe7327": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",
-  "d7b3a54919b1e460": "Keine Kopplungslinks oder Client-Sitzungen.",
+  "6b8615fd7bd2e4b8": "Erstelle einen Link, um einem anderen Gerät Zugriff zu geben.",
+  "6db4aa9f292d9db9": "Keine Kopplungslinks oder autorisierten Geräte.",
   "cbff27b770de81c2": "Einrichtung erforderlich",
   "1c5879d287821457": "Als Standard festlegen",
   "4082cde5252183e6": "Erreichbar unter",
@@ -28227,7 +28234,7 @@
   "256a718904049152": "Tastenkürzel",
   "8e69f303e7e62311": "Drücke dein Tastenkürzel. Esc bricht ab.",
   "8ab8ef3dc5c9ccbe": "Nur diese Änderungen werden gespeichert. Wir behalten eine Sicherung.",
-  "bb7e468bacf9d703": "Erlaube Ink Build, deine Desktop-Einstellungen zu lesen. Du prüfst alle Änderungen hier, bevor sie gespeichert werden.",
+  "29d8a67e546f0923": "Ink Build liest deine Desktop-Einstellungen und zeigt dir vor dem Speichern die Änderungen.",
   "0f3ce8b38a3b806f": "Fehlerbehebung",
   "b472a7b2482b54bf": "Einstellungsdatei",
   "6094906491f98dd3": "Ink Build liest auch alle Dateien, die diese Datei einbindet.",
@@ -28328,6 +28335,7 @@
     " key."
   ],
   "51da8d58462eb405": "Vendor accounts",
+  "b19b11d48c61e75c": "Melde dich beim Anbieter an oder erstelle ein Konto, um API-Zugangsdaten zu erhalten. Schlüssel bleiben auf diesem Host.",
   "d5dc3e1bc45de4d0": "Ready · No key needed",
   "8bc7fed7854333a4": "Vendors ready without a key",
   "731d97b72d485f17": "Vorne",
@@ -28495,6 +28503,8 @@
   ],
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
   "66f98835467ce801": "Anmeldung wird abgeschlossen...",
+  "7d8fee458b98d2aa": "Melde dich erneut an, um dein ChatGPT-Konto zu verbinden.",
+  "f437aece91c33c0c": "Anmeldung abgebrochen. Du kannst jederzeit neu beginnen.",
   "222f13f4adfb81ed": [
     "Fahre bei OpenAI als ",
     [
@@ -28518,7 +28528,10 @@
   "9556324c52e143d4": "Codex-Einrichtung",
   "e9f0097131f9f67a": "Wird eingerichtet...",
   "06356117a40f80ea": "Konto neu verbinden",
+  "46ccb47f58947c8e": "Einrichtung wiederholen",
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
+  "7412b174bd5e0a59": "Codex konnte nicht installiert werden. Versuche es erneut oder nutze eine installierte CLI.",
+  "621f40acdb36ae37": "Anmeldung bei ChatGPT fehlgeschlagen.",
   "9a12ec418f919ea5": "Programmpfad",
   "5154ad8f04662671": "Codex-Programmpfad",
   "3dade534f028d632": "Laufzeitpfad konnte nicht gelesen werden",
@@ -28541,7 +28554,7 @@
     },
     "."
   ],
-  "d39a0fd3ecd61b41": "Wenn die Anmeldung nicht zu Ink Build zurückkehrt, füge die URL der letzten localhost-Seite ein.",
+  "8534776f5f9c4a82": "Falls du nicht zu Ink Build zurückkehrst, kopiere die vollständige URL der letzten localhost-Seite hierher, auch wenn die Seite nicht lädt.",
   "90f46dbf8782cfde": "Verbinden",
   "2c2103f711ffceb5": "Anmeldung im Browser versuchen",
   "f2400365e53495c3": "Andere Verbindungswege",
@@ -28570,14 +28583,7 @@
       }
     }
   ],
-  "03bb02ededb84783": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Genehmige nur, wenn das Gerät vor dir diesen Code anzeigt."
-  ],
-  "7c5eb60743d53f71": "Ablehnen",
+  "602ed499adddadb6": "Genehmige den Zugriff nur, wenn das andere Gerät diesen Code anzeigt.",
   "4fc92c62a4361578": [
     "Vertrauenswürdig seit",
     " ",
@@ -31301,6 +31307,7 @@
   ],
   "7555b6af50e5a89b": "Schnitt umkehren",
   "cb1be30ee11fac24": "Umkehren, um die andere Hälfte zu sehen",
+  "cbc62c9c0102f237": "Schnitt zurücksetzen",
   "b784607411696678": "Schnittansicht schließen",
   "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
   "eb576a5feda7b535": "Öffnen",
@@ -33936,6 +33943,7 @@
   ],
   "eb34ce091b425e55": "Tastenkürzel wird geprüft…",
   "8babdbdd84de9c84": "Bereit zum Speichern.",
+  "bb6cea92123dd12d": "Dieses Tastenkürzel ist nicht verfügbar. Versuche eine andere Kombination.",
   "3f6cbae9912730a2": "Versuch ein Tastenkürzel wie Ctrl+Shift+2.",
   "2c6b81d2ab02f19e": "Aufnahmezugriff konnte nicht verifiziert werden",
   "549d8157b9c49f9e": "Einrichtung der Aufnahme konnte nicht geschlossen werden",
@@ -34598,6 +34606,8 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotierte Logs",
   "d2ec244eb75fd586": "Browser-Artefakte",
+  "956adcc722552806": "Entfernt",
+  "04d01774687ef70c": "Behalten",
   "13e7faef464f6529": [
     [
       "omitted",
@@ -34720,6 +34730,8 @@
   "412ef0a0a8c7d228": "Schalte eine Bereinigungsregel ein, um das zu nutzen.",
   "78b926809086135f": "Wird gelöscht…",
   "13d078f8b571281a": "Jetzt löschen",
+  "79762b03c9677e2b": "Jetzt bereinigen?",
+  "1784828f8dcf4c92": "Ink Build löscht auf den unten aufgeführten Geräten alle Elemente dauerhaft, die den aktivierten Bereinigungsregeln entsprechen.",
   "658e08b27c9e0eeb": "Letzte Ausführung",
   "4b2f52e1b5de48cb": "Aktualisiere die ausgewählten Umgebungen, um die Speicherbereinigung zu nutzen, oder wähle einen Rechner, der sie unterstützt.",
   "322ac4ef68a717f0": "Unterschiedlich auf den ausgewählten Rechnern",
@@ -34792,6 +34804,7 @@
     " (fehlt)"
   ],
   "9392b71e7d5b5747": "Optional · Lokal installieren",
+  "1692c50bec84f14b": "Details und 1 Prüfung",
   "1c256b40f5c01b2a": [
     "Details und ",
     [
@@ -35713,10 +35726,11 @@
   "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
+  "a024eeb22a43fa0c": "Wähle eine Umgebung aus, um ihre MCP-Server zu sehen.",
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
   "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
   "91024f68f8908901": "Keine MCP-Server",
-  "cdbde8a55afbeccc": "Füge hier einen hinzu oder übernimm unten einen Server, den deine Agenten nutzen.",
+  "3cd98a174956cf26": "Füge hier einen Server hinzu oder importiere einen von deinen Agenten.",
   "dd2e77252c30ab9d": "In dieser Umgebung sind keine MCP-Server konfiguriert.",
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Adresse oder Befehl",
@@ -35735,7 +35749,7 @@
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
   "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
   "afa0931235ed3081": "Keine MCP-Server gefunden",
-  "4002187b09b9de57": "Weder Claude, Codex, Grok Build, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
+  "ebff95708d913b55": "In den Einstellungen deiner Agenten sind keine MCP-Server konfiguriert.",
   "3a47c1420ef44a91": "Alle Agenten",
   "e9f4c03a60bb16e0": "Von",
   "1c5d25b5c3efcf91": "SSE-Transport",
@@ -35826,7 +35840,8 @@
     },
     " wechseln"
   ],
-  "72c93eccca3a0af2": "Keine Nutzungsquellen konfiguriert.",
+  "1cd1e5016f8b6e53": "Keine Nutzungsquellen konfiguriert.",
+  "c6fb52b2865438bc": "Füge einen CLIProxyAPI-Hub oder einen HTTP-Endpunkt hinzu, um Kontolimits neben deinen Anbietern anzuzeigen.",
   "2a942f0bc16dcc63": "HTTP-Kontingentquelle",
   "d0c48c036ea14b08": [
     [
@@ -36002,7 +36017,7 @@
   "bad8d825cfbc6c4c": "Auto",
   "9dc1159d52228b32": "Leistung",
   "805394818954722d": "Standard",
-  "153212c9315ae3d3": "Ink Build",
+  "2bef9cb3698c1e46": "Studio",
   "4836d7910be9a6ac": [
     "Derzeit ",
     [
@@ -39328,6 +39343,12 @@
   "eeb1387135b7fac1": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
   "aee0d3fc14ca731a": "Gib ein Kopplungstoken ein, um fortzufahren.",
   "819c3ca502415a0b": "Die lokale Umgebung ist deaktiviert.",
+  "b72e8f72cbb9e9b3": "Starten",
+  "201d23b39a70d0df": "Fortsetzen",
+  "ecb02f394442a1e2": "Hochladen",
+  "b7db7e01129217cf": "Prüfe, ob das Druckbett frei ist und Druckplatte, 0,4-mm-Düse und Filament passen. Der Drucker startet jetzt.",
+  "86c810a98bf306f9": "Die Datei wird übertragen. Der Drucker bleibt im Leerlauf.",
+  "97dcd524ff2d57e1": "Der Druck wird abgebrochen und kann nicht fortgesetzt werden.",
   "4827fa870fcc4501": "Access code rejected",
   "042246ff15d3e029": "Druckt",
   "153dca26049e2574": "Fertig",
@@ -39364,6 +39385,15 @@
   "dfcb9eed3c9bad22": "Rechts",
   "9f90483c234c66f5": "Düse",
   "b6ebae671bbd12ab": "Druckbett",
+  "ac28db6401dfc56d": "Prüfe Größe…",
+  "1ef8e4df4f201e56": "Passt aufs Bett",
+  "fd863cab5f9efbd1": "Zu groß",
+  "f98188b2d865d02e": "Bauraum",
+  "4a60f0faf05b4ef1": "Maschine",
+  "5213fe677fdf7297": "Standard",
+  "0f5b427987aa98b9": "Entwurf",
+  "05e40da9b39e053b": "Fein",
+  "a1446e40912219d8": "Stabil",
   "0914a3f3c2956c1e": "Kammer",
   "f464baaaa8a53fab": [
     [
@@ -39461,6 +39491,18 @@
   "dbd0ed980bd1df6f": "Installiere Ink Slicer, Bambu Studio oder OrcaSlicer, um dieses Teil zu slicen.",
   "f2df28806f1c58c0": "Projektpfad (.ink oder .stl)",
   "6edd3738e4d1347e": "Drucker",
+  "647baae5a934db42": "Drucker wählen",
+  "ef10e5b79efa97be": "Prüfe Drucker…",
+  "7fb8d44b23d5808f": "Keine registrierten Drucker",
+  "36f314b9f4938e2b": "Keine Drucker in diesem Netzwerk gefunden",
+  "a7678731116a89c4": "Drucker hinzufügen",
+  "5b9a76f37d014446": "Prüfe die Adresse, füge den Drucker in printers.json des lokalen Dienstes hinzu und starte den Dienst neu. Bambu LAN erfordert eine manuelle Kopplung. Suche erneut, um die Liste zu aktualisieren.",
+  "82f6a1896a73011f": "Öffne das ganze Modell, um es in die Warteschlange zu stellen.",
+  "5fd3e9d8430ef53c": "Eingereiht",
+  "479dba7802ffae95": "Zur Warteschlange hinzufügen",
+  "33ce108043b150dd": "Druckereinstellungen verwenden",
+  "aae8cb2668d0cb74": "Drucken",
+  "6856c4b238c0f46b": "Druckbereich schließen",
   "371611e4773a2065": "Nur herunterladen",
   "291a1786a7544f4c": "X2D · Links 0,4 mm · Strukturiert",
   "c1d1d49f5abe0718": "A1-Profil",
@@ -39469,6 +39511,25 @@
   "3aa0a8d17dda5425": "Nur herunterladen. Kein passendes Druckprofil.",
   "9b29457ed794b533": "Wird gesliced…",
   "b8bf2f9df7f7e443": "Slicen",
+  "c9b5e9fae2505e54": "3MF laden",
+  "2cc75f8aa823326c": "G-Code laden",
+  "6554aa17e9978fb3": "Drucker und Warteschlange",
+  "6bd07987f24eee95": "Suchen",
+  "457399e706d4d0da": "Zur Perspektivansicht wechseln",
+  "0e74f413e1da4ee4": "Zur Orthogonalansicht wechseln",
+  "30fd8ef17cdb7e8c": "Ansicht kopiert",
+  "38c6143242b23c52": "Ansicht konnte nicht gespeichert werden",
+  "4590cb804cd203e5": "Bild konnte nicht kopiert werden. Versuche „PNG speichern“.",
+  "c571cbf6759823e3": [
+    [
+      "label"
+    ],
+    " (P)"
+  ],
+  "64e9726f7b3c129f": "Ortho",
+  "5bd7f2766e47b982": "Persp",
+  "061b56343e043868": "Aufnahmeoptionen",
+  "5a5c0662cd6f453e": "PNG speichern…",
   "8852bcbfcb8c2cf7": "Steuerung · Vorschaupose, nicht gegen die geschriebene Bewegung geprüft",
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Schieberegler zeigen die Geometrie live als Vorschau. Diese Pose wird nicht gegen die geschriebene Bewegung oder ihre Anforderungen geprüft.",
@@ -41098,6 +41159,23 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
+  "d0e177b4d1695b6d": "Verwende mindestens einen Buchstaben (A–Z) oder eine Ziffer.",
+  "a11739d39297b6f8": "Direkt zur Agenteneinrichtung",
+  "d84e402a7b7d8209": "Freigabelink kopiert",
+  "52b51907a193d565": "Link konnte nicht kopiert werden. Zugriff auf die Zwischenablage erlauben und erneut versuchen.",
+  "919d86abe3011b15": "Freigabelink entfernt",
+  "6a46665bf291e113": "Teilen",
+  "010ef744e7239cd5": "3D-Link teilen",
+  "80b1f9a5aca4feca": "Deine Anmeldung beim Ink-Konto ist abgelaufen. Melde dich zum Teilen erneut an.",
+  "7868d92870568d75": "Melde dich bei deinem Ink-Konto an, um einen teilbaren 3D-Link zu erstellen",
+  "d2cde869891e61bc": "Die Anmeldung beim Ink-Konto ist in diesem Build nicht konfiguriert.",
+  "8622d4c79d7b2881": "Interaktiver 3D-Link bereit",
+  "b4ad44e0fd81b5b8": "Link entfernen",
+  "d0d9c69b2d8345d7": "Neuen Link erstellen",
+  "9754415425d8e454": "Veröffentlicht eine interaktive WebGPU-3D-Ansicht und Vorschaukarte auf inkbuild.com. Jeder mit dem Link kann drehen, schneiden und Teile prüfen.",
+  "db7cdbfb5e112ae5": "Freigabelink wird erstellt…",
+  "c1ccc1af2163aa75": "Freigabelink erstellen",
+  "4ccfe91c57ca0489": "Ink Cloud hat einen ungültigen Freigabelink zurückgegeben.",
   "75b1e7b6fc043595": [
     [
       "organization"

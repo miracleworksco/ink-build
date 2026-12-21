@@ -15,7 +15,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import {
   type ChecklistPart,
   type ChecklistState,
-  checklistProgress,
+  progressOf,
   readChecklistParts,
   readChecklistStates,
   writeChecklistStates,
@@ -398,14 +398,14 @@ export const layer = McpToolAccess.toLayer(InkShopToolkit, {
   ink_get_build_checklist: McpToolAccess.readsAsCaller(({ state }) =>
     Effect.gen(function* () {
       const { runtime, projectId } = yield* callerProject;
-      const { states, parts, progress } = yield* attempt(
+      const { states, parts } = yield* attempt(
         () => ({
           states: readChecklistStates(runtime.baseDir, projectId),
           parts: readChecklistParts(runtime.baseDir, projectId),
-          progress: checklistProgress(runtime.baseDir, projectId),
         }),
         "Could not read the build checklist.",
       );
+      const progress = progressOf(states, parts);
       const rows = parts
         ? parts.map((part) => row(part, states.get(part.key)))
         : [...states].map(([key, value]) => row({ key, name: key }, value));
@@ -429,7 +429,7 @@ export const layer = McpToolAccess.toLayer(InkShopToolkit, {
           chosen.map((part) => ({ part: part.key, state: next })),
         );
         return {
-          progress: checklistProgress(runtime.baseDir, projectId),
+          progress: progressOf(states, listed),
           updated: chosen.map((part) => row(part, states.get(part.key))),
         };
       }, "Could not update the build checklist.");

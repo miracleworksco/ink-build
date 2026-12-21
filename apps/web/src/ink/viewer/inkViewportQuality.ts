@@ -24,6 +24,8 @@ export function useInkViewportQualitySync(viewportRef: RefObject<ViewportHandle 
   useEffect(
     () =>
       useInkViewerStore.subscribe((state, previous) => {
+        if (state.orthographic !== previous.orthographic)
+          viewportRef.current?.player.setOrthographic(state.orthographic);
         if (state.quality !== previous.quality) viewportRef.current?.setQuality(state.quality);
       }),
     [viewportRef],

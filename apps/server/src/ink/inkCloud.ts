@@ -27,6 +27,7 @@ const STRIP_LEAF_SUFFIXES = [
   "/ink/run",
   "/ink/status",
   "/capabilities",
+  "/shares",
 ] as const;
 
 export interface InkCloudConfig {
@@ -84,22 +85,10 @@ function normalizeBearerSecret(raw: string | undefined): string | null {
     : null;
 }
 
-function readInkCloudToken(request: {
-  readonly headers: Readonly<Record<string, string | undefined>>;
-}): string | null {
-  return normalizeBearerSecret(request.headers[INK_CLOUD_TOKEN_HEADER]);
-}
-
 function readInkCloudApiKey(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
   return normalizeBearerSecret(env[INK_CLOUD_API_KEY_ENV]);
-}
-
-function hasInkCloudApiKey(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return readInkCloudApiKey(env) !== null;
 }
 
 /** Per-request WorkOS token first; falls back to headless host `INK_CLOUD_API_KEY`. */
@@ -108,7 +97,7 @@ export function resolveInkCloudAuth(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): InkCloudAuth {
   if (request) {
-    const headerToken = readInkCloudToken(request);
+    const headerToken = normalizeBearerSecret(request.headers[INK_CLOUD_TOKEN_HEADER]);
     if (headerToken !== null) return { token: headerToken, source: "token" };
   }
   const apiKey = readInkCloudApiKey(env);
@@ -128,7 +117,8 @@ export function resolveInkCloudConfig(
   const set = env[INK_CLOUD_API_URL_ENV];
   const raw =
     set === undefined
-      ? (options.inkAccountConfigured ?? hasInkAccountConfig(env)) || hasInkCloudApiKey(env)
+      ? (options.inkAccountConfigured ?? hasInkAccountConfig(env)) ||
+        readInkCloudApiKey(env) !== null
         ? DEFAULT_INK_CLOUD_API_URL
         : ""
       : set.trim();
@@ -232,35 +222,32 @@ export async function fetchInkCloudStatus(input: {
   readonly signal?: AbortSignal;
 }): Promise<InkCloudStatusResult> {
   const { config, auth } = input;
+  const result = (
+    status: InkCloudStatusKind,
+    fields: Partial<InkCloudStatusResult> = {},
+  ): InkCloudStatusResult => ({
+    configured: true,
+    authenticated: true,
+    authSource: auth.source,
+    reachable: true,
+    endpoint: config?.baseUrl ?? null,
+    status,
+    commands: [],
+    electronicsAvailable: false,
+    balance: null,
+    latencyMs: null,
+    error: null,
+    ...fields,
+  });
   if (!config) {
-    return {
+    return result("not-configured", {
       configured: false,
       authenticated: auth.token !== null,
-      authSource: auth.source,
       reachable: false,
-      endpoint: null,
-      status: "not-configured",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
-      latencyMs: null,
-      error: null,
-    };
+    });
   }
   if (!auth.token) {
-    return {
-      configured: true,
-      authenticated: false,
-      authSource: "none",
-      reachable: false,
-      endpoint: config.baseUrl,
-      status: "signed-out",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
-      latencyMs: null,
-      error: null,
-    };
+    return result("signed-out", { authenticated: false, authSource: "none", reachable: false });
   }
 
   const token = auth.token;
@@ -279,60 +266,34 @@ export async function fetchInkCloudStatus(input: {
   try {
     response = await fetchImpl(config.capabilitiesUrl, { method: "GET", headers, signal });
   } catch (cause) {
-    const latencyMs = Date.now() - startedAt;
-    return {
-      configured: true,
-      authenticated: true,
-      authSource: auth.source,
+    return result("unreachable", {
       reachable: false,
-      endpoint: config.baseUrl,
-      status: "unreachable",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
-      latencyMs,
+      latencyMs: Date.now() - startedAt,
       error: timeout.aborted
         ? `Timed out reaching Ink Cloud after ${Math.round(timeoutMs / 1000)}s.`
         : safe(`Could not reach Ink Cloud: ${String(cause)}`),
-    };
+    });
   }
 
   const latencyMs = Date.now() - startedAt;
 
   if (response.status === 401 || response.status === 403) {
-    return {
-      configured: true,
+    return result("unauthorized", {
       authenticated: false,
-      authSource: auth.source,
-      reachable: true,
-      endpoint: config.baseUrl,
-      status: "unauthorized",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
       latencyMs,
       error:
         auth.source === "api-key"
           ? `Ink Cloud rejected $${INK_CLOUD_API_KEY_ENV} (${response.status}).`
           : "Ink Cloud rejected the sign-in. Sign in to your Ink account again.",
-    };
+    });
   }
 
   const text = await response.text().catch(() => "");
   if (!response.ok) {
-    return {
-      configured: true,
-      authenticated: true,
-      authSource: auth.source,
-      reachable: true,
-      endpoint: config.baseUrl,
-      status: "error",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
+    return result("error", {
       latencyMs,
       error: safe(`Ink Cloud returned HTTP ${response.status}.`),
-    };
+    });
   }
 
   let parsed: unknown = null;
@@ -343,30 +304,7 @@ export async function fetchInkCloudStatus(input: {
   }
   const capabilities = parseCapabilities(parsed);
   if (!capabilities) {
-    return {
-      configured: true,
-      authenticated: true,
-      authSource: auth.source,
-      reachable: true,
-      endpoint: config.baseUrl,
-      status: "error",
-      commands: [],
-      electronicsAvailable: false,
-      balance: null,
-      latencyMs,
-      error: "Ink Cloud answered without its capabilities.",
-    };
+    return result("error", { latencyMs, error: "Ink Cloud answered without its capabilities." });
   }
-
-  return {
-    configured: true,
-    authenticated: true,
-    authSource: auth.source,
-    reachable: true,
-    endpoint: config.baseUrl,
-    status: "ready",
-    ...capabilities,
-    latencyMs,
-    error: null,
-  };
+  return result("ready", { ...capabilities, latencyMs });
 }

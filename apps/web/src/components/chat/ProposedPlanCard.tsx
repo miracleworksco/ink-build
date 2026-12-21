@@ -186,13 +186,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 
   return (
     <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2">
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
-          {}
           <h3
             data-thread-find-text="true"
-            className="truncate text-sm font-medium text-foreground"
+            className="min-w-0 text-sm font-medium text-foreground wrap-anywhere"
             dir={textDirection(title)}
           >
             {title}

@@ -159,6 +159,7 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
       engine.viewportOptions.push(options);
       const handle = {
         player: {
+          setOrthographic: vi.fn(),
           getCameraState: () => ({
             eye: [...engine.camera.eye],
             center: [...engine.camera.center],
@@ -396,6 +397,30 @@ function freshEngine(): Disposable {
 }
 
 describe("Ink Build viewer project sessions", () => {
+  it("switches projection by button and P, leaving typed P alone", async () => {
+    using _engine = freshEngine();
+    await using screen = await render(
+      <>
+        {stage(LIMESTONE)}
+        <input aria-label="Draft" />
+      </>,
+    );
+    await openLimestoneScene();
+    const projection = engine.viewports[0]!.player.setOrthographic;
+    await screen.getByRole("button", { name: "Switch to orthographic" }).click();
+    expect(projection).toHaveBeenCalledWith(true);
+    expect(localStorage.getItem("ink.viewport.projection")).toBe("orthographic");
+    const key = () => new KeyboardEvent("keydown", { key: "p", bubbles: true });
+    screen.getByLabelText("Draft").element().dispatchEvent(key());
+    expect(projection).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(key());
+    expect(projection).toHaveBeenLastCalledWith(false);
+    await expect
+      .element(screen.getByRole("button", { name: "Switch to orthographic" }))
+      .toBeVisible();
+    localStorage.removeItem("ink.viewport.projection");
+  });
+
   it("declines on the wrong thread first, then lets the matching viewer finish queued work", async () => {
     using _engine = freshEngine();
     const tab = (id: string, covered = false) => (

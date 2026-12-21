@@ -62,7 +62,8 @@ const threadFamilyRead = {
 
 const state = vi.hoisted(() => ({
   connected: true,
-  tasksLoaded: true,
+  loadError: null as string | null,
+  refresh: vi.fn(),
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
@@ -85,7 +86,8 @@ function taskList(id: string) {
 
 function setup() {
   state.connected = true;
-  state.tasksLoaded = true;
+  state.loadError = null;
+  state.refresh.mockReset();
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
@@ -174,13 +176,10 @@ vi.mock(import("../../state/threads"), async (original) => {
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((request: unknown) => ({
-    data:
-      request === null || request === threadFamilyRead
-        ? request
-        : { tasks: state.tasksLoaded ? state.tasks : [] },
-    error: null,
+    data: request === null || request === threadFamilyRead ? request : { tasks: state.tasks },
+    error: state.loadError,
     isPending: false,
-    refresh: vi.fn(),
+    refresh: state.refresh,
   })) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -251,6 +250,30 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("retries the task list from a load error", async () => {
+    setup();
+    state.loadError = "Workstation unreachable";
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByRole("alert")).toHaveTextContent(state.loadError);
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(state.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("keeps unbroken task text clear of the switch and actions menu", async () => {
+    setup();
+    const title = "assembly".repeat(25);
+    state.tasks = [{ ...task, title, prompt: title, lastRunError: title, lastRunStatus: "failed" }];
+    await using screen = await render(<ScheduledTasksSettings />);
+    const toggle = screen.getByRole("switch", { name: `Enable ${title}` }).element();
+    const row = toggle.closest<HTMLElement>('[data-slot="settings-row"]')!;
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    (toggle as HTMLElement).focus();
+    await userEvent.tab();
+    await expect
+      .element(screen.getByRole("button", { name: `Actions for ${title}` }))
+      .toHaveFocus();
+  });
+
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(

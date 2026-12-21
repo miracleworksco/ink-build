@@ -71,12 +71,15 @@ export function useInkExplodeController({
     const show = (factor: number) => {
       shown = factor;
       const revision = viewport.bundleRevision ?? null;
-      if (factor > 0 && (!vectors || vectorsRevision !== revision)) {
+      // Keep directions fixed through a drag, then let the next expansion sample the new pose.
+      if (factor === 0) {
+        vectors = null;
+      } else if (!vectors || vectorsRevision !== revision) {
         const instances = readExplodeInstances(viewport);
         vectors = instances ? explodeVectors(instances) : null;
         vectorsRevision = revision;
       }
-      setShownExplosion(viewport, vectors && factor > 0 ? { vectors, factor, revision } : null);
+      setShownExplosion(viewport, vectors ? { vectors, factor, revision } : null);
       syncPartOverrides(refs);
     };
     const easeTo = (target: number, animate: boolean) => {

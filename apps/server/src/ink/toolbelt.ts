@@ -48,7 +48,7 @@ export interface InkToolbeltEnv {
   readonly runtimeMode?: InkRuntimeMode;
 }
 
-const WINDOWS_EXE_EXTENSIONS = [".exe", ".cmd", ".bat"] as const;
+export const WINDOWS_EXE_EXTENSIONS = [".exe", ".cmd", ".bat"] as const;
 
 export function stripSurroundingQuotes(value: string): string {
   const trimmed = value.trim();
@@ -62,7 +62,7 @@ export function stripSurroundingQuotes(value: string): string {
   return trimmed;
 }
 
-function hasWindowsExeExtension(candidate: string): boolean {
+export function hasWindowsExeExtension(candidate: string): boolean {
   const lower = candidate.toLowerCase();
   return WINDOWS_EXE_EXTENSIONS.some((ext) => lower.endsWith(ext)) || lower.endsWith(".ps1");
 }
@@ -159,7 +159,7 @@ function candidateInkRoots(...seeds: (string | null)[]): string[] {
     roots.push(resolved);
   };
 
-  // Walk upward from projectDir, cwd, and binary locations looking for a directory that holds `ink/` or `plugins/`.
+  // Walk upward from projectDir, cwd, and binary locations looking for `plugins/`, `catalog/` or an Ink checkout.
   for (const seed of new Set(seeds)) {
     if (!seed) continue;
     let cur = isDir(seed) ? NodePath.resolve(seed) : NodePath.dirname(NodePath.resolve(seed));
@@ -266,7 +266,7 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
   const env = input.env ?? process.env;
   const homeDir = input.homeDir ?? NodeOS.homedir();
 
-  // 1. Resolve PATH + INK_BIN
+  // PATH + INK_BIN
   const rawPathEnv = env.PATH ?? (platform === "win32" ? env.Path : undefined);
   const initialPathDirs = splitDelimited(rawPathEnv, delimiter);
   const explicitInkBin = env.INK_BIN ? stripSurroundingQuotes(env.INK_BIN) || null : null;
@@ -274,7 +274,7 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
     resolveExecutablePath(input.inkCli, platform) ??
     resolveExecutablePath(explicitInkBin, platform);
   const engineIsInkCli = input.inkEngineBin !== null && isInkCliBinaryName(input.inkEngineBin);
-  if (!inkBin && input.inkEngineBin && engineIsInkCli) {
+  if (!inkBin && engineIsInkCli) {
     inkBin = resolveExecutablePath(input.inkEngineBin, platform);
   }
   inkBin ??= siblingInkCli(input.inkEngineBin, platform);
@@ -317,7 +317,7 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
     ]),
   ];
 
-  // 2. Resolve INK_PATH (preserve explicit user entries, append discovered catalog dir if missing)
+  // INK_PATH (preserve explicit user entries, append discovered catalog dir if missing)
   const inkPathEntries: string[] = [];
   const seenInkPath = new Set<string>();
   const addInkPath = (dir: string) => {
@@ -338,7 +338,7 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
     addInkPath(NodePath.join(homeDir, ".ink", "catalog"));
   }
 
-  // 3. Resolve INK_PLUGINS (explicit -> exe sibling plugins -> ~/.ink/plugins -> graduated checkout plugins)
+  // INK_PLUGINS (explicit -> exe sibling plugins -> ~/.ink/plugins -> graduated checkout plugins)
   const pluginManifests: string[] = [];
   const seenPluginNames = new Set<string>();
   const seenManifestPaths = new Set<string>();
@@ -408,7 +408,7 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
     NodePath.join(homeDir, ".ink", repoSkill),
   ].find((candidate) => candidate && isFile(candidate));
 
-  // 5. Resolve INK_BUILDER_ALTITUDE (explicit env override -> active Shop Profile -> adaptive)
+  // INK_BUILDER_ALTITUDE (explicit env override -> active Shop Profile -> adaptive)
   let builderAltitude: BuilderAltitude = DEFAULT_BUILDER_ALTITUDE;
   const explicitAltitude = env.INK_BUILDER_ALTITUDE?.trim();
   if (isBuilderAltitude(explicitAltitude)) {

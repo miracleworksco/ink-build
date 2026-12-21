@@ -1,11 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Builds temp project folders with reference files on disk.
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { createTempDirTracker, writeTestFile as write } from "../testHelpers.ts";
+import { createTempDirTracker, ownerSession, writeTestFile as write } from "../testHelpers.ts";
 import { handleReferenceFile, handleReferenceList } from "./referenceRoutes.ts";
 import type { InkHttpDeps } from "./shared.ts";
 
@@ -23,7 +25,7 @@ function trySymlink(target: string, link: string): boolean {
 
 const authedDeps = (authenticated: boolean): Pick<InkHttpDeps, "auth"> => ({
   auth: {
-    getSessionState: () => Effect.succeed({ authenticated }),
+    getSessionState: () => Effect.succeed(authenticated ? ownerSession : { authenticated }),
   } as unknown as InkHttpDeps["auth"],
 });
 
@@ -97,6 +99,34 @@ describe("GET /api/ink/reference", () => {
     }),
   );
 
+  it.effect("ignores a symlinked reference/ directory or escaping file symlink when listing", () =>
+    Effect.gen(function* () {
+      const proj = makeTempDir();
+      const outside = makeTempDir();
+      const secret = write(outside, "secret.png", "SHHH");
+      const refLink = NodePath.join(proj, "reference");
+      if (!trySymlink(outside, refLink)) return;
+      const listRes = yield* handleReferenceList(
+        authedDeps(true),
+        mkRequest(`/api/ink/reference?root=${encodeURIComponent(proj)}`),
+      );
+      expect(listRes.status).toBe(200);
+      expect(yield* readJson(listRes)).toEqual({ files: [] });
+
+      // Also verify an escaping file symlink inside a real tdp/ folder is omitted from listings.
+      write(proj, "tdp/local.png", "OK");
+      const fileLink = NodePath.join(proj, "tdp", "escape.png");
+      if (!trySymlink(secret, fileLink)) return;
+      const listRes2 = yield* handleReferenceList(
+        authedDeps(true),
+        mkRequest(`/api/ink/reference?root=${encodeURIComponent(proj)}`),
+      );
+      expect(listRes2.status).toBe(200);
+      const body = (yield* readJson(listRes2)) as { files: Array<{ relPath: string }> };
+      expect(body.files.map((f) => f.relPath)).toEqual(["tdp/local.png"]);
+    }),
+  );
+
   it.effect("returns an empty list for a non-existent root (no leak of existence)", () =>
     Effect.gen(function* () {
       const response = yield* handleReferenceList(
@@ -127,6 +157,7 @@ describe("GET /api/ink/reference/file", () => {
       expect(headers["content-type"]).toContain("image/png");
       expect(headers["content-disposition"]).toContain('inline; filename="sheet.png"');
       expect(headers["cache-control"]).toBe("no-store");
+      expect(headers["x-content-type-options"]).toBe("nosniff");
       const body = yield* readBytes(response);
       expect(new TextDecoder().decode(body)).toBe("PNGDATA");
     }),
@@ -148,6 +179,28 @@ describe("GET /api/ink/reference/file", () => {
       expect(response.headers["content-type"]).toContain("application/pdf");
       expect(response.headers["content-disposition"]).toContain("inline");
       expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    }),
+  );
+
+  it.effect("serves a file whose name is not Latin-1 with a header Node can send", () =>
+    Effect.gen(function* () {
+      const proj = makeTempDir();
+      write(proj, "reference/图纸 (rev\u00e9).pdf", "%PDF");
+      const response = yield* handleReferenceFile(
+        authedDeps(true),
+        mkRequest(
+          `/api/ink/reference/file?root=${encodeURIComponent(proj)}&path=${encodeURIComponent(
+            "reference/图纸 (rev\u00e9).pdf",
+          )}`,
+        ),
+      );
+      expect(response.status).toBe(200);
+      const disposition = String(response.headers["content-disposition"]);
+      // Node refuses to write a header with characters outside Latin-1, answering 500.
+      expect(() => NodeHttp.validateHeaderValue("content-disposition", disposition)).not.toThrow();
+      expect(disposition).toBe(
+        "inline; filename=\"__ (rev_).pdf\"; filename*=UTF-8''%E5%9B%BE%E7%BA%B8%20%28rev%C3%A9%29.pdf",
+      );
     }),
   );
 
@@ -251,6 +304,58 @@ describe("GET /api/ink/reference/file", () => {
         ),
       );
       expect(response.status).toBe(404);
+    }),
+  );
+
+  it.effect("rejects a symlinked reference/ directory that points outside the project root", () =>
+    Effect.gen(function* () {
+      const proj = makeTempDir();
+      const outside = makeTempDir();
+      write(outside, "secret.pdf", "%PDF-secret");
+      const refLink = NodePath.join(proj, "reference");
+      if (!trySymlink(outside, refLink)) return;
+      const response = yield* handleReferenceFile(
+        authedDeps(true),
+        mkRequest(
+          `/api/ink/reference/file?root=${encodeURIComponent(proj)}&path=${encodeURIComponent(
+            "reference/secret.pdf",
+          )}`,
+        ),
+      );
+      expect(response.status).toBe(404);
+    }),
+  );
+
+  it.effect("rejects Windows drive-relative paths and unreadable reference files cleanly", () =>
+    Effect.gen(function* () {
+      const proj = makeTempDir();
+      const target = write(proj, "reference/locked.png", "PNG");
+      const driveRes = yield* handleReferenceFile(
+        authedDeps(true),
+        mkRequest(
+          `/api/ink/reference/file?root=${encodeURIComponent(proj)}&path=${encodeURIComponent(
+            "C:reference/locked.png",
+          )}`,
+        ),
+      );
+      expect(driveRes.status).toBe(404);
+
+      if (HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0) {
+        NodeFS.chmodSync(target, 0o000);
+        try {
+          const lockedRes = yield* handleReferenceFile(
+            authedDeps(true),
+            mkRequest(
+              `/api/ink/reference/file?root=${encodeURIComponent(proj)}&path=${encodeURIComponent(
+                "reference/locked.png",
+              )}`,
+            ),
+          );
+          expect(lockedRes.status).toBe(404);
+        } finally {
+          NodeFS.chmodSync(target, 0o600);
+        }
+      }
     }),
   );
 

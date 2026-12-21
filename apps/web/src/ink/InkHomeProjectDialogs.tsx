@@ -121,13 +121,14 @@ function NewProjectForm({
     const isCurrent = () => generation === formGeneration.current;
     void work(isCurrent)
       .then(async (request) => {
-        if (request === null) return;
+        if (request === null || !isCurrent()) return;
         try {
           await onOpen(request);
           onBusyChange(false);
           onClose();
         } catch (cause) {
-          setError(cause instanceof Error ? cause.message : gt`Couldn’t open that project`);
+          if (isCurrent())
+            setError(cause instanceof Error ? cause.message : gt`Couldn’t open that project`);
         }
       })
       .finally(() => {
@@ -136,11 +137,10 @@ function NewProjectForm({
       });
   };
 
-  const effectiveParent =
-    showLocation && customParentDir !== null
-      ? customParentDir.trim()
-      : (defaults?.defaultParentDir ?? null);
+  const parentOverride = showLocation ? customParentDir?.trim() || undefined : undefined;
+  const effectiveParent = parentOverride ?? defaults?.defaultParentDir;
   const folder = projectFolderName(name);
+  const invalidName = name.length > 0 && !folder;
   const preview =
     effectiveParent && folder
       ? abbreviateHome(joinPath(effectiveParent, folder), defaults?.homeDir)
@@ -156,10 +156,6 @@ function NewProjectForm({
       setError(gt`Give the project a name.`);
       return;
     }
-    const parentOverride =
-      showLocation && customParentDir !== null && customParentDir.trim().length > 0
-        ? customParentDir.trim()
-        : undefined;
     setTaken(null);
     const newFolder = {
       requestHost,
@@ -176,6 +172,7 @@ function NewProjectForm({
           }));
       return created.then(
         (request) => {
+          if (!isCurrent()) return null;
           setCreatedFolder(request);
           return request;
         },
@@ -204,7 +201,9 @@ function NewProjectForm({
     >
       <DialogHeader>
         <DialogTitle>{example ? <T>Copy to a new project</T> : <T>New project</T>}</DialogTitle>
-        {example ? <DialogDescription>{example.name}</DialogDescription> : null}
+        {example ? (
+          <DialogDescription className="wrap-anywhere">{example.name}</DialogDescription>
+        ) : null}
       </DialogHeader>
       <DialogPanel>
         <div className="flex flex-col gap-3.5">
@@ -215,6 +214,8 @@ function NewProjectForm({
             <Input
               id={`${id}-name`}
               autoFocus
+              aria-invalid={invalidName}
+              aria-describedby={invalidName ? `${id}-name-error` : undefined}
               focusRing="single"
               value={name}
               placeholder={gt`FRC 2026 Robot`}
@@ -224,6 +225,15 @@ function NewProjectForm({
               }}
               onFocus={(event) => event.currentTarget.select()}
             />
+            {invalidName && (
+              <p
+                id={`${id}-name-error`}
+                role="alert"
+                className="text-xs text-destructive-foreground"
+              >
+                {gt`Include at least one letter (A–Z) or number.`}
+              </p>
+            )}
           </div>
           <div className="flex flex-col gap-1.5">
             <button
@@ -247,27 +257,28 @@ function NewProjectForm({
               <T>Custom location</T>
             </button>
             {showLocation ? (
-              <>
-                <Input
-                  aria-label={gt`Parent folder`}
-                  focusRing="single"
-                  value={customParentDir ?? ""}
-                  placeholder={defaults?.defaultParentDir ?? "~/.ink-build/projects"}
-                  onChange={(event) => {
-                    setCustomParentDir(event.currentTarget.value);
-                    edited();
-                  }}
-                />
-                <p className="min-h-4 truncate text-xs text-muted-foreground">
-                  {preview ?? "\u00a0"}
-                </p>
-              </>
+              <Input
+                aria-label={gt`Parent folder`}
+                focusRing="single"
+                value={customParentDir ?? ""}
+                placeholder={defaults?.defaultParentDir ?? "~/.ink-build/projects"}
+                onChange={(event) => {
+                  setCustomParentDir(event.currentTarget.value);
+                  edited();
+                }}
+              />
             ) : null}
+            {preview && <p className="text-xs wrap-anywhere text-muted-foreground">{preview}</p>}
           </div>
         </div>
         {error ? (
-          <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <span className={taken ? "text-muted-foreground" : "text-destructive"}>{error}</span>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm wrap-anywhere"
+          >
+            <span className={taken ? "text-muted-foreground" : "text-destructive-foreground"}>
+              {error}
+            </span>
             {taken ? (
               <Button
                 type="button"
@@ -289,7 +300,13 @@ function NewProjectForm({
         </Button>
         <Button type="submit" disabled={busy || !folder || requestHost === undefined}>
           {busy ? <Spinner size="xs" /> : null}
-          {example ? <T>Copy and open</T> : <T>Create project</T>}
+          {createdFolder && !busy ? (
+            gt`Open project`
+          ) : example ? (
+            <T>Copy and open</T>
+          ) : (
+            <T>Create project</T>
+          )}
         </Button>
       </DialogFooter>
     </form>

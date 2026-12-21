@@ -5,6 +5,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 
 export interface DesktopIpcInvokeEvent {
@@ -161,6 +163,8 @@ export const make = (
                   }
                   return yield* handler();
                 }).pipe(
+                  // Sync calls cannot reject a promise. Let the preload use its missing-value fallback.
+                  Effect.catchCause(() => Effect.logWarning("Synchronous IPC request failed.")),
                   Effect.annotateLogs({ channel }),
                   trace
                     ? Effect.withSpan("desktop.ipc.invokeSync", { attributes: { channel } })
@@ -187,13 +191,16 @@ export const layer = (ipcMain: DesktopIpcMain) =>
     DesktopIpc,
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      // Electron supplies the committed URL. Include the trailing slash to match the entire host.
+      const appRoot = getDesktopUrl((yield* DesktopEnvironment.DesktopEnvironment).isDevelopment);
       return make(ipcMain, (event) =>
         Effect.map(
           electronWindow.main,
           (main) =>
             Option.isSome(main) &&
             main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
+            main.value.webContents.mainFrame === event.senderFrame &&
+            main.value.webContents.mainFrame.url.startsWith(appRoot),
         ),
       );
     }),

@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts";
+import type { InkJointsResponse } from "@t3tools/shared/inkJoints";
 import * as ByteSize from "effect/ByteSize";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,18 +20,30 @@ import { isSameMachineRequest } from "../../auth/utils.ts";
 import { resolveBenchPath } from "../benchStore.ts";
 import { collectInkDiagnostics } from "../diagnostics.ts";
 import { viewerEngineMissing } from "../engine/spawn.ts";
-import { BUNDLE_REVISION_HEADER, ENGINE_INSTANCE_HEADER } from "../engine/types.ts";
-import { canonicalizePath, formatInkError, isPathInsideDir, isRecord } from "../inkUtil.ts";
-import { readJointsModelState, type InkJointsResponse } from "../joints.ts";
+import {
+  BUNDLE_REVISION_HEADER,
+  ENGINE_INSTANCE_HEADER,
+  type InkProxyResult,
+} from "../engine/types.ts";
+import {
+  canonicalizePath,
+  existingPathInside,
+  formatInkError,
+  isDir,
+  isFile,
+  isRecord,
+} from "../inkUtil.ts";
+import { readJointsModelState } from "../joints.ts";
 import { readEngineModel } from "../procurement.ts";
 import { listProjectModels } from "../projectsHome.ts";
 import { settleViewerControlReply } from "../viewerControl.ts";
 import {
+  jsonError,
   NO_STORE,
   proxyResponse,
   queryParams,
-  requireAuthenticatedSession,
-  unauthorized,
+  authorizeSession,
+  writeScope,
   type EngineHandle,
   type InkHttpDeps,
   type Request,
@@ -102,7 +116,47 @@ function parseRecord(text: string): Record<string, unknown> | null {
   }
 }
 
-const openBody = (file: string) => JSON.stringify({ file });
+const openBody = (file: string, request?: Record<string, unknown> | null) =>
+  JSON.stringify({ ...request, file });
+const projectBody = (
+  request: Record<string, unknown> | null,
+  project: string,
+  model: string | null,
+) => JSON.stringify({ ...request, project, ...(model ? { model } : {}) });
+const WINDOWS_DRIVE_RELATIVE = /^[A-Za-z]:(?![\\/])/;
+
+/** Resolve once before forwarding. The engine can be on a different working directory. */
+function resolveProjectPath(
+  root: string | undefined,
+  raw: unknown,
+  label: "Project" | "File" | "Model",
+): string | InkProxyResult {
+  const invalid = (status: number, error: string): InkProxyResult => ({
+    status,
+    contentType: "application/json",
+    body: new TextEncoder().encode(JSON.stringify({ error })),
+  });
+  if (
+    typeof raw !== "string" ||
+    !raw.trim() ||
+    raw.includes("\0") ||
+    WINDOWS_DRIVE_RELATIVE.test(raw)
+  ) {
+    return invalid(400, `Invalid ${label.toLowerCase()} path.`);
+  }
+  const path = NodePath.resolve(root ?? ".", raw);
+  const directory = label === "Project";
+  // Only the unscoped /project route can select a new root.
+  const target = existingPathInside(root ?? path, path, directory);
+  if (
+    raw.split(/[\\/]/).includes("..") ||
+    !target ||
+    !(directory ? isDir(target) : isFile(target))
+  ) {
+    return invalid(403, `${label} path is outside this project or unavailable.`);
+  }
+  return target;
+}
 
 function openModelPathInState(state: Record<string, unknown>, projectRoot: string): string | null {
   if (typeof state.fileAbs === "string" && state.fileAbs.trim()) return state.fileAbs.trim();
@@ -119,8 +173,9 @@ function firstCatalogModelInProject(
   if (!Array.isArray(state.catalog)) return null;
   for (const entry of state.catalog) {
     if (!isRecord(entry) || typeof entry.path !== "string" || !entry.path.trim()) continue;
-    const candidate = NodePath.resolve(projectRoot, entry.path.trim());
-    if (isPathInsideDir(projectRoot, candidate)) return entry.path.trim();
+    const file = resolveProjectPath(projectRoot, entry.path, "File");
+    // Keep the engine's catalog spelling for aliases its selection state keys by path.
+    if (typeof file === "string") return NodePath.resolve(projectRoot, entry.path);
   }
   return null;
 }
@@ -133,30 +188,35 @@ function firstCatalogModelInProject(
 export const switchProject = Effect.fn("ink.http.switchProject")(function* (
   handle: Pick<EngineHandle, "proxyJson">,
   body: string,
+  scopedRoot?: string,
 ) {
-  const switched = yield* handle.proxyJson("POST", "/project", body);
-  if (switched.status !== 200) return switched;
   const request = parseRecord(body);
-  if (typeof request?.project !== "string") return switched;
+  const project = resolveProjectPath(scopedRoot, request?.project, "Project");
+  if (typeof project !== "string") return project;
+  const model = typeof request?.model === "string" ? request.model.trim() : "";
+  const explicitModel = model ? resolveProjectPath(project, model, "Model") : null;
+  if (explicitModel && typeof explicitModel !== "string") return explicitModel;
+  const switched = yield* handle.proxyJson(
+    "POST",
+    "/project",
+    projectBody(request, project, explicitModel),
+  );
+  if (switched.status !== 200) return switched;
   const state = parseRecord(new TextDecoder().decode(switched.body));
   if (!state) return switched;
 
-  const openPath = openModelPathInState(state, request.project);
-  const explicitModel = typeof request.model === "string" ? request.model.trim() : "";
+  const openPath = openModelPathInState(state, project);
   if (explicitModel) {
-    const resolvedExplicit = NodePath.resolve(request.project, explicitModel);
-    if (openPath && canonicalizePath(openPath) === canonicalizePath(resolvedExplicit)) {
+    if (openPath && canonicalizePath(openPath) === explicitModel) {
       return switched;
     }
     const opened = yield* handle.proxyJson("POST", "/open", openBody(explicitModel));
     return opened.status === 200 ? opened : switched;
   }
 
-  if (request.autoOpen === false) return switched;
-  if (openPath && isPathInsideDir(request.project, openPath)) return switched;
-  const primary =
-    listProjectModels(request.project)[0]?.path ??
-    firstCatalogModelInProject(state, request.project);
+  if (request?.autoOpen === false) return switched;
+  if (openPath && existingPathInside(project, openPath)) return switched;
+  const primary = listProjectModels(project)[0]?.path ?? firstCatalogModelInProject(state, project);
   if (!primary) return switched;
   const opened = yield* handle.proxyJson("POST", "/open", openBody(primary));
   return opened.status === 200 ? opened : switched;
@@ -169,8 +229,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
     const result = yield* handle.proxyJson("GET", "/state");
     if (result.status === 200) {
       const status = handle.status();
@@ -193,8 +253,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
     const sameMachine = isSameMachineRequest(request);
     const result = yield* handle.proxyJson(
       "GET",
@@ -220,10 +280,10 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
       acceptsGzip(acceptEncoding) &&
       isPlainBundleFrame(result.body)
     ) {
-      const compressed = yield* Effect.tryPromise({
-        try: () => gzipAsync(result.body, { level: 1 }),
-        catch: () => result.body,
-      }).pipe(Effect.orElseSucceed(() => null));
+      // A failed compression falls through to the uncompressed body below.
+      const compressed = yield* Effect.promise(() =>
+        gzipAsync(result.body, { level: 1 }).catch(() => null),
+      );
       if (compressed) {
         return HttpServerResponse.uint8Array(new Uint8Array(compressed), {
           status: 200,
@@ -248,14 +308,11 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
     const stream = yield* handle.openEventsStream();
     if (!stream) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: handle.status().reason ?? "ink-engine is not available" },
-        { status: 503, headers: NO_STORE },
-      );
+      return jsonError(503, handle.status().reason ?? "ink-engine is not available");
     }
     return HttpServerResponse.stream(stream, {
       contentType: "text/event-stream",
@@ -270,8 +327,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
     const status = handle.status();
     return HttpServerResponse.jsonUnsafe(
       { ...status, viewerMissing: viewerEngineMissing(status) },
@@ -283,15 +340,15 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, AuthDiagnosticsReadScope);
+    if (denied) return denied;
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     const now = yield* DateTime.now;
     const generatedAt = DateTime.formatIso(now);
     const report = yield* Effect.tryPromise({
       try: () =>
         collectInkDiagnostics({
-          snapshot: handle.getDiagnosticsSnapshot(),
+          snapshot: { status: handle.status() },
           toolbelt: handle.getToolbelt(),
           cwd: handle.projectRoot || config.cwd,
           platform,
@@ -316,8 +373,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
     const nextStatus = yield* handle.restart();
     return HttpServerResponse.jsonUnsafe(nextStatus, { headers: NO_STORE });
   });
@@ -327,8 +384,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
     const result = yield* handle.proxyJson("GET", "/state");
     const unavailable = (error: string): InkJointsResponse => ({
       ok: false,
@@ -357,9 +414,10 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handle: EngineHandle,
     request: Request,
     subpath: string,
+    scopedRoot?: string,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
     if (subpath === "/viewer-control-reply") {
       const text = yield* request.text.pipe(Effect.orElseSucceed(() => "{}"));
       const settled = settleViewerControlReply(parseRecord(text));
@@ -379,11 +437,22 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
       );
     }
     const body = yield* request.text.pipe(Effect.orElseSucceed(() => "{}"));
-    return proxyResponse(
-      yield* subpath === "/project"
-        ? switchProject(handle, body)
-        : handle.proxyJson("POST", subpath, body),
-    );
+    if (subpath === "/project")
+      return proxyResponse(yield* switchProject(handle, body, scopedRoot));
+    if (subpath === "/open") {
+      const parsed = parseRecord(body);
+      let root = scopedRoot;
+      if (!root) {
+        // The default engine may have switched away from the folder it started in.
+        const state = yield* handle.proxyJson("GET", "/state");
+        if (state.status !== 200) return proxyResponse(state);
+        root = readEngineModel(new TextDecoder().decode(state.body)).project ?? handle.projectRoot;
+      }
+      const file = resolveProjectPath(root, parsed?.file, "File");
+      if (typeof file !== "string") return proxyResponse(file);
+      return proxyResponse(yield* handle.proxyJson("POST", "/open", openBody(file, parsed)));
+    }
+    return proxyResponse(yield* handle.proxyJson("POST", subpath, body));
   });
 
   return {

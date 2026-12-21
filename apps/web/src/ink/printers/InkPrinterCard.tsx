@@ -8,9 +8,9 @@ import { busyStates, type Printer } from "./useInkPrinters";
 const tones: Record<string, string> = {
   running: "bg-info",
   prepare: "bg-info",
-  idle: "bg-success",
-  finish: "bg-success",
-  pause: "bg-warning",
+  idle: "bg-success-foreground",
+  finish: "bg-success-foreground",
+  pause: "bg-warning-foreground",
   failed: "bg-destructive",
 };
 
@@ -45,9 +45,9 @@ export function Status({
     <span className={cn("flex min-w-0 items-center gap-1.5 tabular-nums", className)}>
       <span
         aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", tones[p.state] ?? "bg-muted-foreground/50")}
+        className={cn("size-1.5 shrink-0 rounded-full", tones[p.state] ?? "bg-muted-foreground")}
       />
-      <span className="truncate">
+      <span className="wrap-anywhere">
         {label}
         {withPercent && busyStates.includes(p.state) && percent !== undefined
           ? ` · ${percent}%`
@@ -84,7 +84,7 @@ export function Progress({ printer: p, className }: { printer: Printer; classNam
       <span
         className={cn(
           "block h-full rounded-full transition-[width] duration-700",
-          p.state === "pause" ? "bg-warning" : "bg-info",
+          p.state === "pause" ? "bg-warning-foreground" : "bg-info",
         )}
         style={{ width: percent + "%" }}
       />
@@ -116,17 +116,19 @@ export function InkPrinterCard({ printer: p, open }: { printer: Printer; open: (
           <InkPrinterArt model={p.model} active={busy} className="size-12" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate text-sm font-medium text-foreground/90">{p.name}</span>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Status printer={p} className="flex-1" />
+          <span className="line-clamp-2 wrap-anywhere text-sm font-medium text-foreground/90">
+            {p.name}
+          </span>
+          <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            <Status printer={p} />
             {busy && <Remaining minutes={p.mc_remaining_time} />}
             {(p.state === "idle" || p.state === "finish") && p.prepared && (
-              <span className="shrink-0 font-medium text-info">{gt`Print ready`}</span>
+              <span className="font-medium text-info-foreground">{gt`Print ready`}</span>
             )}
           </span>
           {busy && <Progress printer={p} />}
         </span>
-        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
     </li>
   );

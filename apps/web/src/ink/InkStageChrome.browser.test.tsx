@@ -1069,7 +1069,7 @@ describe("Ink Build viewer chrome", () => {
     }
   });
 
-  it("frames on a bare F and goes home on a bare H, never from Shift, repeats or the scrubber", async () => {
+  it("frames on a bare F and goes home on a bare H, never from modifiers, repeats or the scrubber", async () => {
     const frameSelection = vi.fn();
     const resetView = vi.fn();
     const store = useInkViewerStore.getState();
@@ -1088,6 +1088,7 @@ describe("Ink Build viewer chrome", () => {
       expect(resetView).toHaveBeenCalledOnce();
 
       await userEvent.keyboard("{Shift>}F{/Shift}{Shift>}H{/Shift}");
+      await userEvent.keyboard("{Control>}f{/Control}{Meta>}f{/Meta}{Alt>}h{/Alt}");
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", repeat: true }));
       expect(frameSelection).toHaveBeenCalledOnce();
       expect(resetView).toHaveBeenCalledOnce();

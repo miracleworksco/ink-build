@@ -12,7 +12,7 @@ import { INK_UI_FEATURES } from "./features";
 /** Heavy local builds can stall the server's event loop for a few seconds; that is not an outage. */
 export const LOCAL_INK_RECONNECT_WARNING_GRACE_MS = 6_000;
 
-export function reconnectWarningGraceMs(isLocalEnvironment: boolean, inkBranding: boolean): number {
+function reconnectWarningGraceMs(isLocalEnvironment: boolean, inkBranding: boolean): number {
   return inkBranding && isLocalEnvironment
     ? LOCAL_INK_RECONNECT_WARNING_GRACE_MS
     : ENVIRONMENT_RECONNECT_WARNING_GRACE_MS;

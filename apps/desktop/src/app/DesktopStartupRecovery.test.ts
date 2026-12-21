@@ -184,3 +184,73 @@ it.effect("installs the build the update action downloaded, not the one it offer
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
+
+it.effect("absorbs loadURL rejections during recovery window re-renders", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const rendered = yield* Deferred.make<void>();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      const recovery = {
+        isDestroyed: () => false,
+        loadURL: () => {
+          Deferred.doneUnsafe(rendered, Effect.void);
+          return Promise.reject(new Error("ERR_ABORTED (-3) loading data URL"));
+        },
+        once: () => {},
+        webContents: { setWindowOpenHandler: () => {}, on: () => {} },
+      } as unknown as Electron.BrowserWindow;
+      const state = yield* DesktopState.DesktopState;
+      yield* listen.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              appVersion: "0.1.3",
+              logDir: "/task/logs",
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            Layer.succeed(ElectronApp.ElectronApp, {
+              on: () => Effect.void,
+            } as unknown as ElectronApp.ElectronApp["Service"]),
+            Layer.succeed(
+              ElectronShell.ElectronShell,
+              {} as ElectronShell.ElectronShell["Service"],
+            ),
+            Layer.succeed(ElectronTheme.ElectronTheme, {
+              shouldUseDarkColors: Effect.succeed(false),
+            } as ElectronTheme.ElectronTheme["Service"]),
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedNone,
+              create: () => Effect.succeed(recovery),
+              reveal: () => Effect.void,
+            } as unknown as ElectronWindow.ElectronWindow["Service"]),
+            Layer.succeed(DesktopUpdates.DesktopUpdates, {
+              subscribe: Effect.succeed({
+                latest: updateState({ status: "up-to-date" }),
+                changes: Stream.empty,
+              }),
+              check: () => Effect.void,
+            } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
+          ),
+        ),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          process.removeListener("unhandledRejection", onUnhandled);
+        }),
+      );
+      yield* SubscriptionRef.set(state.primaryBackendStartup, {
+        _tag: "Failing",
+        reason: "Server failed before readiness",
+        kind: "generic",
+        output: "Failure details",
+      });
+      yield* Deferred.await(rendered);
+      yield* Effect.yieldNow;
+      yield* Effect.promise(() => Promise.resolve());
+      expect(unhandled).toEqual([]);
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);

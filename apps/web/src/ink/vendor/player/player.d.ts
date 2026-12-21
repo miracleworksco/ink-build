@@ -58,6 +58,10 @@ export declare class WebGpuPlayer extends PlayerScene {
         tier: QualityTier;
         resolved: ResolvedQualityTier;
     }) => void) | null): void;
+    /** Re-present the retained picture and copy it before WebGPU releases the
+     * canvas texture. This includes the final sharpening at full device size,
+     * without stopping playback or changing the camera for an inspection. */
+    captureCanvasPng(): Promise<Blob>;
     capturePng(options?: {
         width?: number;
         height?: number;

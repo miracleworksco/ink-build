@@ -1,4 +1,9 @@
 /** Auth, proxying, payload signing and engine-context helpers shared by every Ink HTTP route module. */
+import {
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,8 +22,10 @@ import {
 import { resolveBenchPath } from "../benchStore.ts";
 import type { ExportBridge } from "../export.ts";
 import type * as InkEngineService from "../InkEngineService.ts";
+import { resolveInkCloudAuth, resolveInkCloudConfig, type InkCloudConfig } from "../inkCloud.ts";
 import { inkSourceIdentity, isRecord, type RunCli } from "../inkUtil.ts";
 import type { InkCloudHttpOptions } from "./cloudRoutes.ts";
+import type { InkShareHttpOptions } from "./shareRoutes.ts";
 import type { JointsLoader } from "../joints.ts";
 import { readOverlayScene, type OverlayBridge, type OverlayContext } from "../overlays.ts";
 import {
@@ -50,6 +57,7 @@ export interface InkHttpOptions {
   /** Optional background prewarm concurrency cap for model thumbnails (used by tests). */
   readonly thumbnailPrewarmMaxConcurrent?: number;
   readonly cloud?: InkCloudHttpOptions;
+  readonly share?: InkShareHttpOptions;
 }
 
 /** Everything the route modules need, resolved once when the HTTP layer is built. */
@@ -91,14 +99,59 @@ export const etagMatches = (request: Request, etag: string) =>
 
 export const unauthorized = () => HttpServerResponse.empty({ status: 401 });
 
-export const requireAuthenticatedSession = Effect.fn("ink.http.requireAuth")(function* (
+/** A POST's JSON body; null for other methods or an unreadable body. */
+export const readPostJson = (request: Request): Effect.Effect<unknown> =>
+  request.method === "POST"
+    ? request.json.pipe(Effect.orElseSucceed(() => null))
+    : Effect.succeed(null);
+
+/** The caller's Ink Cloud credential and config; a per-request sign-in implies an Ink account. */
+export function resolveRequestCloud(
+  request: Request,
+  options: {
+    readonly resolveCloud?: () => InkCloudConfig | null;
+    readonly env?: Readonly<Record<string, string | undefined>>;
+  },
+) {
+  const cloudAuth = resolveInkCloudAuth(request, options.env);
+  const cloud = options.resolveCloud
+    ? options.resolveCloud()
+    : resolveInkCloudConfig(
+        options.env,
+        cloudAuth.source === "token" ? { inkAccountConfigured: true } : undefined,
+      );
+  return { cloudAuth, cloud };
+}
+
+/**
+ * The permission a request needs beyond a session: none for a read, `scope` (by default
+ * `orchestration:operate`, as the agent RPCs require) for anything that changes, spends or
+ * publishes something.
+ */
+export const writeScope = (
+  request: Request,
+  scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
+): AuthEnvironmentScope | null =>
+  request.method === "GET" || request.method === "HEAD" ? null : scope;
+
+/**
+ * Null once the request's session holds `scope` (any session when null); otherwise the answer to
+ * send instead: 401 without a session, 403 when the session (a read-only agent, say) lacks it.
+ */
+export const authorizeSession = Effect.fn("ink.http.authorizeSession")(function* (
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
   request: Request,
+  scope: AuthEnvironmentScope | null,
 ) {
   const session = yield* auth
     .getSessionState(request)
     .pipe(Effect.orElseSucceed(() => ({ authenticated: false as const })));
-  return session.authenticated;
+  if (!session.authenticated) return unauthorized();
+  if (scope === null || sessionGrantsScope(session, scope)) return null;
+  return HttpServerResponse.jsonUnsafe(
+    { error: "This session doesn't have permission for that.", requiredPermission: scope },
+    { status: 403, headers: NO_STORE },
+  );
 });
 
 /**
@@ -112,6 +165,8 @@ export const requireSignedAssetParam = Effect.fn("ink.http.requireSignedAssetPar
     readonly param: string;
     readonly scope: InkAssetScope;
     readonly projectId: string | null;
+    /** What a session needs to fetch it unsigned; any session when omitted. */
+    readonly sessionScope?: AuthEnvironmentScope;
   },
 ) {
   const query = queryParams(request);
@@ -124,7 +179,7 @@ export const requireSignedAssetParam = Effect.fn("ink.http.requireSignedAssetPar
       return key;
     }
   }
-  return (yield* requireAuthenticatedSession(deps.auth, request)) ? key : unauthorized();
+  return (yield* authorizeSession(deps.auth, request, expected.sessionScope ?? null)) ?? key;
 });
 
 export function proxyResponse(result: InkEngineService.InkProxyResult) {
@@ -135,8 +190,22 @@ export function proxyResponse(result: InkEngineService.InkProxyResult) {
   });
 }
 
-export function overlayBadRequest(error: string) {
-  return HttpServerResponse.jsonUnsafe({ error }, { status: 400, headers: NO_STORE });
+/** A single URL path segment, decoded; empty when it is missing, nested or malformed. */
+export function decodeSingleSegment(raw: string): string {
+  if (!raw || raw.includes("/")) return "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return "";
+  }
+}
+
+/** `{ error }`, with an optional machine-readable `code`, as a never-cached JSON response. */
+export function jsonError(status: number, error: string, code?: string) {
+  return HttpServerResponse.jsonUnsafe(code ? { error, code } : { error }, {
+    status,
+    headers: NO_STORE,
+  });
 }
 
 /** A JSON bridge answer as a never-cached response. */
@@ -249,7 +318,7 @@ export const signCustomPartThumbnailsInPayload = Effect.fn("ink.http.signCustomP
             ? rec.instance_paths.find(
                 (path): path is string =>
                   typeof path === "string" &&
-                  /^[A-Za-z0-9._:/ -]{1,160}$/.test(path) &&
+                  /^[A-Za-z0-9._:/][A-Za-z0-9._:/ -]{0,159}$/.test(path) &&
                   !path.includes(".."),
               )
             : undefined;
@@ -315,19 +384,16 @@ export const signExportUrlsInPayload = Effect.fn("ink.http.signExportUrls")(func
   return clone;
 });
 
-/** Projects Home routes: authenticated, JSON in and out, never cached. */
+/** Projects Home routes: a session holding `scope` (any, when null), JSON in and out, never cached. */
 export const homeHandler = Effect.fn("ink.http.home")(function* (
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  scope: AuthEnvironmentScope | null,
   run: (body: unknown) => Effect.Effect<BridgeAnswer>,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const authenticated = yield* requireAuthenticatedSession(auth, request);
-  if (!authenticated) {
-    return unauthorized();
-  }
-  const body =
-    request.method === "POST" ? yield* request.json.pipe(Effect.orElseSucceed(() => null)) : null;
-  return answerResponse(yield* run(body));
+  const denied = yield* authorizeSession(auth, request, scope);
+  if (denied) return denied;
+  return answerResponse(yield* run(yield* readPostJson(request)));
 });
 
 /** Parses `/api/ink/p/:projectId/<rest>` into `{ projectId, subPath }`, or null if malformed. */

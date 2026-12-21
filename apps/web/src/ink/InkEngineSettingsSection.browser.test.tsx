@@ -10,6 +10,7 @@ const viewer = vi.hoisted(() => ({
   environmentId: null as string | null,
   electronics: null as unknown,
   engine: {} as Record<string, unknown>,
+  checkCount: 0,
   /** While true, each diagnostics run waits until the test releases it. */
   hold: false,
   release: [] as Array<() => void>,
@@ -64,6 +65,16 @@ vi.mock("./inkDiagnostics", async (importOriginal) => ({
       serverDiagnostics: {
         generatedAt: "2026-12-09T00:00:00.000Z",
         overallStatus: "healthy",
+        doctor: {
+          report: {
+            checks: Array.from({ length: viewer.checkCount }, (_, i) => ({
+              id: String(i),
+              name: `Check ${i + 1}`,
+              status: "pass",
+              summary: "OK",
+            })),
+          },
+        },
         engine: {
           available: true,
           bootState: "ready",
@@ -103,6 +114,24 @@ it("keeps healthy engine, viewport and installed plugins quiet", async () => {
   await expect.element(screen.getByText("Electronics / PCB")).toBeVisible();
   expect(screen.getByText(/Available locally|Healthy|Ready|Connected/).elements()).toHaveLength(0);
   expect(screen.getByText(INSTALL).query()).toBeNull();
+});
+
+it("shows the check count in Details as diagnostics change", async ({ onTestFinished }) => {
+  viewer.electronics = electronics("local");
+  onTestFinished(() => {
+    viewer.checkCount = 0;
+  });
+  await using screen = await render(<InkEngineSettingsSection />);
+  const details = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(details("Details")).toBeVisible();
+
+  viewer.checkCount = 1;
+  await screen.getByRole("button", { name: "Re-run checks" }).click();
+  await expect.element(details("Details and 1 check")).toBeVisible();
+
+  viewer.checkCount = 2;
+  await screen.getByRole("button", { name: "Re-run checks" }).click();
+  await expect.element(details("Details and 2 checks")).toBeVisible();
 });
 
 it("copies the displayed diagnostics and confirms the write", async () => {
@@ -194,6 +223,8 @@ it("holds Restart while checks run, and settles a restart once its follow-up che
   await restartButton.click();
   await expect.element(screen.getByRole("button", { name: "Restarting…" })).toBeDisabled();
   expect(restart).toHaveBeenCalledOnce();
+  expect(screen.getByText("Stopped").query()).toBeNull();
+  expect(screen.getByText("The engine didn't start.").query()).toBeNull();
   viewer.engine = {};
   viewer.hold = false;
   await expect.poll(() => viewer.release.length).toBe(1);

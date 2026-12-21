@@ -11,14 +11,6 @@ import type { InkToolbeltEnv } from "../toolbelt.ts";
 const STDERR_RING_BUFFER_LINES = 80;
 const MAX_STDERR_LINE_LENGTH = 500;
 
-export class InkEngineError extends Schema.TaggedError<InkEngineError>()("InkEngineError", {
-  reason: Schema.String,
-}) {
-  override get message(): string {
-    return this.reason;
-  }
-}
-
 export class InkEngineStartupError extends Schema.TaggedError<InkEngineStartupError>()(
   "InkEngineStartupError",
   {
@@ -116,7 +108,6 @@ export interface InkProjectEngineHandle {
   readonly projectRoot: string;
   readonly status: () => InkEngineStatus;
   readonly getToolbelt: () => InkToolbeltEnv;
-  readonly getDiagnosticsSnapshot: () => InkEngineDiagnosticsSnapshot;
   readonly probeEngineJson: (
     subpath: string,
     timeoutMs?: number,
@@ -182,7 +173,6 @@ export interface SpawnInkEngineOptions {
   readonly startupTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly logicalCores?: number;
-  readonly cwd?: string;
   readonly stderrBuffer?: StderrRingBuffer;
   readonly extraArgs?: readonly string[];
   readonly includeInitialModel?: boolean;
@@ -195,7 +185,6 @@ export interface SpawnInkEngineOptions {
 export interface SpawnedInkEngine {
   readonly child: NodeChildProcess.ChildProcess | null;
   readonly endpoint: InkEngineEndpoint;
-  readonly stderrBuffer?: StderrRingBuffer;
   readonly stop?: () => void;
 }
 
@@ -211,7 +200,6 @@ export interface InkEnginePoolOptions {
   readonly defaultProject: string;
   readonly spawnEngine: SpawnInkEngineFn | null;
   readonly platform?: NodeJS.Platform;
-  readonly binaryPath?: string | null;
   readonly getBinaryPath?: () => string | null;
   readonly rediscoverBinary?: () => SpawnInkEngineFn | null;
   readonly unavailableReason?: string | null;
@@ -219,7 +207,8 @@ export interface InkEnginePoolOptions {
   readonly getToolbelt?: () => InkToolbeltEnv;
   readonly onEndpointStarted?: (endpoint: InkEngineEndpoint, isDefault: boolean) => void;
   readonly idleReapMs?: number;
+  readonly proxyTimeoutMs?: number;
+  readonly eventsConnectTimeoutMs?: number;
   readonly now?: () => number;
-  readonly runtimeMode?: InkRuntimeMode;
   readonly getRuntimeMode?: () => InkRuntimeMode;
 }

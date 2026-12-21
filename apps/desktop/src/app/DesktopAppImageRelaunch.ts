@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 // already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
 // -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
 export const CLOSE_INHERITED_FDS_THEN_EXEC =
-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
+  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec -- "$@"';
 
 // Electron's relauncher drops the mount. Wait for the single-instance lock
 // to be released, then start the original image with a fresh set of descriptors.

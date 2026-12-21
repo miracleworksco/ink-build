@@ -9,13 +9,14 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
-const makeWindow = () => {
+const makeWindow = (beforeSend?: (url: string) => void) => {
   const sent: Array<string> = [];
   const revealed: Array<unknown> = [];
   const open = () => {
     const webContents = Object.assign(new NodeEvents.EventEmitter(), {
       isDestroyed: () => false,
       send: (channel: string, url: string) => {
+        beforeSend?.(url);
         if (channel === WEB_LINK_OPEN_CHANNEL) sent.push(url);
       },
     });
@@ -78,6 +79,26 @@ describe("DesktopWebLinks", () => {
       yield* webLinks.receive("https://example.com/fourth");
       assert.strictEqual(sent.length, 3);
       assert.strictEqual(revealed.length, 2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("retries undelivered links after the renderer disappears mid-flush", () => {
+    let failed = false;
+    const { sent, layer, close, reopen } = makeWindow((url) => {
+      if (!failed && url.endsWith("/second")) {
+        failed = true;
+        throw new Error("Object has been destroyed");
+      }
+    });
+    return Effect.gen(function* () {
+      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      const links = ["first", "second", "third"].map((part) => "https://example.com/" + part);
+      for (const link of links) yield* webLinks.receive(link);
+      yield* webLinks.setRendererReady(true);
+      close();
+      reopen();
+      yield* webLinks.setRendererReady(true);
+      assert.deepStrictEqual(sent, links);
     }).pipe(Effect.provide(layer));
   });
 

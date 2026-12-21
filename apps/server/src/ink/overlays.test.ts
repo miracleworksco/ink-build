@@ -13,9 +13,12 @@ import {
   overlayPathSegments,
   parseSolveRequest,
   readOverlayScene,
+  type EngineRequest,
+  type OverlayBridge,
   type OverlayContext,
 } from "./overlays.ts";
-import type { CliRun, RunCli } from "./procurement.ts";
+import type { RunCli } from "./procurement.ts";
+import { cliRun } from "./testHelpers.ts";
 
 describe("formatStudyDescriptors", () => {
   it("labels studies by kind in engine order, naming them when a kind repeats", () => {
@@ -226,7 +229,7 @@ function fakeVerify(report: string | null, code: number, stdout = "") {
     calls.push({ cli, args, cwd: options.cwd });
     const reportPath = args[args.indexOf("--report") + 1];
     if (report !== null && reportPath) NodeFS.writeFileSync(reportPath, report);
-    return { code, stdout, stderr: "", timedOut: false } satisfies CliRun;
+    return cliRun(stdout, code);
   };
   return { run, calls };
 }
@@ -249,6 +252,37 @@ const guarded = (report: string, scene: OverlayContext = ctx) =>
     bundleRevision: scene.bundleRevision,
     sourceFingerprint: scene.sourceFingerprint,
   });
+
+interface VerifyOutcome {
+  readonly status: number;
+  readonly events: ReadonlyArray<Record<string, unknown>>;
+  readonly overlay?: Record<string, unknown>;
+  readonly error?: string;
+  readonly cancelled?: boolean;
+}
+
+/**
+ * Runs `startVerify` to its end. A cached or refused request answers at once; an accepted job ends
+ * in `overlay_ready` (`{ overlay }`) or `overlay_failed` (`{ error, cancelled }`).
+ */
+async function verifyOnce(
+  bridge: OverlayBridge,
+  scene: OverlayContext,
+  engine: EngineRequest,
+): Promise<VerifyOutcome> {
+  const events: Array<Record<string, unknown>> = [];
+  const done = Promise.withResolvers<void>();
+  const accepted = await bridge.startVerify(scene, engine, {
+    emitEvent: (event) => events.push(event),
+    trackJob: () => done.resolve,
+  });
+  if (accepted.status !== 202) {
+    return { status: accepted.status, events, ...(accepted.body as Record<string, unknown>) };
+  }
+  await done.promise;
+  const { type: _type, jobId: _jobId, ...outcome } = events.at(-1) ?? {};
+  return { status: accepted.status, events, ...outcome };
+}
 
 describe("makeOverlayBridge", () => {
   let tmp = "";
@@ -307,9 +341,8 @@ describe("makeOverlayBridge", () => {
     const verify = fakeVerify(REPORT, 0);
     const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
     const { engine, calls } = fakeEngine();
-    const answer = await bridge.runVerify(ctx, engine);
-    expect(answer.status).toBe(200);
-    expect((answer.body as { overlay: { id: string } }).overlay.id).toBe("verify:report");
+    const answer = await verifyOnce(bridge, ctx, engine);
+    expect(answer.overlay).toMatchObject({ id: "verify:report" });
     expect(verify.calls[0]?.cli).toBe("/opt/ink/bin/ink");
     expect(verify.calls[0]?.args.slice(0, 4)).toEqual(["verify", "report", "check", ctx.fileAbs]);
     expect(verify.calls[0]?.args.at(-1)).toBe("--json");
@@ -346,13 +379,10 @@ describe("makeOverlayBridge", () => {
       env: { INK_VERIFY_BIN: "/dev/ink-verify" },
       tmpDir: () => tmp,
     });
-    const answer = await bridge.runVerify(ctx, fakeEngine().engine);
-    expect(answer.status).toBe(200);
-    expect(answer.body).toMatchObject({
-      overlay: {
-        title:
-          "Clearance not verified · 1 undecided pair · 1 fastener contact allowed automatically · 2 fasteners skipped",
-      },
+    const answer = await verifyOnce(bridge, ctx, fakeEngine().engine);
+    expect(answer.overlay).toMatchObject({
+      title:
+        "Clearance not verified · 1 undecided pair · 1 fastener contact allowed automatically · 2 fasteners skipped",
     });
     expect(verify.calls[0]?.cli).toBe("/dev/ink-verify");
     expect(verify.calls[0]?.args.slice(0, 3)).toEqual(["report", "check", ctx.fileAbs]);
@@ -373,11 +403,11 @@ describe("makeOverlayBridge", () => {
     );
     const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
     const { engine, calls } = fakeEngine();
-    await bridge.runVerify(ctx, engine);
-    await bridge.runVerify({ ...ctx, overlayIds: ["verify:report"] }, engine);
+    await verifyOnce(bridge, ctx, engine);
+    await verifyOnce(bridge, { ...ctx, overlayIds: ["verify:report"] }, engine);
     expect(verify.calls).toHaveLength(1);
     expect(calls).toHaveLength(1);
-    await bridge.runVerify({ ...ctx, overlayIds: [] }, engine);
+    await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine);
     expect(verify.calls).toHaveLength(1);
     expect(calls).toHaveLength(2);
     expect(calls[1]?.body).toBe(calls[0]?.body);
@@ -385,7 +415,7 @@ describe("makeOverlayBridge", () => {
       title: "Clearance check passed · 2 fastener contacts allowed automatically",
       bundleRevision: ctx.bundleRevision,
     });
-    await bridge.runVerify({ ...ctx, bundleRevision: 5 }, engine);
+    await verifyOnce(bridge, { ...ctx, bundleRevision: 5 }, engine);
     expect(verify.calls).toHaveLength(2);
   });
 
@@ -400,9 +430,9 @@ describe("makeOverlayBridge", () => {
       const verify = fakeVerify(REPORT, 0);
       const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
       const { engine, calls } = fakeEngine();
-      await bridge.runVerify({ ...ctx, bundleRevision: 1 }, engine);
+      await verifyOnce(bridge, { ...ctx, bundleRevision: 1 }, engine);
       const next = { ...scene, bundleRevision: 1, overlayIds: [] };
-      expect((await bridge.runVerify(next, engine)).status, name).toBe(200);
+      expect((await verifyOnce(bridge, next, engine)).overlay, name).toBeDefined();
       expect(verify.calls, name).toHaveLength(2);
       expect(calls.at(-1)?.body, name).toBe(guarded(REPORT, next));
     }
@@ -417,12 +447,14 @@ describe("makeOverlayBridge", () => {
         ? { status: 409, body: { error: "overlay does not match the current model" } }
         : undefined,
     );
-    const answer = await bridge.runVerify(ctx, engine);
-    expect(answer.status).toBe(409);
-    expect(answer.body).toEqual({ error: expect.stringContaining("model changed") });
-    expect(answer.body).not.toHaveProperty("overlay");
+    const answer = await verifyOnce(bridge, ctx, engine);
+    expect(answer).toMatchObject({
+      error: expect.stringContaining("model changed"),
+      cancelled: true,
+    });
+    expect(answer).not.toHaveProperty("overlay");
     conflict = false;
-    expect((await bridge.runVerify({ ...ctx, overlayIds: [] }, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine)).overlay).toBeDefined();
     expect(verify.calls).toHaveLength(2);
     expect(calls).toHaveLength(2);
   });
@@ -433,24 +465,11 @@ describe("makeOverlayBridge", () => {
     const { engine } = fakeEngine((request) =>
       request.subpath === "/overlay" ? { status: 409, body: { error: "stale" } } : undefined,
     );
-    const runJob = async (scene: OverlayContext) => {
-      const events: Array<Record<string, unknown>> = [];
-      let settled: () => void = () => undefined;
-      const done = new Promise<void>((resolve) => {
-        settled = resolve;
-      });
-      const accepted = await bridge.startVerify(scene, engine, {
-        emitEvent: (event) => events.push(event),
-        trackJob: () => settled,
-      });
-      await done;
-      return { status: accepted.status, events };
-    };
-    const first = await runJob(ctx);
+    const first = await verifyOnce(bridge, ctx, engine);
     expect(first.status).toBe(202);
     expect(first.events.map((event) => event.type)).toEqual(["overlay_progress", "overlay_failed"]);
     expect(first.events[1]).toMatchObject({ cancelled: true });
-    expect((await runJob({ ...ctx, overlayIds: [] })).status).toBe(202);
+    expect((await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine)).status).toBe(202);
     expect(verify.calls).toHaveLength(2);
   });
 
@@ -461,7 +480,7 @@ describe("makeOverlayBridge", () => {
     const onRoot: OverlayContext = { ...ctx, target: "root" };
     const onBar: OverlayContext = { ...ctx, target: "bar", overlayIds: [] };
 
-    expect((await bridge.runVerify(onRoot, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, onRoot, engine)).overlay).toBeDefined();
     expect(verify.calls[0]?.args).toContain("--target");
     expect(verify.calls[0]?.args[verify.calls[0]!.args.indexOf("--target") + 1]).toBe("root");
     expect(JSON.parse(String(calls[0]!.body))).toMatchObject({
@@ -472,71 +491,33 @@ describe("makeOverlayBridge", () => {
     });
 
     // Switching target with the same file/fingerprint/revision must re-run verify with `--target bar`.
-    expect((await bridge.runVerify(onBar, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, onBar, engine)).overlay).toBeDefined();
     expect(verify.calls).toHaveLength(2);
     expect(verify.calls[1]?.args[verify.calls[1]!.args.indexOf("--target") + 1]).toBe("bar");
     expect(JSON.parse(String(calls[1]!.body))).toMatchObject({ target: "bar" });
   });
 
-  it("evicts a cached report when re-registration returns 409 in both runVerify and startVerify", async () => {
-    // 1. Direct runVerify: initial run succeeds & caches -> re-register gets 409 & evicts -> retry re-runs CLI.
-    {
-      const verify = fakeVerify(REPORT, 0);
-      const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
-      let failNext = false;
-      const { engine } = fakeEngine((request) =>
-        request.subpath === "/overlay" && failNext
-          ? { status: 409, body: { error: "stale" } }
-          : undefined,
-      );
-      expect((await bridge.runVerify(ctx, engine)).status).toBe(200);
-      expect(verify.calls).toHaveLength(1);
+  it("evicts a cached report when re-registration returns 409, so a retry runs ink verify fresh", async () => {
+    const verify = fakeVerify(REPORT, 0);
+    const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
+    let failNext = false;
+    const { engine } = fakeEngine((request) =>
+      request.subpath === "/overlay" && failNext
+        ? { status: 409, body: { error: "stale" } }
+        : undefined,
+    );
+    expect((await verifyOnce(bridge, ctx, engine)).status).toBe(202);
+    expect(verify.calls).toHaveLength(1);
 
-      failNext = true;
-      expect((await bridge.runVerify({ ...ctx, overlayIds: [] }, engine)).status).toBe(409);
-      expect(verify.calls).toHaveLength(1);
+    failNext = true;
+    const rejected = await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine);
+    expect(rejected.events.at(-1)).toMatchObject({ type: "overlay_failed", cancelled: true });
+    expect(verify.calls).toHaveLength(1);
 
-      failNext = false;
-      expect((await bridge.runVerify({ ...ctx, overlayIds: [] }, engine)).status).toBe(200);
-      expect(verify.calls).toHaveLength(2);
-    }
-
-    // 2. Async startVerify: same sequence evicts cached JSON on 409 so retry invokes CLI fresh.
-    {
-      const verify = fakeVerify(REPORT, 0);
-      const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
-      let failNext = false;
-      const { engine } = fakeEngine((request) =>
-        request.subpath === "/overlay" && failNext
-          ? { status: 409, body: { error: "stale" } }
-          : undefined,
-      );
-      const runJob = async (scene: OverlayContext) => {
-        const events: Array<Record<string, unknown>> = [];
-        let settled: () => void = () => undefined;
-        const done = new Promise<void>((resolve) => {
-          settled = resolve;
-        });
-        const accepted = await bridge.startVerify(scene, engine, {
-          emitEvent: (event) => events.push(event),
-          trackJob: () => settled,
-        });
-        if (accepted.status === 202) await done;
-        return { status: accepted.status, events };
-      };
-      expect((await runJob(ctx)).status).toBe(202);
-      expect(verify.calls).toHaveLength(1);
-
-      failNext = true;
-      const rejected = await runJob({ ...ctx, overlayIds: [] });
-      expect(rejected.events.at(-1)).toMatchObject({ type: "overlay_failed", cancelled: true });
-      expect(verify.calls).toHaveLength(1);
-
-      failNext = false;
-      const retried = await runJob({ ...ctx, overlayIds: [] });
-      expect(retried.events.at(-1)).toMatchObject({ type: "overlay_ready" });
-      expect(verify.calls).toHaveLength(2);
-    }
+    failNext = false;
+    const retried = await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine);
+    expect(retried.events.at(-1)).toMatchObject({ type: "overlay_ready" });
+    expect(verify.calls).toHaveLength(2);
   });
 
   it("evicts a cached report even when an async verify job is cancelled before 409 returns", async () => {
@@ -560,7 +541,7 @@ describe("makeOverlayBridge", () => {
     };
 
     // Seed cache with an initial run.
-    expect((await bridge.runVerify(ctx, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, ctx, engine)).overlay).toBeDefined();
     expect(verify.calls).toHaveLength(1);
 
     // Start async re-registration that will return 409, cancel it BEFORE the 409 resolves.
@@ -582,7 +563,7 @@ describe("makeOverlayBridge", () => {
 
     // A subsequent retry must NOT replay the evicted cached JSON; it must run ink-verify fresh.
     blockNext = false;
-    expect((await bridge.runVerify({ ...ctx, overlayIds: [] }, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, { ...ctx, overlayIds: [] }, engine)).overlay).toBeDefined();
     expect(verify.calls).toHaveLength(2);
   });
 
@@ -597,11 +578,15 @@ describe("makeOverlayBridge", () => {
     const preEditVerify = fakeVerify(REPORT, 0);
     const bridge1 = makeOverlayBridge({ runCli: preEditVerify.run, env: {}, tmpDir: () => tmp });
     const eng1 = fakeEngine();
-    const preEditAnswer = await bridge1.runVerify(
+    const preEditAnswer = await verifyOnce(
+      bridge1,
       { ...ctx, project: tmp, fileAbs, sourceIdentity: stateSourceIdentity },
       eng1.engine,
     );
-    expect(preEditAnswer.status).toBe(409);
+    expect(preEditAnswer).toMatchObject({
+      error: expect.stringContaining("model changed"),
+      cancelled: true,
+    });
     expect(preEditVerify.calls).toHaveLength(0);
     expect(eng1.calls).toHaveLength(0);
 
@@ -611,15 +596,19 @@ describe("makeOverlayBridge", () => {
       const reportPath = args[args.indexOf("--report") + 1]!;
       NodeFS.writeFileSync(reportPath, REPORT);
       NodeFS.writeFileSync(fileAbs, "(body a (shape (box 20 10 10)))\n");
-      return { code: 0, stdout: "", stderr: "", timedOut: false };
+      return cliRun();
     };
     const bridge2 = makeOverlayBridge({ runCli, env: {}, tmpDir: () => tmp });
     const eng2 = fakeEngine();
-    const midEditAnswer = await bridge2.runVerify(
+    const midEditAnswer = await verifyOnce(
+      bridge2,
       { ...ctx, project: tmp, fileAbs, sourceIdentity: freshIdentity },
       eng2.engine,
     );
-    expect(midEditAnswer.status).toBe(409);
+    expect(midEditAnswer).toMatchObject({
+      error: expect.stringContaining("model changed"),
+      cancelled: true,
+    });
     expect(eng2.calls).toHaveLength(0);
   });
 
@@ -633,25 +622,86 @@ describe("makeOverlayBridge", () => {
       fileAbs: ctx.fileAbs,
       bundleRevision: 4,
     };
-    expect((await bridge.runVerify(older, engine)).status).toBe(200);
+    expect((await verifyOnce(bridge, older, engine)).overlay).toBeDefined();
     expect(calls[0]?.body).toBe(JSON.stringify({ ...JSON.parse(REPORT), bundleRevision: 4 }));
   });
 
-  it("shares one run between concurrent requests", async () => {
+  it("shares one ink verify run between concurrent requests for the same scene", async () => {
     const verify = fakeVerify(REPORT, 0);
     const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
-    const { engine } = fakeEngine();
+    const { engine, calls } = fakeEngine();
     const [a, b] = await Promise.all([
-      bridge.runVerify(ctx, engine),
-      bridge.runVerify(ctx, engine),
+      verifyOnce(bridge, ctx, engine),
+      verifyOnce(bridge, ctx, engine),
     ]);
-    expect(a).toEqual(b);
+    expect(a.overlay).toMatchObject({ id: "verify:report" });
+    expect(b.overlay).toEqual(a.overlay);
     expect(verify.calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps a shared run going while any job still wants it, and stops it when the last cancels", async () => {
+    // Each `ink verify` run waits for its own gate, or for cancellation.
+    const runs: Array<{ signal: AbortSignal; gate: PromiseWithResolvers<void> }> = [];
+    const bridge = makeOverlayBridge({
+      env: {},
+      tmpDir: () => tmp,
+      runCli: async (cli, args, options) => {
+        const gate = Promise.withResolvers<void>();
+        const signal = options.signal!;
+        runs.push({ signal, gate });
+        signal.addEventListener("abort", () => gate.resolve());
+        await gate.promise;
+        return fakeVerify(REPORT, 0).run(cli, args, options);
+      },
+    });
+    const { engine } = fakeEngine();
+    const start = (scene: OverlayContext) => {
+      const events: Array<Record<string, unknown>> = [];
+      const done = Promise.withResolvers<void>();
+      const accepted = bridge.startVerify(scene, engine, {
+        emitEvent: (event) => events.push(event),
+        trackJob: () => done.resolve,
+      });
+      const jobId = accepted.then((answer) => (answer.body as { jobId: string }).jobId);
+      return { jobId, events, done: done.promise };
+    };
+
+    // One of two jobs cancels: the run keeps going and the other job still gets the overlay.
+    const [first, second] = [start(ctx), start(ctx)];
+    await expect.poll(() => runs.length).toBe(1);
+    await bridge.cancelJob(await first.jobId, engine);
+    expect(runs[0]!.signal.aborted).toBe(false);
+    runs[0]!.gate.resolve();
+    await Promise.all([first.done, second.done]);
+    expect(first.events.at(-1)).toMatchObject({ type: "overlay_failed", cancelled: true });
+    expect(second.events.at(-1)).toMatchObject({
+      type: "overlay_ready",
+      overlay: { id: "verify:report" },
+    });
+    expect(runs).toHaveLength(1);
+
+    // Both jobs of a new scene cancel: the run is killed, and a later request starts afresh.
+    const next = { ...ctx, bundleRevision: 5 };
+    const jobs = [start(next), start(next)];
+    await expect.poll(() => runs.length).toBe(2);
+    await bridge.cancelJob(await jobs[0]!.jobId, engine);
+    expect(runs[1]!.signal.aborted).toBe(false);
+    await bridge.cancelJob(await jobs[1]!.jobId, engine);
+    expect(runs[1]!.signal.aborted).toBe(true);
+    await Promise.all(jobs.map((job) => job.done));
+    const retry = verifyOnce(bridge, next, engine);
+    await expect.poll(() => runs.length).toBe(3);
+    runs[2]!.gate.resolve();
+    expect((await retry).overlay).toMatchObject({ id: "verify:report" });
+    expect(leftovers()).toEqual([]);
   });
 
   it("answers 501 when Ink Verify is missing or cannot write JSON reports", async () => {
     const none = makeOverlayBridge({ env: {}, tmpDir: () => tmp });
-    expect((await none.runVerify({ ...ctx, inkCli: null }, fakeEngine().engine)).status).toBe(501);
+    expect((await verifyOnce(none, { ...ctx, inkCli: null }, fakeEngine().engine)).status).toBe(
+      501,
+    );
 
     const old = fakeVerify(
       null,
@@ -664,8 +714,11 @@ describe("makeOverlayBridge", () => {
       }),
     );
     const bridge = makeOverlayBridge({ runCli: old.run, env: {}, tmpDir: () => tmp });
-    const answer = await bridge.runVerify(ctx, fakeEngine().engine);
-    expect(answer.status).toBe(501);
+    const answer = await verifyOnce(bridge, ctx, fakeEngine().engine);
+    expect(answer).toMatchObject({
+      error: expect.stringContaining("Update the plugin"),
+      cancelled: false,
+    });
     expect(leftovers()).toEqual([]);
   });
 
@@ -676,9 +729,9 @@ describe("makeOverlayBridge", () => {
       JSON.stringify({ passed: false, error: "sink.ink:3: unknown form" }),
     );
     const bridge = makeOverlayBridge({ runCli: broken.run, env: {}, tmpDir: () => tmp });
-    const answer = await bridge.runVerify(ctx, fakeEngine().engine);
-    expect(answer).toEqual({ status: 422, body: { error: "sink.ink:3: unknown form" } });
-    await bridge.runVerify(ctx, fakeEngine().engine);
+    const answer = await verifyOnce(bridge, ctx, fakeEngine().engine);
+    expect(answer).toMatchObject({ error: "sink.ink:3: unknown form", cancelled: false });
+    await verifyOnce(bridge, ctx, fakeEngine().engine);
     expect(broken.calls).toHaveLength(2);
   });
 
@@ -686,16 +739,16 @@ describe("makeOverlayBridge", () => {
     const verify = fakeVerify(REPORT, 0);
     const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });
     const { engine } = fakeEngine(() => ({ status: 400, body: { error: "bad overlay" } }));
-    expect(await bridge.runVerify(ctx, engine)).toEqual({
-      status: 400,
-      body: { error: "bad overlay" },
+    expect(await verifyOnce(bridge, ctx, engine)).toMatchObject({
+      error: "bad overlay",
+      cancelled: false,
     });
   });
 
   it("answers 404 without a model", async () => {
     const bridge = makeOverlayBridge({ env: {}, tmpDir: () => tmp });
     const noModel = { ...ctx, fileAbs: null };
-    expect((await bridge.runVerify(noModel, fakeEngine().engine)).status).toBe(404);
+    expect((await verifyOnce(bridge, noModel, fakeEngine().engine)).status).toBe(404);
     expect((await bridge.runSolve(noModel, fakeEngine().engine)).status).toBe(404);
   });
 
@@ -794,7 +847,7 @@ describe("makeOverlayBridge", () => {
             JSON.stringify({ id: "verify:clashes", title: "Checks" }),
           );
         }
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
     const { engine } = fakeEngine();
@@ -827,6 +880,77 @@ describe("makeOverlayBridge", () => {
     });
     expect(cached.status).toBe(200);
   });
+
+  it("kills a cancelled verify run instead of holding the job until it times out", async () => {
+    let seen: AbortSignal | undefined;
+    const bridge = makeOverlayBridge({
+      env: {},
+      tmpDir: () => tmp,
+      runCli: (_cli, _args, { signal }) =>
+        new Promise((resolve) => {
+          seen = signal;
+          signal?.addEventListener("abort", () => resolve(cliRun("", null)));
+        }),
+    });
+    let released!: () => void;
+    const jobDone = new Promise<void>((resolve) => {
+      released = resolve;
+    });
+    const events: Array<Record<string, unknown>> = [];
+    const accepted = await bridge.startVerify(ctx, fakeEngine().engine, {
+      emitEvent: (ev) => events.push(ev),
+      trackJob: () => released,
+    });
+    const jobId = (accepted.body as { jobId: string }).jobId;
+    await expect.poll(() => seen !== undefined).toBe(true);
+    await bridge.cancelJob(jobId, fakeEngine().engine);
+    await jobDone;
+    expect(seen?.aborted).toBe(true);
+    expect(events.filter((ev) => ev.type === "overlay_failed")).toEqual([
+      { type: "overlay_failed", jobId, error: "Verification cancelled.", cancelled: true },
+    ]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it.each(["reading the report", "registering the overlay"])(
+    "discards a successful verify cancelled while %s",
+    async (phase) => {
+      const verify = fakeVerify(REPORT, 0);
+      const done = Promise.withResolvers<void>();
+      const events: Array<Record<string, unknown>> = [];
+      const bridge = makeOverlayBridge({
+        env: {},
+        tmpDir: () => tmp,
+        runCli: async (...args) => {
+          const result = await verify.run(...args);
+          // Let the CLI return success and the bridge start its asynchronous report read.
+          if (phase === "reading the report" && verify.calls.length === 1) setImmediate(cancel);
+          return result;
+        },
+      });
+      const { engine, calls } = fakeEngine(() => {
+        if (phase === "registering the overlay") cancel();
+        return undefined;
+      });
+      const accepted = await bridge.startVerify(ctx, engine, {
+        emitEvent: (event) => events.push(event),
+        trackJob: () => done.resolve,
+      });
+      const jobId = (accepted.body as { jobId: string }).jobId;
+      function cancel() {
+        void bridge.cancelJob(jobId, engine);
+      }
+      await done.promise;
+      expect(events).toEqual([
+        expect.objectContaining({ type: "overlay_progress", jobId }),
+        { type: "overlay_failed", jobId, error: "Verification cancelled.", cancelled: true },
+      ]);
+      expect(leftovers()).toEqual([]);
+      expect(calls).toHaveLength(phase === "reading the report" ? 0 : 1);
+      expect((await verifyOnce(bridge, ctx, fakeEngine().engine)).overlay).toBeDefined();
+      expect(verify.calls).toHaveLength(2);
+    },
+  );
 
   it("passes through 202 Accepted from async ink-engine solve and proxies cancelJob", async () => {
     const bridge = makeOverlayBridge({ env: {}, tmpDir: () => tmp });

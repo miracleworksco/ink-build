@@ -57,7 +57,14 @@ export function InkAccountCallbackSurface() {
   if (failure !== null) {
     return (
       <StandalonePage compact>
-        <StandalonePageHeader title={gt`Sign-in did not finish`} description={failure} />
+        <StandalonePageHeader
+          title={gt`Sign-in did not finish`}
+          description={
+            <span role="alert" className="wrap-anywhere select-text">
+              {failure}
+            </span>
+          }
+        />
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
             type="button"
@@ -80,10 +87,10 @@ export function InkAccountCallbackSurface() {
   return (
     <StandalonePage compact>
       <StandalonePageHeader
+        context={<Spinner size="lg" />}
         title={gt`Signing you in`}
         description={gt`One moment while your Ink account connects.`}
       />
-      <Spinner className="mt-4" size="lg" tone="muted" />
     </StandalonePage>
   );
 }

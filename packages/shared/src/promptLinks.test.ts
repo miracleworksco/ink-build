@@ -162,6 +162,12 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("https://app.ink.build/env-1/thread-1")).toBeNull();
     expect(promptLinkAppPath("https://app.ink.build/threads/env-1")).toBeNull();
     expect(promptLinkAppPath("https://app.ink.build/settings/general")).toBeNull();
+    expect(promptLinkAppPath("https://app.ink.build/settings/general?prompt=hi")).toBeNull();
+    expect(promptLinkAppPath("t3code://threads/auth/callback?code=1&state=2")).toBeNull();
+    expect(promptLinkAppPath("t3code://threads/settings/providers?instanceId=x")).toBeNull();
+    expect(promptLinkAppPath("t3code://threads/%2e%2e/welcome")).toBeNull();
+    expect(promptLinkAppPath("t3code://threads/env-1/a%2fb")).toBeNull();
+    expect(promptLinkAppPath("t3code://user@new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t3code://app/index.html")).toBeNull();
   });

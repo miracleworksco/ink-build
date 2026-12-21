@@ -2,6 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import {
+  advanceSpinningJoints,
+  evaluateJointDriveExpr,
+  type InkJointDescriptor,
+} from "@t3tools/shared/inkJoints";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import type { CliRun, RunCli } from "./inkUtil.ts";
@@ -10,9 +15,8 @@ import {
   humanizeJointName,
   makeJointsLoader,
   readJointsModelState,
-  type InkJointDescriptor,
 } from "./joints.ts";
-import { createTempDirTracker } from "./testHelpers.ts";
+import { cliRun, createTempDirTracker } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-joints-");
 afterEach(cleanup);
@@ -121,6 +125,97 @@ const SHOOTER_CHECK = {
 const byId = (joints: readonly InkJointDescriptor[]) => new Map(joints.map((j) => [j.id, j]));
 
 describe("extractJointsFromCheckJson", () => {
+  it.each([
+    {
+      drive: "(* a (cos tilt))",
+      tilt: { value: 30, unit: "deg" },
+      at: (a: number) => a * Math.cos(Math.PI / 6),
+    },
+    {
+      drive: "(sin (+ a tilt))",
+      tilt: { value: 30, unit: "deg" },
+      at: (a: number) => Math.sin(((a + 30) * Math.PI) / 180),
+    },
+    { drive: "(* a (rad->deg tilt))", tilt: { value: 30, unit: "deg" }, at: (a: number) => a * 30 },
+    {
+      drive: "(* a (cos tilt))",
+      tilt: { value: 180 / Math.PI, unit: "deg" },
+      at: (a: number) => a * Math.cos(1),
+    },
+    { drive: "(* a (cos tilt))", tilt: { value: 30 }, at: (a: number) => a * Math.cos(30) },
+  ])(
+    "preserves the units of $tilt in $drive after dragging away from zero",
+    ({ drive, tilt, at }) => {
+      const [control] = extractJointsFromCheckJson({
+        params: [{ name: "a", value: 0 }],
+        defs: [{ name: "tilt", ...tilt }],
+        assemblies: [
+          {
+            name: "root",
+            instances: [
+              body("arm", "arm", { joint: joint({ drive: "a", params: ["a"] }) }),
+              body("pin", "pin", { joint: joint({ drive, value: at(0), params: ["a"] }) }),
+            ],
+          },
+        ],
+      });
+      const pin = control!.coupledJoints![1]!;
+      const [name] = Object.keys(pin.paramControlIds);
+      for (const a of [-2, 0, 20]) {
+        expect(evaluateJointDriveExpr(pin.driveExpr, { [name!]: a })).toBeCloseTo(at(a), 8);
+      }
+    },
+  );
+
+  it.each([
+    { unit: "deg", value: 0, radians: 0 },
+    { unit: "deg", value: 30, radians: Math.PI / 6 },
+    // ink check normalizes even 1rad to degrees in both value and default.
+    { unit: "rad", value: 180 / Math.PI, radians: 1 },
+    { unit: undefined, value: 1, radians: 1 },
+  ])(
+    "keeps $unit at $value consistent from check JSON to viewer offsets",
+    ({ unit, value, radians }) => {
+      const drive = (expr: string, initial: number) =>
+        joint({ drive: expr, value: initial, params: ["a"] });
+      const [control] = extractJointsFromCheckJson({
+        params: [{ name: "a", default: value, ...(unit ? { unit } : {}) }],
+        assemblies: [
+          {
+            name: "root",
+            instances: [
+              body("arm", "arm", {
+                joint: { ...drive("(+ a 10deg)", value + 10), limits: [-90, 100] },
+              }),
+              body("rod", "rod", {
+                joint: {
+                  ...drive("(* 50 (sin a))", 50 * Math.sin(radians)),
+                  kind: "slide",
+                },
+              }),
+              body("cam", "cam", { joint: drive("(cos a)", Math.cos(radians)) }),
+              // An angle is already in degrees, so the kernel's rad->deg leaves it unchanged.
+              body("hub", "hub", {
+                joint: drive("(rad->deg a)", unit ? value : (value * 180) / Math.PI),
+              }),
+            ],
+          },
+        ],
+      });
+      expect(control?.defaultValue).toBeCloseTo(value, 8);
+      const angle = unit ? (20 * Math.PI) / 180 : 20;
+      const offsets = control!.coupledJoints!.map((j) => {
+        const [name] = Object.keys(j.paramControlIds);
+        const at = (x: number) => evaluateJointDriveExpr(j.driveExpr, { [name!]: x })!;
+        return at(20) - at(value);
+      });
+      expect(offsets[0]).toBeCloseTo(20 - value, 8);
+      expect(offsets[1]).toBeCloseTo(50 * (Math.sin(angle) - Math.sin(radians)), 8);
+      expect(offsets[2]).toBeCloseTo(Math.cos(angle) - Math.cos(radians), 8);
+      expect(offsets[3]).toBeCloseTo(unit ? 20 - value : ((20 - value) * 180) / Math.PI, 8);
+    },
+  );
+
   it("composes parent transforms into world-space anchors and axes", () => {
     const joints = byId(extractJointsFromCheckJson(SHOOTER_CHECK));
     expect([...joints.keys()]).toEqual(["root/sh", "root/sh/c", "root/sh/hood", "root/fly"]);
@@ -420,6 +515,764 @@ describe("extractJointsFromCheckJson", () => {
   });
 });
 
+/** Mirrors the real FRC Limestone intake subassembly (`intake.ink`), including its nonlinear pin-in-slot hopper. */
+function makeLimestoneIntakeCheck(
+  options: {
+    readonly demoMode?: boolean;
+    readonly deployDefault?: number;
+    readonly rollersDefault?: number;
+  } = {},
+) {
+  const demoMode = options.demoMode ?? false;
+  const deploy0 = options.deployDefault ?? 130;
+  const rollers0 = options.rollersDefault ?? 0;
+  const aDeg = -1 * (deploy0 - 130);
+  const aRad = (aDeg * Math.PI) / 180;
+  const hopper0 =
+    124.838713 +
+    146.64208 * (0.240079 * Math.sin(aRad) - Math.cos(aRad)) +
+    90.817561 * (0.240079 * Math.cos(aRad) + Math.sin(aRad));
+  const readsT = demoMode;
+  const rel = (kind: string, a: string, b: string) => ({
+    kind,
+    pair: [a, b],
+    clauses: [{ head: "couple" }],
+  });
+
+  return {
+    ok: true,
+    params: [],
+    defs: demoMode
+      ? [
+          { name: "deploy", value: deploy0 },
+          { name: "rollers", value: rollers0 },
+        ]
+      : [],
+    assemblies: [
+      {
+        name: "motor-deploy",
+        of: "c-wcp-0940.drive",
+        params: [{ name: "angle", value: "(/ (* 2635 (* -1 (- deploy 130))) 54)" }],
+        instances: [
+          body("stator", "stator"),
+          body("rotor", "rotor", {
+            joint: joint({
+              drive: "angle",
+              value: (2635 * aDeg) / 54,
+              reads_t: readsT,
+              speed_limits: [-36000, 36000],
+            }),
+          }),
+        ],
+      },
+      {
+        name: "motor-roller-a",
+        of: "c-wcp-0940.drive",
+        params: [{ name: "angle", value: "rollers" }],
+        instances: [
+          body("stator", "stator"),
+          body("rotor", "rotor", {
+            joint: joint({
+              drive: "angle",
+              value: rollers0,
+              reads_t: readsT,
+              speed_limits: [-36000, 36000],
+            }),
+          }),
+        ],
+      },
+      {
+        name: "motor-roller-b",
+        of: "c-wcp-0940.drive",
+        params: [{ name: "angle", value: "(neg rollers)" }],
+        instances: [
+          body("stator", "stator"),
+          body("rotor", "rotor", {
+            joint: joint({
+              drive: "angle",
+              value: -rollers0,
+              reads_t: readsT,
+              speed_limits: [-36000, 36000],
+            }),
+          }),
+        ],
+      },
+      {
+        name: "intake-arm-spec",
+        of: "intake-arm",
+        params: [
+          { name: "rollers", value: "rollers" },
+          { name: "deploy", value: "deploy" },
+        ],
+        instances: [
+          body("arm-frame", "p"),
+          asm("motor-roller-a", "motor-roller-a"),
+          asm("motor-roller-b", "motor-roller-b"),
+          body("j-line-137", "roller-tube", {
+            joint: joint({
+              drive: "(/ (* 8 rollers) 15)",
+              value: (8 * rollers0) / 15,
+              reads_t: readsT,
+            }),
+          }),
+          body("j-line-138-motor-461", "pulley-a", {
+            joint: joint({ drive: "rollers", value: rollers0, reads_t: readsT }),
+          }),
+          body("j-line-138-motor-533", "pulley-b", {
+            joint: joint({ drive: "(neg rollers)", value: -rollers0, reads_t: readsT }),
+          }),
+        ],
+        relations: [
+          rel("belt-drive", "j-line-138-motor-461", "j-line-137"),
+          rel("belt-drive", "j-line-138-motor-533", "j-line-137"),
+        ],
+      },
+      {
+        name: "intake-spec",
+        of: "intake",
+        params: [
+          { name: "rollers", value: "rollers" },
+          { name: "deploy", value: "deploy" },
+        ],
+        instances: [
+          asm("kraken-x60-brushless-motor-2", "motor-deploy"),
+          asm("j-arm", "intake-arm-spec", {
+            joint: joint({
+              drive: "(* -1 (- deploy 130))",
+              value: aDeg,
+              reads_t: readsT,
+              limits: [-12, 142],
+            }),
+          }),
+          body("j-hopper", "hopper-wall", {
+            joint: joint({
+              kind: "slide",
+              axis: "z",
+              drive:
+                "(let ((a (deg->rad (* -1 (- deploy 130))))) (+ 124.838713 (* 146.64208 (- (* 0.240079 (sin a)) (cos a))) (* 90.817561 (+ (* 0.240079 (cos a)) (sin a)))))",
+              value: hopper0,
+              reads_t: readsT,
+            }),
+          }),
+          body("j-line-140", "sprocket-shaft", {
+            joint: joint({
+              drive: "(/ (* 5 (* -1 (- deploy 130))) 3)",
+              value: (5 * aDeg) / 3,
+              reads_t: readsT,
+            }),
+          }),
+          body("j-line-143", "idler-gear", {
+            joint: joint({
+              drive: "(/ (* -170 (* -1 (- deploy 130))) 27)",
+              value: (-170 * aDeg) / 27,
+              reads_t: readsT,
+            }),
+          }),
+          body("j-line-156", "pinion-gear", {
+            joint: joint({
+              drive: "(/ (* 2635 (* -1 (- deploy 130))) 54)",
+              value: (2635 * aDeg) / 54,
+              reads_t: readsT,
+            }),
+          }),
+        ],
+        relations: [
+          rel("gear-mesh", "j-line-156", "j-line-143"),
+          rel("gear-mesh", "j-line-143", "j-line-140"),
+          rel("chain-drive", "j-line-140", "j-arm"),
+          rel("pin-in-slot", "j-arm", "j-hopper"),
+          rel("shaft-coupling", "j-arm/motor-roller-a/rotor", "j-arm/j-line-138-motor-461"),
+          rel("shaft-coupling", "j-arm/motor-roller-b/rotor", "j-arm/j-line-138-motor-533"),
+          rel("shaft-coupling", "kraken-x60-brushless-motor-2/rotor", "j-line-156"),
+        ],
+      },
+      {
+        name: "limestone-spec",
+        of: "limestone",
+        params: [
+          { name: "deploy", value: demoMode ? "(/ deploy 1deg)" : String(deploy0) },
+          { name: "rollers", value: demoMode ? "(/ rollers 1deg)" : String(rollers0) },
+        ],
+        instances: [asm("intake", "intake-spec")],
+      },
+      {
+        name: "root",
+        instances: [asm("robot", "limestone-spec")],
+      },
+    ],
+  };
+}
+
+describe("coupled mechanism controls", () => {
+  it("groups Limestone intake deploy (including nonlinear pin-in-slot hopper) and rollers into 2 physics-respecting controls", () => {
+    const controls = extractJointsFromCheckJson(makeLimestoneIntakeCheck());
+    expect(controls.map((c) => [c.subsystem, c.label, c.controlKind])).toEqual([
+      ["Intake", "Deploy", "bounded"],
+      ["Intake", "Rollers", "continuous"],
+    ]);
+
+    const deploy = controls[0]!;
+    expect(deploy).toMatchObject({
+      kind: "turn",
+      defaultValue: 130,
+      limits: [-12, 142],
+    });
+    expect(deploy.speedLimits?.[0]).toBeCloseTo((-36000 * 54) / 2635, 6);
+    expect(deploy.speedLimits?.[1]).toBeCloseTo((36000 * 54) / 2635, 6);
+    expect(deploy.coupledJoints?.map((j) => j.id).toSorted()).toEqual(
+      [
+        "root/robot/intake/kraken-x60-brushless-motor-2/rotor",
+        "root/robot/intake/j-arm",
+        "root/robot/intake/j-hopper",
+        "root/robot/intake/j-line-140",
+        "root/robot/intake/j-line-143",
+        "root/robot/intake/j-line-156",
+      ].toSorted(),
+    );
+
+    // Verify exact kinematic lockstep across the full deploy sweep to < 1e-6.
+    const coupledById = new Map(deploy.coupledJoints!.map((j) => [j.id, j]));
+    for (const d of [-12, 0, 65, 130, 142]) {
+      const aDeg = -1 * (d - 130);
+      const aRad = (aDeg * Math.PI) / 180;
+      const expectedHopper =
+        124.838713 +
+        146.64208 * (0.240079 * Math.sin(aRad) - Math.cos(aRad)) +
+        90.817561 * (0.240079 * Math.cos(aRad) + Math.sin(aRad));
+      expect(
+        evaluateJointDriveExpr(coupledById.get("root/robot/intake/j-arm")!.driveExpr, {
+          deploy: d,
+        }),
+      ).toBeCloseTo(aDeg, 6);
+      expect(
+        evaluateJointDriveExpr(coupledById.get("root/robot/intake/j-hopper")!.driveExpr, {
+          deploy: d,
+        }),
+      ).toBeCloseTo(expectedHopper, 6);
+      expect(
+        evaluateJointDriveExpr(coupledById.get("root/robot/intake/j-line-140")!.driveExpr, {
+          deploy: d,
+        }),
+      ).toBeCloseTo((5 * aDeg) / 3, 6);
+      expect(
+        evaluateJointDriveExpr(coupledById.get("root/robot/intake/j-line-143")!.driveExpr, {
+          deploy: d,
+        }),
+      ).toBeCloseTo((-170 * aDeg) / 27, 6);
+      expect(
+        evaluateJointDriveExpr(coupledById.get("root/robot/intake/j-line-156")!.driveExpr, {
+          deploy: d,
+        }),
+      ).toBeCloseTo((2635 * aDeg) / 54, 6);
+      expect(
+        evaluateJointDriveExpr(
+          coupledById.get("root/robot/intake/kraken-x60-brushless-motor-2/rotor")!.driveExpr,
+          { deploy: d },
+        ),
+      ).toBeCloseTo((2635 * aDeg) / 54, 6);
+    }
+
+    const rollers = controls[1]!;
+    expect(rollers).toMatchObject({
+      kind: "turn",
+      defaultValue: 0,
+      limits: null,
+      speedLimits: [-36000, 36000],
+    });
+    expect(
+      rollers.coupledJoints
+        ?.map((j) => [j.id, j.parentJointId] as const)
+        .toSorted((a, b) => a[0].localeCompare(b[0])),
+    ).toEqual([
+      ["root/robot/intake/j-arm/j-line-137", "root/robot/intake/j-arm"],
+      ["root/robot/intake/j-arm/j-line-138-motor-461", "root/robot/intake/j-arm"],
+      ["root/robot/intake/j-arm/j-line-138-motor-533", "root/robot/intake/j-arm"],
+      ["root/robot/intake/j-arm/motor-roller-a/rotor", "root/robot/intake/j-arm"],
+      ["root/robot/intake/j-arm/motor-roller-b/rotor", "root/robot/intake/j-arm"],
+    ]);
+  });
+
+  it("keeps demo.ink time-driven mechanisms coupled with exact t=0 defaults and no uncoupled slaves", () => {
+    const controls = extractJointsFromCheckJson(
+      makeLimestoneIntakeCheck({
+        demoMode: true,
+        deployDefault: 129.70847589067353,
+        rollersDefault: 2914.6838941851856,
+      }),
+    );
+    expect(controls.map((c) => [c.subsystem, c.label, c.controlKind])).toEqual([
+      ["Intake", "Deploy", "bounded"],
+      ["Intake", "Rollers", "continuous"],
+    ]);
+    expect(controls[0]).toMatchObject({
+      defaultValue: 129.708475891,
+      limits: [-12, 142],
+      readsT: true,
+    });
+    expect(controls[1]).toMatchObject({
+      defaultValue: 2914.683894185,
+      speedLimits: [-36000, 36000],
+      readsT: true,
+    });
+  });
+
+  it("handles multi-parameter swerve coupling and recovers kernel-deduplicated motor specializations", () => {
+    const rel = (kind: string, a: string, b: string) => ({
+      kind,
+      pair: [a, b],
+      clauses: [{ head: "couple" }],
+    });
+    const steerRatio = 26.090909090909093;
+    const driveRatio = 7.03125;
+    const coupleRatio = 4.5;
+
+    const controls = extractJointsFromCheckJson({
+      ok: true,
+      defs: [
+        { name: "ls.drivetrain.steer-ratio", value: steerRatio },
+        { name: "ls.drivetrain.drive-ratio", value: driveRatio },
+        { name: "ls.drivetrain.couple-ratio", value: coupleRatio },
+      ],
+      assemblies: [
+        // Both FR and FL reuse the exact same deduplicated specialization when angle=0!
+        {
+          name: "x44-zero",
+          of: "c-wcp-x44.drive",
+          params: [{ name: "angle", value: "(* steer-ratio (- heading-fr -45))" }],
+          instances: [
+            body("rotor", "rotor", {
+              joint: joint({ drive: "angle", value: 0, speed_limits: [-46548, 46548] }),
+            }),
+          ],
+        },
+        {
+          name: "x60-zero",
+          of: "c-wcp-x60.drive",
+          params: [
+            {
+              name: "angle",
+              value:
+                "(+ (* drive-ratio (/ (* 180 roll-fr) (* pi 50.8))) (* couple-ratio (- heading-fr -45)))",
+            },
+          ],
+          instances: [
+            body("rotor", "rotor", {
+              joint: joint({ drive: "angle", value: 0, speed_limits: [-36000, 36000] }),
+            }),
+          ],
+        },
+        {
+          name: "steer-fr",
+          of: "ls.drivetrain.swerve-steer",
+          params: [{ name: "roll", value: "roll-fr" }],
+          instances: [
+            body("j-wheel", "wheel", {
+              joint: joint({ drive: "(/ (* 180 roll) (* pi 50.8))", value: 0 }),
+            }),
+          ],
+        },
+        {
+          name: "steer-fl",
+          of: "ls.drivetrain.swerve-steer",
+          params: [{ name: "roll", value: "roll-fl" }],
+          instances: [
+            body("j-wheel", "wheel", {
+              joint: joint({ drive: "(/ (* 180 roll) (* pi 50.8))", value: 0 }),
+            }),
+          ],
+        },
+        {
+          name: "drivetrain-spec",
+          of: "ls.drivetrain.drivetrain",
+          params: [
+            { name: "heading-fr", value: "heading-fr" },
+            { name: "roll-fr", value: "roll-fr" },
+            { name: "heading-fl", value: "heading-fl" },
+            { name: "roll-fl", value: "roll-fl" },
+          ],
+          instances: [
+            asm("x44-fr", "x44-zero"),
+            asm("x60-fr", "x60-zero"),
+            asm("j-steer-fr", "steer-fr", {
+              joint: joint({ drive: "(- heading-fr -45)", value: 0 }),
+            }),
+            asm("x44-fl", "x44-zero"),
+            asm("x60-fl", "x60-zero"),
+            asm("j-steer-fl", "steer-fl", {
+              joint: joint({ drive: "(- heading-fl 45)", value: 0 }),
+            }),
+          ],
+          relations: [
+            rel("lumped-reduction", "x44-fr/rotor", "j-steer-fr"),
+            rel("swerve-drive", "x60-fr/rotor", "j-steer-fr/j-wheel"),
+            rel("lumped-reduction", "x44-fl/rotor", "j-steer-fl"),
+            rel("swerve-drive", "x60-fl/rotor", "j-steer-fl/j-wheel"),
+          ],
+        },
+        {
+          name: "root",
+          of: "limestone",
+          params: [
+            { name: "heading-fr", value: "-45" },
+            { name: "roll-fr", value: "0" },
+            { name: "heading-fl", value: "45" },
+            { name: "roll-fl", value: "0" },
+          ],
+          instances: [asm("drivetrain", "drivetrain-spec")],
+        },
+      ],
+    });
+
+    const byName = new Map(controls.map((c) => [c.name, c]));
+    expect([...byName.keys()].sort()).toEqual(["heading-fl", "heading-fr", "roll-fl", "roll-fr"]);
+
+    // Verify FL's deduplicated x60 drive motor recovered BOTH `heading-fl` and `roll-fl`!
+    const hFl = byName.get("heading-fl")!;
+    const rFl = byName.get("roll-fl")!;
+    expect(hFl.defaultValue).toBe(45);
+    expect(hFl.coupledJoints?.map((j) => j.id).toSorted()).toEqual(
+      [
+        "root/drivetrain/x44-fl/rotor",
+        "root/drivetrain/x60-fl/rotor",
+        "root/drivetrain/j-steer-fl",
+      ].toSorted(),
+    );
+    expect(rFl.coupledJoints?.map((j) => j.id).toSorted()).toEqual(
+      ["root/drivetrain/x60-fl/rotor", "root/drivetrain/j-steer-fl/j-wheel"].toSorted(),
+    );
+
+    const x60Fl = hFl.coupledJoints!.find((j) => j.id === "root/drivetrain/x60-fl/rotor")!;
+    expect(Object.values(x60Fl.paramControlIds).sort()).toEqual([hFl.id, rFl.id].sort());
+    const env: Record<string, number> = {};
+    for (const [varName, controlId] of Object.entries(x60Fl.paramControlIds)) {
+      env[varName] = controlId === hFl.id ? 65 : 100;
+    }
+    const expectedX60 = driveRatio * ((180 * 100) / (Math.PI * 50.8)) + coupleRatio * (65 - 45);
+    expect(evaluateJointDriveExpr(x60Fl.driveExpr, env)).toBeCloseTo(expectedX60, 6);
+  });
+
+  it("fails safe by suppressing coupled mechanisms whose drive formulas cannot be evaluated", () => {
+    // Mirrors a planetary / cable-driven mechanism where one coupled joint calls an opaque custom `(fn ...)`.
+    const opaqueCoupled = extractJointsFromCheckJson({
+      ok: true,
+      params: [{ name: "input", value: 0 }],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("sun", "sun", {
+              joint: joint({ drive: "input", value: 0, params: ["input"], limits: [-180, 180] }),
+            }),
+            body("carrier", "carrier", {
+              joint: joint({ drive: "(carrier-angle input)", value: 0, params: ["input"] }),
+            }),
+          ],
+          relations: [
+            { kind: "gear-mesh", pair: ["sun", "carrier"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(opaqueCoupled).toEqual([]);
+  });
+
+  it.each([
+    { param: { name: "theta", value: 0 }, drive: "(* 100 (sin (deg->rad theta)))" },
+    { param: { name: "theta", value: 0, unit: "deg" }, drive: "(* 100 (sin theta))" },
+  ])("intersects coupled slider limits for $drive", ({ param, drive }) => {
+    const controls = extractJointsFromCheckJson({
+      ok: true,
+      params: [param],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("crank", "crank", {
+              joint: joint({
+                drive: "theta",
+                value: 0,
+                params: ["theta"],
+                limits: [-90, 90],
+              }),
+            }),
+            body("slider", "slider", {
+              joint: joint({
+                kind: "slide",
+                axis: "x",
+                drive,
+                value: 0,
+                params: ["theta"],
+                // Restricts sin(theta) to [-0.5, 0.5] => theta in [-30, 30] deg.
+                limits: [-50, 50],
+              }),
+            }),
+          ],
+          relations: [
+            { kind: "pin-in-slot", pair: ["crank", "slider"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(controls).toHaveLength(1);
+    expect(controls[0]?.limits?.[0]).toBeCloseTo(-30, 4);
+    expect(controls[0]?.limits?.[1]).toBeCloseTo(30, 4);
+  });
+});
+
+describe("coupled mechanism limits under adversarial drives", () => {
+  const coupledPair = (
+    master: Record<string, unknown>,
+    slave: Record<string, unknown>,
+    params: ReadonlyArray<{ name: string; value: number }>,
+  ) =>
+    extractJointsFromCheckJson({
+      ok: true,
+      params,
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("crank", "crank", { joint: joint(master) }),
+            body("rocker", "rocker", { joint: joint(slave) }),
+          ],
+          relations: [
+            { kind: "pin-in-slot", pair: ["crank", "rocker"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+
+  /** Every slave of every control evaluates inside `[lo, hi]` across a dense sweep of the slider. */
+  const sweep = (control: InkJointDescriptor, slaveId: string): Array<number | null> => {
+    const slave = control.coupledJoints!.find((j) => j.id === slaveId)!;
+    const [varName] = Object.keys(slave.paramControlIds);
+    const [lo, hi] = control.limits!;
+    const out: Array<number | null> = [];
+    for (let i = 0; i <= 4000; i += 1) {
+      out.push(
+        evaluateJointDriveExpr(slave.driveExpr, { [varName!]: lo + ((hi - lo) * i) / 4000 }),
+      );
+    }
+    return out;
+  };
+
+  it("never lets a limit excursion hide between the solver's coarse probes", () => {
+    // A crank-rocker: rocker = 30 sin(theta), stop at +28 deg. The rocker crosses +28 only for
+    // theta in (69, 111), which sits between doubling probes at 64 and 128.
+    const [control] = coupledPair(
+      { drive: "theta", value: 0, params: ["theta"], limits: [-180, 180] },
+      { drive: "(* 30 (sin (deg->rad theta)))", value: 0, params: ["theta"], limits: [-25, 28] },
+      [{ name: "theta", value: 0 }],
+    );
+    expect(control?.limits?.[0]).toBeCloseTo((Math.asin(-25 / 30) * 180) / Math.PI, 4);
+    expect(control?.limits?.[1]).toBeCloseTo((Math.asin(28 / 30) * 180) / Math.PI, 4);
+    for (const v of sweep(control!, "root/rocker")) {
+      expect(v).not.toBeNull();
+      expect(v!).toBeLessThanOrEqual(28 + 1e-6);
+      expect(v!).toBeGreaterThanOrEqual(-25 - 1e-6);
+    }
+  });
+
+  it("does not trust an affine fit near the default past a kink in the drive", () => {
+    // Slope 1 near 0, slope 3 beyond theta = 30: the stop at 50 is reached at theta = 110/3.
+    const [control] = coupledPair(
+      { drive: "theta", value: 0, params: ["theta"], limits: [-180, 180] },
+      { drive: "(max theta (* 3 (- theta 20)))", value: 0, params: ["theta"], limits: [-50, 50] },
+      [{ name: "theta", value: 0 }],
+    );
+    expect(control?.limits?.[0]).toBeCloseTo(-50, 4);
+    expect(control?.limits?.[1]).toBeCloseTo(110 / 3, 4);
+  });
+
+  it("keeps the slider inside the domain where every coupled slave is defined", () => {
+    // Without declared limits the control offers +-180, but the rocker only exists for |theta| <= 60;
+    // outside it the viewer could not pose the rocker and would leave it at home while the crank moves.
+    const [control] = coupledPair(
+      { drive: "theta", value: 0, params: ["theta"] },
+      { drive: "(rad->deg (asin (/ theta 60)))", value: 0, params: ["theta"] },
+      [{ name: "theta", value: 0 }],
+    );
+    expect(control?.controlKind).toBe("bounded");
+    expect(control?.limits?.[0]).toBeCloseTo(-60, 4);
+    expect(control?.limits?.[1]).toBeCloseTo(60, 4);
+    expect(sweep(control!, "root/rocker").every((v) => v !== null)).toBe(true);
+  });
+
+  it("keeps multi-parameter joints inside their stops for every combination of controls", () => {
+    // A differential wrist: pitch = (a + b) / 2 and roll = (a - b) / 2, each stopped at +-90.
+    const controls = extractJointsFromCheckJson({
+      ok: true,
+      params: [
+        { name: "a", value: 0 },
+        { name: "b", value: 0 },
+      ],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("motor-a", "motor", { joint: joint({ drive: "a", params: ["a"] }) }),
+            body("motor-b", "motor", { joint: joint({ drive: "b", params: ["b"] }) }),
+            body("pitch", "wrist", {
+              joint: joint({ drive: "(/ (+ a b) 2)", params: ["a", "b"], limits: [-90, 90] }),
+            }),
+            body("roll", "hand", {
+              joint: joint({
+                axis: "x",
+                drive: "(/ (- a b) 2)",
+                params: ["a", "b"],
+                limits: [-90, 90],
+              }),
+            }),
+          ],
+          relations: [
+            { kind: "gear-mesh", pair: ["motor-a", "pitch"], clauses: [{ head: "couple" }] },
+            { kind: "gear-mesh", pair: ["motor-b", "roll"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    const a = controls.find((c) => c.name === "a")!;
+    const b = controls.find((c) => c.name === "b")!;
+    expect(a.limits && b.limits).toBeTruthy();
+    for (const pa of a.limits!) {
+      for (const pb of b.limits!) {
+        expect(Math.abs((pa + pb) / 2)).toBeLessThanOrEqual(90 + 1e-6);
+        expect(Math.abs((pa - pb) / 2)).toBeLessThanOrEqual(90 + 1e-6);
+      }
+    }
+    // Not collapsed to a sliver: each motor still sweeps the full +-90.
+    expect(a.limits![1] - a.limits![0]).toBeGreaterThanOrEqual(180 - 1e-6);
+  });
+
+  it("hands a differential wrist's own speed limits to the viewer, which holds both motors to them", () => {
+    // pitch = (a + b) / 2 and roll = (a - b) / 2 may each turn 90°/s; each motor is rated 180°/s.
+    const spinning = (fields: Record<string, unknown>) =>
+      joint({ reads_t: true, speed_limits: [-180, 180], ...fields });
+    const controls = JSON.parse(
+      JSON.stringify(
+        extractJointsFromCheckJson({
+          ok: true,
+          params: [
+            { name: "a", value: 0 },
+            { name: "b", value: 0 },
+          ],
+          assemblies: [
+            {
+              name: "root",
+              instances: [
+                body("motor-a", "motor", { joint: spinning({ drive: "a", params: ["a"] }) }),
+                body("motor-b", "motor", { joint: spinning({ drive: "b", params: ["b"] }) }),
+                body("pitch", "wrist", {
+                  joint: spinning({
+                    drive: "(/ (+ a b) 2)",
+                    params: ["a", "b"],
+                    speed_limits: [-90, 90],
+                  }),
+                }),
+                body("roll", "hand", {
+                  joint: spinning({
+                    axis: "x",
+                    drive: "(/ (- a b) 2)",
+                    params: ["a", "b"],
+                    speed_limits: [-90, 90],
+                  }),
+                }),
+              ],
+              relations: [
+                { kind: "gear-mesh", pair: ["motor-a", "pitch"], clauses: [{ head: "couple" }] },
+                { kind: "gear-mesh", pair: ["motor-b", "roll"], clauses: [{ head: "couple" }] },
+              ],
+            },
+          ],
+        }),
+      ),
+    ) as InkJointDescriptor[];
+    const a = controls.find((c) => c.name === "a")!;
+    const b = controls.find((c) => c.name === "b")!;
+    // Alone, each motor may run at 180°/s: pitch and roll then turn their allowed 90°/s.
+    for (const motor of [a, b]) {
+      expect(motor).toMatchObject({ controlKind: "continuous", speedLimits: [-180, 180] });
+      const coupled = new Map(motor.coupledJoints!.map((cj) => [cj.id, cj]));
+      expect(coupled.get("root/pitch")?.speedLimits).toEqual([-90, 90]);
+      expect(coupled.get("root/roll")?.speedLimits).toEqual([-90, 90]);
+    }
+    const pitch = a.coupledJoints!.find((cj) => cj.id === "root/pitch")!;
+    const pitchOf = (values: Readonly<Record<string, number>>) =>
+      evaluateJointDriveExpr(
+        pitch.driveExpr,
+        Object.fromEntries(
+          Object.entries(pitch.paramControlIds).map(([name, id]) => [name, values[id] ?? 0]),
+        ),
+      )!;
+
+    const dt = 0.1;
+    const alone = advanceSpinningJoints(controls, {}, { [a.id]: true }, { [a.id]: 180 }, dt);
+    expect(alone[a.id]).toBeCloseTo(18, 9);
+    expect(pitchOf(alone)).toBeCloseTo(9, 9);
+    // Together at full speed pitch would turn 18° in 0.1 s; both motors slow so it turns 9°.
+    const both = advanceSpinningJoints(
+      controls,
+      {},
+      { [a.id]: true, [b.id]: true },
+      { [a.id]: 180, [b.id]: 180 },
+      dt,
+    );
+    expect(both[a.id]).toBeCloseTo(9, 9);
+    expect(both[b.id]).toBeCloseTo(9, 9);
+    expect(pitchOf(both)).toBeCloseTo(90 * dt, 9);
+  });
+
+  it("fails safe, fast, when nested parameters double a drive's size at every level", () => {
+    // Each level binds x = (+ x x) from its parent: 26 levels is a 67M-node drive by substitution.
+    const depth = 26;
+    const assemblies = Array.from({ length: depth }, (_, i) => ({
+      name: `level-${i}`,
+      params: i === 0 ? [] : [{ name: "x", value: "(+ x x)" }],
+      instances:
+        i + 1 < depth
+          ? [asm("inner", `level-${i + 1}`)]
+          : [
+              body("crank", "crank", {
+                joint: joint({ drive: "x", value: 2 ** (depth - 1), limits: [-1e9, 1e9] }),
+              }),
+              body("rocker", "rocker", { joint: joint({ drive: "(* 2 x)", value: 2 ** depth }) }),
+            ],
+      relations:
+        i + 1 < depth
+          ? []
+          : [{ kind: "gear-mesh", pair: ["crank", "rocker"], clauses: [{ head: "couple" }] }],
+    }));
+    // Before the size guard this walked the whole tree on every slider probe and never finished.
+    const controls = extractJointsFromCheckJson(
+      { ok: true, params: [{ name: "x", value: 1 }], assemblies },
+      "level-0",
+    );
+    expect(controls.filter((c) => c.coupledJoints)).toEqual([]);
+  });
+
+  it("honors a slave's speed limits even where its slope vanishes at the default pose", () => {
+    // A crank at top dead centre (theta = 90): the piston's slope is zero there, yet it moves at
+    // up to 100 * pi / 180 mm per degree elsewhere, so the crank may spin at most ~28.6 deg/s.
+    const [control] = coupledPair(
+      { drive: "theta", value: 90, params: ["theta"], speed_limits: [-360, 360] },
+      {
+        kind: "slide",
+        axis: "x",
+        drive: "(* 100 (sin (deg->rad theta)))",
+        value: 100,
+        params: ["theta"],
+        speed_limits: [-50, 50],
+      },
+      [{ name: "theta", value: 90 }],
+    );
+    expect(control?.controlKind).toBe("continuous");
+    const maxSlope = (100 * Math.PI) / 180;
+    expect(control?.speedLimits?.[0]).toBeGreaterThanOrEqual(-50 / maxSlope - 1e-3);
+    expect(control?.speedLimits?.[1]).toBeLessThanOrEqual(50 / maxSlope + 1e-3);
+    expect(control?.speedLimits?.[1]).toBeGreaterThan(50 / maxSlope - 0.5);
+  });
+});
+
 describe("readJointsModelState", () => {
   it("accepts only an absolute .ink file and reads target and bundle revision", () => {
     expect(
@@ -539,7 +1392,7 @@ describe("makeJointsLoader", () => {
       "timed out after 250 ms",
     );
 
-    f.setNext({ code: 2, stdout: "panic", stderr: "thread main panicked\nboom", timedOut: false });
+    f.setNext(cliRun("panic", 2, "thread main panicked\nboom"));
     expect(await loader.load({ state, inkBin: "/bin/ink" })).toMatchObject({
       ok: false,
       error: "thread main panicked boom",

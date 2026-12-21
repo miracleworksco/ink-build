@@ -232,29 +232,79 @@ export function buildNewThreadLink(input: {
 
 const APP_SCHEME = /^t3code(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
+const RESERVED_THREAD_FIRST_SEGMENTS = new Set([
+  "approve-agent",
+  "auth",
+  "connect-agent",
+  "draft",
+  "guest",
+  "issues",
+  "linked",
+  "new",
+  "pair",
+  "projects",
+  "pull-requests",
+  "settings",
+  "threads",
+  "usage",
+  "welcome",
+  "workflows",
+]);
+
+function isSafeThreadSegment(segment: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    return false;
+  }
+  if (
+    !decoded ||
+    decoded === "." ||
+    decoded === ".." ||
+    decoded.includes("/") ||
+    decoded.includes("\\") ||
+    decoded.includes("\0")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseThreadPath(pathname: string): readonly [string, string] | null {
+  const match = THREAD_PATH.exec(pathname);
+  if (!match) return null;
+  const environmentId = match[1]!;
+  const threadId = match[2]!;
+  if (!isSafeThreadSegment(environmentId) || !isSafeThreadSegment(threadId)) return null;
+  if (RESERVED_THREAD_FIRST_SEGMENTS.has(decodeURIComponent(environmentId).toLowerCase())) {
+    return null;
+  }
+  return [environmentId, threadId];
+}
 
 export function promptLinkAppPath(
   value: string,
   hostedAppUrl: string = DEFAULT_HOSTED_APP_URL,
 ): string | null {
   const url = parseUrl(value);
-  if (!url) return null;
+  if (!url || url.username.length > 0 || url.password.length > 0) return null;
   if (APP_SCHEME.test(url.protocol)) {
     if (url.host === "new" && (url.pathname === "" || url.pathname === "/")) {
       return `/new${url.search}`;
     }
-    const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
-    return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
+    const thread = url.host === "threads" ? parseThreadPath(url.pathname) : null;
+    return thread ? `/${thread[0]}/${thread[1]}${url.search}` : null;
   }
   if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
   if (url.pathname === "/new" || url.pathname === "/new/") return `/new${url.search}`;
   // The web app's own thread route is a link only with a prompt, so reloading a tab never asks.
   const thread = url.pathname.startsWith("/threads/")
-    ? THREAD_PATH.exec(url.pathname.slice("/threads".length))
+    ? parseThreadPath(url.pathname.slice("/threads".length))
     : url.searchParams.has("prompt")
-      ? THREAD_PATH.exec(url.pathname)
+      ? parseThreadPath(url.pathname)
       : null;
-  return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
+  return thread ? `/${thread[0]}/${thread[1]}${url.search}` : null;
 }
 
 export function promptLinkDeepLink(appPath: string, scheme = "t3code"): string {

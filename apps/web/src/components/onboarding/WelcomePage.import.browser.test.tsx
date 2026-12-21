@@ -420,17 +420,17 @@ it("offers registration, sign-in and a reversible local path through all three p
     screen.container.querySelector("[data-ink-crew]")?.getAttribute("data-ink-crew");
   expect(crew()).toBe("scene");
   await click("Create account");
-  await click("Sign in");
+  await click("Sign in to Ink Account");
   expect(state.startInkSignIn.mock.calls).toEqual([
     [undefined, { screenHint: "sign-up" }],
     [undefined, { screenHint: "sign-in" }],
   ]);
-  await click("Skip for now");
+  await click("Skip to agent setup");
   expect(crew()).toBe("agents");
   expect(state.refreshProviders).toHaveBeenCalledWith({ environmentId: primaryId, input: {} });
   await click("Back");
   expect(crew()).toBe("scene");
-  await click("Skip for now");
+  await click("Skip to agent setup");
   await click("Continue");
   expect(crew()).toBe("permissions");
   await click("Back");

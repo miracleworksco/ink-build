@@ -110,21 +110,21 @@ function MicrophoneRow(props: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         // Phones put the marker and controls on a second line so names stay readable.
-        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 ps-3 pe-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_auto_minmax(0,1fr)_auto_auto]",
+        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 ps-3 pe-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_minmax(0,1fr)_auto_auto_auto]",
         isDragging && "relative z-10 rounded-lg bg-background shadow-md",
       )}
     >
       <span className="text-xs tabular-nums text-muted-foreground">{props.position}</span>
-      <span className="col-span-2 text-sm leading-5 break-words @min-[32rem]/settings-row:col-span-1">
+      <span className="col-span-2 text-sm leading-5 wrap-anywhere @min-[32rem]/settings-row:col-span-1">
         {name}
       </span>
       <span className="col-start-2 flex @min-[32rem]/settings-row:col-start-auto">
         {props.inUse ? (
-          <span className="rounded-sm bg-success/12 px-1 text-2xs text-success-foreground">
+          <span className="rounded-sm bg-success/12 px-1 text-xs text-success-foreground">
             <T>In use</T>
           </span>
         ) : props.notConnected ? (
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             <T>Not connected</T>
           </span>
         ) : null}
@@ -133,7 +133,7 @@ function MicrophoneRow(props: {
         ref={setActivatorNodeRef}
         {...listeners}
         aria-hidden
-        className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
+        className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
       >
         <GripVerticalIcon className="size-3.5" />
       </span>

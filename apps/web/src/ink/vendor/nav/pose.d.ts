@@ -31,4 +31,6 @@ export interface Framing extends Pose {
 export declare function towardPose(from: Framing, to: Framing, s: number): Framing;
 export declare function viewPoseAt(p: Pose, pivot: V3, yaw: number, pitch: number): Pose;
 export declare function pixelRay(p: Pose, x: number, y: number, w: number, h: number, aspect?: number): V3;
+/** Reconstruct the point at a G-buffer depth, including the sample jitter in x/y. */
+export declare function pixelHit(p: Pose, x: number, y: number, w: number, h: number, aspect: number, t: number, orthoDistance: number): V3;
 export declare function getLensScale(): number;

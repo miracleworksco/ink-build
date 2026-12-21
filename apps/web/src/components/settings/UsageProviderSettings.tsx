@@ -19,7 +19,7 @@ import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const CLI_PROXY_NAME = "CLI Proxy";
+const CLI_PROXY_NAME = "CLIProxyAPI";
 
 export function UsageProviderSettings({
   environmentId,
@@ -58,7 +58,14 @@ export function UsageProviderSettings({
         }
       >
         {entries.length === 0 ? (
-          <SettingsRow title={gt`No usage sources configured.`} />
+          <SettingsRow
+            title={gt`No usage sources configured`}
+            description={
+              readOnly
+                ? undefined
+                : gt`Add a CLIProxyAPI hub or HTTP endpoint to show account limits alongside your providers.`
+            }
+          />
         ) : (
           entries.map(([id, source]) => {
             const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
@@ -67,10 +74,15 @@ export function UsageProviderSettings({
               <SettingsRow
                 key={id}
                 title={
-                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
+                  <span
+                    className="wrap-anywhere"
+                    dir={label === source.url ? undefined : textDirection(label)}
+                  >
+                    {label}
+                  </span>
                 }
                 description={
-                  <span className="break-all">
+                  <span className="wrap-anywhere">
                     {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}
                     {label !== source.url ? ` · ${source.url}` : ""}
                   </span>
@@ -120,7 +132,7 @@ function RemoveUsageProviderButton({
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">
               <T>
                 Remove <Var>{label}</Var>?
               </T>

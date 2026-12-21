@@ -1897,7 +1897,12 @@ function CheckoutGitActionsControl({
                 <span className="text-muted-foreground">
                   <T context="the folder Git actions run in">Folder</T>
                 </span>
-                <span className="min-w-0 truncate font-medium">{target?.name}</span>
+                <SharedTooltipTrigger
+                  render={<span className="min-w-0 truncate font-medium" />}
+                  label={target?.name}
+                >
+                  {target?.name}
+                </SharedTooltipTrigger>
                 <span className="text-muted-foreground">
                   <T context="git branch">Branch</T>
                 </span>
@@ -2007,7 +2012,7 @@ function CheckoutGitActionsControl({
                                 )}
                                 <button
                                   type="button"
-                                  className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
+                                  className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring enabled:cursor-pointer"
                                   disabled={
                                     !isEditingFiles &&
                                     (!canOperateThread || workingTreeRoot === null)
@@ -2039,11 +2044,11 @@ function CheckoutGitActionsControl({
                                       </span>
                                     ) : (
                                       <>
-                                        <span className="text-diff-addition">
+                                        <span className="text-diff-addition-foreground">
                                           +{formatDiffCount(file.insertions)}
                                         </span>
                                         <span className="text-muted-foreground"> / </span>
-                                        <span className="text-diff-deletion">
+                                        <span className="text-diff-deletion-foreground">
                                           -{formatDiffCount(file.deletions)}
                                         </span>
                                       </>
@@ -2061,14 +2066,14 @@ function CheckoutGitActionsControl({
                       aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
                       className="flex justify-end font-mono"
                     >
-                      <span aria-hidden="true" className="text-diff-addition">
+                      <span aria-hidden="true" className="text-diff-addition-foreground">
                         +{formatDiffCount(selectedInsertions)}
                       </span>
                       <span aria-hidden="true" className="text-muted-foreground">
                         {" "}
                         /{" "}
                       </span>
-                      <span aria-hidden="true" className="text-diff-deletion">
+                      <span aria-hidden="true" className="text-diff-deletion-foreground">
                         -{formatDiffCount(selectedDeletions)}
                       </span>
                     </div>

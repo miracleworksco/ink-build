@@ -7,6 +7,9 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "../index.css";
 
+import { applyThemePalette } from "../themePalette";
+import { refreshTheme } from "../hooks/useTheme";
+import { textContrast } from "../../test/contrast";
 import { render, stubGlobal } from "../../test/render";
 import { openInkSignIn, useInkAccount } from "../cloud/inkAccount";
 import { hasInkAccountConfig } from "../cloud/publicConfig";
@@ -25,6 +28,7 @@ import {
 import { useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { inkFetch, inkJsonRequest } from "./inkApi";
+import { NewProjectDialog } from "./InkHomeProjectDialogs";
 import { InkProjectsHome as Gallery } from "./InkProjectsHome";
 import type { InkDiscoveredProject, InkProjectSummary } from "./inkProjectsHome.logic";
 import {
@@ -453,6 +457,20 @@ describe("finding a project on Home", () => {
     });
   });
 
+  it("wraps an unbroken search beside Clear search", async () => {
+    const { innerWidth, innerHeight } = window;
+    await using _restore = {
+      [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+    };
+    await page.viewport(640, 800);
+    setUpHome(TITLES);
+    await using screen = await render(<InkProjectsHome />);
+    const query = "roboticarm".repeat(8);
+    await screen.getByRole("searchbox", { name: "Find a project" }).fill(query);
+    const miss = screen.getByText(`No projects match “${query}”.`).element();
+    expect(miss.scrollWidth).toBeLessThanOrEqual(miss.clientWidth);
+  });
+
   it("finds, opens and walks a big gallery from the keyboard", async () => {
     const { projects, opener } = setUpHome(TITLES);
     await using screen = await render(<InkProjectsHome />);
@@ -707,6 +725,32 @@ describe("removing a project from Home", () => {
 });
 
 describe("packaged desktop Home actions", () => {
+  it("explains invalid names and previews the folder used when a custom path is cleared", async () => {
+    setUpHome([]);
+    await using screen = await render(<InkProjectsHome />);
+    await screen.getByRole("button", { name: "New project" }).first().click();
+    const name = page.getByRole("textbox", { name: "Name" });
+    await expect.element(name).toHaveFocus();
+    await name.fill("!!!");
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Include at least one letter (A–Z) or number.");
+    expect(textContrast(page.getByRole("alert").element())).toBeGreaterThanOrEqual(4.5);
+    await name.fill("Rover arm");
+    const path = page.getByText("~/.ink-build/projects/rover-arm");
+    await expect.element(path).toBeVisible();
+    await userEvent.keyboard("{Tab}{Enter}{Tab}");
+    const parent = page.getByRole("textbox", { name: "Parent folder" });
+    await expect.element(parent).toHaveFocus();
+    await parent.fill("/work");
+    await expect.element(page.getByText("/work/rover-arm")).toBeVisible();
+    await parent.clear();
+    await expect.element(path).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("waits for the desktop backend before submitting a project", async () => {
     setUpHome([]);
     vi.mocked(useInkHomeRequestHost).mockReturnValue(undefined);
@@ -886,6 +930,22 @@ describe("a New project name that is already taken", () => {
   });
 });
 
+it("wraps the full source name above the editable project copy", async () => {
+  setUpHome([]);
+  const example = {
+    id: "jig",
+    name: "MountingPlateAssembly".repeat(4),
+    description: null,
+    dirPath: "/jig",
+    modelPath: "/jig/jig.ink",
+  };
+  await using _screen = await render(
+    <NewProjectDialog source={{ kind: "example", example }} onClose={vi.fn()} onOpen={vi.fn()} />,
+  );
+  const source = page.getByText(example.name, { exact: true }).element();
+  expect(source.scrollWidth).toBeLessThanOrEqual(source.clientWidth);
+});
+
 it("organizes project folders from the card menu and by dragging on narrow Home", async () => {
   const { innerWidth, innerHeight } = window;
   await page.viewport(375, 740);
@@ -924,16 +984,37 @@ it("organizes project folders from the card menu and by dragging on narrow Home"
   await userEvent.click(button("New folder"));
   await userEvent.fill(input, "Spare");
   await userEvent.click(button("Create folder"));
-  await userEvent.click(button("Spare (0)"));
+  const spare = button("Spare (0)");
+  await expect.element(spare).toBeVisible();
+  const count = spare.element().lastElementChild!;
+  expect(getComputedStyle(count).opacity).toBe("1");
+  expect(textContrast(count)).toBeGreaterThanOrEqual(4.5);
+  (button("Folder actions for OSH Cut").element() as HTMLElement).focus();
+  for (const control of [spare, button("Folder actions for Spare")]) {
+    await userEvent.tab();
+    await expect.element(control).toHaveFocus();
+    expect(getComputedStyle(control.element()).boxShadow).toContain("inset");
+  }
+  await userEvent.click(spare);
   await expect.element(screen.getByText(/Drag a project here/)).toBeVisible();
   await userEvent.click(button("Folder actions for Spare"));
   await userEvent.click(item("Delete folder"));
+  const dialog = page.getByRole("dialog").element();
+  using _theme = { [Symbol.dispose]: () => refreshTheme() };
+  for (const mode of ["light", "dark"] as const) {
+    document.documentElement.classList.toggle("dark", mode === "dark");
+    applyThemePalette("ink:orange", mode);
+    expect(textContrast(button("Delete folder").element()), mode).toBeGreaterThanOrEqual(4.5);
+    expect(textContrast(dialog.querySelector("p")!), mode).toBeGreaterThanOrEqual(4.5);
+    expect(textContrast(dialog.querySelector("svg")!), mode).toBeGreaterThanOrEqual(4.5);
+  }
   await userEvent.click(button("Delete folder"));
   await userEvent.click(button("OSH Cut (1)"));
   expect(cardLabels(screen.container)).toEqual(["Open Robot arm"]);
   expect(button("Open Jig").query()).toBeNull();
   await userEvent.click(button("Folder actions for OSH Cut"));
   await userEvent.click(item("Rename folder"));
+  await expect.element(page.getByRole("dialog").getByText("OSH Cut")).toBeVisible();
   await userEvent.fill(input, "Aerospace TDPs");
   await userEvent.click(button("Save"));
   await expect.element(button("Aerospace TDPs (1)")).toBeVisible();
@@ -1010,5 +1091,6 @@ it("says nothing about Ink once starters arrive, even from an older server", asy
   setUpHome([]);
   await using screen = await render(<InkProjectsHome />);
   await expect.element(screen.getByText("No projects yet")).toBeVisible();
+  expect(screen.getByRole("button", { name: "New project" }).all()).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Get Ink Build" }).query()).toBeNull();
 });

@@ -549,7 +549,7 @@ export function ComposerAttachmentFileList({
               type="button"
               disabled={needsReattach}
               dir={textDirection(file.name)}
-              className="min-w-0 flex-1 truncate text-left hover:underline focus-visible:outline-2"
+              className="min-w-0 flex-1 text-start wrap-anywhere hover:underline focus-visible:outline-2"
               onClick={() => onPreviewFile(file.id)}
             >
               {file.name}

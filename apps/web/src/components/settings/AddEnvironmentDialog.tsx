@@ -39,8 +39,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Alert, AlertDescription } from "../ui/alert";
+import { toastManager } from "../ui/toast";
+import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
@@ -243,15 +243,8 @@ export function AddEnvironmentDialog({
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, m) ?? error.message)
-          : gt`Failed to add backend.`;
+          : gt`Could not connect to this environment.`;
       onErrorChange(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not add backend`,
-          description: message,
-        }),
-      );
       setIsAddingSavedBackend(false);
       return;
     }
@@ -267,15 +260,8 @@ export function AddEnvironmentDialog({
         const message =
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt`Failed to add backend.`;
+            : gt`Could not connect to this environment.`;
         onErrorChange(message);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not add backend`,
-            description: message,
-          }),
-        );
       }
       setIsAddingSavedBackend(false);
       return;
@@ -295,7 +281,7 @@ export function AddEnvironmentDialog({
           }
         : {
             type: "success",
-            title: gt`Backend added`,
+            title: gt`Environment connected`,
             description: gt`The environment is saved and will reconnect on app startup.`,
           },
     );
@@ -397,7 +383,7 @@ export function AddEnvironmentDialog({
         type="button"
         aria-pressed={selected}
         className={cn(
-          "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left",
+          "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
           selected
             ? "border-primary/50 bg-primary/5 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
             : "border-border/60 hover:bg-muted/40",
@@ -460,8 +446,8 @@ export function AddEnvironmentDialog({
         </label>
       </div>
       <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
+        <span className="block text-xs text-muted-foreground">
+          <T>Paste a pairing link into Host to fill in both fields.</T>
         </span>
       </div>
     </div>
@@ -503,13 +489,20 @@ export function AddEnvironmentDialog({
     });
   };
   const renderRemoteModeBody = () => (
-    <div className="space-y-4">
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!isAddingSavedBackend) void handleAddSavedBackend();
+      }}
+    >
       {relayRouteOffer !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
           <p className="text-xs text-muted-foreground">
             <T>This machine is on your Ink Connect account. Use it as a fallback route.</T>
           </p>
           <Button
+            type="button"
             size="xs"
             variant="outline"
             disabled={isAddingSavedBackend}
@@ -520,17 +513,16 @@ export function AddEnvironmentDialog({
         </div>
       ) : null}
       {renderRemoteFields()}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <Button
-        variant="outline"
-        className="w-full"
-        disabled={isAddingSavedBackend}
-        onClick={() => void handleAddSavedBackend()}
-      >
+      {error ? (
+        <Alert variant="error" size="compact" className="wrap-anywhere">
+          {error}
+        </Alert>
+      ) : null}
+      <Button type="submit" className="w-full" disabled={isAddingSavedBackend}>
         <PlusIcon className="size-3.5" />
         {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
       </Button>
-    </div>
+    </form>
   );
   const renderSshFields = () => (
     <div className="space-y-4">
@@ -588,13 +580,13 @@ export function AddEnvironmentDialog({
                         <AutocompleteItem
                           key={`${target.alias}:${target.hostname}:${target.port ?? ""}`}
                           value={target}
-                          className="h-8 min-h-8 whitespace-nowrap"
+                          className="min-h-8 whitespace-normal"
                         >
-                          <span className="min-w-0 truncate text-sm font-medium">
+                          <span className="min-w-0 wrap-anywhere text-sm font-medium">
                             {target.alias}
                           </span>
                           {address !== target.alias ? (
-                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                            <span className="min-w-0 flex-auto wrap-anywhere text-xs text-muted-foreground">
                               {address}
                             </span>
                           ) : (
@@ -648,12 +640,11 @@ export function AddEnvironmentDialog({
           </label>
         </div>
         {error || discoveredSshHostsError ? (
-          <Alert variant="error">
-            <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
+          <Alert variant="error" size="compact" className="wrap-anywhere">
+            {error ?? discoveredSshHostsError}
           </Alert>
         ) : null}
         <Button
-          variant="outline"
           className="w-full"
           disabled={isAddingSavedBackend}
           onClick={() => void handleAddSavedBackend()}
@@ -693,34 +684,39 @@ export function AddEnvironmentDialog({
               ? gt`Add a route to ${{ environment: routeTarget.label }}`
               : prefill
                 ? gt`Connect to ${{ environment: prefill.label }}`
-                : gt`Add Environment`}
+                : gt`Add environment`}
           </DialogTitle>
           <DialogDescription>
             {routeTarget
               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
               : prefill
-                ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Pair another environment to this client.`}
+                ? gt`On ${{ environment: prefill.label }}, open Settings → Sharing & access and create a link. Enter its pairing code here.`
+                : gt`Connect Ink Build to another machine.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {renderConnectionModeCard({
-                mode: "remote",
-                title: gt`Remote link`,
-                description: gt`Enter a backend host and pairing code.`,
-                icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
-              })}
-              {desktopBridge
-                ? renderConnectionModeCard({
-                    mode: "ssh",
-                    title: SSH_PROTOCOL_NAME,
-                    description: gt`Use local SSH config, agent, and tunnels for the backend.`,
-                    icon: <TerminalIcon aria-hidden className="size-4" />,
-                  })
-                : null}
-            </div>
+          <div
+            className="space-y-4"
+            onChange={() => {
+              if (error) onErrorChange(null);
+            }}
+          >
+            {desktopBridge ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {renderConnectionModeCard({
+                  mode: "remote",
+                  title: gt`Remote link`,
+                  description: gt`Use a pairing link or enter a host and code.`,
+                  icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+                })}
+                {renderConnectionModeCard({
+                  mode: "ssh",
+                  title: SSH_PROTOCOL_NAME,
+                  description: gt`Choose a saved SSH host or enter its address.`,
+                  icon: <TerminalIcon aria-hidden className="size-4" />,
+                })}
+              </div>
+            ) : null}
             <AnimatedHeight>
               {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>

@@ -184,7 +184,7 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
     <SharedTooltipTrigger
       render={
         <Button
-          size="icon-micro"
+          size="icon-xs"
           variant="ghost"
           className="-ms-0.5"
           aria-label={
@@ -211,9 +211,9 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
       label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
     >
       {collapsed ? (
-        <ChevronRightIcon className="size-4 text-muted-foreground/80" />
+        <ChevronRightIcon className="size-4 text-muted-foreground" />
       ) : (
-        <ChevronDownIcon className="size-4 text-muted-foreground/80" />
+        <ChevronDownIcon className="size-4 text-muted-foreground" />
       )}
     </SharedTooltipTrigger>
   );
@@ -963,7 +963,7 @@ export default function DiffPanel({
   const refreshBranchDiffPreview = refreshPreviewQuery;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
 
-  // The panel stays mounted while hidden, and edits made outside T3 Code bump no mutation id, so
+  // The panel stays mounted while hidden, and edits made outside Ink Build bump no mutation id, so
   // showing it revalidates the diff; that also stands in for focus events missed while hidden.
   // A git diff is too costly to repeat on a timer nobody asked for. A diff read within the floor,
   // such as a mutation's refetch while hidden, already counts as that revalidation.
@@ -1323,7 +1323,13 @@ export default function DiffPanel({
     repositorySections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
   const headerRow = (
     <>
-      <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
+      <div
+        className={cn(
+          "@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]",
+          // Move the tools below the refs before they can clip the comparison picker.
+          canSelectBranchBase && "basis-56",
+        )}
+      >
         <DropdownMenu
           onOpenChange={(open) => {
             setScopeMenuOpen(open);
@@ -1604,7 +1610,7 @@ export default function DiffPanel({
         )}
         {canSelectBranchBase && (
           <div
-            className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-xs text-muted-foreground"
+            className="flex min-w-0 max-w-full flex-1 items-center gap-2 overflow-hidden text-xs text-muted-foreground"
             aria-label={gt`Comparing ${{ head: comparisonHeadRef }} against ${{ base: comparisonBaseRef }}`}
           >
             <Tooltip>
@@ -1644,10 +1650,15 @@ export default function DiffPanel({
             >
               <ComboboxTrigger
                 render={<Button variant="ghost-muted" size="xs" />}
-                className="min-w-9 max-w-48 shrink-0"
+                className="min-w-0 max-w-[min(12rem,calc(100%-3.5rem))] shrink-0 @max-[20rem]/diff-refs:max-w-[calc(100%-1.5rem)]"
                 aria-label={gt`Change comparison target. Currently ${{ base: comparisonBaseRef }}`}
               >
-                <span className="min-w-0 truncate">{comparisonBaseRef}</span>
+                <SharedTooltipTrigger
+                  render={<span className="min-w-0 truncate" />}
+                  label={comparisonBaseRef}
+                >
+                  {comparisonBaseRef}
+                </SharedTooltipTrigger>
                 <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
               </ComboboxTrigger>
               <ComboboxPopup
@@ -1699,7 +1710,12 @@ export default function DiffPanel({
                         value={item}
                       >
                         <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-center overflow-hidden">
-                          <span className="block min-w-0 truncate pe-2">{choice.label}</span>
+                          <SharedTooltipTrigger
+                            render={<span className="block min-w-0 truncate pe-2" />}
+                            label={choice.label}
+                          >
+                            {choice.label}
+                          </SharedTooltipTrigger>
                           {hasBoth ? (
                             <div
                               className="flex justify-end"
@@ -1748,7 +1764,7 @@ export default function DiffPanel({
       </div>
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+          "ms-auto flex max-w-full flex-wrap items-center justify-end gap-1 [-webkit-app-region:no-drag]",
           headerCommitSha !== null && "gap-0",
         )}
       >
@@ -1902,22 +1918,22 @@ export default function DiffPanel({
   return (
     <DiffPanelShell mode={mode} header={headerRow}>
       {!activeThread ? (
-        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
+        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground">
           <T>Select a thread to inspect turn diffs.</T>
         </div>
       ) : !isGitRepo && !hasRepositoryChanges && !toolCallSelection ? (
-        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
+        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground">
           <T>Turn diffs are unavailable because this project is not a git repository.</T>
         </div>
       ) : selectedRunId !== null && orderedTurnDiffSummaries.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
+        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground">
           <T>No completed turns yet.</T>
         </div>
       ) : isGitSelection && !canReadFiles ? (
         fileAccess.isPending ? (
           <DiffPanelLoadingState label={gt`Checking file access...`} />
         ) : (
-          <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
+          <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground">
             {fileAccess.error ?? gt`This connection cannot read local diffs.`}
           </div>
         )
@@ -1944,8 +1960,11 @@ export default function DiffPanel({
               </p>
             )}
             {selectedPatchError && !renderablePatch && (
-              <div className="px-3">
-                <p className="mb-2 text-2xs text-error/80">{selectedPatchError}</p>
+              <div
+                role="alert"
+                className="overflow-auto px-4 py-3 text-xs text-error-foreground wrap-anywhere"
+              >
+                {selectedPatchError}
               </div>
             )}
             {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
@@ -1968,10 +1987,10 @@ export default function DiffPanel({
                 ))}
               </div>
             ) : !renderablePatch && !lazySource ? (
-              isLoadingSelectedPatch ? (
+              selectedPatchError ? null : isLoadingSelectedPatch ? (
                 <DiffPanelLoadingState label={selectedPatchLoadingLabel} />
               ) : (
-                <div className="flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70">
+                <div className="flex h-full items-center justify-center px-3 py-2 text-center text-xs text-muted-foreground">
                   <p>
                     {hasNoNetChanges
                       ? gt`No net changes in this selection.`
@@ -1980,7 +1999,7 @@ export default function DiffPanel({
                 </div>
               )
             ) : shownFileEntries.length === 0 && testFileCount > 0 ? (
-              <div className="flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-xs text-muted-foreground/70">
+              <div className="flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-center text-xs text-muted-foreground">
                 <p>
                   {gt`${plural(
                     { count: testFileCount },

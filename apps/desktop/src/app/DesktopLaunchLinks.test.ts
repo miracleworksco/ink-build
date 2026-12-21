@@ -359,6 +359,56 @@ it.effect.each([
   },
 );
 
+it.effect("strips smuggled query params and rejects malformed inkbuild: sign-in callbacks", () => {
+  const listeners = new Map<string, (...args: unknown[]) => void>();
+  const revealed = Promise.withResolvers<void>();
+  const loadURL = vi.fn(async (_url: string) => undefined);
+  const electronApp = {
+    on: (name: string, listener: (...args: unknown[]) => void) =>
+      Effect.sync(() => {
+        listeners.set(name, listener);
+      }),
+  } as unknown as ElectronApp.ElectronApp["Service"];
+  const electronWindow = {
+    main: Effect.succeedSome({ loadURL }),
+    reveal: () => Effect.sync(() => revealed.resolve()),
+  } as unknown as ElectronWindow.ElectronWindow["Service"];
+  return Effect.gen(function* () {
+    const launchLinks = yield* DesktopLaunchLinks.DesktopLaunchLinks;
+    yield* launchLinks.configure;
+    const fire = (url: string) => {
+      const event = { preventDefault: vi.fn() };
+      listeners.get("open-url")!(event, url);
+      return event.preventDefault.mock.calls.length;
+    };
+    // Missing state, missing code/error, embedded credentials, wrong host, or oversized URL are rejected.
+    assert.strictEqual(fire("inkbuild://app/auth/callback?foo=bar"), 0);
+    assert.strictEqual(fire("inkbuild://app/auth/callback?code=only-code"), 0);
+    assert.strictEqual(fire("inkbuild://app/auth/callback?state=only-state"), 0);
+    assert.strictEqual(fire("inkbuild://user@app/auth/callback?code=1&state=2"), 0);
+    assert.strictEqual(fire(`inkbuild://app/auth/callback?code=1&state=${"a".repeat(20_000)}`), 0);
+    assert.strictEqual(loadURL.mock.calls.length, 0);
+
+    // Smuggled params and fragments are stripped while legitimate OAuth fields survive.
+    assert.strictEqual(
+      fire(
+        "inkbuild://app/auth/callback?code=code-1&state=state-1&prompt=evil&returnTo=https://evil.example#frag",
+      ),
+      1,
+    );
+    yield* Effect.promise(() => revealed.promise);
+    assert.deepEqual(loadURL.mock.calls, [
+      ["t3code://app/?code=code-1&state=state-1#/auth/callback"],
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layerDesktopLaunchLinks(false, [], "darwin", undefined, undefined, listeners)),
+    Effect.provideService(ElectronApp.ElectronApp, electronApp),
+    Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+    Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+  );
+});
+
 it.effect.each(["win32", "darwin"] as const)(
   "claims both link schemes as the OS handler only on packaged Windows (%s)",
   (platform) => {

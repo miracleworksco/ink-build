@@ -505,11 +505,15 @@ function ManagedCodexSetup({
     gt`Finishing sign-in...`
   ) : installActive ? (
     runtimeDescription
-  ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
+  ) : auth?.phase === "failed" ? (
+    gt`Sign in again to connect your ChatGPT account.`
+  ) : auth?.phase === "cancelled" ? (
+    gt`Sign-in cancelled. You can start again when ready.`
+  ) : authActive ? (
     auth?.phase === "waiting" && requestedAccountEmail ? (
       gt`Continue as ${{ email: requestedAccountEmail }} on OpenAI.`
     ) : (
-      (auth?.message ?? gt`Finish signing in in your browser.`)
+      (auth?.message ?? gt`Complete sign-in in your browser.`)
     )
   ) : authenticated ? (
     provider?.auth.email?.trim() ? (
@@ -578,7 +582,8 @@ function ManagedCodexSetup({
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
           <T>
-            If sign-in doesn't return to Ink Build, paste the URL from the final localhost page.
+            If you don’t return to Ink Build, copy the full URL from the final localhost page and
+            paste it here, even if that page won’t load.
           </T>
         </p>
         <form
@@ -686,6 +691,15 @@ function ManagedCodexSetup({
     />
   );
 
+  const setupError =
+    error ??
+    (authQuery.error || installQuery.error
+      ? gt`Could not read Codex setup status. Reconnect and try again.`
+      : installation?.phase === "failed"
+        ? installation.message || gt`Codex installation failed. Try again or use an installed CLI.`
+        : auth?.phase === "failed"
+          ? auth.message || gt`ChatGPT sign-in failed.`
+          : null);
   const logoutWarning =
     auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
 
@@ -783,7 +797,9 @@ function ManagedCodexSetup({
                     ? gt`Setting up...`
                     : hasSavedAccount
                       ? gt`Reconnect account`
-                      : gt`Continue with ChatGPT`}
+                      : installation?.phase === "failed" && !installed
+                        ? gt`Retry setup`
+                        : gt`Continue with ChatGPT`}
                 </ChatGptConnectionButton>
                 {hasSavedAccount ? (
                   <Button
@@ -821,12 +837,12 @@ function ManagedCodexSetup({
         </p>
       ) : null}
       {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
-      {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
-        <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
-          {error ??
-            (installation?.phase === "failed"
-              ? installation.message
-              : gt`Could not read Codex setup status. Reconnect and try again.`)}
+      {setupError ? (
+        <p
+          role="alert"
+          className="wrap-anywhere px-3 py-2 text-xs leading-relaxed text-error-foreground sm:px-4"
+        >
+          {setupError}
         </p>
       ) : null}
     </section>
@@ -863,7 +879,7 @@ export function CodexManagedRuntimeFields({
               value={executablePath}
               title={executablePath}
               placeholder={installation.error ? gt`Could not read runtime path` : gt`Not installed`}
-              disabled
+              readOnly
             />
           </div>
         }
@@ -878,7 +894,7 @@ export function CodexManagedRuntimeFields({
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
               placeholder={gt({ context: "path cannot be read" })`Unavailable`}
-              disabled
+              readOnly
             />
           </div>
         }
@@ -901,7 +917,7 @@ export function CodexManagedRuntimeFields({
                   ? gt`Not used`
                   : gt({ context: "path cannot be read" })`Unavailable`
               }
-              disabled
+              readOnly
             />
           </div>
         }

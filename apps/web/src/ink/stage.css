@@ -9,11 +9,11 @@
   background-color: transparent;
 }
 
-/* The top bar is the same glass as the sidebars, so the breadcrumb and the centered 3D tools stay
- * legible as the model orbits behind them. `:root` outranks the themed toolbar fill.
+/* Give the header denser glass than the sidebars so the icons remain legible
+ * as the model orbits behind them. `:root` outranks the themed toolbar fill.
  */
 :root [data-ink-stage="true"] [data-chat-header] {
-  background: color-mix(in srgb, var(--background) 52%, transparent);
+  background: color-mix(in srgb, var(--background) 78%, transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--border) 70%, transparent);
@@ -23,6 +23,35 @@
   :root [data-ink-stage="true"] [data-chat-header] {
     background: var(--background);
   }
+}
+
+/* Keep small text and controls legible even over the opposite extreme of the model palette. */
+:is([data-ink-stage-top-lane], [data-ink-view-cube], [data-ink-selection]) {
+  --glass-opacity: 94%;
+}
+
+[data-ink-stage-top-lane],
+[data-ink-share-popover] {
+  --contrast-muted-foreground: color-mix(in srgb, var(--foreground) 80%, transparent);
+}
+
+[data-ink-stage-top-lane] input.ink-motion-range {
+  --ink-motion-track: color-mix(in srgb, var(--foreground) 55%, transparent);
+}
+
+:is([data-ink-stage-top-lane], [data-ink-selection], [data-ink-topbar-tools])
+  button:not(:disabled) {
+  --control-icon-color: currentColor;
+}
+
+[data-ink-section-flip][aria-pressed="true"] {
+  background: var(--contrast-accent);
+  color: var(--primary);
+}
+
+[data-ink-topbar-tools] button[aria-pressed="true"] svg {
+  color: var(--primary);
+  opacity: 1;
 }
 
 /* Stacked glass: sidebars stay lighter (52%) over bare 3D, and automatically
@@ -82,6 +111,19 @@
   }
 }
 
+/* The tab strip clips outward outlines. Keep keyboard focus inside the Parts tabs. */
+[data-preview-panel-mode]:has([data-ink-parts-panel]) [data-active-tab] {
+  &:has(button[aria-pressed]:focus-visible),
+  button:not([aria-pressed]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  button[aria-pressed]:focus-visible {
+    outline: none;
+  }
+}
+
 /* Long parts lists skip layout and paint for rows scrolled out of view. A row is about 3rem
  * tall until it has been seen once; `auto` then remembers its real height, so the scrollbar
  * and centering a returned-to row stay steady.
@@ -110,6 +152,18 @@
   background: color-mix(in srgb, white 64%, var(--popover));
 }
 
+/* Keep the shared PDF viewer's zoom buttons together when the page counter needs its own row. */
+@container blueprint-pdf (width < 19rem) {
+  div:has(> span[aria-live="polite"] + button) {
+    justify-content: center;
+  }
+
+  span[aria-live="polite"]:has(+ button) {
+    flex-basis: 100%;
+    text-align: center;
+  }
+}
+
 /* Keep the scientific colorbar in the open stage's bottom-right corner (SIM_OVERLAY.md), clear of
  * the centered model silhouette, the details card, the right panel and the composer. The viewport
  * mounts it in the full-window stage, so the measured stage insets move it in from the window edge.
@@ -117,14 +171,32 @@
 .ink-sim-colorbar {
   right: calc(var(--ink-stage-inset-right, 0px) + 16px) !important;
   bottom: calc(var(--ink-stage-inset-bottom, 0px) + 12px) !important;
-  transform-origin: bottom right;
+  max-width: min(16rem, var(--ink-stage-width, 100% - var(--ink-stage-inset-right, 0px)) - 32px);
+  overflow-wrap: anywhere;
+  text-align: right;
+  gap: 14px !important;
+  color: var(--popover-foreground) !important;
+  text-shadow: none !important;
   pointer-events: none !important;
 }
 
-/* A short window keeps the 160px bar from climbing into the view cube. */
+.ink-sim-colorbar > :not(:last-child) {
+  line-height: 1.3;
+}
+
+/* Back only the text so a long title doesn't cover the model beside the scale. */
+.ink-sim-colorbar > :not(:last-child),
+.ink-sim-colorbar span {
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--popover);
+}
+
+/* Shorten just the gradient and tick track, keeping the labels at their native size. */
 @media (max-height: 640px) {
-  .ink-sim-colorbar {
-    scale: 0.75;
+  .ink-sim-colorbar > :last-child,
+  .ink-sim-colorbar > :last-child > div {
+    height: 104px !important;
   }
 }
 
@@ -172,6 +244,11 @@
 
 .dark .ink-motion-range {
   --ink-motion-track: color-mix(in srgb, var(--foreground) 24%, transparent);
+}
+
+/* The timeline and manual controls sit over the same details surface. */
+:is([data-ink-motion-bar], [data-ink-controls-panel]) .ink-motion-range {
+  --ink-motion-track: color-mix(in srgb, var(--foreground) 68%, transparent);
 }
 
 .ink-motion-range:focus-visible {
@@ -427,4 +504,9 @@
 .ink-view-cube-hotspot:focus-visible {
   background: color-mix(in srgb, var(--app-theme-accent, #ce5826) 30%, transparent);
   color: var(--foreground);
+}
+
+.ink-view-cube-face:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }

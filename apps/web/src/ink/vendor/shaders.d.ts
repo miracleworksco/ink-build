@@ -118,7 +118,8 @@ export declare function buildLitFormulaBin(fused: boolean, groups: string, entry
 /**
  * The eye's pass as drawn (frame.rs `eye_text`): with the moving picture's body guesses
  * (`//P:`, binding 32), written first by `REPROJ_SEED_WGSL` (lit/pre.rs). `RAW_PASSES.eye`,
- * without them, is the formula pass's `eye_again`.
+ * without them, is the formula pass's `eye_again`. Marked pure so a bundle that uses no shader
+ * (the desktop app's SpaceMouse device check) drops them.
  */
 export declare const EYE_WITH_SEEDS: string;
 export declare const LAMP_WITH_SEEDS: string;

@@ -1,17 +1,17 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, SearchIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 import { isEditableFocused } from "../lib/editableFocus";
 import { FILE_SURFACE_SUBHEADER_CLASS } from "../components/files/fileSurfaceChrome";
 import { Button, InlineButton } from "../components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
-import { Kbd } from "../components/ui/kbd";
+import { InputGroupAddon } from "../components/ui/input-group";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Skeleton } from "../components/ui/skeleton";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { InkSearch } from "./InkSearch";
 import { linePrice, OrderMenu, OrderNotice, OrderStatus, useInkOrder } from "./InkOrderControls";
 import { InkSetupLink } from "./InkBomSection";
 import { InkPartDetail } from "./InkPartDetail";
@@ -36,6 +36,8 @@ import { INK_INSET_FOCUS_RING } from "./inkFocus";
 
 /** Below this many parts the whole order fits on screen, so a search field would only be chrome. */
 const SEARCH_MIN_PARTS = 8;
+
+const PARTS_TOGGLES = "max-w-full *:h-auto *:min-h-6 *:shrink *:whitespace-normal *:wrap-anywhere";
 
 const SEARCH_INPUT = "[data-ink-parts-search] input";
 
@@ -181,77 +183,6 @@ function Quiet({ children }: { readonly children: ReactNode }) {
   );
 }
 
-function PartSearch({
-  query,
-  found,
-  onQueryChange,
-  onOpenFirst,
-  onFocusFirst,
-}: {
-  readonly query: string;
-  /** How many parts a search shows out of how many the list holds; null while not searching. */
-  readonly found: { readonly shown: number; readonly total: number } | null;
-  readonly onQueryChange: (query: string) => void;
-  readonly onOpenFirst: () => void;
-  readonly onFocusFirst: () => void;
-}) {
-  const gt = useGT();
-  const label = gt`Find a part`;
-  return (
-    <InputGroup role="search" aria-label={label} data-ink-parts-search className="basis-full">
-      <InputGroupAddon>
-        <SearchIcon aria-hidden />
-      </InputGroupAddon>
-      <InputGroupInput
-        type="search"
-        size="sm"
-        value={query}
-        aria-label={label}
-        aria-keyshortcuts="/"
-        placeholder={label}
-        maxLength={120}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={(event) => {
-          // Enter and Escape mid-composition belong to the input method, not to the search;
-          // still stop Escape from bubbling to the narrow RightPanelSheet.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) {
-            if (event.key === "Escape") event.stopPropagation();
-            return;
-          }
-          if (event.key === "Escape" && query) {
-            // The narrow right panel is a Sheet that closes on a document-level Escape.
-            event.preventDefault();
-            event.stopPropagation();
-            onQueryChange("");
-          } else if (event.key === "Enter" && query.trim()) {
-            event.preventDefault();
-            onOpenFirst();
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            onFocusFirst();
-          }
-        }}
-      />
-      {found && found.shown > 0 ? (
-        <InputGroupAddon align="inline-end">
-          <span
-            data-ink-parts-found
-            className="text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-          >
-            {gt`${{ shown: found.shown }} of ${{ total: found.total }}`}
-          </span>
-        </InputGroupAddon>
-      ) : query ? null : (
-        <InputGroupAddon align="inline-end" className="pointer-coarse:hidden">
-          <Kbd aria-hidden>/</Kbd>
-        </InputGroupAddon>
-      )}
-    </InputGroup>
-  );
-}
-
 /**
  * Ink Build's Parts surface in T3's right panel: the whole order by vendor or as one sortable
  * sheet, and any part on its own in place, so its details sit beside the part shown in 3D.
@@ -272,6 +203,7 @@ export function InkPartsSidebarPanel({
   const [benchOpen, setBenchOpen] = useState(false);
   /** The search belongs to one project's model; another model, or a smaller one, starts it empty. */
   const [search, setSearch] = useState({ scope: "", text: "" });
+  const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   /** Set when the list opens a part, so Back takes focus; a part opened any other way leaves it. */
   const focusBackRef = useRef(false);
@@ -412,29 +344,18 @@ export function InkPartsSidebarPanel({
       ? everyLine
       : everyLine.filter((line) => line.category === effectiveFilter);
   const sheetLines = layout === "sheet" && matches ? filteredLines.filter(matches) : filteredLines;
-  const allVendorGroups = [...view.buyGroups, ...view.makeGroups];
-  const buyGroups =
-    layout !== "vendor" || effectiveFilter === "make"
-      ? []
-      : effectiveFilter === "buy"
-        ? matchingGroups(
-            allVendorGroups,
-            (line) => line.category === "buy" && (!matches || matches(line)),
-          )
-        : matches
-          ? matchingGroups(view.buyGroups, matches)
-          : view.buyGroups;
-  const makeGroups =
-    layout !== "vendor" || effectiveFilter === "buy"
-      ? []
-      : effectiveFilter === "make"
-        ? matchingGroups(
-            allVendorGroups,
-            (line) => line.category === "make" && (!matches || matches(line)),
-          )
-        : matches
-          ? matchingGroups(view.makeGroups, matches)
-          : view.makeGroups;
+  function visibleGroups(category: "buy" | "make", groups: readonly OrderGroup[]) {
+    if (layout !== "vendor") return [];
+    if (effectiveFilter === "all") return matches ? matchingGroups(groups, matches) : groups;
+    if (effectiveFilter !== category) return [];
+    // A vendor can supply both categories, so filter its lines across both lists.
+    return matchingGroups(
+      [...view.buyGroups, ...view.makeGroups],
+      (line) => line.category === category && (!matches || matches(line)),
+    );
+  }
+  const buyGroups = visibleGroups("buy", view.buyGroups);
+  const makeGroups = visibleGroups("make", view.makeGroups);
   const buyCount = lineCount(buyGroups);
   const makeCount = lineCount(makeGroups);
   const shownCount = layout === "sheet" ? sheetLines.length : buyCount + makeCount;
@@ -445,11 +366,14 @@ export function InkPartsSidebarPanel({
       }
     : null;
   const noMatches = found?.shown === 0;
+  const renderGroup = (group: OrderGroup) => (
+    <VendorGroupSection key={group.key} group={group} actions={actions} onOpenPart={openLine} />
+  );
   let body: ReactNode;
   if (unavailable || failed) {
     body = (
       <Quiet>
-        <span>
+        <span role="alert" className="wrap-anywhere">
           {unavailable?.reason === "plugin-missing"
             ? gt`Ink BOM plugin required`
             : unavailable?.reason === "ink-cli-missing"
@@ -467,7 +391,7 @@ export function InkPartsSidebarPanel({
     );
   } else if (loading) {
     body = (
-      <div aria-busy className="space-y-2 px-4 pt-2 pb-4">
+      <div role="status" aria-label={gt`Loading`} aria-busy className="space-y-2 px-4 pt-2 pb-4">
         <Skeleton className="h-5 w-24" />
         <Skeleton className="h-10" />
         <Skeleton className="h-10" />
@@ -477,12 +401,19 @@ export function InkPartsSidebarPanel({
   } else if (noMatches) {
     body = (
       <Quiet>
-        <span className="max-w-full truncate">
+        <span className="max-w-full wrap-anywhere">
           {gt`No parts match “${{ query: query.trim() }}”`}
         </span>
-        <InlineButton tone="muted" onClick={() => setQuery("")}>
+        <Button
+          size="xs-multiline"
+          variant="ghost"
+          onClick={() => {
+            setQuery("");
+            searchRef.current?.focus();
+          }}
+        >
           {gt`Clear search`}
-        </InlineButton>
+        </Button>
       </Quiet>
     );
   } else if (view.empty) {
@@ -498,27 +429,13 @@ export function InkPartsSidebarPanel({
         {buyGroups.length > 0 ? (
           <>
             <CategoryDivider category="buy" count={buyCount} />
-            {buyGroups.map((group) => (
-              <VendorGroupSection
-                key={group.key}
-                group={group}
-                actions={actions}
-                onOpenPart={openLine}
-              />
-            ))}
+            {buyGroups.map(renderGroup)}
           </>
         ) : null}
         {makeGroups.length > 0 ? (
           <>
             <CategoryDivider category="make" count={makeCount} action={<EditShopProfileLink />} />
-            {makeGroups.map((group) => (
-              <VendorGroupSection
-                key={group.key}
-                group={group}
-                actions={actions}
-                onOpenPart={openLine}
-              />
-            ))}
+            {makeGroups.map(renderGroup)}
           </>
         ) : null}
       </>
@@ -540,7 +457,9 @@ export function InkPartsSidebarPanel({
       >
         <ToggleGroup
           aria-label={gt`Layout`}
-          variant="segmented"
+          variant="default"
+          size="segmented"
+          className={PARTS_TOGGLES}
           value={[layout]}
           onValueChange={(next) => {
             const value = next[0];
@@ -554,7 +473,9 @@ export function InkPartsSidebarPanel({
           <ToggleGroup
             aria-label={gt`Filter parts`}
             data-ink-parts-filter={effectiveFilter}
-            variant="segmented"
+            variant="default"
+            size="segmented"
+            className={PARTS_TOGGLES}
             value={[effectiveFilter]}
             onValueChange={(next) => {
               const value = next[0];
@@ -569,13 +490,28 @@ export function InkPartsSidebarPanel({
           </ToggleGroup>
         ) : null}
         {ready && searchable ? (
-          <PartSearch
+          <InkSearch
+            label={gt`Find a part`}
+            inputRef={searchRef}
+            data-ink-parts-search
+            className="basis-full"
+            stopComposingEscape
             query={query}
-            found={found}
             onQueryChange={setQuery}
             onOpenFirst={() => firstOpener()?.click()}
             onFocusFirst={() => firstOpener()?.focus()}
-          />
+          >
+            {found && found.shown > 0 ? (
+              <InputGroupAddon align="inline-end">
+                <span
+                  data-ink-parts-found
+                  className="text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+                >
+                  {gt`${{ shown: found.shown }} of ${{ total: found.total }}`}
+                </span>
+              </InputGroupAddon>
+            ) : null}
+          </InkSearch>
         ) : null}
       </div>
       <ScrollArea className="min-h-0 flex-1">
@@ -610,7 +546,7 @@ export function InkPartsSidebarPanel({
             </div>
           ) : null}
           {ready && planState.status === "error" ? (
-            <div role="alert" className="px-4 py-2 text-xs text-destructive">
+            <div role="alert" className="px-4 py-2 text-xs text-destructive-foreground">
               <OrderNotice label={gt`Couldn't load order`} reason={planState.error} />{" "}
               <InlineButton tone="muted" onClick={retryLoad}>{gt`Retry`}</InlineButton>
             </div>

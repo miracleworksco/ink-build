@@ -32,5 +32,8 @@ it("lays a right-to-left attached file name out right to left", async () => {
       onRemoveFile={() => {}}
     />,
   );
-  await expect.element(screen.getByText(name, { exact: true })).toHaveAttribute("dir", "rtl");
+  screen.container.style.width = "380px";
+  const filename = screen.getByText(name, { exact: true });
+  await expect.element(filename).toHaveAttribute("dir", "rtl");
+  expect(filename.element().scrollWidth).toBeLessThanOrEqual(filename.element().clientWidth);
 });

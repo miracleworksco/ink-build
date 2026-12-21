@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { canonicalizePath, isDir, isFile, isRecord } from "./inkUtil.ts";
+import { canonicalizePath, existingPathInside, isDir, isFile, isRecord } from "./inkUtil.ts";
 import { isInkBuildSourcePackage } from "./ownSource.ts";
 import oshcutStarters from "./oshcutStarters.json" with { type: "json" };
 
@@ -106,19 +106,35 @@ export function readDirNames(dir: string): string[] {
 
 // ── Project models (mirrors ink-app-core `catalog.rs`) ──────────────────────────────────────
 
-function readmeTitle(dir: string): string | null {
-  const first = readText(NodePath.join(dir, "README.md"))?.split(/\r?\n/, 1)[0] ?? "";
+/** Keep aliases for display, but only read and deduplicate their checked targets. */
+interface ProjectEntry {
+  readonly path: string;
+  readonly target: string;
+}
+
+function projectFile(root: string, path: string): ProjectEntry | null {
+  const target = existingPathInside(root, path);
+  return target && isFile(target) ? { path, target } : null;
+}
+
+function projectText(root: string, path: string): string | null {
+  const file = projectFile(root, path);
+  return file ? readText(file.target) : null;
+}
+
+function readmeTitle(dir: string, root = dir): string | null {
+  const first = projectText(root, NodePath.join(dir, "README.md"))?.split(/\r?\n/, 1)[0] ?? "";
   const title = first.startsWith("# ") ? first.slice(2).trim() : "";
   return title.length > 0 ? title : null;
 }
 
 /** `demo.ink`, `<folder>.ink`, `main.ink`, then a file named after any `-` part of the folder. */
-function folderEntryFile(dir: string, folder: string): string | null {
+function folderEntryFile(dir: string, folder: string, root = dir): ProjectEntry | null {
   const names = ["demo", folder, "main", ...folder.split("-")];
   for (const name of names) {
     if (!name) continue;
-    const candidate = NodePath.join(dir, `${name}.ink`);
-    if (isFile(candidate)) return candidate;
+    const file = projectFile(root, NodePath.join(dir, `${name}.ink`));
+    if (file) return file;
   }
   return null;
 }
@@ -175,41 +191,46 @@ export const isInkFile = (name: string) =>
 /** The `.ink` models `ink-engine` lists for a project: top-level files first, then subfolders. */
 export function listProjectModels(projectDir: string): InkModelEntry[] {
   if (!isDir(projectDir)) return [];
-  const topFiles: string[] = [];
-  const subdirs: string[] = [];
+  const topFiles: ProjectEntry[] = [];
+  const subdirs: ProjectEntry[] = [];
   for (const name of readDirNames(projectDir)) {
     if (name.startsWith(".")) continue;
-    const full = NodePath.join(projectDir, name);
-    if (isInkFile(name) && isFile(full)) topFiles.push(full);
-    else if (isDir(full) && !IGNORED_PROJECT_DIRS.has(name.toLowerCase())) subdirs.push(full);
+    if (IGNORED_PROJECT_DIRS.has(name.toLowerCase())) continue;
+    const path = NodePath.join(projectDir, name);
+    const target = existingPathInside(projectDir, path);
+    if (!target) continue;
+    if (isInkFile(name) && isFile(target)) topFiles.push({ path, target });
+    else if (isDir(target)) subdirs.push({ path, target });
   }
   const projectFolder = NodePath.basename(projectDir) || null;
-  const stem = (file: string) => NodePath.basename(file, ".ink");
+  const stem = (file: ProjectEntry) => NodePath.basename(file.path, ".ink");
   topFiles.sort((a, b) => {
     const pa = isPrimaryStem(stem(a), projectFolder) ? 0 : 1;
     const pb = isPrimaryStem(stem(b), projectFolder) ? 0 : 1;
     return pa - pb || (stem(a) < stem(b) ? -1 : stem(a) > stem(b) ? 1 : 0);
   });
-  subdirs.sort();
+  const byPath = (a: ProjectEntry, b: ProjectEntry) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  subdirs.sort(byPath);
 
   // A `.ink` sibling imported by another top-level `.ink` is a helper, not a model to list on its
   // own. A constants-only file (no body/assembly/shape forms) is also hidden so the picker shows
   // only files the viewport can open.
-  const topNames = new Set(topFiles.map((file) => NodePath.basename(file)));
+  const topNames = new Set(topFiles.map((file) => NodePath.basename(file.path)));
   const importedSiblings = new Set<string>();
   for (const file of topFiles) {
-    for (const name of siblingInkImports(file, topNames)) importedSiblings.add(name);
+    for (const name of siblingInkImports(file.target, topNames)) importedSiblings.add(name);
   }
   const visibleTopFiles = topFiles.filter(
-    (file) => !importedSiblings.has(NodePath.basename(file)) && fileHasRenderableGeometry(file),
+    (file) =>
+      !importedSiblings.has(NodePath.basename(file.path)) && fileHasRenderableGeometry(file.target),
   );
 
   const seen = new Set<string>();
   const models: InkModelEntry[] = [];
-  const push = (name: string, path: string) => {
-    const key = canonicalizePath(path);
-    if (seen.has(key)) return;
-    seen.add(key);
+  const push = (name: string, { path, target }: ProjectEntry) => {
+    if (seen.has(target)) return;
+    seen.add(target);
     models.push({ name, path });
   };
 
@@ -222,19 +243,20 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
   });
 
   for (const sub of subdirs) {
-    const folder = NodePath.basename(sub);
-    const entry = folderEntryFile(sub, folder);
+    const folder = NodePath.basename(sub.path);
+    const entry = folderEntryFile(sub.path, folder, projectDir);
     if (entry) {
-      push(readmeTitle(sub) ?? folder, entry);
+      push(readmeTitle(sub.target, projectDir) ?? folder, entry);
       continue;
     }
-    let subFiles = readDirNames(sub)
+    let subFiles = readDirNames(sub.target)
       .filter(isInkFile)
-      .map((name) => NodePath.join(sub, name))
-      .filter(isFile)
-      .toSorted();
+      .map((name) => projectFile(projectDir, NodePath.join(sub.path, name)))
+      .filter((file) => file !== null)
+      .toSorted(byPath);
     // A big folder without an entry file (a parts library) only exposes its assemblies.
-    if (subFiles.length > 12) subFiles = subFiles.filter(fileLooksLikeAssembly);
+    if (subFiles.length > 12)
+      subFiles = subFiles.filter((file) => fileLooksLikeAssembly(file.target));
     for (const file of subFiles) push(`${folder}/${stem(file)}`, file);
   }
   return models;
@@ -292,14 +314,15 @@ export function discoverManagedProjects(managedDir: string): DiscoveredProject[]
   for (const name of readDirNames(managedDir).toSorted()) {
     if (!name || name.startsWith(".")) continue;
     const childPath = NodePath.join(managedDir, name);
-    if (!isDir(childPath)) continue;
-    const canonicalRoot = canonicalizePath(childPath);
-    if (seenCanonical.has(canonicalRoot)) continue;
+    const canonicalRoot = existingPathInside(managedDir, childPath);
+    if (!canonicalRoot || seenCanonical.has(canonicalRoot) || !isDir(canonicalRoot)) continue;
     const summary = summarizeProject(childPath);
     if (!summary.exists) continue;
-    const hasGit = NodeFS.existsSync(NodePath.join(childPath, ".git"));
+    const hasGit = existingPathInside(canonicalRoot, NodePath.join(childPath, ".git")) !== null;
     const isInkProject =
-      hasGit || summary.modelCount > 0 || isFile(NodePath.join(childPath, ".gitignore"));
+      hasGit ||
+      summary.modelCount > 0 ||
+      projectFile(canonicalRoot, NodePath.join(childPath, ".gitignore")) !== null;
     if (!isInkProject) continue;
     seenCanonical.add(canonicalRoot);
     projects.push({
@@ -444,7 +467,7 @@ function describeExampleFolder(
   dir: string,
   id: string,
 ): { name: string; description: string | null } {
-  const readme = readText(NodePath.join(dir, "README.md"));
+  const readme = projectText(dir, NodePath.join(dir, "README.md"));
   if (readme !== null) {
     return {
       name: readmeTitle(dir) ?? prettifySlug(id),
@@ -456,7 +479,10 @@ function describeExampleFolder(
     .filter((name) => name.startsWith(id) && name.endsWith(".md"))
     .toSorted()[0];
   const heading = sheet
-    ? (readText(NodePath.join(dir, sheet))?.split(/\r?\n/, 1)[0]?.replace(/^#\s+/, "").trim() ?? "")
+    ? (projectText(dir, NodePath.join(dir, sheet))
+        ?.split(/\r?\n/, 1)[0]
+        ?.replace(/^#\s+/, "")
+        .trim() ?? "")
     : "";
   if (heading) {
     const { name, kind } = splitSheetHeading(heading);
@@ -541,7 +567,7 @@ export function listStarterExamples(input: {
   const byId = new Map<string, StarterExample>();
   const add = (dirPath: string, modelPath: string) => {
     const id = NodePath.basename(dirPath);
-    if (!id || id.startsWith(".") || byId.has(id) || !isFile(modelPath)) return;
+    if (!id || id.startsWith(".") || byId.has(id) || !projectFile(dirPath, modelPath)) return;
     byId.set(id, { id, ...describeExampleFolder(dirPath, id), modelPath, dirPath });
   };
   for (const entry of input.engineExamples) {
@@ -551,9 +577,9 @@ export function listStarterExamples(input: {
     for (const folder of readDirNames(dir).toSorted()) {
       if (folder.startsWith(".")) continue;
       const folderPath = NodePath.join(dir, folder);
-      if (!isDir(folderPath)) continue;
+      if (!existingPathInside(dir, folderPath) || !isDir(folderPath)) continue;
       const entry = folderEntryFile(folderPath, folder);
-      if (entry) add(folderPath, entry);
+      if (entry) add(folderPath, entry.path);
     }
   }
   return [...byId.values()].toSorted(

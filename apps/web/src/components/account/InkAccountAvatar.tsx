@@ -4,12 +4,12 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 
 function initials(identity: AuthkitIdentity | null): string {
-  const source = identity?.name ?? identity?.email ?? "";
+  const source = identity?.name?.trim() || identity?.email?.split("@")[0] || "";
   const letters = source
     .split(/[\s@._-]+/u)
     .filter(Boolean)
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "");
+    .map((part) => Array.from(part)[0]?.toUpperCase() ?? "");
   return letters.join("") || "?";
 }
 
@@ -20,8 +20,8 @@ export function InkAccountAvatar({
   readonly identity: AuthkitIdentity | null;
   readonly className?: string;
 }) {
-  const [pictureFailed, setPictureFailed] = useState(false);
-  const picture = pictureFailed ? null : identity?.picture;
+  const [failedPicture, setFailedPicture] = useState<string | null>(null);
+  const picture = identity?.picture === failedPicture ? null : identity?.picture;
   return (
     <span
       aria-hidden="true"
@@ -36,7 +36,7 @@ export function InkAccountAvatar({
           alt=""
           referrerPolicy="no-referrer"
           className="size-full object-cover"
-          onError={() => setPictureFailed(true)}
+          onError={() => setFailedPicture(picture)}
         />
       ) : (
         initials(identity)

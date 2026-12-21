@@ -49,3 +49,14 @@ it("confirms a successful callback once across the redirect and subsequent reloa
   await screen.rerender(app);
   expect(add).toHaveBeenCalledExactlyOnceWith({ type: "success", title: "Signed in to Ink Build" });
 });
+
+it("announces long sign-in failures without pushing actions off the card", async () => {
+  const message = "Expired-" + "x".repeat(180);
+  using _failure = vi.spyOn(account, "completeSignIn").mockRejectedValueOnce(new Error(message));
+  await using screen = await render(<InkAccountCallbackSurface />);
+  const alert = screen.getByRole("alert");
+  await expect.element(alert).toHaveTextContent(message);
+  const card = alert.element().closest("section")!;
+  expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+  await expect.element(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+});

@@ -11,8 +11,10 @@ import * as ProcessRunner from "../processRunner.ts";
 import {
   bridgeFailure,
   canonicalizePath,
+  existingPathInside,
   isDir,
   isFile,
+  isPathInsideDir,
   isRecord,
   parseJsonEnvelope,
   type BridgeAnswer,
@@ -217,7 +219,7 @@ function makeProjectFolder(
   if (NodePath.dirname(target) !== parent)
     return { answer: bridgeFailure(400, "That name isn’t a valid folder.") };
   if (NodeFS.existsSync(target)) {
-    if (!isDir(target)) {
+    if (!existingPathInside(parent, target) || !isDir(target)) {
       return { answer: bridgeFailure(409, `A file named ${folder} already exists there.`) };
     }
     if (readDirNames(target).length > 0) {
@@ -276,7 +278,6 @@ function uniqueTarget(parent: string, folder: string): string | null {
  * parts) and bundled local copies (for shared helper libraries outside the example folder).
  */
 function rewriteCopiedExampleImports(sourceRoot: string, targetRoot: string): void {
-  const sourceReal = canonicalizePath(sourceRoot);
   const copiedExternal = new Map<string, string>();
 
   const copyExternalFile = (absSource: string): string | null => {
@@ -307,11 +308,7 @@ function rewriteCopiedExampleImports(sourceRoot: string, targetRoot: string): vo
       /(\(import\s+")(\.\.\/[^"]+)(")/g,
       (full, prefix: string, relImport: string, suffix: string) => {
         const resolved = NodePath.resolve(origDir, relImport);
-        const relFromSource = NodePath.relative(sourceReal, canonicalizePath(resolved));
-        const staysInsideExample =
-          relFromSource === "" ||
-          (!relFromSource.startsWith("..") && !NodePath.isAbsolute(relFromSource));
-        if (staysInsideExample) return full;
+        if (isPathInsideDir(sourceRoot, resolved)) return full;
 
         const normalized = relImport.replace(/\\/g, "/");
         const partsMatch = normalized.match(/(?:^|\/)(?:catalog\/)?(parts\/.+)$/);
@@ -354,13 +351,23 @@ function rewriteCopiedExampleImports(sourceRoot: string, targetRoot: string): vo
 }
 
 function copyStarterFiles(example: StarterExample, target: string): void {
-  NodeFS.cpSync(example.dirPath, target, {
+  const root = NodeFS.realpathSync.native(example.dirPath);
+  NodeFS.cpSync(root, target, {
     recursive: true,
     errorOnExist: true,
     force: false,
     filter: (source) => {
+      if (source === root) return true;
       const base = NodePath.basename(source);
-      return source === example.dirPath || (!base.startsWith(".") && !SKIPPED_COPY_NAMES.has(base));
+      if (base.startsWith(".") || SKIPPED_COPY_NAMES.has(base)) return false;
+      if (!NodeFS.lstatSync(source).isSymbolicLink()) return true;
+      // Preserve in-tree file aliases as independent files. A copied link could
+      // send the import rewriter back into the starter or outside the project.
+      const file = existingPathInside(root, source);
+      if (file && isFile(file)) {
+        NodeFS.copyFileSync(file, NodePath.join(target, NodePath.relative(root, source)));
+      }
+      return false;
     },
   });
   rewriteCopiedExampleImports(example.dirPath, target);
@@ -430,7 +437,11 @@ function copyExampleFolder(
   try {
     copyStarterFiles(example, target);
   } catch {
-    NodeFS.rmSync(target, { recursive: true, force: true });
+    try {
+      NodeFS.rmSync(target, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup; still return a clean JSON failure.
+    }
     return { answer: bridgeFailure(500, "Couldn’t copy the example.") };
   }
   return {

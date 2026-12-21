@@ -146,7 +146,7 @@ export function ProjectActionsSettings() {
           <T>Import scripts</T>
           <ChevronDownIcon className="size-3.5" />
         </MenuTrigger>
-        <MenuPopup align="end">
+        <MenuPopup align="end" className="max-w-[min(28rem,calc(100vw-2rem))]">
           <MenuGroup>
             <MenuGroupLabel>
               <T>Import from t3.json</T>
@@ -165,11 +165,13 @@ export function ProjectActionsSettings() {
               <div className="min-w-0 flex-1">
                 <div
                   dir={textDirection(fileScript.name)}
-                  className="w-fit max-w-full truncate font-medium"
+                  className="w-fit max-w-full wrap-anywhere font-medium"
                 >
                   {fileScript.name}
                 </div>
-                <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
+                <div className="line-clamp-3 whitespace-pre-wrap wrap-anywhere font-mono text-muted-foreground">
+                  {fileScript.command}
+                </div>
               </div>
             </MenuItem>
           ))}
@@ -239,7 +241,7 @@ export function ProjectActionsSettings() {
         <SettingsRow
           title={gt`t3.json is invalid`}
           description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
-          className="text-warning"
+          role="alert"
         />
       ) : null}
       {target && (

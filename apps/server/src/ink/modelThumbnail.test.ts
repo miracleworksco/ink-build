@@ -24,7 +24,12 @@ import {
   validateInkModelPath,
   type RgbImage,
 } from "./modelThumbnail.ts";
-import { createTempDirTracker, inkTestProcessRunnerLayer } from "./testHelpers.ts";
+import {
+  cliRun,
+  createTempDirTracker,
+  inkTestProcessRunnerLayer,
+  ownerSession,
+} from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-thumb-");
 const disposers: Array<() => Promise<void>> = [];
@@ -92,6 +97,19 @@ describe("PNG framing", () => {
 });
 
 describe("validateInkModelPath", () => {
+  it("rejects model links outside the project, even through an intermediate directory", () => {
+    const dir = makeTempDir();
+    const project = NodePath.join(dir, "proj");
+    const sibling = NodePath.join(dir, "proj-evil");
+    NodeFS.mkdirSync(project);
+    NodeFS.mkdirSync(sibling);
+    NodeFS.writeFileSync(NodePath.join(sibling, "demo.ink"), "");
+    NodeFS.symlinkSync(sibling, NodePath.join(project, "parts"));
+    NodeFS.symlinkSync("parts/demo.ink", NodePath.join(project, "link.ink"));
+    expect(validateInkModelPath(NodePath.join(project, "link.ink"))).toBeNull();
+    expect(validateInkModelPath(NodePath.join(project, "parts/demo.ink"), project)).toBeNull();
+  });
+
   it("accepts only absolute, existing .ink files named without ..", () => {
     const dir = makeTempDir();
     const model = NodePath.join(dir, "demo.ink");
@@ -115,7 +133,7 @@ describe("makeModelThumbnails", () => {
       calls.push([...args]);
       const out = args[args.indexOf("--out") + 1]!;
       NodeFS.writeFileSync(out, await encodePng(fakeRender(64)));
-      return { code: 0, stdout: "", stderr: "", timedOut: false };
+      return cliRun();
     };
     return { dir, model, calls, runCli, baseDir: makeTempDir() };
   };
@@ -159,6 +177,45 @@ describe("makeModelThumbnails", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("keeps a late render of an older edit from replacing the newest Home preview", async () => {
+    const { model, runCli, baseDir } = setup();
+    const release = Promise.withResolvers<void>();
+    let first = true;
+    const thumbnails = makeModelThumbnails({
+      baseDir,
+      runCli: async (cli, args, options) => {
+        if (first) {
+          first = false;
+          await release.promise;
+          NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(96)));
+          return cliRun();
+        }
+        return runCli(cli, args, options);
+      },
+    });
+    const older = thumbnails.render(model, "/bin/ink");
+    NodeFS.writeFileSync(model, "(assembly newer)");
+    const newest = await thumbnails.render(model, "/bin/ink");
+    release.resolve();
+    await older;
+    NodeFS.writeFileSync(model, "(assembly another-edit)");
+    expect(thumbnails.lookup(model, null)).toMatchObject({ state: "stale", png: newest });
+  });
+
+  it("finishes active renders but never launches a queued CLI after shutdown", async () => {
+    const { dir, model, calls, runCli, baseDir } = setup();
+    const other = NodePath.join(dir, "other.ink");
+    NodeFS.writeFileSync(other, "(assembly other)");
+    const thumbnails = makeModelThumbnails({ baseDir, runCli, maxConcurrent: 1 });
+    const active = thumbnails.render(model, "/bin/ink");
+    const queued = thumbnails.render(other, "/bin/ink");
+    thumbnails.dispose();
+    expect(await active).not.toBeNull();
+    expect(await queued).toBeNull();
+    expect(await thumbnails.render(other, "/bin/ink")).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
   it("keeps the render when a pull or checkout only touches file times", async () => {
     const { dir, model, calls, runCli, baseDir } = setup();
     const part = NodePath.join(dir, "bracket.ink");
@@ -184,7 +241,7 @@ describe("makeModelThumbnails", () => {
         await new Promise<void>((resolve) => (finish = resolve));
         const out = args[args.indexOf("--out") + 1]!;
         NodeFS.writeFileSync(out, await encodePng(fakeRender(96)));
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
 
@@ -261,7 +318,7 @@ describe("makeModelThumbnails", () => {
       now: () => now,
       runCli: async () => {
         attempts += 1;
-        return { code: 1, stdout: "", stderr: "boom", timedOut: false };
+        return cliRun("", 1, "boom");
       },
     });
     expect(await thumbnails.render(model, "/bin/ink")).toBeNull();
@@ -296,7 +353,7 @@ describe("makeModelThumbnails", () => {
         for (let tick = 0; tick < 10; tick++) await Promise.resolve();
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(32)));
         running -= 1;
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
     const models = Array.from({ length: 5 }, (_, index) => {
@@ -348,7 +405,7 @@ describe("makeModelThumbnails", () => {
         await new Promise<void>((resolve) => gates.set(file, resolve));
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(32)));
         active -= 1;
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
 
@@ -500,7 +557,11 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
             EnvironmentAuth.EnvironmentAuth,
             EnvironmentAuth.EnvironmentAuth.of({
               getSessionState: (req: { readonly headers: Record<string, string | undefined> }) =>
-                Effect.succeed({ authenticated: req.headers.authorization === SESSION } as never),
+                Effect.succeed(
+                  (req.headers.authorization === SESSION
+                    ? ownerSession
+                    : { authenticated: false }) as never,
+                ),
             } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
           ),
           Layer.succeed(
@@ -575,7 +636,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       registeredProjects: [{ workspaceRoot: control, updatedAt: "2026-12-10" }],
       runThumbnailCli: async () => {
         rendered.resolve();
-        return { code: 1, stdout: "", stderr: "test", timedOut: false };
+        return cliRun("", 1, "test");
       },
     });
     expect((await web.request("/api/ink/home/defaults")).status).toBe(200);
@@ -593,6 +654,27 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     expect(touched()).toContain(roots[0]);
   });
 
+  it("refuses an HTTP thumbnail through a linked directory before running Ink", async () => {
+    const cwd = makeTempDir();
+    const outside = makeTempDir();
+    NodeFS.writeFileSync(NodePath.join(outside, "demo.ink"), "(assembly secret)");
+    NodeFS.symlinkSync(outside, NodePath.join(cwd, "linked"));
+    const runThumbnailCli = vi.fn<RunCli>();
+    const server = bootThumbnailsServer({
+      baseDir: makeTempDir(),
+      homeDir: makeTempDir(),
+      cwd,
+      startupPrewarm: false,
+      runThumbnailCli,
+    });
+    const path = NodePath.join(cwd, "linked/demo.ink");
+    const response = await server.request(
+      `/api/ink/model-thumbnail?path=${encodeURIComponent(path)}`,
+    );
+    expect(response.status).toBe(404);
+    expect(runThumbnailCli).not.toHaveBeenCalled();
+  });
+
   it("serves stale-while-revalidate immediately over HTTP, avoids redundant PNG bodies on poll, and swaps cleanly when fresh", async () => {
     const baseDir = makeTempDir();
     const homeDir = makeTempDir();
@@ -605,7 +687,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       baseDir,
       runCli: async (_cli, args) => {
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(48)));
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     }).render(model, "/bin/ink");
 
@@ -623,12 +705,12 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       startupPrewarm: false,
       runThumbnailCli: async (_cli, args) => {
         if (NodeFS.readFileSync(model, "utf8") === "broken") {
-          return { code: 1, stdout: "", stderr: "", timedOut: false };
+          return cliRun("", 1);
         }
         renderStarted();
         await new Promise<void>((resolve) => (releaseFreshRender = resolve));
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(64)));
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
 
@@ -718,7 +800,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
           await new Promise<void>((resolve) => gates.set(file, resolve));
         }
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(32)));
-        return { code: 0, stdout: "", stderr: "", timedOut: false };
+        return cliRun();
       },
     });
 

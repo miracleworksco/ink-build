@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import {
   bridgeFailure,
+  describeRunFailure,
   isRecord,
   parseJsonEnvelope,
   writeFileAtomic,
@@ -121,17 +122,6 @@ export function stripEnvelope(envelope: Record<string, unknown>): Record<string,
   return rest;
 }
 
-export function describeRunFailure(
-  label: string,
-  run: CliRun,
-  envelope: Record<string, unknown> | null,
-) {
-  if (run.timedOut) return `${label} timed out.`;
-  if (envelope && typeof envelope.error === "string") return envelope.error;
-  const stderr = run.stderr.trim().split("\n").slice(-3).join(" ").trim();
-  return stderr || `${label} exited with code ${run.code ?? "unknown"}.`;
-}
-
 export function slugifyAssembly(raw: string): string {
   const slug = raw
     .trim()
@@ -172,22 +162,10 @@ function planArgs(ctx: PacketModel, req: PlanRequest, useBomStdin: boolean): str
       ? ["--live-catalog"]
       : [];
   const refreshFlag = (req.live || req.liveCatalog) && req.refresh ? ["--refresh"] : [];
-  if (useBomStdin) {
-    return [
-      "buy",
-      "plan",
-      "--bom",
-      "-",
-      "--json",
-      ...benchArgs(ctx, req.bench),
-      ...liveFlag,
-      ...refreshFlag,
-    ];
-  }
   return [
     "buy",
     "plan",
-    ctx.fileAbs,
+    ...(useBomStdin ? ["--bom", "-"] : [ctx.fileAbs]),
     "--json",
     ...benchArgs(ctx, req.bench),
     ...liveFlag,

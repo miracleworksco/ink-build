@@ -4,10 +4,10 @@ import { WebGpuPlayer, type FrameStats, type LoadBundleOptions, type PartOverrid
 import { type OverlayArrow } from './arrows';
 import { normalizeQualityTier, type LegacyQualityTier, type QualityTier, type ResolvedQualityTier } from './quality';
 import { colormapSrgb, niceTicks, normalizeScalar, parseInkvAsync, type Colormap, type FocusTarget, type PolylineOverlay, type ScalarFieldOverlay, type ScalarVolume, type SimOverlay, type VectorOverlay, type WitnessGeometry, type WitnessOverlay, type WitnessSeverity } from './overlay';
-import { SpaceMouse, type ViewPresetName } from './spacemouse';
+import { isSpaceMouseHidDevice, SpaceMouse, VENDOR_3DCONNEXION, VENDOR_LOGITECH, type HidDeviceDescriptor, type ViewPresetName } from './spacemouse';
 import { STUDIO_PRESETS } from './studio';
-export { affineBox, composeXf, gunzip, parseBundle, parseBundleAsync, parseBundleOrDelta, parseBundleOrDeltaAsync, parseDelta, parseDeltaAsync, readBundleAsync, readBundleOrDeltaAsync, WebGpuPlayer, normalizeQualityTier, SpaceMouse, STUDIO_PRESETS, parseInkvAsync, colormapSrgb, niceTicks, normalizeScalar, };
-export type { PendingBundle, SceneBundle, SceneDelta, FrameStats, PickResult, QualityTier, LegacyQualityTier, ResolvedQualityTier, ViewPresetName, FitInsets, PartOverride, PartOverrideMap, SlicePlane, OverlayArrow, LoadBundleOptions, Colormap, FocusTarget, PolylineOverlay, ScalarFieldOverlay, ScalarVolume, SimOverlay, VectorOverlay, WitnessGeometry, WitnessOverlay, WitnessSeverity, };
+export { affineBox, composeXf, gunzip, parseBundle, parseBundleAsync, parseBundleOrDelta, parseBundleOrDeltaAsync, parseDelta, parseDeltaAsync, readBundleAsync, readBundleOrDeltaAsync, WebGpuPlayer, normalizeQualityTier, SpaceMouse, isSpaceMouseHidDevice, VENDOR_3DCONNEXION, VENDOR_LOGITECH, STUDIO_PRESETS, parseInkvAsync, colormapSrgb, niceTicks, normalizeScalar, };
+export type { PendingBundle, SceneBundle, SceneDelta, FrameStats, PickResult, QualityTier, LegacyQualityTier, ResolvedQualityTier, ViewPresetName, HidDeviceDescriptor, FitInsets, PartOverride, PartOverrideMap, SlicePlane, OverlayArrow, LoadBundleOptions, Colormap, FocusTarget, PolylineOverlay, ScalarFieldOverlay, ScalarVolume, SimOverlay, VectorOverlay, WitnessGeometry, WitnessOverlay, WitnessSeverity, };
 export type StudioPresetName = 'lightbox' | 'dark' | 'workshop';
 export interface ViewportOptions {
     /** Initial studio lighting preset (index or name). Default: 'lightbox'. */
@@ -44,6 +44,8 @@ export interface ViewportOptions {
         tier: QualityTier;
         resolved: ResolvedQualityTier;
     }) => void;
+    /** Called when SpaceMouse input starts/ends moving the camera or triggers a view button. */
+    onSpaceMouseInput?: (phase: 'move' | 'end' | 'action') => void;
     /** Called on uncaptured WebGPU validation errors or device loss. */
     onError?: (message: string) => void;
 }

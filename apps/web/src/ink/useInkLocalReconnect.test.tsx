@@ -46,6 +46,7 @@ describe("inkLocalReconnect", () => {
   it("gives this machine calm wording while it reconnects", () => {
     const local = bannersFor("this-browser", "reconnecting");
     expect(local.graceMs).toBe(LOCAL_INK_RECONNECT_WARNING_GRACE_MS);
+    expect(local.graceMs).toBeGreaterThanOrEqual(5_000);
     expect(local.reconnecting).toMatchObject({
       variant: "default",
       title: "Reconnecting to Ink Build…",

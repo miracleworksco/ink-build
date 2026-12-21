@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { WAIT_FOR_EXIT_THEN_EXEC } from "../appImageRelaunch.ts";
+import { WAIT_FOR_EXIT_THEN_EXEC } from "./DesktopAppImageRelaunch.ts";
 
 // The relaunched app reports, through a FIFO, whether main was still running, whether it holds
 // main's fd 900 (the AppImage keepalive stand-in, held without O_CLOEXEC) and its arguments.

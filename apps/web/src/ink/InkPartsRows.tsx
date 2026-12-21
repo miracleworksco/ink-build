@@ -27,8 +27,13 @@ import { needsCredentials } from "./inkProcurement.quote";
 import { InkVendorLogo } from "./InkVendorLogo";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 
-/** Matches T3's details rows: a faint fill on hover, nothing at rest. */
-export const ROW_SURFACE = `${INK_INSET_FOCUS_RING} cursor-pointer hover:bg-accent/60`;
+/** A pick in the viewer highlights the row without covering its keyboard focus ring. */
+export const ROW_SURFACE = cn(
+  INK_INSET_FOCUS_RING,
+  "cursor-pointer hover:bg-accent/60",
+  "data-part-selected:bg-primary/10 data-part-selected:[&_.text-muted-foreground]:text-foreground/80",
+  "data-part-selected:not-focus-visible:ring-1 data-part-selected:not-focus-visible:ring-inset data-part-selected:not-focus-visible:ring-primary/25",
+);
 
 /** Matches `ThreadDetailsSection`: 8px gutters, a hairline only between sections. */
 const SECTION = "px-2 pt-2 pb-2.5 not-first:border-t not-first:border-border/60";
@@ -58,7 +63,10 @@ export function PartFlag({
       {lead ? <span aria-hidden>·</span> : null}
       <span
         data-ink-part-flag={blocked ? "error" : "warning"}
-        className={cn("shrink-0", blocked ? "text-destructive" : "text-warning-foreground")}
+        className={cn(
+          "shrink-0",
+          blocked ? "text-destructive-foreground" : "text-warning-foreground",
+        )}
       >
         {flag}
       </span>
@@ -123,7 +131,7 @@ function PartRow({
         />
         <div className="flex min-w-0 flex-1 flex-col text-start">
           <div className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/90">
+            <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere text-foreground/90">
               {partDisplayName(line)}
             </span>
             {price ? (
@@ -368,7 +376,7 @@ export function BenchSection({
                     className="size-9 rounded-md [&_svg]:size-6"
                   />
                   <span className="flex min-w-0 flex-1 flex-col text-start">
-                    <span className="truncate text-sm font-medium text-foreground/85">
+                    <span className="text-sm font-medium wrap-anywhere text-foreground/85">
                       {partDisplayName(line)}
                     </span>
                     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

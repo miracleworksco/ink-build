@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  DesktopSpaceMouseEvent,
 } from "@t3tools/contracts";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
@@ -32,12 +33,32 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   );
 }
 
+function isDesktopSpaceMouseEvent(value: unknown): value is DesktopSpaceMouseEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  if (record.type === "state") {
+    return typeof record.connected === "boolean" && typeof record.grabbed === "boolean";
+  }
+  if (record.type === "input") {
+    return (
+      Array.isArray(record.axes) &&
+      record.axes.length === 6 &&
+      record.axes.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+      Array.isArray(record.buttons) &&
+      record.buttons.every((b) => typeof b === "number" && Number.isInteger(b))
+    );
+  }
+  return false;
+}
+
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
   const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
   if (typeof legacyItems === "object" && legacyItems !== null) {
     if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
-      void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
+      void ipcRenderer
+        .invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL)
+        .catch(() => undefined);
     }
   }
 } catch {}
@@ -60,10 +81,12 @@ if (clientPlatform === "darwin") {
 const syncHtmlFullscreen = () => {
   const element = document.fullscreenElement;
   // A preview guest's fullscreen surfaces here as its <webview>, which stays inside the window.
-  void ipcRenderer.invoke(
-    IpcChannels.SYNC_HTML_FULLSCREEN_CHANNEL,
-    element !== null && element.tagName !== "WEBVIEW",
-  );
+  void ipcRenderer
+    .invoke(
+      IpcChannels.SYNC_HTML_FULLSCREEN_CHANNEL,
+      element !== null && element.tagName !== "WEBVIEW",
+    )
+    .catch(() => undefined);
 };
 // A reload or renderer crash never reports the old document's exit, so each document reports its start.
 syncHtmlFullscreen();
@@ -296,6 +319,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_PREPARE_CHANNEL, locale),
     transcribe: (input: { locale: string; pcm: Uint8Array }) =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_TRANSCRIBE_CHANNEL, input),
+  },
+  spaceMouse: {
+    onEvent: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (!isDesktopSpaceMouseEvent(payload)) return;
+        listener(payload);
+      };
+      ipcRenderer.on(IpcChannels.SPACE_MOUSE_EVENT_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.SPACE_MOUSE_EVENT_CHANNEL, wrappedListener);
+      };
+    },
   },
   openSystemSettings: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL, pane),

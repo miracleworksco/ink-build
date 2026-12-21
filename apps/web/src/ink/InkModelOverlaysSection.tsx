@@ -26,8 +26,8 @@ type OverlayWitness = NonNullable<InkOverlaySummary["witnesses"]>[number];
 type WitnessTone = readonly [className: string, icon: typeof CircleDotIcon];
 
 const WITNESS_TONES: Partial<Record<OverlayWitness["severity"], WitnessTone>> = {
-  error: ["text-destructive", XCircleIcon],
-  warning: ["text-warning", AlertTriangleIcon],
+  error: ["text-destructive-foreground", XCircleIcon],
+  warning: ["text-warning-foreground", AlertTriangleIcon],
 };
 const NEUTRAL_WITNESS: WitnessTone = ["text-muted-foreground", CircleDotIcon];
 
@@ -69,8 +69,8 @@ function OverlayWitnessList({
             </span>
             <span
               className={cn(
-                "min-w-0 flex-1 truncate",
-                flow ? "text-muted-foreground" : "text-foreground/85",
+                "min-w-0 flex-1 wrap-anywhere text-pretty",
+                flow ? "text-muted-foreground" : "text-foreground",
               )}
             >
               {witness.label}
@@ -154,7 +154,7 @@ export function InkModelOverlaysSection({
   const options = overlaySwitcherOptions(overlays, studies, m, modelOpen);
   const rowClass = (active: boolean) =>
     cn(
-      "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left",
+      "flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1.5 text-left",
       INK_INSET_FOCUS_RING,
       active
         ? "font-medium text-foreground"
@@ -276,7 +276,7 @@ export function InkModelOverlaysSection({
                 onClick={() => onSelectOverlay({ kind: "none" })}
                 className={rowClass(noneChecked)}
               >
-                <span className="min-w-0 flex-1 truncate">{gt`None`}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{gt`None`}</span>
               </button>
             </li>
           ) : null}
@@ -301,14 +301,14 @@ export function InkModelOverlaysSection({
                   onClick={() => onSelectOverlay(active ? { kind: "none" } : option.choice)}
                   className={rowClass(active)}
                 >
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  <span className="min-w-0 flex-auto wrap-anywhere">{option.label}</span>
                   {busy ? (
-                    <span className="flex shrink-0 items-center gap-1 font-normal text-foreground/70">
+                    <span className="flex min-w-0 items-center gap-1 wrap-anywhere font-normal text-foreground">
                       <Spinner size="xs" />
                       {verify ? gt`Running Verify…` : gt`Solving…`}
                     </span>
                   ) : readout ? (
-                    <span className="shrink-0 font-normal text-muted-foreground tabular-nums">
+                    <span className="min-w-0 wrap-anywhere font-normal text-foreground/75 tabular-nums">
                       {readout}
                     </span>
                   ) : null}
@@ -340,7 +340,7 @@ export function InkModelOverlaysSection({
             <div
               role="group"
               aria-label={gt`Flow view`}
-              className="grid grid-cols-2 rounded-md bg-muted p-0.5 text-2xs ring-1 ring-border/60"
+              className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] rounded-md bg-muted p-0.5 text-2xs ring-1 ring-border/60"
             >
               {(
                 [
@@ -355,7 +355,7 @@ export function InkModelOverlaysSection({
                   onClick={() => onSetFlowPresentation(activeFlowOverlay.id, mode)}
                   className={cn(
                     INK_INSET_FOCUS_RING,
-                    "rounded-sm px-2 py-1 text-center transition-colors focus-visible:ring-1 focus-visible:ring-inset",
+                    "rounded-sm px-2 py-1 text-center wrap-anywhere transition-colors",
                     activeFlowMode === mode
                       ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/80"
                       : "text-muted-foreground hover:text-foreground",

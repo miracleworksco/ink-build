@@ -11,6 +11,7 @@ import { Button } from "../components/ui/button";
 import { RefreshIcon } from "../components/ui/refresh-icon";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { inkFetch } from "./inkApi";
+import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { InkErrorDetail } from "./InkErrorDetail";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import {
@@ -25,11 +26,7 @@ type Tone = "warn" | "fail";
 const TONE_VARIANT = { warn: "warning", fail: "error" } as const;
 
 function ToneBadge({ tone, children }: { readonly tone: Tone; readonly children: string }) {
-  return (
-    <Badge variant={TONE_VARIANT[tone]} size="sm">
-      {children}
-    </Badge>
-  );
+  return <Badge variant={TONE_VARIANT[tone]}>{children}</Badge>;
 }
 
 /** Runs one diagnostics request; an answer overtaken by a newer run, or by unmount, is dropped. */
@@ -147,12 +144,13 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
   return (
     <SettingsSection
       id="ink-engine"
+      className="wrap-anywhere tabular-nums"
       title={gt`Ink engine`}
       headerAction={
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Button
             type="button"
-            size="xs"
+            size="xs-multiline"
             variant="ghost-muted"
             disabled={loading || !bundle}
             onClick={() => bundle && copyToClipboard(formatDiagnosticsBundle(bundle))}
@@ -186,7 +184,9 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
         title={gt`Engine`}
         description={
           !bundle
-            ? gt`Running checks…`
+            ? loading
+              ? gt`Running checks…`
+              : gt`Engine not reported`
             : (engineDetails ??
               (bundle.serverDiagnosticsError ? (
                 <InkErrorDetail detail={bundle.serverDiagnosticsError}>
@@ -197,18 +197,24 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
               )))
         }
         status={
-          engine && !engine.available && (restartFailed || engine.lastError) ? (
-            <span className="space-y-0.5">
-              <span className="block text-destructive">
+          engine &&
+          !engine.available &&
+          !restarting &&
+          engine.bootState !== "starting" &&
+          (restartFailed || engine.lastError) ? (
+            <span role="status" className="space-y-0.5 wrap-anywhere">
+              <span className="block font-medium text-destructive-foreground">
                 {restartFailed ? gt`Couldn't restart the engine.` : gt`The engine didn't start.`}
               </span>
-              {engine.lastErrorHint ? <span className="block">{engine.lastErrorHint}</span> : null}
+              {engine.lastErrorHint ? (
+                <span className="block text-foreground">{engine.lastErrorHint}</span>
+              ) : null}
             </span>
           ) : undefined
         }
         control={
           engine && !engine.available ? (
-            <>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 size="sm"
@@ -218,10 +224,12 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
               >
                 {restarting ? gt`Restarting…` : gt`Restart engine`}
               </Button>
-              <ToneBadge tone={engine.bootState === "starting" ? "warn" : "fail"}>
-                {engine.bootState === "starting" ? gt`Starting` : gt`Stopped`}
-              </ToneBadge>
-            </>
+              {!restarting && (
+                <ToneBadge tone={engine.bootState === "starting" ? "warn" : "fail"}>
+                  {engine.bootState === "starting" ? gt`Starting` : gt`Stopped`}
+                </ToneBadge>
+              )}
+            </div>
           ) : null
         }
       />
@@ -272,13 +280,18 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
               {capabilities.externalPlugins.map((plugin) => {
                 const installHint = plugin.status === "local" ? null : (plugin.installHint ?? null);
                 return (
-                  <li key={plugin.id} className="flex items-start justify-between gap-3">
-                    <span className="min-w-0 truncate text-foreground">{plugin.name}</span>
-                    <span className="flex shrink-0 flex-col items-end gap-0.5 text-end text-muted-foreground">
+                  <li
+                    key={plugin.id}
+                    className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1"
+                  >
+                    <span className="min-w-0 wrap-anywhere text-foreground">{plugin.name}</span>
+                    <span className="flex min-w-0 flex-col items-end wrap-anywhere gap-0.5 text-end text-muted-foreground">
                       {installHint ? (
                         <details>
-                          <summary className="cursor-pointer">{gt`Optional · Install locally`}</summary>
-                          <code className="font-mono text-2xs">{installHint}</code>
+                          <summary
+                            className={`cursor-pointer rounded-sm px-1 py-0.5 ${INK_INSET_FOCUS_RING}`}
+                          >{gt`Optional · Install locally`}</summary>
+                          <code className="font-mono text-xs">{installHint}</code>
                         </details>
                       ) : plugin.status !== "local" ? (
                         gt`Optional · Install locally`
@@ -296,33 +309,43 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
         <AdvancedSettings
           targetIds={[]}
           label={
-            checks.length > 0 ? gt`Details and ${{ count: checks.length }} checks` : gt`Details`
+            checks.length === 0
+              ? gt`Details`
+              : checks.length === 1
+                ? gt`Details and 1 check`
+                : gt`Details and ${{ count: checks.length }} checks`
           }
         >
           {host || engine?.binaryPath || toolbelt ? (
             <SettingsRow
               title={gt`Setup`}
-              description={[
-                host,
-                engine?.binaryPath,
-                toolbelt
-                  ? [
-                      toolbelt.inkBin ? gt`Ink CLI found` : gt`Ink CLI missing`,
-                      gt`Plugins: ${{ count: toolbelt.pluginCount }}`,
-                      toolbelt.inkPath ? gt`Catalog configured` : gt`Catalog not set`,
-                      toolbelt.skillPath ? gt`Skill found` : gt`Skill missing`,
-                    ].join(" · ")
-                  : null,
-              ]
-                .filter(Boolean)
-                .join("\n")}
-              className="[&_p]:whitespace-pre-line [&_p]:break-all"
+              description={
+                <>
+                  {host}
+                  {engine?.binaryPath ? (
+                    <code dir="ltr" className="block select-all font-mono text-foreground">
+                      {engine.binaryPath}
+                    </code>
+                  ) : null}
+                  {toolbelt ? (
+                    <span className="block">
+                      {[
+                        toolbelt.inkBin ? gt`Ink CLI found` : gt`Ink CLI missing`,
+                        gt`Plugins: ${{ count: toolbelt.pluginCount }}`,
+                        toolbelt.inkPath ? gt`Catalog configured` : gt`Catalog not set`,
+                        toolbelt.skillPath ? gt`Skill found` : gt`Skill missing`,
+                      ].join(" · ")}
+                    </span>
+                  ) : null}
+                </>
+              }
             />
           ) : null}
           {checks.map((check) => (
             <SettingsRow
               key={check.id}
               title={check.name}
+              className="wrap-anywhere"
               description={check.summary}
               status={check.fix ? gt`Fix: ${{ fix: check.fix }}` : undefined}
               control={
@@ -338,13 +361,19 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
             <SettingsRow
               title={gt`Last engine error`}
               description={engine.lastError}
-              className="[&_p]:break-all"
+              className="[&_p]:wrap-anywhere"
             />
           ) : null}
-          {doctor?.error ? <SettingsRow title={gt`ink doctor`} description={doctor.error} /> : null}
+          {doctor?.error ? (
+            <SettingsRow
+              title={gt`ink doctor`}
+              className="wrap-anywhere"
+              description={doctor.error}
+            />
+          ) : null}
           {engine && engine.stderrTail.length > 0 ? (
             <SettingsRow title={gt`Engine log`}>
-              <pre className="mb-2.5 max-h-40 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-2xs leading-relaxed text-foreground">
+              <pre className="mb-2.5 max-h-40 overflow-auto wrap-anywhere whitespace-pre-wrap rounded-md bg-muted/50 p-2 font-mono text-xs leading-relaxed text-foreground">
                 {engine.stderrTail.join("\n")}
               </pre>
             </SettingsRow>

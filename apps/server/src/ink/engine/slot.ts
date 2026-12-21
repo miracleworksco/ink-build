@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Supervises local loopback ink-engine child processes.
 // oxlint-disable effecttsgo/global-fetch -- Proxies loopback HTTP and SSE streams to ink-engine child processes.
-// oxlint-disable effecttsgo/global-date -- Tracks wall-clock idle timestamps for background child process reaping outside Effect.
 import type * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
@@ -14,7 +13,6 @@ import type { InkToolbeltEnv } from "../toolbelt.ts";
 import { ENGINE_NOT_FOUND_REASON, buildMcpServers, classifyEngineFailureHint } from "./spawn.ts";
 import {
   BUNDLE_REVISION_HEADER,
-  InkEngineError,
   InkEngineStartupError,
   createStderrRingBuffer,
   type InkEngineBootState,
@@ -30,6 +28,9 @@ import {
 
 const MAX_AUTO_RESTART_ATTEMPTS = 5;
 const MAX_RESTART_DELAY_MS = 15_000;
+const DEFAULT_PROXY_TIMEOUT_MS = 30_000;
+const SLOW_PROXY_TIMEOUT_MS = 210_000;
+const DEFAULT_EVENTS_CONNECT_TIMEOUT_MS = 15_000;
 const isInkEngineStartupError = Schema.is(InkEngineStartupError);
 
 /** Mutable lifecycle state for one project's engine process. */
@@ -76,6 +77,8 @@ export interface SlotState {
 export interface SlotRuntime {
   readonly platform: NodeJS.Platform;
   readonly now: () => number;
+  readonly proxyTimeoutMs?: number;
+  readonly eventsConnectTimeoutMs?: number;
   /** The pool's configured reason when no engine binary exists. */
   readonly unavailableReason: string | null;
   readonly isDisposed: () => boolean;
@@ -175,8 +178,9 @@ export function stopSlotProcess(slot: SlotState, platform: NodeJS.Platform): voi
 
 function scheduleRestart(runtime: SlotRuntime, slot: SlotState, failedResume: boolean): void {
   // The viewer reconnects automatically, including to lazy project engines. Only
-  // explicit Retry may relaunch a model that just brought down its replacement.
-  if (failedResume || (slot.isDefault && slot.consecutiveFailures >= MAX_AUTO_RESTART_ATTEMPTS)) {
+  // explicit Retry may relaunch a model that just brought down its replacement, or
+  // an engine that failed to start repeatedly (e.g. deleted folder or broken install).
+  if (failedResume || slot.consecutiveFailures >= MAX_AUTO_RESTART_ATTEMPTS) {
     slot.retryRequired = true;
     const why = failedResume
       ? "after the model failed to reopen"
@@ -270,11 +274,9 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
       slot.resumeRevision = undefined;
       slot.bootState = "ready";
       slot.startedAtIso = DateTime.formatIso(DateTime.nowUnsafe());
-      slot.consecutiveFailures = 0;
       slot.unavailableReason = null;
       slot.lastError = null;
       slot.lastErrorHint = null;
-      slot.restartDelayMs = 1000;
       const readyAt = runtime.now();
       slot.lastUsedAt = readyAt;
       runtime.onEndpointStarted?.(started.endpoint, slot.isDefault);
@@ -293,13 +295,15 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
             slot,
             `ink-engine exited (code=${code ?? "null"}, signal=${signal ?? "null"})${tailSuffix}`,
           );
-          // A ready handshake alone does not prove the resumed engine is stable.
-          // Give it one full backoff interval before allowing another automatic resume.
-          const failedResume =
-            typeof resumeModel === "string" &&
-            slot.resumeModel === resumeModel &&
-            runtime.now() - readyAt < MAX_RESTART_DELAY_MS;
-          recover(failedResume);
+          // A ready line alone must not renew the retry budget for a crash loop.
+          const stable = runtime.now() - readyAt >= MAX_RESTART_DELAY_MS;
+          if (stable) {
+            slot.consecutiveFailures = 0;
+            slot.restartDelayMs = 1000;
+          } else {
+            slot.consecutiveFailures += 1;
+          }
+          recover(!stable && typeof resumeModel === "string" && slot.resumeModel === resumeModel);
         });
       }
     })
@@ -391,10 +395,24 @@ function observeEngineEvents(slot: SlotState, engineInstance: number | null) {
   };
 }
 
+function timeoutForProxyRequest(subpath: string, configuredTimeoutMs?: number): number {
+  if (configuredTimeoutMs !== undefined) return configuredTimeoutMs;
+  if (subpath === "/checks/require" || subpath === "/overlay/solve") {
+    return SLOW_PROXY_TIMEOUT_MS;
+  }
+  return DEFAULT_PROXY_TIMEOUT_MS;
+}
+
+function isTimeoutError(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  return cause.name === "TimeoutError" || cause.name === "AbortError";
+}
+
 async function fetchProxy(
   endpoint: InkEngineEndpoint | null,
   unavailableReason: string | null,
   { method, subpath, body, contentType, accept }: InkProxyRequest,
+  timeoutMs: number,
 ): Promise<InkProxyResult> {
   if (!endpoint) {
     return {
@@ -411,6 +429,7 @@ async function fetchProxy(
       ...(accept ? { Accept: accept } : {}),
     },
     ...(body !== undefined ? { body } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const buf = new Uint8Array(await res.arrayBuffer());
   const bundleRevision = res.headers.get(BUNDLE_REVISION_HEADER);
@@ -451,18 +470,30 @@ async function fetchEngineProbeJson(
  */
 async function openMergedEventsStream(
   slot: SlotState,
+  now: () => number,
+  signal: AbortSignal,
+  connectTimeoutMs: number = DEFAULT_EVENTS_CONNECT_TIMEOUT_MS,
 ): Promise<Stream.Stream<Uint8Array, unknown> | null> {
   const { endpoint, engineInstance } = slot;
-  if (!endpoint) return null;
+  if (!endpoint || signal.aborted) return null;
   const controller = new AbortController();
-  const res = await fetch(`${endpoint.apiUrl}/events`, {
-    headers: {
-      Authorization: `Bearer ${endpoint.apiToken}`,
-      Accept: "text/event-stream",
-    },
-    signal: controller.signal,
-  });
-  if (!res.ok || !res.body) {
+  // Bound only the initial SSE handshake so a hung engine cannot stall /events forever.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Cleared immediately once SSE response headers arrive.
+  const connectTimer = setTimeout(() => controller.abort(), connectTimeoutMs);
+  connectTimer.unref?.();
+  let res: Response;
+  try {
+    res = await fetch(`${endpoint.apiUrl}/events`, {
+      headers: {
+        Authorization: `Bearer ${endpoint.apiToken}`,
+        Accept: "text/event-stream",
+      },
+      signal: AbortSignal.any([signal, controller.signal]),
+    });
+  } finally {
+    clearTimeout(connectTimer);
+  }
+  if (signal.aborted || !res.ok || !res.body) {
     controller.abort();
     return null;
   }
@@ -486,7 +517,7 @@ async function openMergedEventsStream(
     closed = true;
     slot.serverListeners.delete(enqueue);
     slot.activeSseCount = Math.max(0, slot.activeSseCount - 1);
-    slot.lastUsedAt = Date.now();
+    slot.lastUsedAt = now();
     controller.abort();
     const wake = notify;
     notify = null;
@@ -495,7 +526,7 @@ async function openMergedEventsStream(
   };
 
   slot.activeSseCount += 1;
-  slot.lastUsedAt = Date.now();
+  slot.lastUsedAt = now();
   slot.serverListeners.add(enqueue);
 
   void (async () => {
@@ -555,7 +586,12 @@ export function makeSlotHandle(
     const slot = await ensureStarted();
     slot.lastUsedAt = runtime.now();
     const { engineInstance, endpoint } = slot;
-    const result = await fetchProxy(endpoint, slot.unavailableReason, request);
+    const result = await fetchProxy(
+      endpoint,
+      slot.unavailableReason,
+      request,
+      timeoutForProxyRequest(request.subpath, runtime.proxyTimeoutMs),
+    );
     if (
       slot.engineInstance === engineInstance &&
       result.status === 200 &&
@@ -595,18 +631,23 @@ export function makeSlotHandle(
   };
 
   const proxyRequest = (request: InkProxyRequest) =>
-    Effect.tryPromise({
-      try: () => sendShared(request),
-      catch: (cause) => new InkEngineError({ reason: String(cause) }),
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed<InkProxyResult>({
-          status: 502,
+    Effect.promise(async (): Promise<InkProxyResult> => {
+      try {
+        return await sendShared(request);
+      } catch (cause) {
+        const timedOut = isTimeoutError(cause);
+        const subpath = request.subpath.split("?", 1)[0] ?? request.subpath;
+        return {
+          status: timedOut ? 504 : 502,
           contentType: "application/json",
-          body: encodeErrorJson(`ink-engine proxy error: ${error.message}`),
-        }),
-      ),
-    );
+          body: encodeErrorJson(
+            timedOut
+              ? `ink-engine timed out handling ${subpath}. Try restarting the viewer engine.`
+              : `ink-engine disconnected while handling ${subpath}. Try restarting the viewer engine.`,
+          ),
+        };
+      }
+    });
 
   const status = (): InkEngineStatus => {
     const slot = runtime.getSlot(canonicalRoot);
@@ -617,7 +658,7 @@ export function makeSlotHandle(
       mcpUrl: slot?.endpoint?.mcpUrl ?? null,
       inkCli: slot?.endpoint?.inkCli ?? toolbelt.inkBin,
       project: slot?.endpoint?.project ?? canonicalRoot,
-      reason: slot?.unavailableReason ?? runtime.unavailableReason,
+      reason: slot?.unavailableReason ?? (runtime.spawnEngine() ? null : runtime.unavailableReason),
       binaryPath: runtime.binaryPath(),
       engineVersion: slot?.endpoint?.version ?? null,
       startupMs: slot?.endpoint?.startupMs ?? null,
@@ -635,7 +676,6 @@ export function makeSlotHandle(
     projectRoot: canonicalRoot,
     status,
     getToolbelt: runtime.toolbelt,
-    getDiagnosticsSnapshot: () => ({ status: status() }),
     probeEngineJson: (subpath, timeoutMs) =>
       Effect.promise(() =>
         fetchEngineProbeJson(runtime.getSlot(canonicalRoot)?.endpoint ?? null, subpath, timeoutMs),
@@ -662,10 +702,18 @@ export function makeSlotHandle(
     proxyJson: (method, subpath, body) =>
       proxyRequest({ method, subpath, ...(body !== undefined ? { body } : {}) }),
     openEventsStream: () =>
-      Effect.tryPromise({
-        try: async () => openMergedEventsStream(await ensureStarted()),
-        catch: (cause) => new InkEngineError({ reason: String(cause) }),
-      }).pipe(Effect.orElseSucceed(() => null)),
+      Effect.promise(async (signal) => {
+        try {
+          return await openMergedEventsStream(
+            await ensureStarted(),
+            runtime.now,
+            signal,
+            runtime.eventsConnectTimeoutMs ?? DEFAULT_EVENTS_CONNECT_TIMEOUT_MS,
+          );
+        } catch {
+          return null;
+        }
+      }),
     publishEvent: (payload) => {
       const slot = runtime.getSlot(canonicalRoot);
       if (!slot || slot.serverListeners.size === 0) return 0;

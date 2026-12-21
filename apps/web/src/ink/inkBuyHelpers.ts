@@ -38,8 +38,19 @@ export function useCopied() {
   return { copied, copy };
 }
 
+/** Only web pages leave the app: a `javascript:`, `file:` or app-scheme link never opens. */
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 /** Opens an external vendor URL in the desktop system browser or a new browser tab. */
 export function openExternalUrl(url: string) {
+  if (!isWebUrl(url)) return;
   if (window.desktopBridge) void readLocalApi()?.shell.openExternal(url);
   else window.open(url, "_blank", "noopener,noreferrer");
 }
@@ -49,7 +60,7 @@ export function openVendorLink(url: string) {
   return (event: MouseEvent) => {
     if (!window.desktopBridge) return;
     event.preventDefault();
-    void readLocalApi()?.shell.openExternal(url);
+    openExternalUrl(url);
   };
 }
 

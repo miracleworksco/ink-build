@@ -35,6 +35,40 @@ const { makeTempDir, cleanup } = createTempDirTracker("ink-home-");
 afterEach(cleanup);
 
 describe("listProjectModels", () => {
+  it("resolves model and README links before reading, picking an entry or descending", () => {
+    const base = makeTempDir();
+    const proj = NodePath.join(base, "proj");
+    const outside = write(base, "proj-evil/demo.ink", '(import "main.ink")\n(assembly secret)');
+    const title = write(base, "proj-evil/README.md", "# Outside");
+    const main = write(proj, "main.ink", "(assembly main)");
+    const safe = write(proj, "arm/main.ink", "(assembly arm)");
+    const link = (target: string, name: string) =>
+      NodeFS.symlinkSync(target, NodePath.join(proj, name));
+    link("/etc/passwd", "passwd.ink");
+    link(NodePath.dirname(outside), "linked");
+    link("linked/demo.ink", "escape.ink");
+    link("loop.ink", "loop.ink");
+    link("absent", "missing.ink");
+    link(title, "README.md");
+    link(title, "arm/README.md");
+    link(outside, "arm/demo.ink");
+    link(main, "z-alias.ink");
+    link(proj, "back");
+    expect(listProjectModels(proj)).toEqual([
+      { name: "main", path: main },
+      { name: "arm", path: safe },
+    ]);
+    expect(summarizeProject(proj).primaryModelPath).toBe(main);
+  });
+
+  it("skips linked projects outside the managed folder", () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    write(outside, "demo.ink");
+    NodeFS.symlinkSync(outside, NodePath.join(dir, "foreign"));
+    expect(discoverManagedProjects(dir)).toEqual([]);
+  });
+
   it("matches ink-engine: primary file first, shallow subfolders, ignored and hidden dirs skipped", () => {
     const proj = NodePath.join(makeTempDir(), "frc-bot");
     write(proj, "robot.ink", "(assembly robot)");
@@ -392,6 +426,8 @@ describe("starter examples", () => {
       write(assemblies, "corexy/reference/sheet.png", "PNG");
       write(assemblies, "corexy/.git/HEAD", "ref");
       write(assemblies, "corexy/node_modules/x.js");
+      NodeFS.symlinkSync("custom/plate.ink", NodePath.join(assemblies, "corexy/alias.ink"));
+      NodeFS.symlinkSync(makeTempDir(), NodePath.join(assemblies, "corexy/foreign"), "junction");
       const examples = listStarterExamples({ engineExamples: [], exampleDirs: [assemblies] });
       const parent = makeTempDir();
 
@@ -411,6 +447,8 @@ describe("starter examples", () => {
       });
       expect(NodeFS.existsSync(NodePath.join(firstPath, "custom", "plate.ink"))).toBe(true);
       expect(NodeFS.existsSync(NodePath.join(firstPath, "node_modules"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(firstPath, "foreign"))).toBe(false);
+      expect(NodeFS.lstatSync(NodePath.join(firstPath, "alias.ink")).isFile()).toBe(true);
       // A starter example with aerospace blueprints keeps them under reference/ on copy.
       expect(NodeFS.existsSync(NodePath.join(firstPath, "reference", "sheet.png"))).toBe(true);
       // Source `.git` is never copied; instead, a fresh Git repo with an initial commit is initialized.

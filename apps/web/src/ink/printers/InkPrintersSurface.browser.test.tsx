@@ -31,6 +31,25 @@ it("only offers connection for an empty shop", async () => {
   await screen.getByRole("button").click();
   await expect.element(screen.getByPlaceholder("LAN access code")).toBeVisible();
 });
+it("keeps progress legible and the job controls together in a narrow panel", async () => {
+  const printer = { ...cards[0], mc_remaining_time: 741, layer_num: 325, total_layer_num: 500 };
+  using _mock = stubGlobal("fetch", async () => Response.json({ printers: [printer] }));
+  await using screen = await render(
+    <div style={{ width: 280, height: 590 }}>
+      <InkPrintersSurface environmentId={null} />
+    </div>,
+  );
+  const status = screen.getByText("Printing · 65%");
+  await expect.element(status).toBeVisible();
+  expect(status.element().scrollWidth).toBeLessThanOrEqual(status.element().clientWidth);
+  await status.click();
+  const layer = screen.getByText(/Layer 325/).element();
+  expect(layer.scrollWidth).toBeLessThanOrEqual(layer.clientWidth);
+  const top = (name: string) =>
+    screen.getByRole("button", { name }).element().getBoundingClientRect().top;
+  expect(top("Pause")).toBe(top("Stop"));
+});
+
 it("shows progress only while printing and releases the camera on stop and back", async () => {
   const signals: AbortSignal[] = [];
   using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./inkBuildRepository": "./src/inkBuildRepository.ts",
+    "./inkJoints": "./src/inkJoints.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

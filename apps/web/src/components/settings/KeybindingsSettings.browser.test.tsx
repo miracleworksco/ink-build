@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -154,6 +154,7 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await whenTrigger.click();
   await userEvent.type(expression, "terminalFocus");
   await userEvent.type(expression, " &&");
+  await expect.element(page.getByRole("alert")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
   await userEvent.keyboard("{Escape}");

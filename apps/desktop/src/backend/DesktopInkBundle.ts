@@ -40,28 +40,6 @@ export function resolveBundledInkLayout(
   };
 }
 
-function prependDelimitedPath(
-  entry: string,
-  existing: string | undefined,
-  platform: NodeJS.Platform,
-): string {
-  const { delimiter } = platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const normalizeKey = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
-  const existingEntries = (existing ?? "")
-    .split(delimiter)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
-  const seen = new Set<string>();
-  const merged: string[] = [];
-  for (const candidate of [entry, ...existingEntries]) {
-    const key = normalizeKey(candidate);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(candidate);
-  }
-  return merged.join(delimiter);
-}
-
 const isExistingFile = (fileSystem: FileSystem.FileSystem, candidate: string) =>
   fileSystem.stat(candidate).pipe(
     Effect.map((stat) => stat.type === "File"),
@@ -94,25 +72,23 @@ function isBuiltinMechanicalManifest(filename: string): boolean {
   return BUILTIN_MECHANICAL_PLUGIN_NAMES.has(stem);
 }
 
-/** Reads `bin/manifest.json` and reports whether it declares the unified single `ink` binary. */
+/** True when a `bin/manifest.json` body declares the unified single `ink` binary. */
+export function isUnifiedManifestJson(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as {
+      readonly unified?: unknown;
+      readonly binaries?: { readonly unified?: unknown } | null;
+    } | null;
+    return parsed?.unified === true || parsed?.binaries?.unified === true;
+  } catch {
+    return false;
+  }
+}
+
 const readIsUnifiedBundle = (fileSystem: FileSystem.FileSystem, manifestPath: string) =>
   fileSystem.readFileString(manifestPath).pipe(
-    Effect.orElseSucceed(() => null),
-    Effect.map((raw) => {
-      if (raw === null) return false;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (typeof parsed !== "object" || parsed === null) return false;
-        const record = parsed as { readonly unified?: unknown; readonly binaries?: unknown };
-        const binaries =
-          typeof record.binaries === "object" && record.binaries !== null
-            ? (record.binaries as { readonly unified?: unknown })
-            : null;
-        return record.unified === true || binaries?.unified === true;
-      } catch {
-        return false;
-      }
-    }),
+    Effect.map(isUnifiedManifestJson),
+    Effect.orElseSucceed(() => false),
   );
 
 /** External (non-built-in) plugin manifests staged in a unified bundle's `plugins/` dir. */
@@ -185,7 +161,7 @@ export const resolveBundledInkEnv = Effect.fn("desktop.inkBundle.resolveBundledI
       : [];
     if (externalManifests.length > 0) {
       patch.INK_PLUGINS = externalManifests.reduceRight<string | undefined>(
-        (merged, manifest) => prependDelimitedPath(manifest, merged, input.platform),
+        (merged, manifest) => mergePathValues(manifest, merged, input.platform),
         input.baseEnv.INK_PLUGINS,
       );
     }
@@ -201,18 +177,14 @@ export const resolveBundledInkEnv = Effect.fn("desktop.inkBundle.resolveBundledI
     }
   }
   if (hasPluginsDir && !isUnifiedBundle) {
-    patch.INK_PLUGINS = prependDelimitedPath(
+    patch.INK_PLUGINS = mergePathValues(
       layout.pluginsDir,
       input.baseEnv.INK_PLUGINS,
       input.platform,
     );
   }
   if (hasCatalogDir) {
-    patch.INK_PATH = prependDelimitedPath(
-      layout.catalogDir,
-      input.baseEnv.INK_PATH,
-      input.platform,
-    );
+    patch.INK_PATH = mergePathValues(layout.catalogDir, input.baseEnv.INK_PATH, input.platform);
   }
   if (hasSkillFile && !input.baseEnv.INK_SKILL_PATH?.trim()) {
     patch.INK_SKILL_PATH = layout.skillPath;

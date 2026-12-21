@@ -1,8 +1,15 @@
 import { PartBuild } from "./printers/PartBuild";
 import { part as gtPart, plural, useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, FileTextIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  FileTextIcon,
+} from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 
+import { getActiveLocale } from "../i18n/messages";
 import { cn } from "../lib/utils";
 import { Button, InlineButton } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -64,7 +71,6 @@ export function InkPartDetail({
   const isMake = part.category === "make" || part.source !== "buy";
   const purchaseUrl = isMake ? null : product;
   const buyActionHint = gt`Open vendor product page`;
-  const checks = <ProblemList problems={part.problems ?? []} showParts={false} className="mt-3" />;
   const specActionHint = gt`Open manufacturer specifications`;
   const inModel = part.usedIn.length;
   const inspectPart = useInkViewerStore((state) => state.inspectPart);
@@ -100,7 +106,9 @@ export function InkPartDetail({
   const makerLabel = gt`Maker`;
   const review = part.details.find((entry) => entry.advisory);
   const reviewNote = review ? (
-    <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{review.value}</p>
+    <p className="mt-3 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+      {review.value}
+    </p>
   ) : null;
   const filteredDetails = part.details.filter(
     (entry) =>
@@ -109,7 +117,7 @@ export function InkPartDetail({
   );
   const facts = [
     ...(typeof part.quantity === "number"
-      ? [{ label: gt`Quantity`, value: String(part.quantity) }]
+      ? [{ label: gt`Quantity`, value: part.quantity.toLocaleString(getActiveLocale()) }]
       : []),
     ...(part.price ? [{ label: gt`Price`, value: part.price }] : []),
     ...(part.priceTerms ? [{ label: gt`Price terms`, value: part.priceTerms }] : []),
@@ -149,7 +157,7 @@ export function InkPartDetail({
                 onClick={openVendorLink(purchaseUrl)}
                 className={cn(
                   INK_INSET_FOCUS_RING,
-                  "group inline-flex items-baseline gap-1 rounded-sm underline-offset-4 hover:underline",
+                  "group inline-flex max-w-full items-baseline gap-1 rounded-sm underline-offset-4 hover:underline",
                 )}
               />
             }
@@ -169,7 +177,7 @@ export function InkPartDetail({
           type="button"
           className={cn(
             INK_INSET_FOCUS_RING,
-            "group inline-flex cursor-copy items-center gap-1.5 rounded-sm text-muted-foreground tabular-nums hover:text-foreground",
+            "group inline-flex max-w-full cursor-copy text-start items-center gap-1.5 rounded-sm text-muted-foreground tabular-nums hover:text-foreground",
             compact ? "mt-0.5 text-xs" : "mt-1 text-sm",
           )}
           aria-label={gt`Copy part number ${{ partNumber: part.partNumber }}`}
@@ -181,12 +189,19 @@ export function InkPartDetail({
           {copied === "part-number" ? (
             <>
               <CheckIcon aria-hidden className="size-3.5 text-success" />
-              <span className="text-xs">{gt`Copied`}</span>
+              <span role="status" className="text-xs">{gt`Copied`}</span>
             </>
-          ) : null}
+          ) : (
+            <CopyIcon aria-hidden className="size-3 shrink-0" />
+          )}
         </button>
       ) : part.spec && !part.machinedPart ? (
-        <p className={cn("text-muted-foreground", compact ? "mt-0.5 text-xs" : "mt-1 text-sm")}>
+        <p
+          className={cn(
+            "wrap-anywhere text-muted-foreground",
+            compact ? "mt-0.5 text-xs" : "mt-1 text-sm",
+          )}
+        >
           {part.spec}
         </p>
       ) : null}
@@ -204,7 +219,7 @@ export function InkPartDetail({
           : "grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 py-2",
       )}
     >
-      <dt className="text-muted-foreground">{entry.label}</dt>
+      <dt className="wrap-anywhere text-foreground/75">{entry.label}</dt>
       <dd className="tabular-nums wrap-anywhere">
         {entry.label === notesLabel ? (
           <InkClampedText full={entry.value}>{entry.value}</InkClampedText>
@@ -215,101 +230,71 @@ export function InkPartDetail({
     </div>
   ));
 
-  if (compact) {
-    return (
-      <div className={cn("flex min-w-0 flex-col", className)}>
-        {heading}
-        {part.vendor || specUrl ? (
-          <div className="mt-3 flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-2">
-            {part.vendor ? <InkVendorLogo vendor={part.vendor} /> : <span />}
-            <div className="flex flex-wrap items-center gap-3">
-              {specUrl ? (
-                <SharedTooltipTrigger
-                  label={specActionHint}
-                  side="top"
-                  render={
-                    <InlineButton
-                      tone="muted"
-                      className="text-xs"
-                      render={
-                        <a
-                          href={specUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-description={specActionHint}
-                        />
-                      }
-                      onClick={openVendorLink(specUrl)}
-                    />
-                  }
-                >
-                  <FileTextIcon aria-hidden className="size-3" />
-                  {gt`Specs / Datasheet`}
-                </SharedTooltipTrigger>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {checks}
-        <PartBuild part={part} />
-        {part.trust && <PartTrustDetails trust={part.trust} />}
-        {facts.length > 0 || showCompactInModel ? (
-          <dl className="mt-3 border-t border-border text-xs">
-            {factRows}
-            {showCompactInModel ? (
-              <div className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-3 py-1.5">
-                <dt className="text-muted-foreground">{gt`In model`}</dt>
-                <dd className="flex flex-wrap justify-between gap-1 tabular-nums">
-                  <span>{inModelLabel}</span>
-                  {nextInstance}
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-        ) : null}
-        {reviewNote}
-      </div>
-    );
-  }
+  const specLink = specUrl
+    ? {
+        render: (
+          <a
+            href={specUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-description={specActionHint}
+          />
+        ),
+        onClick: openVendorLink(specUrl),
+      }
+    : null;
 
-  const rest = (
-    <>
-      {part.vendor || specUrl ? (
-        <div className="mt-5 flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          {part.vendor ? <InkVendorLogo vendor={part.vendor} size="header" /> : <span />}
-          <div className="flex flex-wrap items-center gap-2">
-            {specUrl ? (
+  return (
+    <div className={cn(compact ? "flex min-w-0 flex-col" : "mx-auto w-full max-w-xl", className)}>
+      {heading}
+      {part.vendor || specLink ? (
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between",
+            compact ? "mt-2 min-h-7 min-w-0 gap-2" : "mt-5 min-h-8 gap-x-4 gap-y-2",
+          )}
+        >
+          {part.vendor ? (
+            <InkVendorLogo vendor={part.vendor} size={compact ? "row" : "header"} />
+          ) : (
+            <span />
+          )}
+          <div className={cn("flex flex-wrap items-center", compact ? "gap-3 text-xs" : "gap-2")}>
+            {specLink ? (
               <SharedTooltipTrigger
                 label={specActionHint}
                 side="top"
                 render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    render={
-                      <a
-                        href={specUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-description={specActionHint}
-                      />
-                    }
-                    onClick={openVendorLink(specUrl)}
-                  />
+                  compact ? (
+                    <InlineButton tone="muted" {...specLink} />
+                  ) : (
+                    <Button variant="ghost" size="sm" {...specLink} />
+                  )
                 }
               >
-                <FileTextIcon />
+                {compact ? <FileTextIcon aria-hidden className="size-3" /> : <FileTextIcon />}
                 {gt`Specs / Datasheet`}
               </SharedTooltipTrigger>
             ) : null}
           </div>
         </div>
       ) : null}
-
-      {checks}
+      <ProblemList problems={part.problems ?? []} showParts={false} className="mt-3" />
       <PartBuild part={part} />
       {part.trust && <PartTrustDetails trust={part.trust} />}
-      {facts.length > 0 || inModel > 0 ? (
+      {compact ? (
+        <>
+          {facts.length > 0 ? (
+            <dl className="mt-3 border-t border-border text-xs">{factRows}</dl>
+          ) : null}
+          {showCompactInModel ? (
+            <p className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-1.5 text-xs tabular-nums">
+              <span className="text-foreground/75">{inModelLabel}</span>
+              {nextInstance}
+            </p>
+          ) : null}
+        </>
+      ) : facts.length > 0 || inModel > 0 ? (
         <div className="mt-5 border-t border-border text-sm">
           {facts.length > 0 ? <dl>{factRows}</dl> : null}
           {inModel > 0 ? (
@@ -321,13 +306,6 @@ export function InkPartDetail({
         </div>
       ) : null}
       {reviewNote}
-    </>
-  );
-
-  return (
-    <div className={cn("mx-auto w-full max-w-xl", className)}>
-      {heading}
-      {rest}
     </div>
   );
 }

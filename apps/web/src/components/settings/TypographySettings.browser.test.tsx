@@ -108,6 +108,7 @@ describe("TypographySection", () => {
     await userEvent.tab();
     await expect.element(input).toHaveValue("  NoSuchFont  ");
     await expect.element(input).toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("The font is unavailable.");
     expect(state.settings).toBe(savedSettings);
   });
 });

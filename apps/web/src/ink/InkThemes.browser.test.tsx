@@ -26,6 +26,11 @@ it("applies a Workshop ink to the signature and controls in either appearance", 
   await using screen = await render(<Appearance />, { router: "/settings/appearance" });
   const pick = (name: string) => page.getByRole("button", { name, exact: true }).click();
   const signature = screen.container.querySelector("[data-ink-signature]")!;
+  const outlines = () =>
+    Array.from(
+      screen.container.querySelectorAll("[data-signing-nib] path[fill^='url']"),
+      (path) => getComputedStyle(path).stroke,
+    );
   const primary = () =>
     getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
   await pick("Use light mode");
@@ -34,6 +39,10 @@ it("applies a Workshop ink to the signature and controls in either appearance", 
     .toHaveAttribute("aria-pressed", "true");
   expect(getComputedStyle(signature).stroke).toBe("rgb(206, 88, 38)");
   expect(primary()).toBe("#ad441e");
+  expect(outlines()).toEqual(Array(3).fill("rgb(37, 37, 37)"));
+  await pick("Use dark mode");
+  expect(outlines()).toEqual(Array(3).fill("rgb(244, 123, 70)"));
+  await pick("Use light mode");
   await pick("Use Teal Ink theme");
   await expect
     .element(page.getByRole("button", { name: "Use Teal Ink theme, currently active" }))

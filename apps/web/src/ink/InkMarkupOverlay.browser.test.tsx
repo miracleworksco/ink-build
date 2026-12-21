@@ -71,6 +71,7 @@ describe("InkMarkupControls", () => {
     store.addStroke(LINE, POSE);
     store.addStroke({ ...LINE, tool: "arrow" }, POSE);
     await controls.screen.getByRole("button", { name: "Clear marks" }).click();
+    expect(document.activeElement?.getAttribute("aria-checked")).toBe("true");
     expect(useInkMarkupStore.getState().strokes).toHaveLength(0);
     await controls.screen.getByRole("button", { name: "Undo" }).click();
     await expect.element(controls.screen.getByText("2 marks")).toBeVisible();

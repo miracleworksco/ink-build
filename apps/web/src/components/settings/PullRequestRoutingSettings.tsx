@@ -92,6 +92,7 @@ export function PullRequestRoutingSettings({
       {environments.map((environment) => (
         <EnvironmentRow
           key={environment.environmentId}
+          className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
           kind={resolveEnvironmentMachineKind(environment.serverConfig)}
           label={environment.label}
           subtitle={<EnvironmentTransportLabel environment={environment} />}

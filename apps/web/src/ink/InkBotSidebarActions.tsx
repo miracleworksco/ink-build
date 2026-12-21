@@ -271,6 +271,7 @@ export function BotCustomizerPopover({
         aria-label={gt`Customize ${{ bot: name || placeholder }}`}
         anchor={anchor}
         side="right"
+        collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
         align="start"
         sideOffset={8}
         padding="compact"
@@ -409,7 +410,7 @@ export function BotAvatarButton({
           type="button"
           aria-label={gt`Customize ${{ bot: name }}`}
           className={cn(
-            "group/avatar flex cursor-pointer items-center justify-center transition-[background-color,scale] duration-150 hover:bg-sidebar-row-hover active:scale-95",
+            "group/avatar flex cursor-pointer items-center justify-center transition-[background-color,scale] duration-150 hover:bg-sidebar-row-hover motion-safe:active:scale-95 motion-reduce:transition-none",
             INK_INSET_FOCUS_RING,
             className,
           )}
@@ -439,7 +440,7 @@ export function BotAvatarButton({
 
 /** Row actions that show on hover, focus, an open menu, or any coarse pointer. */
 export const HOVER_ACTION_CLASS =
-  "flex opacity-0 transition-opacity group-focus-within/bot:opacity-100 group-hover/bot:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100";
+  "flex opacity-0 transition-opacity motion-reduce:transition-none group-focus-within/bot:opacity-100 group-hover/bot:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100";
 
 export function BotActionsMenu({
   thread,
@@ -483,7 +484,8 @@ export function BotActionsMenu({
                 <Button
                   aria-label={gt`Actions for ${{ bot: name }}`}
                   size="icon-xs-pill"
-                  variant="ghost-muted"
+                  className="sm:size-6"
+                  variant="ghost"
                   onClick={(event) => event.stopPropagation()}
                 />
               }

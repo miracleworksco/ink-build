@@ -1,5 +1,27 @@
+import {
+  evaluateJointDriveExpr,
+  jointSpeedOf,
+  jointValueOf,
+  parseSexp,
+  type JointFlags,
+  type JointNumbers,
+} from "@t3tools/shared/inkJoints";
+
 import type { PartOverride } from "../vendor/ink-viewport.js";
-import type { InkEngineStateSummary, InkJointDescriptor, PartOverrideRecord } from "./types";
+import type {
+  InkCoupledJointDescriptor,
+  InkEngineStateSummary,
+  InkJointDescriptor,
+  PartOverrideRecord,
+} from "./types";
+
+export {
+  advanceSpinningJoints,
+  jointSpeedOf,
+  jointValueOf,
+  type JointFlags,
+  type JointNumbers,
+} from "@t3tools/shared/inkJoints";
 
 /** Row-major 3x4 rigid transform: `[r00 r01 r02 tx, r10 r11 r12 ty, r20 r21 r22 tz]`. */
 export type Mat34 = readonly [
@@ -20,19 +42,6 @@ export type Mat34 = readonly [
 const IDENTITY: Mat34 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 /** Below this a joint sits at its default: no override, no "modified" dot. */
 const VALUE_EPSILON = 1e-9;
-
-export type JointNumbers = Readonly<Record<string, number>>;
-export type JointFlags = Readonly<Record<string, boolean>>;
-
-export function jointValueOf(joint: InkJointDescriptor, values: JointNumbers): number {
-  const value = values[joint.id];
-  return typeof value === "number" && Number.isFinite(value) ? value : joint.defaultValue;
-}
-
-export function jointSpeedOf(joint: InkJointDescriptor, speeds: JointNumbers): number {
-  const speed = speeds[joint.id];
-  return typeof speed === "number" && Number.isFinite(speed) ? speed : joint.defaultSpeed;
-}
 
 function clampTo(value: number, range: readonly [number, number] | null): number {
   if (!range) return value;
@@ -77,9 +86,19 @@ function unitAxis(axis: readonly [number, number, number]): [number, number, num
   return [axis[0] / length, axis[1] / length, axis[2] / length];
 }
 
-/** The joint's own motion from its default, in the world frame of the default pose. */
-function jointLocalTransform(joint: InkJointDescriptor, value: number): Mat34 {
-  const delta = value - joint.defaultValue;
+interface PhysicalJoint {
+  readonly id: string;
+  readonly kind: "turn" | "slide";
+  readonly worldOrigin: readonly [number, number, number];
+  readonly worldAxis: readonly [number, number, number];
+  readonly affectedParts: readonly string[];
+  readonly parentJointId: string | null;
+  readonly delta: number;
+}
+
+/** The physical joint's own motion by `delta` from its default, in the default pose's world frame. */
+function physicalJointLocalTransform(joint: PhysicalJoint): Mat34 {
+  const { delta } = joint;
   const axis = unitAxis(joint.worldAxis);
   if (!axis || Math.abs(delta) <= VALUE_EPSILON) return IDENTITY;
   const [x, y, z] = axis;
@@ -115,16 +134,15 @@ function jointLocalTransform(joint: InkJointDescriptor, value: number): Mat34 {
   ];
 }
 
-/** Each joint's ancestors, root first, ending with the joint itself. Cycles stop at the repeat. */
-function jointChains(
-  joints: readonly InkJointDescriptor[],
-): Map<string, readonly InkJointDescriptor[]> {
-  const byId = new Map(joints.map((joint) => [joint.id, joint]));
-  const chains = new Map<string, readonly InkJointDescriptor[]>();
-  for (const joint of joints) {
-    const chain: InkJointDescriptor[] = [];
+/** Each physical joint's ancestors, root first, ending with the joint itself. Cycles stop at the repeat. */
+function physicalJointChains(
+  byId: ReadonlyMap<string, PhysicalJoint>,
+): Map<string, readonly PhysicalJoint[]> {
+  const chains = new Map<string, readonly PhysicalJoint[]>();
+  for (const joint of byId.values()) {
+    const chain: PhysicalJoint[] = [];
     const seen = new Set<string>();
-    let current: InkJointDescriptor | undefined = joint;
+    let current: PhysicalJoint | undefined = joint;
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
       chain.unshift(current);
@@ -135,23 +153,91 @@ function jointChains(
   return chains;
 }
 
+function coupledJointDelta(
+  coupled: InkCoupledJointDescriptor,
+  controlValues: ReadonlyMap<string, number>,
+  controlDefaults: ReadonlyMap<string, number>,
+  movedControlIds: ReadonlySet<string>,
+): number {
+  const entries = Object.entries(coupled.paramControlIds);
+  if (entries.length === 0) return 0;
+  let anyMoved = false;
+  for (const [, controlId] of entries) {
+    if (movedControlIds.has(controlId)) {
+      anyMoved = true;
+      break;
+    }
+  }
+  if (!anyMoved) return 0;
+  const currentEnv: Record<string, number> = {};
+  const defaultEnv: Record<string, number> = {};
+  for (const [varName, controlId] of entries) {
+    const current = controlValues.get(controlId);
+    const home = controlDefaults.get(controlId);
+    if (current === undefined || home === undefined) return 0;
+    currentEnv[varName] = current;
+    defaultEnv[varName] = home;
+  }
+  const currentVal = evaluateJointDriveExpr(coupled.driveExpr, currentEnv);
+  const homeVal = evaluateJointDriveExpr(coupled.driveExpr, defaultEnv);
+  if (currentVal === null || homeVal === null) return 0;
+  const delta = currentVal - homeVal;
+  return Number.isFinite(delta) ? delta : 0;
+}
+
 /**
- * Poses each moved joint's parts by its deepest listing joint composed with its ancestors. Sends
- * `transform` alone (the viewport adds `offset` on top, so both would move a slide twice); without
- * transform support a pure slide falls back to `offset`. Empty when every joint is home.
+ * Poses each moved joint's parts by its deepest listing physical joint composed with its ancestors,
+ * evaluating coupled kinematic formulas (including nonlinear linkages and multi-parameter couplings).
+ * Sends `transform` alone (the viewport adds `offset` on top, so both would move a slide twice);
+ * without transform support a pure slide falls back to `offset`. Empty when every control is home.
  */
 export function computeJointPartOverrides(
   joints: readonly InkJointDescriptor[],
   values: JointNumbers,
   supportsTransformOverrides = true,
 ): ReadonlyMap<string, PartOverride> {
-  const moved = joints.filter(
-    (joint) => Math.abs(jointValueOf(joint, values) - joint.defaultValue) > VALUE_EPSILON,
-  );
-  if (moved.length === 0) return new Map();
-  const chains = jointChains(joints);
-  const owner = new Map<string, { readonly jointId: string; readonly depth: number }>();
+  const controlValues = new Map<string, number>();
+  const controlDefaults = new Map<string, number>();
+  const movedControlIds = new Set<string>();
   for (const joint of joints) {
+    const val = jointValueOf(joint, values);
+    controlValues.set(joint.id, val);
+    controlDefaults.set(joint.id, joint.defaultValue);
+    if (Math.abs(val - joint.defaultValue) > VALUE_EPSILON) movedControlIds.add(joint.id);
+  }
+  if (movedControlIds.size === 0) return new Map();
+
+  const physicalById = new Map<string, PhysicalJoint>();
+  for (const control of joints) {
+    if (control.coupledJoints && control.coupledJoints.length > 0) {
+      for (const coupled of control.coupledJoints) {
+        if (physicalById.has(coupled.id)) continue;
+        physicalById.set(coupled.id, {
+          id: coupled.id,
+          kind: coupled.kind,
+          worldOrigin: coupled.worldOrigin,
+          worldAxis: coupled.worldAxis,
+          affectedParts: coupled.affectedParts,
+          parentJointId: coupled.parentJointId,
+          delta: coupledJointDelta(coupled, controlValues, controlDefaults, movedControlIds),
+        });
+      }
+    } else if (!physicalById.has(control.id)) {
+      physicalById.set(control.id, {
+        id: control.id,
+        kind: control.kind,
+        worldOrigin: control.worldOrigin,
+        worldAxis: control.worldAxis,
+        affectedParts: control.affectedParts,
+        parentJointId: control.parentJointId,
+        delta: (controlValues.get(control.id) ?? control.defaultValue) - control.defaultValue,
+      });
+    }
+  }
+
+  const chains = physicalJointChains(physicalById);
+  const owner = new Map<string, { readonly jointId: string; readonly depth: number }>();
+  for (const joint of physicalById.values()) {
     const depth = chains.get(joint.id)?.length ?? 1;
     for (const part of joint.affectedParts) {
       const current = owner.get(part);
@@ -163,12 +249,12 @@ export function computeJointPartOverrides(
     const cached = poses.get(jointId);
     if (cached !== undefined) return cached;
     const contributing = (chains.get(jointId) ?? []).filter(
-      (joint) => Math.abs(jointValueOf(joint, values) - joint.defaultValue) > VALUE_EPSILON,
+      (joint) => Math.abs(joint.delta) > VALUE_EPSILON,
     );
     let pose: PartOverride | null = null;
     if (contributing.length > 0) {
       const matrix = contributing.reduce<Mat34>(
-        (total, joint) => compose(total, jointLocalTransform(joint, jointValueOf(joint, values))),
+        (total, joint) => compose(total, physicalJointLocalTransform(joint)),
         IDENTITY,
       );
       pose =
@@ -251,32 +337,6 @@ export function mergePartOverrides(
     }
   }
   return merged.size > 0 ? merged : null;
-}
-
-/** Advances each spinning drive by `speed · dt`, wrapping turns to [0, 360) and slides within limits. */
-export function advanceSpinningJoints(
-  joints: readonly InkJointDescriptor[],
-  values: JointNumbers,
-  spins: JointFlags,
-  speeds: JointNumbers,
-  dt: number,
-): JointNumbers {
-  if (!(dt > 0)) return values;
-  let next: Record<string, number> | null = null;
-  for (const joint of joints) {
-    if (!spins[joint.id] || joint.controlKind !== "continuous") continue;
-    let value = jointValueOf(joint, values) + jointSpeedOf(joint, speeds) * dt;
-    if (joint.kind === "turn") {
-      value = ((value % 360) + 360) % 360;
-    } else if (joint.limits) {
-      const lo = Math.min(...joint.limits);
-      const span = Math.max(...joint.limits) - lo;
-      if (span > 0) value = lo + ((((value - lo) % span) + span) % span);
-    }
-    next ??= { ...values };
-    next[joint.id] = value;
-  }
-  return next ?? values;
 }
 
 /** Keeps a re-fetched scene's pose: values and speeds of joints that still exist, clamped anew. */
@@ -536,6 +596,44 @@ function isRange(value: unknown): value is [number, number] {
   );
 }
 
+function asCoupledJoint(value: unknown): InkCoupledJointDescriptor | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== "string" || !raw.id) return null;
+  if (raw.kind !== "turn" && raw.kind !== "slide") return null;
+  if (!isVec3(raw.worldOrigin) || !isVec3(raw.worldAxis)) return null;
+  if (typeof raw.defaultValue !== "number" || !Number.isFinite(raw.defaultValue)) return null;
+  if (typeof raw.driveExpr !== "string" || !raw.driveExpr.trim()) return null;
+  if (
+    !raw.paramControlIds ||
+    typeof raw.paramControlIds !== "object" ||
+    Array.isArray(raw.paramControlIds)
+  ) {
+    return null;
+  }
+  const paramControlIds: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw.paramControlIds as Record<string, unknown>)) {
+    if (!k || typeof v !== "string" || !v) return null;
+    paramControlIds[k] = v;
+  }
+  if (Object.keys(paramControlIds).length === 0) return null;
+  if (!parseSexp(raw.driveExpr)) return null;
+  return {
+    id: raw.id,
+    kind: raw.kind,
+    worldOrigin: raw.worldOrigin,
+    worldAxis: raw.worldAxis,
+    defaultValue: raw.defaultValue,
+    driveExpr: raw.driveExpr,
+    paramControlIds,
+    affectedParts: Array.isArray(raw.affectedParts)
+      ? raw.affectedParts.filter((part): part is string => typeof part === "string" && part !== "")
+      : [],
+    parentJointId: typeof raw.parentJointId === "string" ? raw.parentJointId : null,
+    ...(isRange(raw.speedLimits) ? { speedLimits: raw.speedLimits } : {}),
+  };
+}
+
 function asJoint(value: unknown): InkJointDescriptor | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
@@ -552,10 +650,22 @@ function asJoint(value: unknown): InkJointDescriptor | null {
         : "bounded";
   // A bounded joint without limits has no slider to show.
   if (controlKind === "bounded" && !limits) return null;
+  let coupledJoints: readonly InkCoupledJointDescriptor[] | undefined;
+  if (raw.coupledJoints !== undefined) {
+    if (!Array.isArray(raw.coupledJoints) || raw.coupledJoints.length === 0) return null;
+    const parsed: InkCoupledJointDescriptor[] = [];
+    for (const item of raw.coupledJoints) {
+      const entry = asCoupledJoint(item);
+      // Fail safe: never silently drop a coupled slave joint and expose an uncoupled control.
+      if (!entry) return null;
+      parsed.push(entry);
+    }
+    coupledJoints = parsed;
+  }
   const name = typeof raw.name === "string" ? raw.name : raw.id;
   const number = (n: unknown, fallback: number) =>
     typeof n === "number" && Number.isFinite(n) ? n : fallback;
-  return {
+  const base: InkJointDescriptor = {
     id: raw.id,
     name,
     label: typeof raw.label === "string" && raw.label.trim() ? raw.label : name,
@@ -575,6 +685,7 @@ function asJoint(value: unknown): InkJointDescriptor | null {
       : [],
     parentJointId: typeof raw.parentJointId === "string" ? raw.parentJointId : null,
   };
+  return coupledJoints ? { ...base, coupledJoints } : base;
 }
 
 /** The joints of a `GET /api/ink/joints` reply, dropping any entry the stage cannot drive. */

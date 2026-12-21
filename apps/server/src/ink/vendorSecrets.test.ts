@@ -9,8 +9,9 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { SecretStorePersistError, type ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { handleVendorCredentials } from "./http/vendorCredentials.ts";
 import type { InkHttpDeps } from "./http/shared.ts";
-import { makeProcurementBridge, type CliRun, type RunCli } from "./procurement.ts";
+import { makeProcurementBridge, type RunCli } from "./procurement.ts";
 import { makeVendorSecrets, parseVendorCredentialInput } from "./vendorSecrets.ts";
+import { cliRun as ok } from "./testHelpers.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -224,7 +225,6 @@ describe("ink buy credentials", () => {
     bundleRevision: 7,
     benchPath: "/home/me/.ink/bench.json",
   };
-  const ok = (stdout: string): CliRun => ({ code: 0, stdout, stderr: "", timedOut: false });
   const packet = JSON.stringify({ command: "buy", passed: true, handoffs: [], summary: {} });
 
   function recordingCli() {

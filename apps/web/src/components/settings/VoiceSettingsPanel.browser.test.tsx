@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -119,7 +120,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
     } satisfies EnvironmentSpeechStatus;
     const model: EnvironmentSpeechModel = {
       id: "both",
-      name: "Bilingual",
+      name: "MultilingualTranscriptionModel".repeat(5),
       description: "",
       size: 100,
       languages: ["en"],
@@ -173,6 +174,8 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         // Advanced stays open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
+        const models = screen.getByRole("region", { name: "Transcription models" }).element();
+        expect(models.scrollWidth).toBeLessThanOrEqual(models.clientWidth);
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();

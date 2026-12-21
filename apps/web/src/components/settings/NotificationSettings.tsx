@@ -26,10 +26,14 @@ export function NotificationSettings() {
   return (
     <SettingsRow
       {...searchableSetting("thread-notifications")}
-      description={
-        permissionMessage ??
-        brandAppText(
-          gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Ink Build is open.`,
+      description={brandAppText(
+        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Ink Build is open.`,
+      )}
+      status={
+        permissionMessage && (
+          <span role="alert" className="wrap-anywhere text-error-foreground">
+            {permissionMessage}
+          </span>
         )
       }
       control={
@@ -72,7 +76,11 @@ export function NotificationSettings() {
             updateSettings({ notificationMode: value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>
+          <SelectTrigger
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-56"
+            aria-label={gt`Thread notifications`}
+          >
             <SelectValue>{m(NOTIFICATION_MODE_LABELS[mode])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>

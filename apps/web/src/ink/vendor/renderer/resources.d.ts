@@ -158,6 +158,8 @@ export declare abstract class RendererResources {
     protected dispH: number;
     protected movingFrame: number;
     protected lastJitter: [number, number];
+    protected orthographic: boolean;
+    protected lastOrthoDistance: number;
     protected lastRenderPose: Pose | null;
     protected lastRenderAspect: number;
     protected histIdx: number;

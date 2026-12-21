@@ -74,12 +74,13 @@ it("keeps the welcome artwork and Skip in view down to the minimum desktop windo
     if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
   }
   await vi.waitFor(() => expect(screen.container.querySelector("[data-ink-opening]")).toBeNull());
-  const skip = screen.getByRole("button", { name: "Skip for now" });
+  const skip = screen.getByRole("button", { name: "Skip to agent setup" });
   const create = screen.getByRole("button", { name: "Create account" });
-  const signIn = screen.getByRole("button", { name: "Sign in", exact: true });
+  const signIn = screen.getByRole("button", { name: "Sign in to Ink Account", exact: true });
   const heading = screen.getByRole("heading", { name: "Welcome to Ink Build" });
   for (const [width, height] of [
     [400, 360],
+    [1280, 740],
     [1280, 800],
     [1440, 900],
     [1920, 1080],
@@ -210,7 +211,7 @@ it("keeps the pen tip on the signature through the wave and allows Skip while bu
     expect(pen.right).toBeLessThan(box.right);
   }
   await expect.element(screen.getByRole("button", { name: "Create account" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  await userEvent.click(screen.getByRole("button", { name: "Skip to agent setup" }));
   expect(onSkip).toHaveBeenCalledOnce();
 });
 
@@ -446,7 +447,7 @@ it("tracks the pointer with just the eyes, resets on leave and keeps controls cl
     await vi.waitFor(() => expect(getComputedStyle(eyes).translate).toBe("none"));
     await userEvent.click(
       step === "scene"
-        ? screen.getByRole("button", { name: "Skip for now" })
+        ? screen.getByRole("button", { name: "Skip to agent setup" })
         : step === "agents"
           ? screen.getByRole("button")
           : screen.getByRole("switch"),

@@ -221,7 +221,7 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   using toast = vi.spyOn(toastManager, "add");
   await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByText("Open folder", { exact: true }).click();
   await act(() =>
     (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
   );
@@ -260,7 +260,7 @@ it.each([
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   const [first, ...rest] = row.submits;
-  await submitProjectAdd("Local folder", `/workspace/${first}`);
+  await submitProjectAdd("Open folder", `/workspace/${first}`);
   for (const name of rest) {
     await page.getByRole("combobox").fill(`/workspace/${name}`);
     await userEvent.keyboard("{Enter}");
@@ -284,4 +284,21 @@ it.each([
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
   );
+});
+
+it("opens a folder from search and explains an invalid path without submitting it", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ query: "open folder" }));
+  await expect.element(page.getByRole("option", { name: /Open folder/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  const input = page.getByRole("combobox");
+  await expect.element(input).toHaveValue("/workspace/");
+  await expect.element(page.getByText("Backspace")).not.toBeInTheDocument();
+  await input.fill("Desk lamp");
+  await expect.element(page.getByText(/Enter a full folder path/)).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(input).toHaveValue("open folder");
 });

@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "../index.css";
 import { render, stubGlobal } from "../../test/render";
@@ -17,7 +17,7 @@ import { useInkSectionCutStore } from "./inkSectionCut";
 import { InkStageTopLane } from "./InkViewerOverlay";
 import type { PartOverride, ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkTopbarToolsSlot } from "./viewer/inkTopbarSlot";
-import { createInkStageActions } from "./viewer/stageActions";
+import { makeTestStage } from "./viewer/stageTestHelpers";
 import type { InkStageRefs } from "./viewer/types";
 import { shownExplodeFactor } from "./viewer/explodeState";
 import { useInkExplodeController } from "./viewer/useInkExplodeController";
@@ -52,6 +52,8 @@ function setup() {
         baseXf: BASE_XF,
         bundle: {
           manifest: {
+            lo: [-10, -10, -5],
+            hi: [10, 10, 30],
             instances: PATHS.map((path, body) => ({ path, body })),
             bodies: [
               { bounds_lo: [-10, -10, -5], bounds_hi: [10, 10, 5], empty: false },
@@ -79,30 +81,7 @@ function setup() {
     resetHome: vi.fn(),
     focusPart: vi.fn(() => true),
   };
-  const refs = {
-    viewportRef: { current: viewport as unknown as ViewportHandle },
-    activeTargetRef: { current: null },
-    loadedBundleKeyRef: { current: "test:1" },
-    pushedOverlayKeyRef: { current: null },
-    flowVisualActiveRef: { current: false },
-    decodedOverlaysRef: { current: new Map() },
-    overlayPushGenerationRef: { current: 0 },
-    visualOverridesRef: { current: null },
-    jointOverridesRef: { current: new Map() },
-    playbackReplyRef: { current: null },
-    motionStopsRef: { current: null },
-  } satisfies InkStageRefs;
-  const postSelection = vi.fn();
-  const actions = createInkStageActions({
-    refs,
-    isDisposed: () => false,
-    setStageError: vi.fn(),
-    clearOverlayError: vi.fn(),
-    registerOverlayJob: vi.fn(),
-    verifyUnsupportedRef: { current: false },
-    postSelection,
-    syncCamera: vi.fn(),
-  });
+  const { refs, postSelection, actions } = makeTestStage(viewport, "test:1");
   store.setState({
     open: true,
     sceneVisible: true,
@@ -193,6 +172,78 @@ function slide(input: HTMLInputElement, value: number) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+it("slices continuously and handles Escape from the slider without collapsing Explode", async () => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await button("Explode").click();
+  await button("Section cut").click();
+  await button("Cut across Z").click();
+  const slider = page.getByLabelText("Section position along Z").element() as HTMLInputElement;
+  slider.focus();
+  slide(slider, 3.125);
+  await expect.element(page.getByText("3.125 mm", { exact: true })).toBeVisible();
+  expect(stage.viewport.setSlicePlane).toHaveBeenLastCalledWith({
+    origin: [0, 0, 3.125],
+    normal: [0, 0, -1],
+  });
+  await userEvent.keyboard("{Escape}");
+  expect(stage.viewport.setSlicePlane).toHaveBeenLastCalledWith(null);
+  await expect.element(button("Explode")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("collapses Explode on Escape after the user drags its slider", async () => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await button("Explode").click();
+  const amount = page.getByLabelText("Explode amount").element() as HTMLInputElement;
+  // A mouse drag leaves the slider focused.
+  amount.focus();
+  slide(amount, 0.4);
+  await expect.element(page.getByText("40%", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Explode")).toHaveAttribute("aria-pressed", "false");
+});
+
+it("takes directions from the current pose once per expansion, even while the timeline moves", async () => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await button("Explode").click();
+  const amount = page.getByLabelText("Explode amount").element() as HTMLInputElement;
+  const arm = () => stage.lastOverrides()?.get(1)?.offset;
+  await vi.waitFor(() => expect(arm()?.[2]).toBeGreaterThan(0));
+  slide(amount, 0);
+  await vi.waitFor(() =>
+    expect(shownExplodeFactor(stage.viewport as unknown as ViewportHandle)).toBe(0),
+  );
+
+  // The timeline now places the arm below the base, without rebuilding the scene.
+  const state = stage.viewport.player.state;
+  state.baseXf = BASE_XF.slice();
+  state.baseXf[23] = -30;
+  slide(amount, 0.1);
+  await vi.waitFor(() => expect(arm()?.[2]).toBeLessThan(0));
+  const down = arm()![2];
+  state.baseXf = BASE_XF;
+  slide(amount, 0.2);
+  await vi.waitFor(() => expect(arm()?.[2]).toBeCloseTo(down * 2));
+});
+
+it.each(["{Enter}", " "])("returns focus to the Explode slider after Reset via %s", async (key) => {
+  using stage = setup();
+  await using _view = await render(<Stage refs={stage.refs} />);
+  await button("Explode").click();
+  const amount = page.getByLabelText("Explode amount");
+  const reset = button("Reset Exploded view");
+  (amount.element() as HTMLInputElement).focus();
+  await userEvent.tab();
+  await expect.element(reset).toHaveFocus();
+  await userEvent.keyboard(key);
+  await expect.element(reset).toBeDisabled();
+  await expect.element(amount).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(amount).toHaveValue("0.01");
+});
+
 it("toggles Explode with a live slider, keeps hidden parts hidden, and collapses on close", async () => {
   using stage = setup();
   const { refs, viewport, lastOverrides } = stage;
@@ -222,6 +273,13 @@ it("toggles Explode with a live slider, keeps hidden parts hidden, and collapses
   );
   slide(amount, 1);
   await vi.waitFor(() => expect(lastOverrides()!.get(1)!.offset![2]).toBeCloseTo(quarter * 4, 3));
+
+  await button("Reset Exploded view").click();
+  await expect.element(page.getByText("0%", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(shown()).toBe(0));
+  expect(store.getState().explodeOpen).toBe(true);
+  slide(amount, 1);
+  await vi.waitFor(() => expect(shown()).toBe(1));
 
   await button("Collapse exploded view").click();
   await expect.element(page.getByLabelText("Explode amount")).not.toBeInTheDocument();

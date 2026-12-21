@@ -252,7 +252,7 @@ export function resolveDesktopInkTarget(platform, arch) {
   return os ? (resolvePrebuiltTarget(os, arch)?.target ?? null) : null;
 }
 
-function runOrDie(cmd, args, options = {}) {
+export function runOrDie(cmd, args, options = {}) {
   const label = `${cmd} ${args.join(" ")}`;
   const res = NodeChildProcess.spawnSync(cmd, args, {
     stdio: options.silent ? ["ignore", "pipe", "pipe"] : "inherit",
@@ -269,10 +269,11 @@ function runOrDie(cmd, args, options = {}) {
   }
 }
 
-function capture(cmd, args, options = {}) {
+export function capture(cmd, args, options = {}) {
   return NodeChildProcess.spawnSync(cmd, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    shell: Boolean(options.shell),
     cwd: options.cwd,
     env: options.env,
   });
@@ -318,7 +319,7 @@ function findExtractedBinRoot(extractDir) {
   return null;
 }
 
-function copyFilteredTree(srcDir, dstDir, predicate) {
+export function copyFilteredTree(srcDir, dstDir, predicate) {
   NodeFS.mkdirSync(dstDir, { recursive: true });
   for (const entry of NodeFS.readdirSync(srcDir, { withFileTypes: true })) {
     const srcPath = NodePath.join(srcDir, entry.name);
@@ -403,44 +404,80 @@ export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir)
 }
 
 /**
- * `{ sha256, file_count }` over every file under `catalogDir`, sorted by POSIX relative path and
- * hashed as `rel \0 bytes \0` (sync-ink-viewport.mjs's deterministic style), or null when absent.
+ * SHA-256 over `[relativePath, absolutePath]` pairs, sorted by POSIX relative path and hashed as
+ * `rel \0 bytes \0`, so the digest is stable across machines and directory orders.
  */
-export function catalogProvenance(catalogDir) {
-  if (!isDirectory(catalogDir)) return null;
-  const files = [];
-  const walk = (dir) => {
-    for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
-      const abs = NodePath.join(dir, entry.name);
-      if (entry.isDirectory()) walk(abs);
-      else if (entry.isFile()) {
-        files.push([NodePath.relative(catalogDir, abs).split(NodePath.sep).join("/"), abs]);
-      }
-    }
-  };
-  walk(catalogDir);
-  files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+export function hashFileEntries(entries) {
+  const sorted = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const hash = NodeCrypto.createHash("sha256");
-  for (const [rel, abs] of files) {
+  for (const [rel, abs] of sorted) {
     hash.update(`${rel}\0`);
     hash.update(NodeFS.readFileSync(abs));
     hash.update("\0");
   }
-  return { sha256: hash.digest("hex"), file_count: files.length };
+  return hash.digest("hex");
+}
+
+/** Every regular file under `dir` that `keep` accepts, as [POSIX path relative to base, absolute path]. */
+export function listFileEntries(dir, base = dir, keep = () => true, out = []) {
+  for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+    const abs = NodePath.join(dir, entry.name);
+    if (entry.isDirectory()) listFileEntries(abs, base, keep, out);
+    else if (entry.isFile() && keep(abs)) {
+      out.push([NodePath.relative(base, abs).split(NodePath.sep).join("/"), abs]);
+    }
+  }
+  return out;
+}
+
+/** `{ sha256, file_count }` over every file under `catalogDir`, or null when absent. */
+export function catalogProvenance(catalogDir) {
+  if (!isDirectory(catalogDir)) return null;
+  const files = listFileEntries(catalogDir);
+  return { sha256: hashFileEntries(files), file_count: files.length };
+}
+
+const SKILL_IGNORED_FILES = new Set(["AGENTS.md", "CLAUDE.md", "ISSUES.md", "area.toml"]);
+const SKILL_IGNORED_DIRS = new Set(["target", "node_modules", ".git", "__pycache__"]);
+
+function copySkillTree(srcDir, dstDir) {
+  let copied = 0;
+  for (const entry of NodeFS.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+    const srcPath = NodePath.join(srcDir, entry.name);
+    const dstPath = NodePath.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      if (SKILL_IGNORED_DIRS.has(entry.name)) continue;
+      copied += copySkillTree(srcPath, dstPath);
+    } else if (
+      entry.isFile() &&
+      !SKILL_IGNORED_FILES.has(entry.name) &&
+      !entry.name.endsWith("~") &&
+      !entry.name.endsWith(".swp")
+    ) {
+      NodeFS.mkdirSync(dstDir, { recursive: true });
+      NodeFS.copyFileSync(srcPath, dstPath);
+      copied += 1;
+    }
+  }
+  return copied;
 }
 
 export function copyInkSkill(miracleworksOrCatalogDir, destInkDir) {
   const candidates = [
-    NodePath.join(miracleworksOrCatalogDir, "ink", "plugins", "agent", "skills", "ink", "SKILL.md"),
-    NodePath.join(miracleworksOrCatalogDir, "..", "plugins", "agent", "skills", "ink", "SKILL.md"),
-    NodePath.join(miracleworksOrCatalogDir, "skills", "ink", "SKILL.md"),
+    NodePath.join(miracleworksOrCatalogDir, "ink", "plugins", "agent", "skills", "ink"),
+    NodePath.join(miracleworksOrCatalogDir, "..", "plugins", "agent", "skills", "ink"),
+    NodePath.join(miracleworksOrCatalogDir, "skills", "ink"),
   ];
-  for (const src of candidates) {
-    if (NodeFS.existsSync(src) && NodeFS.statSync(src).isFile()) {
-      const dst = NodePath.join(destInkDir, "skills", "ink", "SKILL.md");
-      NodeFS.mkdirSync(NodePath.dirname(dst), { recursive: true });
-      NodeFS.copyFileSync(src, dst);
-      return dst;
+  for (const srcDir of candidates) {
+    const srcSkill = NodePath.join(srcDir, "SKILL.md");
+    if (NodeFS.existsSync(srcSkill) && NodeFS.lstatSync(srcSkill).isFile()) {
+      const dstDir = NodePath.join(destInkDir, "skills", "ink");
+      if (NodePath.resolve(srcDir) !== NodePath.resolve(dstDir)) {
+        NodeFS.rmSync(dstDir, { recursive: true, force: true });
+        copySkillTree(srcDir, dstDir);
+      }
+      return NodePath.join(dstDir, "SKILL.md");
     }
   }
   return null;

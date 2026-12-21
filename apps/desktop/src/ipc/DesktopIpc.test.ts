@@ -6,12 +6,13 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-it.effect("answers only the main window's top frame", () =>
+it.effect("answers only the main window's top frame while it displays the app", () =>
   Effect.gen(function* () {
-    const mainFrame = {};
+    const mainFrame = { url: "t3code-dev://app/threads?id=1" };
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -22,6 +23,11 @@ it.effect("answers only the main window's top frame", () =>
           removeAllListeners: (channel) => void sync.delete(channel),
           on: (channel, listener) => void sync.set(channel, listener),
         }).pipe(
+          Layer.provide(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              isDevelopment: true,
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
           Layer.provide(
             Layer.mock(ElectronWindow.ElectronWindow, {
               main: Effect.succeedSome({
@@ -46,9 +52,11 @@ it.effect("answers only the main window's top frame", () =>
       app: { sender: { id: 1 }, senderFrame: mainFrame },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
+      otherDocument: { sender: { id: 1 }, senderFrame: mainFrame },
     };
     const results: Record<string, unknown> = {};
     for (const [name, sender] of Object.entries(senders)) {
+      if (name === "otherDocument") mainFrame.url = "https://example.com/";
       const event = { ...sender, returnValue: "unset" as unknown };
       sync.get("token-sync")!(event);
       results[name] = [
@@ -62,6 +70,29 @@ it.effect("answers only the main window's top frame", () =>
       app: ["secret", "secret"],
       appSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
+      otherDocument: ["rejected", undefined],
     });
+  }),
+);
+
+it.effect("answers a synchronous renderer request even when its handler fails", () =>
+  Effect.gen(function* () {
+    const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+    const ipc = DesktopIpc.make(
+      {
+        removeHandler: () => {},
+        handle: () => {},
+        removeAllListeners: (channel) => void listeners.delete(channel),
+        on: (channel, listener) => void listeners.set(channel, listener),
+      },
+      () => Effect.succeed(true),
+    );
+    yield* ipc.handleSync({
+      channel: "fullscreen",
+      handler: () => Effect.die(new Error("Object has been destroyed")),
+    });
+    const event = { sender: { id: 1 }, returnValue: "unset" as unknown };
+    listeners.get("fullscreen")!(event);
+    assert.strictEqual(event.returnValue, undefined);
   }),
 );

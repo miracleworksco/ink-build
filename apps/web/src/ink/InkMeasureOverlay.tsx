@@ -1,7 +1,8 @@
 import { useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
-import { Button } from "../components/ui/button";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { ViewerToolButton } from "./viewer/ViewerToolbar";
 import { distance, mm, projectPoint, selectedIndices, type Point } from "./inkMeasure.logic";
 import { viewerKeyBlocked } from "./inkMotion.logic";
 import { useInkSectionCutStore } from "./inkSectionCut";
@@ -12,36 +13,64 @@ import { explodeOffsetOf, shownExplodeFactor } from "./viewer/explodeState";
 import { assembledPoint, displayedPoint } from "./inkExplode.logic";
 import { playerFrame } from "./viewer/viewportPlayer";
 
+function CopyDistance({ label }: { label: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied, copyFailed } = useCopyToClipboard();
+  const hint = isCopied ? gt`Copied` : copyFailed ? gt`Copy failed` : gt`Copy ${{ label }}`;
+  return (
+    <ViewerToolButton aria-label={hint} onClick={() => copyToClipboard(label)}>
+      {isCopied ? (
+        <CheckIcon className="text-success" />
+      ) : copyFailed ? (
+        <TriangleAlertIcon className="text-destructive" />
+      ) : (
+        <CopyIcon />
+      )}
+    </ViewerToolButton>
+  );
+}
+
 export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
   const gt = useGT();
   const [a, b] = points;
-  if (!a) return null;
-  const result = b ? distance(a, b) : null;
+  const measuring = useInkViewerStore((state) => state.measuring);
+  if (!a && !measuring) return null;
+  const result = a && b ? distance(a, b) : null;
+  const clearLabel = a ? gt`Clear measurement` : gt`Stop measuring (${{ shortcut: "M" }})`;
   return (
     <div
       data-ink-measure-readout=""
-      className="surface-glass pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-3 rounded-2xl border border-border/60 py-1 pr-1 pl-3 text-xs tabular-nums shadow-sm"
+      className="surface-glass pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-border/60 py-1 pr-1 pl-3 text-xs tabular-nums shadow-sm @max-[14rem]/hud:gap-x-1 @max-[14rem]/hud:pl-2"
     >
       {result ? (
         <>
-          <strong className="text-sm font-semibold">{mm(result.total)}</strong>
-          {result.delta.map((value, i) => (
-            <span key={"XYZ"[i]} className="whitespace-nowrap text-muted-foreground">
-              Δ{"XYZ"[i]} {mm(value)}
-            </span>
-          ))}
+          <span role="status" className="whitespace-nowrap text-sm font-semibold">
+            {mm(result.total)}
+          </span>
+          <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-foreground/85 @max-[33rem]/hud:order-last @max-[33rem]/hud:w-full @max-[33rem]/hud:pr-2 @max-[33rem]/hud:pb-1">
+            {result.delta.map((value, i) => (
+              <span key={"XYZ"[i]} className="whitespace-nowrap">
+                Δ{"XYZ"[i]} {mm(value)}
+              </span>
+            ))}
+          </div>
         </>
       ) : (
-        <span>{gt`Pick second point`}</span>
+        <span role="status">{a ? gt`Pick second point` : gt`Pick first point`}</span>
       )}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={gt`Clear measurement`}
-        onClick={() => useInkViewerStore.setState(CLEARED_MEASURE)}
-      >
-        <XIcon />
-      </Button>
+      <div className="flex items-center">
+        {result ? <CopyDistance key={result.total} label={mm(result.total)} /> : null}
+        <ViewerToolButton
+          aria-label={clearLabel}
+          onClick={() =>
+            useInkViewerStore.setState(
+              a ? CLEARED_MEASURE : { measuring: false, ...CLEARED_MEASURE },
+            )
+          }
+        >
+          <XIcon />
+        </ViewerToolButton>
+      </div>
     </div>
   );
 }
@@ -73,7 +102,15 @@ export function InkMeasureOverlay({
       const w = root.clientWidth,
         h = root.clientHeight;
       const exploded = shownExplodeFactor(viewport);
-      const pose = [w, h, ...camera.eye, camera.yaw, camera.pitch, exploded].join(" ");
+      const pose = [
+        w,
+        h,
+        ...camera.eye,
+        camera.yaw,
+        camera.pitch,
+        camera.orthographic,
+        exploded,
+      ].join(" ");
       if (previous === pose) return;
       previous = pose;
       const [a, b] = points.map((point, i) => {
@@ -102,7 +139,8 @@ export function InkMeasureOverlay({
     <svg
       ref={svg}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 size-full text-info drop-shadow-sm"
+      data-ink-measure-overlay=""
+      className="pointer-events-none absolute inset-0 size-full text-info drop-shadow-sm drop-shadow-background"
     >
       <line stroke="currentColor" strokeWidth="2" />
       {points.map((_, i) => (

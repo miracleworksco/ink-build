@@ -1,45 +1,23 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Streams the reference files directly off disk.
 /** `/api/ink/reference` routes: lists and streams blueprints a project keeps in `reference/` or `tdp/`. */
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeStream from "node:stream";
 
+import { AuthFilesystemReadScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
+import { openStoredFile } from "../exportFiles.ts";
 import { isDir } from "../inkUtil.ts";
 import { listReferenceFiles, resolveReferenceFile } from "../referenceFolder.ts";
 import {
+  authorizeSession,
+  jsonError,
   NO_STORE,
   queryParams,
-  requireAuthenticatedSession,
-  unauthorized,
   type InkHttpDeps,
   type Request,
 } from "./shared.ts";
-
-/**
- * SVG runs inline script by default: a planted file could steal the session's origin. Served with
- * sandboxing and `X-Content-Type-Options: nosniff` so an image viewer renders the shape without
- * giving it the rest of the page's capabilities.
- */
-const SVG_SECURITY_HEADERS = {
-  "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-  "x-content-type-options": "nosniff",
-} as const;
-
-const PDF_INLINE_HEADERS = {
-  "x-content-type-options": "nosniff",
-} as const;
-
-function statSize(path: string): number | null {
-  try {
-    return NodeFS.statSync(path).size;
-  } catch {
-    return null;
-  }
-}
+import { serveStoredFile } from "./overlaysAndExport.ts";
 
 function parseRoot(request: Request): string | null {
   const raw = queryParams(request).get("root");
@@ -53,13 +31,12 @@ export const handleReferenceList = Effect.fn("ink.http.referenceList")(function*
   deps: Pick<InkHttpDeps, "auth">,
   request: Request,
 ) {
-  if (!(yield* requireAuthenticatedSession(deps.auth, request))) return unauthorized();
+  // `root` may name any folder on the host, so this is a disk read like browsing the filesystem.
+  const denied = yield* authorizeSession(deps.auth, request, AuthFilesystemReadScope);
+  if (denied) return denied;
   const root = parseRoot(request);
   if (!root) {
-    return HttpServerResponse.jsonUnsafe(
-      { error: "Expected an absolute `root` folder." },
-      { status: 400, headers: NO_STORE },
-    );
+    return jsonError(400, "Expected an absolute `root` folder.");
   }
   if (!isDir(root)) {
     return HttpServerResponse.jsonUnsafe({ files: [] }, { status: 200, headers: NO_STORE });
@@ -72,36 +49,26 @@ export const handleReferenceFile = Effect.fn("ink.http.referenceFile")(function*
   deps: Pick<InkHttpDeps, "auth">,
   request: Request,
 ) {
-  if (!(yield* requireAuthenticatedSession(deps.auth, request))) return unauthorized();
+  const denied = yield* authorizeSession(deps.auth, request, AuthFilesystemReadScope);
+  if (denied) return denied;
   const root = parseRoot(request);
   if (!root) return HttpServerResponse.empty({ status: 400 });
   const relPath = queryParams(request).get("path");
   if (!relPath) return HttpServerResponse.empty({ status: 400 });
   const resolved = resolveReferenceFile(root, relPath);
   if (!resolved) return HttpServerResponse.empty({ status: 404 });
-  const size = statSize(resolved.absPath);
-  if (size === null) return HttpServerResponse.empty({ status: 404 });
-  const filename = NodePath.basename(resolved.absPath).replace(/["\\\r\n]/g, "_");
-  const extraHeaders =
-    resolved.contentType === "image/svg+xml"
-      ? SVG_SECURITY_HEADERS
-      : resolved.kind === "pdf"
-        ? PDF_INLINE_HEADERS
-        : {};
-  const headers = {
-    ...NO_STORE,
-    "content-length": String(size),
-    "content-disposition": `inline; filename="${filename}"`,
-    ...extraHeaders,
-  };
-  const body = Stream.fromReadableStream({
-    evaluate: () =>
-      NodeStream.Readable.toWeb(
-        NodeFS.createReadStream(resolved.absPath),
-      ) as ReadableStream<Uint8Array>,
-    onError: (cause) => cause,
-  });
-  return HttpServerResponse.stream(body, { contentType: resolved.contentType, headers });
+  // SVG gets the same sandboxing CSP as an exported drawing, so a planted file cannot script.
+  return yield* Effect.scoped(
+    serveStoredFile(
+      { openStoredFile },
+      {
+        absPath: resolved.absPath,
+        filename: NodePath.basename(resolved.absPath),
+        contentType: resolved.contentType,
+        openInline: true,
+      },
+    ),
+  );
 });
 
 export function makeReferenceRoutes(deps: InkHttpDeps) {

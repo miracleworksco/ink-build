@@ -19,7 +19,7 @@ import {
   useInkProjectSummaries,
   useInkStarterExamples,
 } from "./useInkProjectsHome";
-import { createInkStageActions } from "./viewer/stageActions";
+import { makeTestStage } from "./viewer/stageTestHelpers";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
 vi.mock(import("./inkApi"), async (original) => {
@@ -504,27 +504,7 @@ it("serializes same-host Home switches and waits for an in-flight Home fallback 
       }),
     );
 
-    const actions = createInkStageActions({
-      refs: {
-        viewportRef: { current: null },
-        activeTargetRef: { current: { environmentId: HOST_A, projectId: gimbal.id } },
-        loadedBundleKeyRef: { current: null },
-        overlaysRef: { current: [] },
-        overlayCacheRef: { current: new Map() },
-        overlayInFlightRef: { current: new Map() },
-        overlayPushGenerationRef: { current: 0 },
-        lastPushedOverlayKeyRef: { current: null },
-        lastPushedOverlayCountRef: { current: 0 },
-        lastReportedCameraRef: { current: null },
-      } as never,
-      isDisposed: () => false,
-      setStageError: () => undefined,
-      clearOverlayError: () => undefined,
-      registerOverlayJob: () => undefined,
-      verifyUnsupportedRef: { current: false },
-      postSelection: vi.fn(),
-      syncCamera: () => undefined,
-    });
+    const { actions } = makeTestStage(null, null, { environmentId: HOST_A, projectId: gimbal.id });
     actions.openModel("/work/gimbal/bracket.ink");
     // While Home's fallback `/open` is still held, the picker has not raced ahead of it.
     await Promise.resolve();

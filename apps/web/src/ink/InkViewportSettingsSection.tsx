@@ -20,7 +20,7 @@ export function InkViewportSettingsSection() {
     auto: gt`Auto`,
     performance: gt({ context: "3D viewer quality tier" })`Performance`,
     standard: gt({ context: "3D viewer quality tier" })`Standard`,
-    studio: gt({ context: "Product name, highest 3D viewer quality tier" })`Ink Build`,
+    studio: gt({ context: "3D viewer quality tier" })`Studio`,
   };
   const descriptions: Record<InkViewportQuality, string> = {
     auto: gt`${{ tier: labels[resolved] }} right now`,
@@ -33,7 +33,11 @@ export function InkViewportSettingsSection() {
     <SettingsSection id="ink-viewport" title={gt`3D viewer`}>
       <SettingsRow
         title={gt`Quality`}
-        description={descriptions[quality]}
+        description={
+          <span aria-live="polite" className="block text-balance text-foreground/85">
+            {descriptions[quality]}
+          </span>
+        }
         devicePreference
         control={
           <ToggleGroup

@@ -23,6 +23,7 @@ import { useInkSectionCutStore } from "./inkSectionCut";
 import { InkSectionCutBar } from "./InkSectionCutBar";
 import { InkExplodeBar } from "./InkExplodeBar";
 import { getInkStarterPrompts } from "./inkStarterPrompts";
+import { InkPrintPanel } from "./print/InkPrintPanel";
 import { InkViewCube } from "./InkViewCube";
 import { useActiveInkProject } from "./useActiveInkProject";
 import { stageBackdropColor } from "./workshopBotArt";
@@ -485,6 +486,7 @@ function InkStageWorldActive({
         hasVisibleScene={canvasVisible}
       />
 
+      {canPoint && stageActive ? <InkPrintPanel /> : null}
       <InkStageTopLane>
         <InkStageRecoveryBanner
           covered={covered}
@@ -535,13 +537,14 @@ function InkStageWorldActive({
 export function InkStageTopLane({ children }: { readonly children: ReactNode }) {
   const toolsOpen = useInkViewerStore((s) => s.measuring || s.explodeOpen);
   const cutting = useInkSectionCutStore((s) => s.active);
-  const root = useToolLane(toolsOpen || cutting, false);
+  const drawing = useInkMarkupStore((s) => s.active);
+  const root = useToolLane(toolsOpen || cutting || drawing, false);
   return (
     <div
       ref={root}
       data-ink-stage-top-lane=""
       className={cn(
-        "pointer-events-none fixed top-[calc(var(--workspace-topbar-height)+0.75rem)] z-30 flex flex-col items-center gap-2 px-6",
+        "@container/hud pointer-events-none fixed top-[calc(var(--workspace-topbar-height)+0.75rem)] z-30 flex flex-col items-center gap-2 px-2",
         INK_STAGE_X,
       )}
     >

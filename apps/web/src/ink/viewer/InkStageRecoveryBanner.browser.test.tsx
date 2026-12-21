@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -100,6 +100,28 @@ describe("Ink Build viewer recovery banner", () => {
     } finally {
       useInkViewerStore.setState({ pendingChatPrompt: null });
     }
+  });
+
+  it("keeps a long build title clear of Dismiss and hands it keyboard focus", async () => {
+    const title = "Couldn't build ShoulderTransmissionBearingCarrierLeftHand";
+    const onDismissError = vi.fn();
+    await using view = await render(
+      <div style={{ width: 210 }}>
+        {banner({ kind: "build", title, detail: COMPILER_ERROR }, { onDismissError })}
+      </div>,
+    );
+    await userEvent.keyboard("{Tab}{Enter}");
+    const dismiss = view.getByRole("button", { name: "Dismiss error" });
+    await expect.element(dismiss).toHaveFocus();
+    const label = view.getByText(title).element();
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
+      dismiss.element().getBoundingClientRect().left,
+    );
+    const card = view.getByRole("alert").element();
+    expect(card.scrollWidth).toBe(card.clientWidth);
+    await userEvent.keyboard("{Enter}");
+    expect(onDismissError).toHaveBeenCalledOnce();
   });
 
   it("fits the cause and source location into the preview even under a long directory", async () => {

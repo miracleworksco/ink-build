@@ -28,15 +28,16 @@ export function AboutVersionTitle() {
   });
 
   return (
-    <span className="inline-flex items-baseline gap-2">
+    <span className="inline-flex max-w-full min-w-0 items-baseline gap-2">
       <span>
         <T>Version</T>
       </span>
-      <code className="text-2xs font-medium">
+      <code className="min-w-0 text-2xs font-medium">
         <SharedTooltipTrigger
           render={
             <InlineButton
               tone="muted"
+              className="max-w-full wrap-anywhere [--inline-button-text-align:start] [--inline-button-white-space:normal]"
               aria-label={gt`Copy version ${{ version: PRODUCT_VERSION }}`}
               onClick={() => copyToClipboard(PRODUCT_VERSION, undefined)}
             >

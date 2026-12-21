@@ -1,12 +1,7 @@
 import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
-import {
-  fetchInkCloudStatus,
-  resolveInkCloudAuth,
-  resolveInkCloudConfig,
-  type InkCloudConfig,
-} from "../inkCloud.ts";
+import { fetchInkCloudStatus, type InkCloudConfig } from "../inkCloud.ts";
 import { type RunCli } from "../inkUtil.ts";
 import {
   probeLocalInkCapabilities,
@@ -14,8 +9,8 @@ import {
 } from "../localCapabilities.ts";
 import {
   NO_STORE,
-  requireAuthenticatedSession,
-  unauthorized,
+  authorizeSession,
+  resolveRequestCloud,
   type EngineHandle,
   type InkHttpDeps,
   type Request,
@@ -32,15 +27,13 @@ export interface InkCloudHttpOptions {
 
 export function makeCloudRoutes(deps: InkHttpDeps, options: InkCloudHttpOptions = {}) {
   const { auth, config, platform } = deps;
-  const resolveCloud = options.resolveCloud ?? (() => resolveInkCloudConfig(options.env));
-
   const status = Effect.fn("ink.http.cloudStatus")(function* (
     handle: EngineHandle,
     request: Request,
   ) {
-    if (!(yield* requireAuthenticatedSession(auth, request))) return unauthorized();
-    const cloudAuth = resolveInkCloudAuth(request, options.env);
-    const cloud = resolveCloud();
+    const denied = yield* authorizeSession(auth, request, null);
+    if (denied) return denied;
+    const { cloudAuth, cloud } = resolveRequestCloud(request, options);
     const toolbelt = handle.getToolbelt();
     const [probe, localCaps] = yield* Effect.promise(() =>
       Promise.all([

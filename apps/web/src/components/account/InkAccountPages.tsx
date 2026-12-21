@@ -72,8 +72,10 @@ export function InkAccountProfile({ onManage }: { onManage?: () => void }) {
     <div className="flex flex-wrap items-center gap-3">
       <InkAccountAvatar identity={identity} className="size-10 text-sm" />
       <div className="min-w-0 flex-1 basis-36">
-        {identity?.name ? <p className="truncate text-sm font-medium">{identity.name}</p> : null}
-        <p className="truncate text-xs text-muted-foreground">
+        {identity?.name ? (
+          <p className="wrap-anywhere select-text text-sm font-medium">{identity.name}</p>
+        ) : null}
+        <p className="wrap-anywhere select-text text-xs text-muted-foreground">
           {identity?.email ?? identity?.userId}
         </p>
       </div>
@@ -135,7 +137,7 @@ function InkAccountDialog({
                   aria-current={entry.url === current.url ? "page" : undefined}
                   onClick={() => onPageChange(entry.url)}
                   className={cn(
-                    "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+                    "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-sm text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring hover:bg-accent hover:text-foreground",
                     entry.url === current.url && "bg-accent font-medium text-foreground",
                   )}
                 >

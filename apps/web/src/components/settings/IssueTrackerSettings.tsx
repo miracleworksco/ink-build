@@ -198,19 +198,21 @@ function TrackerRow({
                 )}
               />
             </span>
-            <span className="truncate text-sm font-medium text-foreground">
+            <span className="wrap-anywhere text-sm font-medium text-foreground">
               {tracker.displayName}
             </span>
             {tracker.workspace ? (
-              <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
+              <span className="wrap-anywhere text-xs text-muted-foreground">
+                {tracker.workspace}
+              </span>
             ) : null}
             {tracker.connected && tracker.account === null ? (
-              <Badge variant="destructive" size="sm">
+              <Badge variant="error" size="sm">
                 <T>Credential rejected</T>
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs leading-normal text-muted-foreground/80">{summary}</p>
+          <p className="wrap-anywhere text-xs leading-normal text-muted-foreground">{summary}</p>
         </div>
         <Button
           size="icon-xs"
@@ -259,7 +261,10 @@ function TrackerRow({
                       </>
                     ) : null}
                     {failure && !failure.adding ? (
-                      <span role="alert" className="block text-destructive">
+                      <span
+                        role="alert"
+                        className="block wrap-anywhere text-destructive-foreground"
+                      >
                         {failure.text}
                       </span>
                     ) : null}
@@ -496,7 +501,7 @@ function AddAccountRow({
           <>
             {gt`For the new ${{ tracker: tracker.displayName }} account.`}
             {failure ? (
-              <span role="alert" className="block text-destructive">
+              <span role="alert" className="block wrap-anywhere text-destructive-foreground">
                 {failure}
               </span>
             ) : null}

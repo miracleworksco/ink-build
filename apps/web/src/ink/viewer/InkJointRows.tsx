@@ -1,11 +1,11 @@
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useRef, type CSSProperties, type KeyboardEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { INK_INSET_FOCUS_RING } from "../inkFocus";
 import {
   defaultValueProgress,
   driveReadoutMinCh,
@@ -25,6 +25,8 @@ import {
 } from "./inkJoints.logic";
 import type { InkJointDescriptor } from "./types";
 import { useInkViewerStore } from "./viewerStore";
+
+const sliderClassName = `ink-motion-range min-w-0 w-full rounded-sm ${INK_INSET_FOCUS_RING}`;
 
 /**
  * Joint sliders share the motion scrubber's hairline track, filled from the start to the value,
@@ -81,13 +83,7 @@ function useSliderInput(onCommit: (value: number) => void) {
   return { draggingRef, onPointerDown, onKeyDown };
 }
 
-export function BoundedJointRow({
-  joint,
-  rotationLive,
-}: {
-  readonly joint: InkJointDescriptor;
-  readonly rotationLive: boolean;
-}) {
+export function BoundedJointRow({ joint }: { readonly joint: InkJointDescriptor }) {
   const gt = useGT();
   const value = useInkViewerStore((state) => jointValueOf(joint, state.jointValues));
   const setJointValue = useInkViewerStore((state) => state.setJointValue);
@@ -105,36 +101,38 @@ export function BoundedJointRow({
   const home = defaultValueProgress(joint);
   const reset = () => resetJoint(joint.id);
   const label = joint.label;
-  const dimmed = joint.kind === "turn" && !rotationLive;
 
   return (
     <div data-ink-joint={joint.id} data-modified={modified ? "true" : "false"}>
-      <div className="flex items-center gap-1.5">
-        <JointName key={label} label={label} />
-        <span
-          data-ink-joint-readout=""
-          className={cn(
-            "shrink-0 text-right text-2xs text-muted-foreground tabular-nums select-none",
-            dimmed && "opacity-60",
-          )}
-          style={{ minWidth: `${readoutMinCh}ch` }}
-          onDoubleClick={reset}
-        >
-          {readout}
-        </span>
-        <JointResetButton
-          visible={modified}
-          label={gt`Reset ${{ label }}`}
-          onReset={() => {
-            // The button hides once the joint is home, so focus moves to its slider first.
-            sliderRef.current?.focus();
-            reset();
-          }}
-        />
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        <span className="min-w-0 grow text-xs wrap-break-word text-foreground">{label}</span>
+        <div className="ms-auto flex items-center gap-1.5">
+          <span
+            data-ink-joint-readout=""
+            className="shrink-0 text-right text-2xs text-foreground/75 tabular-nums select-none"
+            style={{ minWidth: `${readoutMinCh}ch` }}
+            onDoubleClick={reset}
+          >
+            {readout}
+          </span>
+          <JointResetButton
+            visible={modified}
+            label={gt`Reset ${{ label }}`}
+            onReset={() => {
+              // The button hides once the joint is home, so focus moves to its slider first.
+              sliderRef.current?.focus();
+              reset();
+            }}
+          />
+        </div>
       </div>
-      <div className="relative flex h-5 items-center">
+      <div className="relative flex h-6 items-center">
         {home === null ? null : (
-          <span aria-hidden="true" className="ink-joint-home-tick" style={tickStyle(home)} />
+          <span
+            aria-hidden="true"
+            className="ink-joint-home-tick bg-foreground/75!"
+            style={tickStyle(home)}
+          />
         )}
         <input
           ref={sliderRef}
@@ -142,7 +140,7 @@ export function BoundedJointRow({
           data-ink-joint-slider=""
           aria-label={label}
           aria-valuetext={readout}
-          className="ink-motion-range w-full"
+          className={sliderClassName}
           min={min}
           max={max}
           step={step}
@@ -205,74 +203,81 @@ export function DriveRow({
   return (
     <div
       data-ink-joint={joint.id}
+      className="relative"
       data-ink-drive={spinning ? "spinning" : "stopped"}
       data-modified={modified ? "true" : "false"}
     >
-      <div className="flex items-center gap-1.5">
-        <SharedTooltipTrigger
-          render={
-            <Button
-              ref={toggleRef}
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              className="-ml-1"
-              data-pressed={spinning ? "" : undefined}
-              aria-label={toggleLabel}
-              data-ink-drive-toggle=""
-              onClick={() => toggleJointSpin(joint.id)}
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        <div className="flex min-w-0 grow items-center gap-1.5">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                ref={toggleRef}
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                className="-ml-1"
+                data-pressed={spinning ? "" : undefined}
+                aria-label={toggleLabel}
+                data-ink-drive-toggle=""
+                onClick={() => toggleJointSpin(joint.id)}
+              />
+            }
+            label={toggleLabel}
+            side="left"
+          >
+            {spinning ? (
+              <PauseIcon className="size-3 fill-current text-primary" />
+            ) : (
+              <PlayIcon className="size-3 translate-x-px fill-current text-foreground" />
+            )}
+          </SharedTooltipTrigger>
+          <span className="min-w-0 grow text-xs wrap-break-word text-foreground">{label}</span>
+        </div>
+        <div className="ms-auto flex items-center gap-1.5">
+          {spinning && live ? (
+            <RotateCwIcon
+              aria-hidden="true"
+              data-ink-drive-spinner=""
+              className={cn(
+                "ink-drive-spinner size-3 shrink-0 text-primary",
+                max > min && "absolute bottom-1.5 left-0.5",
+              )}
+              style={{
+                animationDirection: speed < 0 ? "reverse" : "normal",
+                animationPlayState: Math.abs(speed) < 1e-4 ? "paused" : "running",
+              }}
             />
-          }
-          label={toggleLabel}
-          side="left"
-        >
-          {spinning ? (
-            <PauseIcon className="size-3 fill-current text-primary" />
-          ) : (
-            <PlayIcon className="size-3 translate-x-px fill-current text-foreground" />
-          )}
-        </SharedTooltipTrigger>
-        <JointName key={label} label={label} />
-        {spinning && live ? (
-          <RotateCwIcon
-            aria-hidden="true"
-            data-ink-drive-spinner=""
-            className="ink-drive-spinner size-3 shrink-0 text-primary"
-            style={{
-              animationDirection: speed < 0 ? "reverse" : "normal",
-              animationPlayState: Math.abs(speed) < 1e-4 ? "paused" : "running",
+          ) : null}
+          <span
+            data-ink-joint-readout=""
+            className={cn(
+              "shrink-0 text-right text-2xs tabular-nums select-none",
+              spinning ? "text-foreground" : "text-foreground/75",
+            )}
+            style={{ minWidth: `${readoutMinCh}ch` }}
+          >
+            {readout}
+          </span>
+          <JointResetButton
+            visible={modified}
+            label={gt`Reset ${{ label }}`}
+            onReset={() => {
+              // The button hides once the drive is home, so focus moves to its speed or toggle first.
+              (sliderRef.current ?? toggleRef.current)?.focus();
+              resetJoint(joint.id);
             }}
           />
-        ) : null}
-        <span
-          data-ink-joint-readout=""
-          className={cn(
-            "shrink-0 text-right text-2xs tabular-nums select-none",
-            spinning ? "text-foreground" : "text-muted-foreground",
-            !live && "opacity-60",
-          )}
-          style={{ minWidth: `${readoutMinCh}ch` }}
-        >
-          {readout}
-        </span>
-        <JointResetButton
-          visible={modified}
-          label={gt`Reset ${{ label }}`}
-          onReset={() => {
-            // The button hides once the drive is home, so focus moves to its speed or toggle first.
-            (sliderRef.current ?? toggleRef.current)?.focus();
-            resetJoint(joint.id);
-          }}
-        />
+        </div>
       </div>
       {max > min ? (
-        <div className="flex h-5 items-center pl-6">
-          <div className="relative flex flex-1 items-center">
+        <div className="flex h-6 items-center pl-6">
+          <div className="relative flex min-w-0 flex-1 items-center">
             {ticks.map((tick) => (
               <span
                 key={tick}
                 aria-hidden="true"
-                className="ink-joint-home-tick"
+                className="ink-joint-home-tick bg-foreground/75!"
                 style={tickStyle(tick)}
               />
             ))}
@@ -283,7 +288,7 @@ export function DriveRow({
               data-ink-range={min < 0 && max > 0 ? "bipolar" : undefined}
               aria-label={gt`${{ label }} speed`}
               aria-valuetext={readout}
-              className="ink-motion-range w-full"
+              className={sliderClassName}
               min={min}
               max={max}
               step={step}
@@ -303,30 +308,6 @@ export function DriveRow({
         </div>
       ) : null}
     </div>
-  );
-}
-
-/** A joint's name, with its full text in a tooltip only when the drawer cuts it off (keyed on it). */
-function JointName({ label }: { readonly label: string }) {
-  const nameRef = useRef<HTMLSpanElement>(null);
-  const [cutOff, setCutOff] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the name fits the row
-  useLayoutEffect(() => {
-    const name = nameRef.current;
-    if (!name) return;
-    const measure = () => setCutOff(name.scrollWidth > name.clientWidth);
-    measure();
-    return observeResize(name, measure);
-  }, []);
-  return (
-    <SharedTooltipTrigger
-      render={<span ref={nameRef} className="min-w-0 flex-1 truncate text-xs text-foreground" />}
-      label={label}
-      side="left"
-      disabled={!cutOff}
-    >
-      {label}
-    </SharedTooltipTrigger>
   );
 }
 

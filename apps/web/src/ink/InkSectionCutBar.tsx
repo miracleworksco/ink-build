@@ -1,10 +1,11 @@
 import { useGT } from "gt-react";
-import { FlipHorizontal2Icon, XIcon } from "lucide-react";
-import type { CSSProperties, SVGProps } from "react";
+import { FlipHorizontal2Icon, RotateCcwIcon, XIcon } from "lucide-react";
+import type { SVGProps } from "react";
 
-import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
+import { mm } from "./inkMeasure.logic";
 import {
   clampToBox,
   formatSectionOffset,
@@ -19,24 +20,21 @@ const AXES = [
   [2, "Z"],
 ] as const satisfies readonly (readonly [SectionAxis, string])[];
 
-/**
- * The live section cut's controls, floating under the top bar while the cut is on: which axis it
- * cuts across, where along the model's box, which half it keeps, and close.
- */
 export function InkSectionCutBar() {
   const gt = useGT();
   const active = useInkSectionCutStore((state) => state.active);
   const axis = useInkSectionCutStore((state) => state.axis);
   const position = useInkSectionCutStore((state) => state.position);
   const bounds = useInkSectionCutStore((state) => state.bounds);
+  const flipped = useInkSectionCutStore((state) => state.flipped);
   const store = useInkSectionCutStore.getState;
   if (!active) return null;
   const lo = bounds?.[0][axis];
   const hi = bounds?.[1][axis];
   const ready = bounds !== null && position !== null && lo !== undefined && hi !== undefined;
   const value = ready ? clampToBox(position, bounds, axis) : 0;
-  const progress = ready && hi! > lo! ? (value - lo!) / (hi! - lo!) : 0.5;
-  const readout = ready ? formatSectionOffset(value, bounds, axis) : "";
+  const progress = ready && hi > lo ? (value - lo) / (hi - lo) : 0.5;
+  const readout = ready ? mm(value) : "";
   const axisName = AXES[axis][1];
 
   return (
@@ -44,80 +42,99 @@ export function InkSectionCutBar() {
       data-ink-section-cut-bar=""
       role="toolbar"
       aria-label={gt`Section cut`}
-      className="surface-glass pointer-events-auto flex max-w-full min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/60 py-1 pr-1 pl-1 shadow-sm [-webkit-app-region:no-drag]"
+      className="surface-glass pointer-events-auto flex w-[29rem] max-w-full min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/60 py-1 pr-1 pl-1 shadow-sm [-webkit-app-region:no-drag]"
     >
-      <ToggleGroup
-        aria-label={gt`Section cut axis`}
-        variant="segmented"
-        className="shrink-0"
-        value={[String(axis)]}
-        onValueChange={(next) => {
-          const picked = Number(next[0]);
-          if (picked === 0 || picked === 1 || picked === 2) store().setAxis(picked);
-        }}
-      >
-        {AXES.map(([value, name]) => (
-          <Toggle
-            key={value}
-            value={String(value)}
-            aria-label={gt`Cut across ${{ axis: name }}`}
-            data-ink-section-axis={name}
-          >
-            {name}
-          </Toggle>
-        ))}
-      </ToggleGroup>
-      <input
-        type="range"
-        data-ink-section-offset=""
-        aria-label={gt`Section position along ${{ axis: axisName }}`}
-        aria-valuetext={readout}
-        disabled={!ready}
-        className="ink-motion-range w-28 min-w-0 shrink sm:w-40"
-        min={lo ?? 0}
-        max={hi ?? 1}
-        step={ready ? sectionSliderStep(bounds, axis) : "any"}
-        value={value}
-        style={{ "--ink-motion-progress": `${(progress * 100).toFixed(3)}%` } as CSSProperties}
-        onChange={(event) => store().setPosition(event.currentTarget.valueAsNumber)}
-      />
-      <output
-        data-ink-section-readout=""
-        className="w-[4.75rem] shrink-0 text-right text-xs text-muted-foreground tabular-nums"
-      >
-        {readout}
-      </output>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
+      <div className="flex min-w-0 grow basis-44 flex-wrap items-center justify-center gap-1.5">
+        <ToggleGroup
+          aria-label={gt`Section cut axis`}
+          variant="segmented"
+          className="shrink-0"
+          value={[String(axis)]}
+          onValueChange={(next) => {
+            const picked = Number(next[0]);
+            if (picked === 0 || picked === 1 || picked === 2) store().setAxis(picked);
+          }}
+        >
+          {AXES.map(([value, name]) => (
+            <Toggle
+              key={value}
+              value={String(value)}
+              aria-label={gt`Cut across ${{ axis: name }}`}
+              data-ink-section-axis={name}
+            >
+              {name}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+        <input
+          type="range"
+          data-ink-section-offset=""
+          aria-label={gt`Section position along ${{ axis: axisName }}`}
+          aria-valuetext={readout}
+          disabled={!ready}
+          className="ink-motion-range w-14 min-w-14 grow"
+          min={lo ?? 0}
+          max={hi ?? 1}
+          step="any"
+          onKeyDown={(event) => {
+            if (!ready) return;
+            const { key } = event;
+            if (
+              key !== "ArrowLeft" &&
+              key !== "ArrowRight" &&
+              key !== "ArrowUp" &&
+              key !== "ArrowDown"
+            )
+              return;
+            event.preventDefault();
+            const direction = key === "ArrowLeft" || key === "ArrowDown" ? -1 : 1;
+            store().setPosition(value + direction * sectionSliderStep(bounds, axis));
+          }}
+          value={value}
+          style={rangeProgress(progress)}
+          onChange={(event) => store().setPosition(event.currentTarget.valueAsNumber)}
+        />
+      </div>
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-1 @max-[14rem]/hud:gap-0.5">
+        <SharedTooltipTrigger
+          render={
+            <output
+              data-ink-section-readout=""
+              className="min-w-20 shrink-0 text-right text-xs font-medium text-foreground tabular-nums"
+            />
+          }
+          label={ready ? formatSectionOffset(value, bounds, axis) : ""}
+          side="bottom"
+        >
+          {readout}
+        </SharedTooltipTrigger>
+        <div className="flex items-center gap-1 @max-[14rem]/hud:gap-0">
+          <ViewerToolButton
             aria-label={gt`Flip section`}
+            aria-pressed={flipped}
             data-ink-section-flip=""
             disabled={!ready}
             onClick={() => store().flip()}
-          />
-        }
-        label={gt`Flip to see the other half`}
-        side="bottom"
-      >
-        <FlipHorizontal2Icon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
+            tooltip={gt`Flip to see the other half`}
+          >
+            <FlipHorizontal2Icon />
+          </ViewerToolButton>
+          <ViewerToolButton
+            aria-label={gt`Reset section cut`}
+            disabled={!ready}
+            onClick={() => store().reset()}
+          >
+            <RotateCcwIcon />
+          </ViewerToolButton>
+          <ViewerToolButton
             aria-label={gt`Close section cut`}
             data-ink-section-close=""
             onClick={() => store().close()}
-          />
-        }
-        label={gt`Close section cut`}
-        side="bottom"
-      >
-        <XIcon />
-      </SharedTooltipTrigger>
+          >
+            <XIcon />
+          </ViewerToolButton>
+        </div>
+      </div>
     </div>
   );
 }

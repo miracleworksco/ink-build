@@ -261,3 +261,24 @@ it("saves a stepped first age only once it is committed", async () => {
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
 });
+
+it("confirms only machines with enabled cleanup rules and lets Escape cancel", async () => {
+  setup();
+  withSavedAge(30);
+  state.targets[0]!.settings = state.settings;
+  state.run.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+  await using screen = await render(panel());
+  const trigger = screen.getByRole("button", { name: "Delete now" });
+  await trigger.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByText("env-a")).toBeVisible();
+  await expect.element(dialog.getByText("env-b")).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(state.run).not.toHaveBeenCalled();
+
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Delete now" }).click();
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({ environmentId: "env-a", input: {} });
+});

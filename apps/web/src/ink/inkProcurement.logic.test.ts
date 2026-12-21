@@ -8,6 +8,7 @@ import { decodeOrderPacket, decodeShopSummary } from "./inkProcurement.decode";
 import { partKindOf, resolvePartUrls, safeThumbnailUrl } from "./inkProcurement.facts";
 import { buildOrderView, partQueryMatcher, type OrderView } from "./inkProcurement.logic";
 import { summarizeBom } from "./inkProcurement.money";
+import { makeBomReport as report, makeBuyItem } from "./testHelpers";
 import type {
   BomReport,
   BuyItem,
@@ -17,17 +18,8 @@ import type {
   VendorGroup,
 } from "./inkProcurement.types";
 
-function item(overrides: Partial<BuyItem> & Pick<BuyItem, "id">): BuyItem {
-  return {
-    name: overrides.id,
-    category: "fastener",
-    vendor: "McMaster-Carr",
-    has_vendor: true,
-    quantity: 1,
-    source: "catalog_scope",
-    ...overrides,
-  };
-}
+const item = (overrides: Partial<BuyItem> & Pick<BuyItem, "id">): BuyItem =>
+  makeBuyItem({ name: overrides.id, ...overrides });
 
 const usd = (unit_price: number) => ({ currency: "USD", basis: "each" as const, unit_price });
 
@@ -42,25 +34,6 @@ function group(items: readonly BuyItem[], vendor = "McMaster-Carr"): VendorGroup
     priced_lines: 0,
     unpriced_lines: 0,
     items,
-  };
-}
-
-function report(overrides: Partial<BomReport> = {}): BomReport {
-  return {
-    schema_version: "1.0.0",
-    assembly_name: "Window shade",
-    source_file: "shade.ink",
-    load_ms: 1,
-    extract_ms: 1,
-    total_placed_instances: 0,
-    total_line_items: 0,
-    buy_by_vendor: [],
-    print_3d: [],
-    cnc_laser: [],
-    pcb_fab: [],
-    unclassified: [],
-    summary: {} as BomReport["summary"],
-    ...overrides,
   };
 }
 

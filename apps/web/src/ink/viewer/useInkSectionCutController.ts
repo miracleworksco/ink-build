@@ -4,7 +4,7 @@ import { sectionCutPlane, useInkSectionCutStore } from "../inkSectionCut";
 import type { ViewportHandle } from "../vendor/ink-viewport.js";
 import { restoreFlowSlice } from "./overlayController";
 import type { InkStageRefs } from "./types";
-import { readSceneBounds } from "./viewportCamera";
+import { readSectionBounds } from "./viewportCamera";
 
 /** Which way the camera looks from, as a unit vector from the target to the eye. */
 function eyeDirection(viewport: ViewportHandle): readonly number[] | null {
@@ -43,7 +43,7 @@ export function useInkSectionCutController({
       if (!viewport) return;
       const state = useInkSectionCutStore.getState();
       if (state.active && state.position === null) {
-        const bounds = readSceneBounds(viewport);
+        const bounds = readSectionBounds(viewport);
         // Placing it notifies this subscriber again, which then cuts.
         if (bounds) state.place(bounds, eyeDirection(viewport));
         return;
@@ -77,7 +77,7 @@ export function useInkSectionCutController({
     const viewport = refs.viewportRef.current;
     const state = useInkSectionCutStore.getState();
     if (!viewport || !state.active) return;
-    const bounds = readSceneBounds(viewport);
+    const bounds = readSectionBounds(viewport);
     if (!bounds) return;
     if (state.position === null) state.place(bounds, eyeDirection(viewport));
     else state.refit(bounds);

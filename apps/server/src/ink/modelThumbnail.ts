@@ -8,6 +8,7 @@ import * as NodeZlib from "node:zlib";
 
 import {
   canonicalizePath,
+  existingPathInside,
   inkSourceFingerprint,
   isFile,
   makePngCache,
@@ -171,8 +172,8 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Prepares PNG IHDR + Sub-filtered scanlines for sync or async zlib compression. */
-function buildPngPayload(image: RgbImage, channels: 3 | 4) {
+/** Encodes RGB or RGBA pixels as a PNG (Sub filter on every row; flat backgrounds compress well). */
+export async function encodePng(image: RgbImage, channels: 3 | 4 = 3): Promise<Uint8Array> {
   const { width, height, pixels } = image;
   const stride = width * channels;
   const raw = new Uint8Array(height * (stride + 1));
@@ -191,10 +192,7 @@ function buildPngPayload(image: RgbImage, channels: 3 | 4) {
   headerView.setUint32(4, height);
   header[8] = 8;
   header[9] = channels === 3 ? 2 : 6;
-  return { header, raw };
-}
-
-function assemblePng(header: Uint8Array, compressed: Buffer): Uint8Array {
+  const compressed = await deflateAsync(raw, { level: 6 });
   return new Uint8Array(
     Buffer.concat([
       PNG_SIGNATURE,
@@ -203,12 +201,6 @@ function assemblePng(header: Uint8Array, compressed: Buffer): Uint8Array {
       chunk("IEND", new Uint8Array(0)),
     ]),
   );
-}
-
-/** Encodes RGB or RGBA pixels as a PNG (Sub filter on every row; flat backgrounds compress well). */
-export async function encodePng(image: RgbImage, channels: 3 | 4 = 3): Promise<Uint8Array> {
-  const { header, raw } = buildPngPayload(image, channels);
-  return assemblePng(header, await deflateAsync(raw, { level: 6 }));
 }
 
 /** `ink render` writes the view name (`ISO: FROM +X -Y +Z`) top-left in this grey. */
@@ -399,13 +391,17 @@ export const framePartRenderPng = (bytes: Uint8Array) => frameThumbnailPng(bytes
 // ── Render + cache ───────────────────────────────────────────────────────────────────────────
 
 /** An absolute, existing `.ink` file named without `..` segments; null otherwise. */
-export function validateInkModelPath(raw: string): string | null {
+export function validateInkModelPath(raw: string, projectRoot?: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes("\0")) return null;
   if (!NodePath.isAbsolute(trimmed)) return null;
   if (trimmed.split(/[\\/]+/).includes("..")) return null;
   if (NodePath.extname(trimmed).toLowerCase() !== ".ink") return null;
-  return isFile(trimmed) ? NodePath.resolve(trimmed) : null;
+  const path = NodePath.resolve(trimmed);
+  const target = existingPathInside(projectRoot ?? NodePath.dirname(path), path);
+  // An arbitrary HTTP path has no trusted project boundary to resolve a link against.
+  if (!target || (!projectRoot && target !== path)) return null;
+  return isFile(target) && NodePath.extname(target).toLowerCase() === ".ink" ? target : null;
 }
 
 export type ThumbnailLookup =
@@ -443,7 +439,7 @@ export interface ModelThumbnails {
    * has none yet (e.g. a newly copied starter example), so its card renders immediately while fresh.
    */
   readonly seedLatest: (targetModelPath: string, sourceModelPath: string) => void;
-  /** Cancels queued background prewarm work on shutdown without disrupting in-flight renders. */
+  /** Cancels queued work on shutdown without disrupting in-flight renders. */
   readonly dispose: () => void;
 }
 
@@ -479,6 +475,7 @@ export function makeModelThumbnails(options: {
   /** Each model file's newest rendered cache key, mirrored to `latest/<sha256(canonicalFile)>`. */
   const latestKeys = new Map<string, string>();
   const latestFile = (file: string) => NodePath.join(cacheDir, "latest", sha256(file));
+  /** Recent render failures by cache key, so a broken model is not re-rendered on every poll. */
   const failures = new Map<string, number>();
   const inFlight = new Map<string, Promise<Uint8Array | null>>();
 
@@ -490,7 +487,7 @@ export function makeModelThumbnails(options: {
   let disposed = false;
 
   const identify = (modelPath: string) => {
-    const file = validateInkModelPath(modelPath);
+    const file = validateInkModelPath(modelPath, NodePath.dirname(modelPath));
     const fingerprint = file ? inkSourceFingerprint(file) : null;
     if (!file || !fingerprint) return null;
     return {
@@ -623,7 +620,8 @@ export function makeModelThumbnails(options: {
     });
 
   const startRender = (model: Model, inkCli: string, priority: RenderPriority) => {
-    const { file, canonicalFile, key } = model;
+    if (disposed) return Promise.resolve(null);
+    const { file, key } = model;
     const pending = inFlight.get(key);
     if (pending) {
       if (priority === "interactive") promoteToInteractive(key);
@@ -657,16 +655,20 @@ export function makeModelThumbnails(options: {
         );
         const rendered = run.code === 0 ? NodeFS.readFileSync(outPath) : null;
         if (!rendered || rendered.byteLength === 0) {
-          failures.set(key, now());
+          rememberBounded(failures, key, now(), MAX_LATEST_MEMORY_ENTRIES);
           return null;
         }
         const framed = await frameThumbnailPng(new Uint8Array(rendered));
+        // A queued or slow renderer may have read a different edit. Do not
+        // cache those bytes under the old key or roll back the latest preview.
+        const current = identify(file);
+        if (current?.key !== key) return null;
         failures.delete(key);
         cache.set(key, framed);
-        rememberLatest(file, canonicalFile, key);
+        rememberLatest(file, current.canonicalFile, key);
         return framed;
       } catch {
-        failures.set(key, now());
+        rememberBounded(failures, key, now(), MAX_LATEST_MEMORY_ENTRIES);
         return null;
       } finally {
         NodeFS.rmSync(outPath, { force: true });
@@ -681,7 +683,7 @@ export function makeModelThumbnails(options: {
     if (!model) return { state: "unavailable" };
     const png = cached(model);
     if (png) return { state: "ready", png, etag: `"${model.key}"` };
-    const rendering = inkCli !== null && !recentlyFailed(model.key);
+    const rendering = !disposed && inkCli !== null && !recentlyFailed(model.key);
     if (rendering) void startRender(model, inkCli, "interactive");
     const last = previous(model);
     if (last) return { state: "stale", png: last.png, etag: `"${last.key}"`, rendering };
@@ -707,8 +709,8 @@ export function makeModelThumbnails(options: {
   };
 
   const seedLatest = (targetModelPath: string, sourceModelPath: string) => {
-    const targetFile = validateInkModelPath(targetModelPath);
-    const sourceFile = validateInkModelPath(sourceModelPath);
+    const targetFile = validateInkModelPath(targetModelPath, NodePath.dirname(targetModelPath));
+    const sourceFile = validateInkModelPath(sourceModelPath, NodePath.dirname(sourceModelPath));
     if (!targetFile || !sourceFile) return;
     const targetCanonical = canonicalizePath(targetFile);
     if (readLatestKey(targetFile, targetCanonical)) return;
@@ -727,11 +729,10 @@ export function makeModelThumbnails(options: {
   const dispose = () => {
     disposed = true;
     prewarmPending.clear();
-    while (prewarmQueue.length > 0) {
-      const dropped = prewarmQueue.shift()!;
-      queuedByKey.delete(dropped.key);
-      dropped.cancel();
-    }
+    for (const entry of queuedByKey.values()) entry.cancel();
+    queuedByKey.clear();
+    prewarmQueue.length = 0;
+    interactiveQueue.length = 0;
   };
 
   return {

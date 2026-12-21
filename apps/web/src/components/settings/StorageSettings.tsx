@@ -19,6 +19,15 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDebouncedValue } from "../../state/queries";
 import { AnimatedHeight } from "../AnimatedHeight";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { getMessages, mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -384,25 +393,33 @@ function CleanupResults({
               </span>
             }
             control={
-              (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
-                <span className="text-xs text-muted-foreground">
-                  {[
-                    entry.kind !== "worktree" && entry.files !== null
-                      ? gt`${plural(
-                          { count: entry.files },
-                          {
-                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
-                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
-                          },
-                        )}`
-                      : null,
-                    entry.bytes !== null ? formatBytes(entry.bytes) : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+              <div className="text-end text-xs tabular-nums">
+                <span className={entry.outcome === "failed" ? "text-destructive" : "font-medium"}>
+                  {entry.outcome === "removed"
+                    ? gt`Removed`
+                    : entry.outcome === "kept"
+                      ? gt`Kept`
+                      : gt`Failed`}
                 </span>
-              )
+                {entry.outcome !== "failed" && (
+                  <span className="block text-muted-foreground">
+                    {[
+                      entry.kind !== "worktree" && entry.files !== null
+                        ? gt`${plural(
+                            { count: entry.files },
+                            {
+                              one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                              other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
+                            },
+                          )}`
+                        : null,
+                      entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </div>
             }
           />
         );
@@ -463,7 +480,8 @@ function CleanupSection() {
       failed: query._tag === "Failure",
     };
   });
-  const hasRules = supported.some((environment) => {
+  const [confirming, setConfirming] = useState(false);
+  const withRules = supported.filter((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return false;
     const enabled = (rules: WorktreeCleanupRules) =>
@@ -482,6 +500,9 @@ function CleanupSection() {
       )
     );
   });
+  const targets = withRules.filter((environment) =>
+    state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
+  );
   if (supported.length === 0) return null;
   const summaries = supported.map((environment) => {
     const query = state.find((entry) => entry.environmentId === environment.environmentId);
@@ -513,31 +534,28 @@ function CleanupSection() {
     };
   });
   const deleteNow = async () => {
-    if (pending) return;
+    if (pending || targets.length === 0) return;
+    setConfirming(false);
     setPending(true);
     await Promise.all(
-      supported
-        .filter((environment) =>
-          state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
-        )
-        .map(async (environment) => {
-          const result = await run({ environmentId: environment.environmentId, input: {} });
-          if (result._tag === "Success") {
-            const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
-            if (failures.length > 0)
-              toastManager.add({
-                type: "error",
-                title: gt`Cleanup failed on ${{ label: environment.label }}`,
-                description: failures[0]!.reason,
-              });
-          } else if (!isAtomCommandInterrupted(result)) {
+      targets.map(async (environment) => {
+        const result = await run({ environmentId: environment.environmentId, input: {} });
+        if (result._tag === "Success") {
+          const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
+          if (failures.length > 0)
             toastManager.add({
               type: "error",
-              title: gt`Could not run cleanup on ${{ label: environment.label }}`,
-              description: atomCommandFailureMessage(result, await getMessages()),
+              title: gt`Cleanup failed on ${{ label: environment.label }}`,
+              description: failures[0]!.reason,
             });
-          }
-        }),
+        } else if (!isAtomCommandInterrupted(result)) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not run cleanup on ${{ label: environment.label }}`,
+            description: atomCommandFailureMessage(result, await getMessages()),
+          });
+        }
+      }),
     ).finally(() => setPending(false));
   };
   return (
@@ -547,10 +565,10 @@ function CleanupSection() {
           {...setting("storage-delete-now")}
           description={
             <span>
-              {!hasRules
+              {withRules.length === 0
                 ? gt`Turn on a cleanup rule to use this.`
                 : summaries.map(({ environment, label, description }) => (
-                    <span key={environment.environmentId} className="block">
+                    <span key={environment.environmentId} className="block wrap-anywhere">
                       {supported.length > 1 ? `${label}: ` : ""}
                       {description}
                     </span>
@@ -561,14 +579,44 @@ function CleanupSection() {
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
-              onClick={() => void deleteNow()}
+              disabled={pending || targets.length === 0}
+              onClick={() => setConfirming(true)}
             >
               {pending ? gt`Deleting…` : gt`Delete now`}
             </Button>
           }
         />
       </SettingsGroup>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Run cleanup now?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {gt`Ink Build will permanently delete items that match the enabled cleanup rules on the machines listed below.`}
+              {targets.map((environment) => (
+                <span
+                  key={environment.environmentId}
+                  className="mt-2 block font-medium text-foreground"
+                >
+                  {settingsScopeEnvironmentLabel(environment, connectedEnvironments)}
+                </span>
+              ))}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={pending || targets.length === 0}
+              onClick={() => void deleteNow()}
+            >
+              {gt`Delete now`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
       {summaries.some(({ report }) => report !== null) && (
         <FoldedSettingsSection
           id="storage-cleanup-last-run"

@@ -151,6 +151,27 @@ it("recovers tiny balances rounded to zero by older hosts without claiming avail
     .toBeVisible();
 });
 
+it("clamps the reserved bar segment so bonus credits with active jobs never shrink the available bar", async () => {
+  using _server = stubComputeServer({
+    ...CLOUD_READY,
+    balance: {
+      ...CLOUD_READY.balance!,
+      weeklyLimitMicros: 5_000_000,
+      remainingMicros: 5_500_000,
+      remainingPercent: 110,
+      availableMicros: 4_000_000,
+      heldMicros: 1_500_000,
+    },
+  });
+  await using screen = await render(<InkComputeSettingsSection />);
+  await screen.getByRole("button", { name: "Refresh Ink Cloud status" }).click();
+  const meterLocator = screen.getByRole("progressbar", { name: "Weekly limit remaining" });
+  await expect.element(meterLocator).toHaveAttribute("aria-valuenow", "80");
+  const [primary, warning] = Array.from(meterLocator.element().children) as HTMLElement[];
+  expect(primary?.style.width).toBe("80%");
+  expect(warning?.style.width).toBe("20%");
+});
+
 it("offers sign-in when this viewer is signed out of Ink Cloud", async () => {
   using _server = stubComputeServer({
     ...CLOUD_READY,
@@ -182,6 +203,7 @@ function stubShopProfileServer(initial: {
     sourcingRegion: "any",
   };
   let source = initial.source;
+  let version = 0;
   const posts: Record<string, unknown>[] = [];
   const refreshShop = vi.fn(async () => {});
   const original = useInkProcurementStore.getState().refreshShop;
@@ -191,15 +213,18 @@ function stubShopProfileServer(initial: {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/ink/shop-profile" && init?.method === "POST") {
-        const { action, ...edit } = JSON.parse(String(init.body)) as Record<string, unknown>;
-        posts.push({ action, ...edit });
+        const post = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posts.push(post);
+        const { action: _action, expectedVersion: _version, ...edit } = post;
         const failure = await initial.beforeReply?.(posts.length);
         if (failure) return failure;
         const selected = initial.profiles.find((item) => item.id === edit.id);
         profile = { ...profile, ...edit, ...selected };
         source = "active";
+        version++;
       }
       return Response.json({
+        version: `v${version}`,
         activeId: profile.id,
         activePath: "/home/test/.ink/profiles/home-garage.md",
         displayPath: "~/.ink/profiles/home-garage.md",
@@ -252,10 +277,11 @@ it("edits the Shop Profile: altitude, capability chips, and Markdown memory save
   await userEvent.keyboard("{Control>}s{/Control}");
   await expect.element(screen.getByText("Saved · new chats will use it")).toBeVisible();
   expect(posts).toEqual([
-    { action: "save", altitude: "direct" },
-    { action: "save", capabilities: ["3d-printer", "laser"] },
+    { action: "save", expectedVersion: "v0", altitude: "direct" },
+    { action: "save", expectedVersion: "v1", capabilities: ["3d-printer", "laser"] },
     {
       action: "save",
+      expectedVersion: "v2",
       name: "Home Garage",
       body: "## Machines & Capabilities\n- Bambu X1C\n- xTool P2S",
     },
@@ -283,11 +309,15 @@ it("switches the sourcing region in one tap without touching unsaved memory", as
   await expect
     .element(screen.getByRole("button", { name: "Europe" }))
     .toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => server.posts).toContainEqual({ action: "save", sourcingRegion: "eu" });
+  await expect
+    .poll(() => server.posts)
+    .toContainEqual({ action: "save", expectedVersion: "v1", sourcingRegion: "eu" });
   // The region rides in the file, never in the memory text being typed.
   await expect.element(memory).toHaveValue("- Prusa MK4S");
   await screen.getByRole("button", { name: "Asia / China" }).click();
-  await expect.poll(() => server.posts.at(-1)).toEqual({ action: "save", sourcingRegion: "asia" });
+  await expect
+    .poll(() => server.posts.at(-1))
+    .toEqual({ action: "save", expectedVersion: "v2", sourcingRegion: "asia" });
 });
 
 it("commits typed edits on blur, once, even when the blur comes from clicking Save", async () => {
@@ -310,7 +340,7 @@ it("commits typed edits on blur, once, even when the blur comes from clicking Sa
   await expect.element(screen.getByText("Saved · new chats will use it")).toBeVisible();
   expect(server.posts).toEqual([
     expect.objectContaining({ name: "Garage Lab" }),
-    { action: "save", name: "Garage Lab", body: "- Prusa MK4S" },
+    { action: "save", expectedVersion: "v1", name: "Garage Lab", body: "- Prusa MK4S" },
   ]);
   expect(server.refreshShop).toHaveBeenCalledTimes(2);
 });

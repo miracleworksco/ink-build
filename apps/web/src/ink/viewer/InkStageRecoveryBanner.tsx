@@ -14,6 +14,7 @@ import { DESKTOP_DOWNLOAD_URL } from "../../branding";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { INK_INSET_FOCUS_RING } from "../inkFocus";
 import { inkFetch } from "../inkApi";
 import { fetchCombinedDiagnostics, formatDiagnosticsBundle } from "../inkDiagnostics";
 import type { StageError, ViewportRecoveryNotice } from "./types";
@@ -85,7 +86,7 @@ function BuildStatus({
   return (
     <button
       type="button"
-      className="pointer-events-auto cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className={`surface-glass pointer-events-auto max-w-full cursor-pointer rounded-md px-2 py-1 text-xs wrap-anywhere text-foreground/80 hover:text-foreground ${INK_INSET_FOCUS_RING}`}
       onClick={() => setExpanded(true)}
     >
       {hasVisibleScene ? gt`Showing last good version` : gt`Model unavailable`}
@@ -100,10 +101,10 @@ function EngineStartingCard({ notice }: { readonly notice: ViewportRecoveryNotic
       role="status"
       aria-live="polite"
       data-ink-engine-starting="true"
-      className="dropdown-glass pointer-events-auto flex max-w-md items-start gap-2.5 rounded-xl px-4 py-2.5 text-sm text-foreground shadow-lg"
+      className="dropdown-glass pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-xl px-4 py-2.5 text-sm text-foreground shadow-lg"
     >
       <Spinner size="md" tone="muted" aria-hidden className="mt-0.5 shrink-0" />
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 space-y-0.5 wrap-anywhere">
         <p className="font-medium leading-snug">{notice.title}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">{notice.detail}</p>
       </div>
@@ -134,6 +135,11 @@ function buildErrorPreview(detail: string): string {
   );
 }
 
+// Expanding a build replaces its trigger. Keep keyboard focus inside the new card.
+function focusDismiss(button: HTMLButtonElement | null) {
+  button?.focus({ preventScroll: true });
+}
+
 function StageErrorCard({
   error,
   onDismiss,
@@ -154,30 +160,36 @@ function StageErrorCard({
     <div
       role="alert"
       data-ink-stage-error={error.kind}
-      className="dropdown-glass pointer-events-auto flex w-full max-w-md flex-col gap-2 rounded-xl px-4 py-2.5 text-sm text-foreground shadow-lg"
+      className="dropdown-glass pointer-events-auto flex w-full max-w-md flex-col gap-2 rounded-xl px-3 sm:px-4 py-2.5 text-sm text-foreground shadow-lg"
     >
       <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1 space-y-0.5 py-0.5">
-          <p className="font-medium leading-snug">{error.title}</p>
+        <div className="min-w-0 flex-1 space-y-0.5 py-0.5 wrap-anywhere">
+          <p className="font-medium leading-snug text-balance">{error.title}</p>
           {detail ? (
             <p
               data-ink-stage-error-detail="true"
-              className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground"
+              className="line-clamp-2 text-xs leading-relaxed whitespace-pre-line text-muted-foreground"
             >
               {error.kind === "build" ? buildErrorPreview(detail) : detail}
             </p>
           ) : null}
         </div>
-        <Button size="icon-xs" variant="ghost" aria-label={gt`Dismiss error`} onClick={onDismiss}>
+        <Button
+          ref={error.kind === "build" ? focusDismiss : undefined}
+          size="icon-xs"
+          variant="ghost"
+          aria-label={gt`Dismiss error`}
+          onClick={onDismiss}
+        >
           <XIcon className="size-3.5" />
         </Button>
       </div>
       {hasActions ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 *:max-w-full *:wrap-anywhere">
           {error.kind === "build" ? (
             <Button
               type="button"
-              size="xs"
+              size="xs-multiline"
               variant="secondary"
               onClick={() => askInChat(buildFixPrompt(error))}
             >
@@ -186,7 +198,7 @@ function StageErrorCard({
             </Button>
           ) : null}
           {retryable ? (
-            <Button type="button" size="xs" variant="secondary" onClick={onRetry}>
+            <Button type="button" size="xs-multiline" variant="secondary" onClick={onRetry}>
               <RefreshCwIcon className="size-3" />
               <span>{gt`Retry`}</span>
             </Button>
@@ -194,7 +206,7 @@ function StageErrorCard({
           {detail ? (
             <Button
               type="button"
-              size="xs"
+              size="xs-multiline"
               variant="ghost"
               onClick={() => copyToClipboard(detail, undefined)}
             >
@@ -255,10 +267,10 @@ function RecoveryNoticeCard({
       className="dropdown-glass pointer-events-auto flex w-full max-w-lg flex-col gap-2 rounded-xl border border-warning/30 px-4 py-3 text-sm text-foreground shadow-lg"
     >
       <div className="flex items-start gap-2.5">
-        <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-        <div className="min-w-0 flex-1 space-y-1">
+        <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+        <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
           <p className="font-medium leading-snug text-foreground">{notice.title}</p>
-          <p className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground">
+          <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
             {notice.detail}
           </p>
           {notice.hint ? (
@@ -269,11 +281,11 @@ function RecoveryNoticeCard({
           <XIcon className="size-3.5" />
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2 pl-6">
+      <div className="flex flex-wrap items-center gap-2 *:max-w-full *:wrap-anywhere">
         {notice.kind === "engine_missing" ? (
           // Nothing here can start an engine this computer does not have.
           <Button
-            size="xs"
+            size="xs-multiline"
             variant="secondary"
             render={<a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer noopener" />}
           >
@@ -281,12 +293,18 @@ function RecoveryNoticeCard({
             <span>{gt`Get Ink Build`}</span>
           </Button>
         ) : (
-          <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={retry}>
+          <Button
+            type="button"
+            size="xs-multiline"
+            variant="secondary"
+            disabled={busy}
+            onClick={retry}
+          >
             {busy ? <Spinner size="xs" /> : <RefreshCwIcon className="size-3" />}
             <span>{busy ? gt`Retrying…` : gt`Retry`}</span>
           </Button>
         )}
-        <Button type="button" size="xs" variant="outline" onClick={copyDiagnostics}>
+        <Button type="button" size="xs-multiline" variant="outline" onClick={copyDiagnostics}>
           {isCopied ? (
             <CheckIcon className="size-3 text-success" />
           ) : (

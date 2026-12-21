@@ -8,7 +8,6 @@ import {
   DownloadIcon,
   EllipsisIcon,
   FolderOpenIcon,
-  PlusIcon,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
@@ -48,7 +47,7 @@ export function NoProjectsMatch({
   const gt = useGT();
   return (
     <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-border/80 px-6 py-8 sm:flex-row sm:items-center sm:justify-between">
-      <p role="status" className="min-w-0 text-sm text-muted-foreground">
+      <p role="status" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">
         {gt`No projects match “${{ query: query.trim() }}”.`}
       </p>
       <Button size="sm" variant="outline" onClick={onClear}>
@@ -58,21 +57,15 @@ export function NoProjectsMatch({
   );
 }
 
-export function NoProjectsYet({ onCreate }: { readonly onCreate: () => void }) {
+export function NoProjectsYet() {
   return (
-    <div className="flex flex-col items-start gap-4 rounded-xl border border-dashed border-border/80 px-6 py-8 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-center gap-4">
-        <span className="hidden h-12 w-19 shrink-0 text-muted-foreground/50 sm:block">
-          <WireframeCube />
-        </span>
-        <p className="max-w-md text-sm text-muted-foreground">
-          <T>No projects yet</T>
-        </p>
-      </div>
-      <Button size="sm" variant="outline" onClick={onCreate}>
-        <PlusIcon />
-        <T>New project</T>
-      </Button>
+    <div className="flex flex-col items-center rounded-xl border border-dashed border-border px-6 pt-6 pb-10">
+      <span aria-hidden className="relative h-28 w-full max-w-sm">
+        <EmptyWorkspaceMark />
+      </span>
+      <p className="text-sm text-muted-foreground">
+        <T>No projects yet</T>
+      </p>
     </div>
   );
 }
@@ -267,6 +260,7 @@ function useProjectMeta(
 export function ProjectCard({
   folderProps,
   preview,
+  starterView,
   markStarter,
   example,
   onCopyExample,
@@ -284,6 +278,7 @@ export function ProjectCard({
   onRemove,
 }: {
   readonly preview: string | undefined;
+  readonly starterView: boolean;
   readonly markStarter: boolean;
   readonly example: InkStarterExample | null;
   readonly onCopyExample: (example: InkStarterExample) => void;
@@ -314,7 +309,10 @@ export function ProjectCard({
     <div
       draggable={folderProps.draggable}
       onDragStart={folderProps.onDragStart}
-      className="group/card flex flex-col gap-2.5"
+      className={cn(
+        "group/card flex flex-col gap-2.5",
+        starterView && "max-md:grid max-md:grid-cols-[2fr_3fr] max-md:items-center max-md:gap-4",
+      )}
     >
       <button
         type="button"
@@ -355,7 +353,7 @@ export function ProjectCard({
           {opening ? <OpeningVeil /> : null}
         </ThumbnailFrame>
       </button>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
         {/* The render above is the card's one keyboard stop for opening; this is its mouse target. */}
         <button
           type="button"
@@ -367,7 +365,10 @@ export function ProjectCard({
           <span className="flex min-w-0 items-center gap-2">
             <span
               id={titleId}
-              className="truncate text-sm font-medium tracking-tight text-foreground"
+              className={cn(
+                "text-sm font-medium tracking-tight text-foreground",
+                starterView ? "wrap-anywhere" : "truncate",
+              )}
             >
               {title}
             </span>
@@ -382,12 +383,11 @@ export function ProjectCard({
             ) : null}
             {folderProps.folderTag}
           </span>
-          {/* A starter's description is one sentence; two lines show all of it at card width. */}
           <span
             id={metaId}
             className={cn(
               "text-xs text-muted-foreground tabular-nums",
-              example ? "line-clamp-2" : "truncate",
+              starterView ? "text-balance" : example ? "line-clamp-2" : "truncate",
             )}
           >
             {meta || "\u00a0"}

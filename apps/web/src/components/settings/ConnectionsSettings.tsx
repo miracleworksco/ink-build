@@ -6,7 +6,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -88,7 +88,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -245,7 +244,10 @@ function AccessSettings() {
                       kind={resolveEnvironmentMachineKind(environment.serverConfig)}
                       className="size-3.5 shrink-0"
                     />
-                    <span className="min-w-0 truncate" dir={textDirection(label)}>
+                    <span
+                      className="min-w-0 wrap-anywhere whitespace-normal"
+                      dir={textDirection(label)}
+                    >
                       {label}
                     </span>
                     {environment.connection.phase !== "connected" ? (
@@ -423,6 +425,7 @@ function ConnectionsSettingsContent({
   const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
     useState<AdvertisedEndpoint | null>(null);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
+  const portErrorId = useId();
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
   );
@@ -1033,7 +1036,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <SettingsRow
             {...searchableSetting("wsl-backend")}
             description={gt`Couldn't load the WSL backend state.`}
-            status={<span className="block text-destructive">{desktopWslError}</span>}
+            status={
+              <span className="block wrap-anywhere text-error-foreground">{desktopWslError}</span>
+            }
             control={
               <Button
                 size="sm"
@@ -1059,7 +1064,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           description={gt`WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.`}
           status={
             desktopWslError ? (
-              <span className="block text-destructive">{desktopWslError}</span>
+              <span className="block wrap-anywhere text-error-foreground">{desktopWslError}</span>
             ) : null
           }
           control={
@@ -1093,9 +1098,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           description={gt`Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.`}
           status={
             desktopWslError ? (
-              <span className="block text-destructive">{desktopWslError}</span>
+              <span className="block wrap-anywhere text-error-foreground">{desktopWslError}</span>
             ) : desktopWslState.preflightError ? (
-              <span className="block text-destructive">
+              <span className="block wrap-anywhere text-error-foreground">
                 <T>
                   WSL backend couldn't start: <Var>{desktopWslState.preflightError}</Var>
                 </T>
@@ -1214,10 +1219,22 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <>
       {desktopAccessManagementError ? (
         <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-destructive">{desktopAccessManagementError}</p>
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 text-xs text-error-foreground"
+          >
+            <p className="wrap-anywhere">{desktopAccessManagementError}</p>
+            {authAccessChanges.error ? (
+              <Button size="xs" variant="outline" onClick={() => authAccessChanges.refresh()}>
+                <T>Retry</T>
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
-      {renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
+      {authAccessChanges.error && authAccessChanges.data === null
+        ? null
+        : renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
     </>
   );
   const renderNetworkAccessRow = () => (
@@ -1246,7 +1263,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       }
       status={
         desktopServerExposureError ? (
-          <span className="block text-destructive">{desktopServerExposureError}</span>
+          <span className="block wrap-anywhere text-error-foreground">
+            {desktopServerExposureError}
+          </span>
         ) : null
       }
       control={renderNetworkAccessToggle()}
@@ -1804,13 +1823,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     min={1}
                     max={65_535}
                     step={1}
+                    aria-invalid={!isTailscaleServePortValid}
+                    aria-describedby={isTailscaleServePortValid ? undefined : portErrorId}
                     value={tailscaleServePortInput}
                     onChange={(event) => setTailscaleServePortInput(event.target.value)}
                     disabled={isUpdatingTailscaleServe}
                   />
                 </label>
                 {!isTailscaleServePortValid ? (
-                  <p className="mt-2 text-xs text-destructive">
+                  <p id={portErrorId} role="alert" className="mt-2 text-xs text-error-foreground">
                     <T>Enter a port from 1 to 65535.</T>
                   </p>
                 ) : null}
@@ -1818,18 +1839,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   <p className="text-xs font-medium text-muted-foreground">
                     <T>HTTPS endpoint</T>
                   </p>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <p className="mt-1 truncate text-sm text-foreground">
-                          {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
-                        </p>
-                      }
-                    />
-                    {pendingTailscaleServeBaseUrl ? (
-                      <TooltipPopup side="top">{pendingTailscaleServeBaseUrl}</TooltipPopup>
-                    ) : null}
-                  </Tooltip>
+                  <p className="mt-1 wrap-anywhere text-sm text-foreground">
+                    {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
+                  </p>
                 </div>
               </DialogPanel>
               <DialogFooter>
@@ -1879,6 +1891,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={gt`Environments`}
+        className={
+          environmentsView === "list"
+            ? "[&_:is(p,span).truncate]:wrap-anywhere [&_:is(p,span).truncate]:whitespace-normal"
+            : undefined
+        }
         titleAction={
           roomForMap ? (
             <ToggleGroup

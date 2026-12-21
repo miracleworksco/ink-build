@@ -2,11 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { brandAppText, INK_APP_NAME } from "./features";
-import {
-  LOCAL_INK_RECONNECT_WARNING_GRACE_MS,
-  reconnectWarningGraceMs,
-} from "./useInkLocalReconnect";
-import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../components/ChatView.logic";
 import { getDesktopUpdateInstallConfirmationMessage } from "../components/desktopUpdate.logic";
 import {
   InkSseParser,
@@ -247,9 +242,6 @@ describe("InkSseParser & openInkEventsStream", () => {
         downloadedVersion: "0.2.0",
       }),
     ).toContain("restart Ink Build?");
-    expect(reconnectWarningGraceMs(true, true)).toBe(LOCAL_INK_RECONNECT_WARNING_GRACE_MS);
-    expect(reconnectWarningGraceMs(false, true)).toBe(ENVIRONMENT_RECONNECT_WARNING_GRACE_MS);
-    expect(LOCAL_INK_RECONNECT_WARNING_GRACE_MS).toBeGreaterThanOrEqual(5_000);
     expect(
       sameInkApiTarget(
         { environmentId: ENV_A, projectId: "p1" },

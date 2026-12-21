@@ -54,6 +54,10 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import {
+  bindDesktopSpaceMouseToWindow,
+  resolveSpaceMouseBridgeLaunch,
+} from "./DesktopSpaceMouse.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
@@ -192,10 +196,29 @@ type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
 // A window snapped to a display edge can be reported 1px past that edge.
 const SAVED_BOUNDS_EDGE_TOLERANCE_PX = 1;
 
+function hasFiniteDisplayBounds(bounds: DisplayBounds): boolean {
+  return (
+    Number.isFinite(bounds.x) &&
+    Number.isFinite(bounds.y) &&
+    Number.isFinite(bounds.width) &&
+    Number.isFinite(bounds.height) &&
+    bounds.width > 0 &&
+    bounds.height > 0
+  );
+}
+
 function windowFitsWithinDisplay(
   windowBounds: DesktopAppSettings.DesktopWindowBounds,
   displayBounds: DisplayBounds,
 ): boolean {
+  if (
+    !hasFiniteDisplayBounds(windowBounds) ||
+    !hasFiniteDisplayBounds(displayBounds) ||
+    windowBounds.width < DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width ||
+    windowBounds.height < DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height
+  ) {
+    return false;
+  }
   const tolerance = SAVED_BOUNDS_EDGE_TOLERANCE_PX;
   return (
     windowBounds.x >= displayBounds.x - tolerance &&
@@ -206,6 +229,7 @@ function windowFitsWithinDisplay(
 }
 
 function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
+  if (!hasFiniteDisplayBounds(left) || !hasFiniteDisplayBounds(right)) return 0;
   const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
   const height = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
   return width > 0 && height > 0 ? width * height : 0;
@@ -471,6 +495,7 @@ export const make = Effect.gen(function* () {
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
     for (const popout of threadPopouts.values()) {
+      if (popout.isDestroyed()) continue;
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
@@ -798,12 +823,18 @@ export const make = Effect.gen(function* () {
         );
 
         void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
-          }),
+          electronMenu
+            .popupTemplate({
+              window: ownerWindow,
+              template: menuTemplate,
+              ...(params.frame ? { frame: params.frame } : {}),
+              source: Option.some(params.menuSourceType),
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                logWindowWarning("failed to open context menu", { cause }),
+              ),
+            ),
         );
       });
       contents.on("did-create-window", (popup) => {
@@ -816,11 +847,10 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    // Popups from every frame in this window arrive here without a caller, so only web links
-    // pass. The app opens editors and other applications over IPC.
+    // Navigation and popup requests can come from any frame. The app opens editors over IPC.
     const openWebLink = ({ url }: { readonly url: string }) => {
       if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
+        runFork(electronShell.openExternal(url));
       }
       return { action: "deny" } as const;
     };
@@ -828,12 +858,30 @@ export const make = Effect.gen(function* () {
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
         return openWebLink(details);
       }
-      const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      let width: number = THREAD_POPOUT_SIZE.width;
+      let height: number = THREAD_POPOUT_SIZE.height;
+      try {
+        const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+        if (Number.isFinite(workAreaSize.width) && workAreaSize.width > 0) {
+          width = Math.max(
+            DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+            Math.min(THREAD_POPOUT_SIZE.width, Math.round(workAreaSize.width)),
+          );
+        }
+        if (Number.isFinite(workAreaSize.height) && workAreaSize.height > 0) {
+          height = Math.max(
+            DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+            Math.min(THREAD_POPOUT_SIZE.height, Math.round(workAreaSize.height)),
+          );
+        }
+      } catch {
+        // Transient display hotplug or destroyed bounds: keep the default popout dimensions.
+      }
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
-          height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
+          width,
+          height,
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
@@ -849,6 +897,12 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
+    const spaceMouse = bindDesktopSpaceMouseToWindow(window, {
+      appOrigin: getDesktopOrigin(environment.isDevelopment),
+      launch: resolveSpaceMouseBridgeLaunch(environment),
+      logInfo: (message, details) => void runPromise(logWindowInfo(message, details)),
+      logWarning: (message, details) => void runPromise(logWindowWarning(message, details)),
+    });
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
       const session = window.webContents.session;
@@ -859,20 +913,15 @@ export const make = Effect.gen(function* () {
       );
       if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
     }
+    const isAppUrl = (url: string) =>
+      isSameOriginRendererNavigation({ applicationUrl, navigationUrl: url });
     window.webContents.on("will-navigate", (event, url) => {
-      if (
-        isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: url,
-        })
-      ) {
-        return;
-      }
-
+      if (isAppUrl(url)) return;
       event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
+      openWebLink({ url });
+    });
+    window.webContents.on("will-redirect", (event) => {
+      if (event.isMainFrame && !isAppUrl(event.url)) event.preventDefault();
     });
 
     const quitShortcutHandler = makeQuitShortcutHandler({
@@ -935,10 +984,12 @@ export const make = Effect.gen(function* () {
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-          void runPromise(electronShell.openExternal(url));
-        }
+        openWebLink({ url });
       });
+      popout.webContents.on("will-redirect", (event) => {
+        if (event.isMainFrame) event.preventDefault();
+      });
+      spaceMouse.trackPopout(popout);
       popout.once("closed", () => {
         threadPopouts.delete(frameName);
         if (threadPopouts.size === 0 && !window.isDestroyed()) {
@@ -948,7 +999,9 @@ export const make = Effect.gen(function* () {
     });
     // A pop-out is empty once the page that draws it reloads, crashes or closes.
     const closeThreadPopouts = () => {
-      for (const popout of threadPopouts.values()) popout.destroy();
+      for (const popout of Array.from(threadPopouts.values())) {
+        if (!popout.isDestroyed()) popout.destroy();
+      }
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
@@ -1094,18 +1147,13 @@ export const make = Effect.gen(function* () {
     };
 
     window.webContents.on("did-finish-load", () => {
-      if (
-        environment.isDevelopment &&
-        !isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: window.webContents.getURL(),
-        })
-      ) {
+      if (environment.isDevelopment && !isAppUrl(window.webContents.getURL())) {
         return;
       }
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      spaceMouse.pageLoaded();
     });
     window.webContents.on(
       "did-fail-load",
@@ -1205,7 +1253,11 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(window, revealWhenReady);
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
-      void runPromise(revealWhenReady);
+      void runPromise(
+        revealWhenReady.pipe(
+          Effect.catchCause((cause) => logWindowWarning("failed to reveal main window", { cause })),
+        ),
+      );
     });
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.

@@ -22,6 +22,8 @@ import {
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
 
+type DeviceAction = "approve" | "deny" | "revoke";
+
 function reportFailure(
   title: string,
   result: Parameters<typeof isAtomCommandInterrupted>[0],
@@ -61,12 +63,14 @@ export function ConnectDeviceApprovalSettings({
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
   const revoke = useAtomCommand(authEnvironment.revokeConnectDevice, { reportFailure: false });
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pending, setPending] = useState<{
+    id: string;
+    action: DeviceAction;
+  } | null>(null);
 
-  const run = async (id: string, action: () => Promise<void>) => {
-    setBusyId(id);
-    await action();
-    setBusyId(null);
+  const run = async (id: string, action: DeviceAction, execute: () => Promise<void>) => {
+    setPending({ id, action });
+    await execute().finally(() => setPending(null));
   };
 
   return (
@@ -74,33 +78,33 @@ export function ConnectDeviceApprovalSettings({
       {requests.map((request) => {
         const connectRequest = request.connectDeviceRequest;
         if (!connectRequest) return null;
-        const busy = busyId === request.id;
+        const action = pending?.id === request.id ? pending.action : null;
         return (
           <div key={request.id} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
                 <p className="text-sm font-medium text-foreground">
                   <T>
                     Waiting for approval ·{" "}
-                    <span className="font-mono tabular-nums">
+                    <span className="inline-block rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono font-semibold tracking-wider whitespace-nowrap tabular-nums">
                       <Var>{connectRequest.verificationCode}</Var>
                     </span>
                   </T>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  <T>
-                    <Var>{describeConnectDeviceClient(connectRequest, resolve)}</Var>. Approve only
-                    if the device in front of you shows this code.
-                  </T>
+                  {describeConnectDeviceClient(connectRequest, resolve)}
+                </p>
+                <p className="text-xs text-foreground">
+                  <T>Approve only if the other device shows this code.</T>
                 </p>
               </div>
               <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
                 <Button
                   size="xs"
                   variant="destructive-outline"
-                  disabled={!canWrite || busy}
+                  disabled={!canWrite || pending !== null}
                   onClick={() =>
-                    void run(request.id, async () => {
+                    void run(request.id, "deny", async () => {
                       return reportFailure(
                         gt`Could not deny the device`,
                         await deny({ environmentId, input: { id: request.id } }),
@@ -109,13 +113,13 @@ export function ConnectDeviceApprovalSettings({
                     })
                   }
                 >
-                  <T>Deny</T>
+                  {action === "deny" ? gt`Denying…` : gt`Deny`}
                 </Button>
                 <Button
                   size="xs"
-                  disabled={!canWrite || busy}
+                  disabled={!canWrite || pending !== null}
                   onClick={() =>
-                    void run(request.id, async () => {
+                    void run(request.id, "approve", async () => {
                       return reportFailure(
                         gt`Could not approve the device`,
                         await approve({ environmentId, input: { pairingLinkId: request.id } }),
@@ -124,7 +128,7 @@ export function ConnectDeviceApprovalSettings({
                     })
                   }
                 >
-                  {busy ? gt`Saving…` : gt`Approve`}
+                  {action === "approve" ? gt`Approving…` : gt`Approve`}
                 </Button>
               </div>
             </div>
@@ -132,11 +136,11 @@ export function ConnectDeviceApprovalSettings({
         );
       })}
       {devices.map((device) => {
-        const busy = busyId === device.proofKeyThumbprint;
+        const busy = pending?.id === device.proofKeyThumbprint && pending.action === "revoke";
         return (
           <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
                 <p className="text-sm font-medium text-foreground">
                   {describeConnectDeviceClient(device, resolve)}
                 </p>
@@ -158,10 +162,10 @@ export function ConnectDeviceApprovalSettings({
                 <Button
                   size="xs"
                   variant="destructive-outline"
-                  disabled={!canWrite || busy}
+                  disabled={!canWrite || pending !== null}
                   onClick={() =>
                     requestRevoke(gt`Revoke ${{ name: connectDeviceName(device, resolve) }}?`, () =>
-                      run(device.proofKeyThumbprint, async () => {
+                      run(device.proofKeyThumbprint, "revoke", async () => {
                         return reportFailure(
                           gt`Could not revoke the device`,
                           await revoke({
@@ -183,7 +187,7 @@ export function ConnectDeviceApprovalSettings({
       })}
       {devices.length === 0 && requests.length === 0 ? (
         <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-muted-foreground/60">
+          <p className="text-xs text-muted-foreground">
             <T>No device has connected through Ink Connect yet.</T>
           </p>
         </div>

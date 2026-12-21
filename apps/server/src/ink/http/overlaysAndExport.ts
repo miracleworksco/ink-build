@@ -2,6 +2,7 @@
  * Overlay, export, procurement (BOM/buy/part thumbnails), and shop profile routes.
  * The handlers take an engine handle so `/api/ink/*` and `/api/ink/p/:projectId/*` share them.
  */
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -11,7 +12,7 @@ import { makeShopProfileHttpHandler } from "../benchStore.ts";
 import { parseExportKind, type ExportBridge } from "../export.ts";
 import type { StoredServeFile } from "../exportFiles.ts";
 import type { InkProxyRequest } from "../engine/types.ts";
-import { bridgeFailure, formatInkError, isRecord } from "../inkUtil.ts";
+import { bridgeFailure, formatInkError, isPathInsideDir, isRecord } from "../inkUtil.ts";
 import {
   overlayPathSegments,
   parseSolveRequest,
@@ -24,18 +25,19 @@ import {
   OVERLAY_PATH_PREFIX,
   SNAPSHOT_BUNDLE_PREFIX,
   answerResponse,
+  authorizeSession,
   etagMatches,
+  jsonError,
   liveProcurementContext,
-  overlayBadRequest,
   overlayContext,
   procurementContext,
   proxyResponse,
   queryParams,
-  requireAuthenticatedSession,
+  readPostJson,
   requireSignedAssetParam,
   signCustomPartThumbnailsInPayload,
   signExportUrlsInPayload,
-  unauthorized,
+  writeScope,
   type EngineHandle,
   type InkHttpDeps,
   type Request,
@@ -52,12 +54,45 @@ class StoredFileChangedError extends Schema.TaggedError<StoredFileChangedError>(
   }
 }
 
+const EXPORT_HTML_CSP = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+const EXPORT_SVG_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+const EXPORT_DOWNLOAD_CSP = "default-src 'none'; sandbox";
+
+function storedFileSecurityHeaders(stored: StoredServeFile): Record<string, string> {
+  const base: Record<string, string> = { "x-content-type-options": "nosniff" };
+  if (!stored.openInline) {
+    return { ...base, "content-security-policy": EXPORT_DOWNLOAD_CSP };
+  }
+  const mime = stored.contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mime === "text/html") {
+    return { ...base, "content-security-policy": EXPORT_HTML_CSP };
+  }
+  if (mime === "image/svg+xml") {
+    return { ...base, "content-security-policy": EXPORT_SVG_CSP };
+  }
+  return base;
+}
+
 /**
  * Streams a stored file from disk, so a multi-megabyte STEP or print file never sits in memory.
  * The file is checked through a handle owned by the request scope, which closes on every path:
  * sent, `HEAD`, abandoned or failed. The body opens its own handle only once it is actually read,
  * owned by the body stream, and refuses to send a different file than the one checked.
  */
+/**
+ * Node refuses header text outside Latin-1, so a name like `图纸.pdf` gets an ASCII fallback plus
+ * the exact name in RFC 6266's `filename*`.
+ */
+function contentDisposition(type: "inline" | "attachment", filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  if (ascii === filename) return `${type}; filename="${ascii}"`;
+  const exact = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${exact}`;
+}
+
 export const serveStoredFile = Effect.fnUntraced(function* (
   exporter: Pick<ExportBridge, "openStoredFile">,
   stored: StoredServeFile | null,
@@ -81,7 +116,11 @@ export const serveStoredFile = Effect.fnUntraced(function* (
     headers: {
       "cache-control": "no-store",
       "content-length": String(checked.size),
-      "content-disposition": `${stored.openInline ? "inline" : "attachment"}; filename="${stored.filename.replace(/["\\\r\n]/g, "_")}"`,
+      "content-disposition": contentDisposition(
+        stored.openInline ? "inline" : "attachment",
+        stored.filename,
+      ),
+      ...storedFileSecurityHeaders(stored),
     },
   });
 });
@@ -110,10 +149,10 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
     ) => Promise<BridgeAnswer>,
     mode: "procurement" | "packet" | "export",
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
-    const body =
-      request.method === "POST" ? yield* request.json.pipe(Effect.orElseSucceed(() => null)) : null;
+    // Reads (export options, BOM) need a session; exports and live quotes need operate.
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
+    const body = yield* readPostJson(request);
     // A direct viewer open can change models while another /state read is still in flight.
     const ctx = yield* procurementContext(handle, { fresh: true });
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -147,10 +186,9 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
     ) => Promise<BridgeAnswer>,
     options: { readonly fresh?: boolean; readonly includeSourceIdentity?: boolean } = {},
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
-    const body =
-      request.method === "POST" ? yield* request.json.pipe(Effect.orElseSucceed(() => null)) : null;
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
+    const body = yield* readPostJson(request);
     const ctx = yield* overlayContext(handle, options);
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     const engineRequest: EngineRequest = (proxied) => runPromise(handle.proxyRequest(proxied));
@@ -162,10 +200,10 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
     request: Request,
     route: (request: Request) => Effect.Effect<OverlayTarget>,
   ) {
-    const authenticated = yield* requireAuthenticatedSession(auth, request);
-    if (!authenticated) return unauthorized();
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
     const target = yield* route(request);
-    if (typeof target === "string") return overlayBadRequest(target);
+    if (typeof target === "string") return jsonError(400, target);
     return proxyResponse(yield* handle.proxyRequest(target));
   });
 
@@ -263,8 +301,8 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
       request: Request,
       kind: "require" | "motion",
     ) {
-      const authenticated = yield* requireAuthenticatedSession(auth, request);
-      if (!authenticated) return unauthorized();
+      const denied = yield* authorizeSession(auth, request, writeScope(request));
+      if (denied) return denied;
       const ctx = yield* overlayContext(handle, { fresh: true });
       const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       return answerResponse(
@@ -338,6 +376,7 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
       return yield* serveStoredFile(exporter, exporter.resolveArtifact(ctx, id));
     }),
     exportFile: Effect.fn("ink.http.handleExportFile")(function* (
+      handle: EngineHandle | null,
       projectId: string | null,
       request: Request,
     ) {
@@ -347,7 +386,16 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
         projectId,
       });
       if (typeof id !== "string") return id;
-      return yield* serveStoredFile(exporter, exporter.resolveExportedFile(id));
+      const stored = exporter.resolveExportedFile(id);
+      if (
+        stored &&
+        handle &&
+        projectId !== null &&
+        !isPathInsideDir(handle.projectRoot, stored.absPath)
+      ) {
+        return HttpServerResponse.empty({ status: 404 });
+      }
+      return yield* serveStoredFile(exporter, stored);
     }),
 
     bom: (handle: EngineHandle, projectId: string | null, request: Request) =>
@@ -413,7 +461,7 @@ export function makeOverlayExportRoutes(deps: InkHttpDeps, h: OverlayExportHandl
     HttpRouter.route("GET", "/api/ink/export/options", (r) => h.exportOptions(engine, null, r)),
     HttpRouter.route("POST", "/api/ink/export/run", (r) => h.exportRun(engine, null, r)),
     HttpRouter.route("GET", "/api/ink/export/artifact", (r) => h.exportArtifact(engine, null, r)),
-    HttpRouter.route("GET", "/api/ink/export/file", (r) => h.exportFile(null, r)),
+    HttpRouter.route("GET", "/api/ink/export/file", (r) => h.exportFile(null, null, r)),
     HttpRouter.route("GET", "/api/ink/bom", (r) => h.bom(engine, null, r)),
     HttpRouter.route("POST", "/api/ink/buy/plan", (r) => h.buyPlan(engine, null, r)),
     HttpRouter.route("POST", "/api/ink/buy/export", (r) => h.buyExport(engine, null, r)),
@@ -444,7 +492,8 @@ export function makeOverlayExportRoutes(deps: InkHttpDeps, h: OverlayExportHandl
       "*",
       "/api/ink/shop-profile",
       makeShopProfileHttpHandler({
-        authenticated: (request) => requireAuthenticatedSession(deps.auth, request),
+        authorize: (request) =>
+          authorizeSession(deps.auth, request, writeScope(request, AuthSettingsWriteScope)),
         resolveProjectRoot: deps.resolveProjectRoot,
       }),
     ),

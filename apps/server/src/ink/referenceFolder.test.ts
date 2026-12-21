@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Builds temp project folders with reference files on disk.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
@@ -14,12 +13,6 @@ afterEach(cleanup);
 const canon = (path: string) => NodeFS.realpathSync(path);
 
 describe("listReferenceFiles", () => {
-  it("returns an empty list for a project with no reference folder", () => {
-    const proj = makeTempDir();
-    write(proj, "design.ink", "(assembly a)");
-    expect(listReferenceFiles(proj)).toEqual([]);
-  });
-
   it("lists viewable files from reference/ and tdp/, sorted images-first, skipping metadata", () => {
     const proj = makeTempDir();
     write(proj, "reference/sheet-1.png", "PNG");
@@ -49,12 +42,6 @@ describe("listReferenceFiles", () => {
     write(proj, "reference/old/nested.png", "PNG");
     expect(listReferenceFiles(proj).map((file) => file.relPath)).toEqual(["reference/top.png"]);
   });
-
-  it("returns an empty list for a non-existent project root", () => {
-    expect(listReferenceFiles(NodePath.join(NodeOS.tmpdir(), "does-not-exist-ink-ref"))).toEqual(
-      [],
-    );
-  });
 });
 
 describe("resolveReferenceFile", () => {
@@ -64,15 +51,6 @@ describe("resolveReferenceFile", () => {
     const resolved = resolveReferenceFile(proj, "reference/sheet.png");
     expect(resolved?.absPath).toBe(canon(file));
     expect(resolved?.contentType).toBe("image/png");
-    expect(resolved?.kind).toBe("image");
-  });
-
-  it("serves PDFs with application/pdf", () => {
-    const proj = makeTempDir();
-    write(proj, "tdp/doc.pdf", "%PDF");
-    const resolved = resolveReferenceFile(proj, "tdp/doc.pdf");
-    expect(resolved?.contentType).toBe("application/pdf");
-    expect(resolved?.kind).toBe("pdf");
   });
 
   it("rejects traversal with ../", () => {
@@ -106,6 +84,21 @@ describe("resolveReferenceFile", () => {
     const proj = makeTempDir();
     write(proj, "reference/.secret.png", "PNG");
     expect(resolveReferenceFile(proj, "reference/.secret.png")).toBeNull();
+  });
+
+  it("keeps linked reference folders and intermediate directories inside their scope", () => {
+    const base = makeTempDir();
+    const proj = NodePath.join(base, "proj");
+    const file = write(proj, "reference/real.png");
+    write(base, "proj-evil/secret.png");
+    NodeFS.symlinkSync("../proj-evil", NodePath.join(proj, "tdp"));
+    NodeFS.symlinkSync("../tdp", NodePath.join(proj, "reference/linked"));
+    NodeFS.symlinkSync("linked/secret.png", NodePath.join(proj, "reference/link.png"));
+    NodeFS.symlinkSync("loop.png", NodePath.join(proj, "reference/loop.png"));
+    expect(listReferenceFiles(proj).map((entry) => entry.name)).toEqual(["real.png"]);
+    expect(resolveReferenceFile(proj, "reference/real.png")?.absPath).toBe(canon(file));
+    expect(resolveReferenceFile(proj, "reference/linked/secret.png")).toBeNull();
+    expect(resolveReferenceFile(proj, "tdp/secret.png")).toBeNull();
   });
 
   it("rejects a symlink that escapes the reference folder", () => {

@@ -27,7 +27,7 @@ export function DiffFilePathCopyButton({
       render={
         <Button
           ref={ref}
-          size="icon-micro"
+          size="icon-xs"
           variant="ghost-muted"
           aria-label={isCopied ? gt`Copied` : gt`Copy file path`}
           onClick={() =>
@@ -38,6 +38,7 @@ export function DiffFilePathCopyButton({
       label={
         <>
           <p>{isCopied ? gt`Copied` : gt`Copy path`}</p>
+          <p className="mt-1 font-mono text-2xs wrap-anywhere">{filePath}</p>
         </>
       }
     >

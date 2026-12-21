@@ -129,17 +129,10 @@ const HOST_SCOPED_PREFIXES = [
   "/api/ink/p/",
 ] as const;
 
-/**
- * Rewrites project-scoped `/api/ink/...` paths to `/api/ink/p/:projectId/...` when a project id
- * is given, leaving host-scoped routes (`/api/ink/home/*`, `/api/ink/shop-profile`,
- * `/api/ink/examples`, `/api/ink/model-thumbnail`) untouched.
- */
 export function scopeInkApiPath(path: string, projectId?: string | null): string {
   const trimmed = projectId?.trim();
   if (!trimmed || !path.startsWith("/api/ink/")) return path;
-  for (const prefix of HOST_SCOPED_PREFIXES) {
-    if (path === prefix || path.startsWith(prefix)) return path;
-  }
+  if (HOST_SCOPED_PREFIXES.some((prefix) => path.startsWith(prefix))) return path;
   const rest = path.slice("/api/ink/".length);
   return `/api/ink/p/${encodeURIComponent(trimmed)}/${rest}`;
 }
@@ -366,6 +359,7 @@ export interface InkEventsStreamHandle {
 export function openInkEventsStream(
   target: InkApiTarget | null | undefined,
   handlers: InkEventsStreamHandlers,
+  path = "/api/ink/events",
 ): InkEventsStreamHandle {
   const initialDelay = handlers.initialReconnectDelayMs ?? 1000;
   const maxDelay = handlers.maxReconnectDelayMs ?? 5000;
@@ -391,7 +385,7 @@ export function openInkEventsStream(
     const controller = new AbortController();
     activeController = controller;
     try {
-      const response = await inkFetch(target, "/api/ink/events", {
+      const response = await inkFetch(target, path, {
         method: "GET",
         cache: "no-store",
         headers: { Accept: "text/event-stream" },

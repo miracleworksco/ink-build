@@ -459,4 +459,57 @@ describe("DesktopApplicationMenu", () => {
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
     }),
   );
+
+  it.effect("unsubscribes its locale-change listener when the layer scope closes", () =>
+    Effect.gen(function* () {
+      const i18n = yield* Effect.promise(() => import("../i18n/messages.ts"));
+      let buildCount = 0;
+      const layerMenu = DesktopApplicationMenu.layer.pipe(
+        Layer.provideMerge(
+          Layer.succeed(ElectronMenu.ElectronMenu, {
+            pasteAndMatchStyle: Effect.void,
+            setApplicationMenu: () =>
+              Effect.sync(() => {
+                buildCount += 1;
+              }),
+            showContextMenu: () => Effect.succeedNone,
+            popupTemplate: () => Effect.void,
+          }),
+        ),
+        Layer.provideMerge(DesktopCustomFrontend.layer),
+        Layer.provideMerge(layerDesktopWindow(yield* Deferred.make<string>())),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(ElectronShell.layer),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(
+          ElectronWindow.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, environmentInput.platform)),
+          ),
+        ),
+        Layer.provideMerge(layerDesktopUpdates({})),
+        Layer.provideMerge(layerElectronDialog({})),
+        Layer.provideMerge(layerElectronApp),
+        Layer.provideMerge(
+          DesktopEnvironment.layer(environmentInput).pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
+          ),
+        ),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+          yield* menu.configure;
+        }).pipe(Effect.provide(layerMenu)),
+      );
+      const countAfterClose = buildCount;
+      assert.equal(countAfterClose, 1);
+
+      // Switching locale after the layer scope closed must not trigger a stale menu rebuild.
+      yield* i18n.applyLanguage("de").pipe(Effect.provide(layerElectronApp));
+      yield* i18n.applyLanguage("en").pipe(Effect.provide(layerElectronApp));
+      yield* Effect.yieldNow;
+      assert.equal(buildCount, countAfterClose);
+    }),
+  );
 });

@@ -4,9 +4,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 
 import { render } from "../../../test/render";
+import { SharedTooltipProvider } from "../../components/ui/shared-tooltip";
 import { Toggle } from "../../components/ui/toggle";
 import { InkMarkupControls } from "../InkMarkupOverlay";
 import { useInkMarkupStore } from "../inkMarkupStore";
+import { InkPrintPanel } from "../print/InkPrintPanel";
+import { useInkViewerStore } from "./viewerStore";
 import { InkTopbarToolsSlot } from "./inkTopbarSlot";
 
 /** The bar's right end as the app lays it out: the tools' slot, then a panel toggle. */
@@ -40,6 +43,9 @@ function TopBar({ width, selectedPart }: { width: number; selectedPart: string |
 describe("Viewer tools in the top bar", () => {
   it("sits Annotate and Section cut beside the panel toggles, styled like them, after a hairline", async () => {
     await page.viewport(1200, 600);
+    const initial = useInkViewerStore.getState();
+    using _viewer = { [Symbol.dispose]: () => useInkViewerStore.setState(initial) };
+    useInkViewerStore.setState({ open: true, sceneVisible: true });
     await using view = await render(
       <TopBar width={900} selectedPart="root/gimbal/yoke/tilt-motor" />,
     );
@@ -73,12 +79,14 @@ describe("Viewer tools in the top bar", () => {
     }
     expect(primary).not.toBeNull();
 
-    // Order along the bar: Annotate, Section cut, hairline, then the panel toggles.
+    // Section sits next to Explode, before the drawing tools and panel toggles.
+    const explode = view.getByRole("button", { name: "Explode" });
     const divider = slot.querySelector<HTMLElement>("[data-ink-topbar-divider]")!;
     const right = (element: Element) => element.getBoundingClientRect().right;
     const left = (element: Element) => element.getBoundingClientRect().left;
-    expect(right(annotate.element())).toBeLessThanOrEqual(left(section.element()));
-    expect(right(section.element())).toBeLessThanOrEqual(left(divider));
+    expect(right(explode.element())).toBeLessThanOrEqual(left(section.element()));
+    expect(right(section.element())).toBeLessThanOrEqual(left(annotate.element()));
+    expect(right(annotate.element())).toBeLessThanOrEqual(left(divider));
     expect(right(divider)).toBeLessThanOrEqual(left(panelToggle.element()));
     expect(divider.getBoundingClientRect().width).toBe(1);
 
@@ -111,5 +119,117 @@ describe("Viewer tools in the top bar", () => {
     // Labels drop to icons but keep their names.
     await expect.element(view.getByRole("button", { name: "Attach" })).toBeVisible();
     expect(toolbar.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
+  });
+
+  it("moves drawing tools below a phone header without losing inspection tools or keyboard focus", async () => {
+    const prior = [innerWidth, innerHeight] as const;
+    await page.viewport(480, 680);
+    await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(...prior) };
+    const initial = useInkViewerStore.getState();
+    using _cleanup = {
+      [Symbol.dispose]() {
+        useInkMarkupStore.getState().setActive(false);
+        useInkViewerStore.setState(initial);
+      },
+    };
+    useInkViewerStore.setState({ open: true, sceneVisible: true });
+    await using view = await render(<TopBar width={480} selectedPart={null} />);
+    const annotate = view.getByRole("button", { name: "Annotate", exact: true });
+    annotate.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const draw = view.getByRole("radio", { name: "Draw" });
+    await expect.element(draw).toHaveFocus();
+    const measure = view.getByRole("button", { name: "Measure" }).element().getBoundingClientRect();
+    expect(measure.left).toBeGreaterThan(0);
+    expect(draw.element().getBoundingClientRect().top).toBeGreaterThan(measure.bottom);
+    view.getByRole("button", { name: "Exit drawing" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(annotate).toHaveFocus();
+  });
+
+  it("keeps Print ghost-styled in themed headers and orders inspection tools before Print and Share", async () => {
+    await page.viewport(1200, 600);
+    const prevTheme = document.documentElement.dataset.themeId;
+    document.documentElement.dataset.themeId = "ink:orange";
+    const initial = useInkViewerStore.getState();
+    using _cleanup = {
+      [Symbol.dispose]() {
+        useInkViewerStore.setState(initial);
+        if (prevTheme === undefined) delete document.documentElement.dataset.themeId;
+        else document.documentElement.dataset.themeId = prevTheme;
+      },
+    };
+    useInkViewerStore.setState({
+      open: true,
+      sceneVisible: true,
+      engineState: {
+        file: "chopper.ink",
+        fileAbs: "/tmp/proj/chopper.ink",
+        bundleRevision: 1,
+        project: "/tmp/proj",
+        catalog: [],
+        checks: [],
+        overlays: [],
+      } as unknown as ReturnType<typeof useInkViewerStore.getState>["engineState"],
+    });
+    await using view = await render(
+      <SharedTooltipProvider>
+        <div data-chat-column="" style={{ position: "relative", width: 1000, height: 384 }}>
+          <header
+            data-chat-header=""
+            className="flex h-12 items-center justify-end px-3"
+            style={{ ["--toolbar-control" as string]: "rgb(255, 255, 255)" }}
+          >
+            <div data-workspace-titlebar-controls="" className="flex h-12 items-center gap-1">
+              <InkTopbarToolsSlot />
+              <Toggle variant="ghost" size="sm" aria-label="Toggle right panel">
+                <PanelRightIcon className="size-4" />
+              </Toggle>
+            </div>
+          </header>
+          <InkPrintPanel />
+          <InkMarkupControls
+            visible
+            selectedPart={null}
+            onAskAboutPart={() => undefined}
+            onClearSelection={() => undefined}
+            onFrameSelection={() => undefined}
+          />
+        </div>
+      </SharedTooltipProvider>,
+    );
+
+    const measure = view.getByRole("button", { name: "Measure" });
+    const explode = view.getByRole("button", { name: "Explode" });
+    const section = view.getByRole("button", { name: "Section cut" });
+    const annotate = view.getByRole("button", { name: "Annotate", exact: true });
+    const print = view.getByRole("button", { name: "Print" });
+    const share = view.getByRole("button", { name: "Share" });
+    const panelToggle = view.getByRole("button", { name: "Toggle right panel" });
+    const divider = document.querySelector<HTMLElement>("[data-ink-topbar-divider]")!;
+
+    await expect.element(print).toBeVisible();
+    await expect.element(share).toBeVisible();
+
+    // Print keeps ghost styling inside themed [data-chat-header] instead of picking up --toolbar-control.
+    expect(getComputedStyle(print.element()).backgroundColor).toBe(
+      getComputedStyle(panelToggle.element()).backgroundColor,
+    );
+    expect(getComputedStyle(print.element()).backgroundColor).not.toBe("rgb(255, 255, 255)");
+
+    // Inspection tools stay together, followed by Print, Share, hairline divider, and panel toggle.
+    const boxes = [
+      measure.element(),
+      explode.element(),
+      section.element(),
+      annotate.element(),
+      print.element(),
+      share.element(),
+      divider,
+      panelToggle.element(),
+    ].map((el) => el.getBoundingClientRect());
+    for (let i = 0; i + 1 < boxes.length; i++) {
+      expect(boxes[i]!.right).toBeLessThanOrEqual(boxes[i + 1]!.left + 0.5);
+    }
   });
 });

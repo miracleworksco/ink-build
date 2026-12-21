@@ -15,7 +15,7 @@ export async function sendInkFeedback(
   const { kind, subject, userRequested, expected, actual, workaround } = report;
   if (!validSubject(subject) || !validKind(kind)) return false;
   if (!userRequested && isDoNotTrackSet(process.env)) return false;
-  const response = await send("https://ink.build/api/v1/studio-feedback", {
+  const response = await send("https://inkbuild.com/api/v1/studio-feedback", {
     method: "POST",
     credentials: "omit",
     redirect: "error",

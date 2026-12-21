@@ -5,9 +5,10 @@ import { toastManager } from "../../components/ui/toast";
 import type { InkRequirementItem } from "../inkEvidence.logic";
 import type { InkCheckSummary } from "../InkModelCard";
 import type { InkOverlaySummary } from "../inkOverlays.logic";
-import type { ViewportHandle, WitnessOverlay } from "../vendor/ink-viewport.js";
+import type { WitnessOverlay } from "../vendor/ink-viewport.js";
 import { createInkStageActions, type PendingOverlayJob } from "./stageActions";
-import type { InkSseEventPayload, InkStageRefs } from "./types";
+import type { InkSseEventPayload } from "./types";
+import { makeStageRefs } from "./stageTestHelpers";
 import { useInkViewerStore } from "./viewerStore";
 
 const witness = (id: string, part: string): WitnessOverlay => ({
@@ -56,19 +57,7 @@ function stage({ knows, loaded = false }: { knows?: readonly string[]; loaded?: 
       focusInstances: vi.fn(() => true),
     },
   };
-  const refs = {
-    viewportRef: { current: viewport as unknown as ViewportHandle },
-    activeTargetRef: { current: null },
-    loadedBundleKeyRef: { current: loaded ? "inst-1:1" : null },
-    pushedOverlayKeyRef: { current: null },
-    flowVisualActiveRef: { current: false },
-    decodedOverlaysRef: { current: new Map() },
-    overlayPushGenerationRef: { current: 0 },
-    visualOverridesRef: { current: null },
-    jointOverridesRef: { current: new Map() },
-    playbackReplyRef: { current: null },
-    motionStopsRef: { current: null },
-  } satisfies InkStageRefs;
+  const refs = makeStageRefs(viewport, loaded ? "inst-1:1" : null);
   const pendingOverlayJobs = new Map<string, PendingOverlayJob>();
   const pointAt = vi.fn();
   const syncCamera = vi.fn();
