@@ -119,6 +119,7 @@ export function makeProjectScopedDispatcher(
     }
 
     if (method === "DELETE") {
+      if (subPath === "/params/sweep") return yield* e.handleDisarmSweep(handle, request);
       if (subPath === "/overlay") return yield* h.overlaysClear(handle, request);
       if (subPath.startsWith("/overlay/")) {
         return yield* h.overlayDelete(handle, request, overlayPrefix);

@@ -26,7 +26,7 @@ import type {
   OrderPacket,
   ProcurementUnavailable,
 } from "./inkProcurement.types";
-import { useInkViewerStore } from "./viewer/viewerStore";
+import { isSameOpenModel, useInkViewerStore } from "./viewer/viewerStore";
 
 type Load<T> =
   | { readonly status: "idle" }
@@ -92,6 +92,12 @@ interface InkProcurementStore {
   /** Loads whatever the order still lacks (BOM, catalog plan) so Parts opens on warm data. */
   readonly warm: () => void;
   readonly setRevision: (revision: number | null) => void;
+  /**
+   * The open model's revision is gone. Prices and vendor actions retire with it. An edit to the same
+   * model (`keepParts`) keeps its last parts list on screen, as loading, until the next BOM lands,
+   * so the Parts row and panel do not collapse and regrow on every save.
+   */
+  readonly retireRevision: (options: { readonly keepParts: boolean }) => void;
   readonly loadBom: () => Promise<void>;
   readonly loadShop: () => Promise<void>;
   /**
@@ -180,6 +186,16 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       exported: { status: "idle" },
     });
   };
+  /**
+   * No model revision to order from: drops any in-flight or shown parts and fetches nothing, since
+   * the engine may still answer for the model being left.
+   */
+  const dropOrder = () => {
+    bomSeq += 1;
+    planSeq += 1;
+    orderScope += 1;
+    set({ revision: null, partKey: null, bom: { status: "idle" }, ...FRESH_ORDER });
+  };
   /** Shows parts instantly from pre-warmed state; fetches only what is not already loaded. */
   const warm = () => {
     const { bom, plan, revision } = get();
@@ -217,13 +233,24 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     },
     warm,
 
+    retireRevision: ({ keepParts }) => {
+      const previous = keepParts ? bomReportOf(get().bom) : null;
+      if (!previous) return dropOrder();
+      bomSeq += 1;
+      planSeq += 1;
+      orderScope += 1;
+      set({ revision: null, bom: { status: "loading", previous }, ...FRESH_ORDER });
+    },
+
     setRevision: (revision) => {
       const current = get();
       if (revision === null) {
+        // A retired revision's parts list stays until the next revision answers; nothing loads it.
+        const retained = current.revision === null && current.bom.status === "loading";
         if (
           current.revision === null &&
-          current.partKey === null &&
-          current.bom.status === "idle" &&
+          (current.partKey === null || retained) &&
+          (current.bom.status === "idle" || retained) &&
           current.plan.status === "idle" &&
           current.live.status === "idle" &&
           !current.liveAgreed &&
@@ -231,12 +258,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         ) {
           return;
         }
-        // No model revision to order from: drop any in-flight or shown parts and fetch nothing,
-        // since the engine may still answer for the model being left.
-        bomSeq += 1;
-        planSeq += 1;
-        orderScope += 1;
-        return set({ revision: null, partKey: null, bom: { status: "idle" }, ...FRESH_ORDER });
+        return dropOrder();
       }
       if (current.revision === revision) return;
       planSeq += 1;
@@ -643,16 +665,30 @@ export function useInkRevisionSync(
 useInkViewerStore.subscribe((next, previous) => {
   const before = previous.engineState;
   const after = next.engineState;
+  const opening = Boolean(
+    next.openingModelPath && next.openingModelPath !== previous.openingModelPath,
+  );
   if (
-    (next.openingModelPath && next.openingModelPath !== previous.openingModelPath) ||
+    opening ||
+    before?.project !== after?.project ||
     before?.instanceId !== after?.instanceId ||
     (before?.fileAbs || before?.file) !== (after?.fileAbs || after?.file) ||
     before?.target !== after?.target ||
     before?.bundleRevision !== after?.bundleRevision ||
     before?.sourceFingerprint !== after?.sourceFingerprint ||
-    (isInkBuildReady(before) && !isInkBuildReady(after))
+    (isInkBuildReady(before) && !isInkBuildReady(after)) ||
+    // A rebuild that fails drops the parts it kept.
+    (before?.build?.state === "building" &&
+      after?.build?.state !== "building" &&
+      !isInkBuildReady(after))
   ) {
-    useInkProcurementStore.getState().setRevision(null);
+    // An edit keeps the last parts dimmed while it rebuilds; a failed build or another model drops them.
+    const keepParts =
+      !opening &&
+      isSameOpenModel(before, after) &&
+      after?.build?.state !== "failed" &&
+      after?.build?.state !== "empty";
+    useInkProcurementStore.getState().retireRevision({ keepParts });
   }
 });
 

@@ -147,6 +147,10 @@ export interface EngineStateDto {
   checksMeta: ChecksMetaDto | null;
   checksState: EvidenceState;
   declaredRequirements: DeclaredRequirementDto[];
+  /**
+   * Values given that the last load refused, dropped from `params`.
+   */
+  droppedParams?: DroppedParamDto[];
   engineProtocol: number;
   examples: CatalogEntryDto[];
   file: string | null;
@@ -161,6 +165,13 @@ export interface EngineStateDto {
   mcpUrl: string;
   modelName: string;
   overlays: OverlaySummary[];
+  /**
+   * Values the viewer gives the file's params (`POST /params`), canonical: the view is not the
+   * file's own. Absent: the file's values.
+   */
+  params?: {
+    [k: string]: number;
+  };
   partColors: {
     /**
      * @minItems 3
@@ -173,10 +184,24 @@ export interface EngineStateDto {
   refining: boolean;
   revision: number;
   selection: Selection | null;
+  /**
+   * The sweep the scene at `bundleRevision` was drawn with, preview or exact: its timeline is
+   * that sweep's, even while another open builds. Absent: the scene's timeline is the file's.
+   */
+  shownSweep?: SweepDto | null;
+  /**
+   * The scene shows the file's own values, asked and drawn: checks and mass describe only such
+   * a scene, so they wait (unavailable) while it previews others.
+   */
+  showsFile: boolean;
   slice: SlicePlane | null;
   sourceFingerprint: string | null;
   studies: StudyDto[];
   subsystems: SubsystemDto[];
+  /**
+   * A param swept as the timeline (`POST /params/sweep`): `t` and `timeSpan` are the sweep's.
+   */
+  sweep?: SweepDto | null;
   t: number;
   target: string | null;
   /**
@@ -264,6 +289,13 @@ export interface DeclaredRequirementDto {
   name: string;
   own: boolean;
   source?: string | null;
+}
+/**
+ * A value given a param that a load refused, and why.
+ */
+export interface DroppedParamDto {
+  name: string;
+  reason: string;
 }
 /**
  * The mass of the parts in focus (the whole model unless a subsystem is),
@@ -478,6 +510,20 @@ export interface Product {
    * window), by instance path: no part is one, and its mass is unknown.
    */
   undrawn?: string[];
+}
+/**
+ * A param swept as the timeline: at playhead `u` of `[0, 1]` it is `lo * (1 - u) + hi * u`, every
+ * other param as `params` gives it, and the file's own time held at `t`.
+ */
+export interface SweepDto {
+  hi: number;
+  lo: number;
+  name: string;
+  /**
+   * The viewer tab that armed it (`POST /params/sweep`'s `writer.tab`): only it may disarm it.
+   */
+  owner?: string | null;
+  t: number;
 }
 /**
  * A cut through the model: everything on the `normal` side of the plane

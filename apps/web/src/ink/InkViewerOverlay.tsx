@@ -48,6 +48,7 @@ import {
   useInkOverlayPush,
 } from "./viewer/overlayController";
 import { useInkJointsController } from "./viewer/useInkJointsController";
+import { useInkParamsController } from "./viewer/useInkParamsController";
 import { useInkMotionController } from "./viewer/useInkMotionController";
 import { useInkSectionCutController } from "./viewer/useInkSectionCutController";
 import { useInkExplodeController } from "./viewer/useInkExplodeController";
@@ -365,6 +366,7 @@ function InkStageWorldActive({
     engineBundleRevision,
     sceneRevision,
   });
+  useInkParamsController({ refs, target: activeTarget });
   useInkSectionCutController({ refs, sceneKey: poseSceneKey, sceneRevision });
   useInkExplodeController({ refs, sceneKey: poseSceneKey, sceneRevision });
 

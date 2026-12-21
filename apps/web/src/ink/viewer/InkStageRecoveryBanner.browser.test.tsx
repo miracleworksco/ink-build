@@ -44,16 +44,19 @@ function EngineBanner({
   status,
   startingForMs,
   onRetryViewport,
+  desktop = false,
 }: {
   readonly status: InkEngineStatusReply;
   readonly startingForMs: number;
   readonly onRetryViewport?: () => void;
+  readonly desktop?: boolean;
 }) {
   const copy = useViewportCopy();
   return (
     <InkStageRecoveryBanner
       covered={false}
-      recoveryNotice={engineRecoveryNotice(status, copy, startingForMs)}
+      desktop={desktop}
+      recoveryNotice={engineRecoveryNotice(status, copy, startingForMs, desktop)}
       stageError={null}
       onDismissNotice={() => undefined}
       onDismissError={() => undefined}
@@ -218,6 +221,30 @@ describe("Ink Build viewer recovery banner", () => {
     const get = view.getByRole("link", { name: "Get Ink Build" });
     expect(get.element().getAttribute("href")).toBe("https://inkbuild.com/download");
     expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
+    await expect.element(view.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
+  });
+
+  it("tells the desktop app its own engine was removed or blocked, and offers a reinstall", async () => {
+    await using view = await render(
+      <EngineBanner
+        desktop
+        status={{ available: false, bootState: "unavailable", viewerMissing: true }}
+        startingForMs={0}
+      />,
+    );
+    await expect
+      .element(view.getByText("Ink Build's engine is missing or was blocked"))
+      .toBeVisible();
+    await expect
+      .element(
+        view.getByText(
+          "Security software may have blocked or removed it. Reinstall Ink Build to restore it.",
+        ),
+      )
+      .toBeVisible();
+    expect(page.getByText("Ink isn't installed").elements()).toHaveLength(0);
+    const reinstall = view.getByRole("link", { name: "Reinstall Ink Build" });
+    expect(reinstall.element().getAttribute("href")).toBe("https://inkbuild.com/download");
     await expect.element(view.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
   });
 

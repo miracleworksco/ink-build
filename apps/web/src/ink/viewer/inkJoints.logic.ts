@@ -441,32 +441,47 @@ function formatNumber(value: number, decimals: number, fixedDecimals: boolean, g
   return format.format(value).replace("-", MINUS);
 }
 
-/** `42°` or `12.5°` for turns, `125 mm` for slides, at the slider step's precision. */
+/**
+ * What a control's numbers are in: its parameter's unit, null for a dimensionless stroke, or for
+ * a joint's own control deg (turn) or mm (slide).
+ */
+function jointValueUnit(joint: InkJointDescriptor): string | null {
+  if (joint.unit !== undefined) return joint.unit;
+  return joint.kind === "turn" ? "deg" : "mm";
+}
+
+/** `42°`, `125 mm`, `0.35` for a bare number, at `decimals` fixed places. */
+export function formatUnitValue(unit: string | null, value: number, decimals: number): string {
+  const text = formatNumber(value, decimals, true, false);
+  return unit === "deg" ? `${text}°` : unit ? `${text} ${unit}` : text;
+}
+
+/** `42°`, `125 mm`, `0.35` for a dimensionless stroke, at the slider step's precision. */
 export function formatJointValue(joint: InkJointDescriptor, value: number): string {
-  const text = formatNumber(value, decimalsForStep(jointSliderStep(joint)), true, false);
-  return joint.kind === "turn" ? `${text}°` : `${text} mm`;
+  return formatUnitValue(jointValueUnit(joint), value, decimalsForStep(jointSliderStep(joint)));
 }
 
 /** True for drives fast enough (60 RPM and up) that RPM reads better than degrees per second. */
 function jointSpeedInRpm(joint: InkJointDescriptor): boolean {
-  if (joint.kind !== "turn" || !joint.speedLimits) return false;
+  if (jointValueUnit(joint) !== "deg" || !joint.speedLimits) return false;
   return Math.max(Math.abs(joint.speedLimits[0]), Math.abs(joint.speedLimits[1])) >= 360;
 }
 
-/** `3,000 RPM` for fast drives, else `180 °/s` or `120 mm/s`, fine enough to show every step. */
+/** `3,000 RPM` for fast drives, else `180 °/s`, `120 mm/s` or `0.5/s`, fine enough to show every step. */
 export function formatJointSpeed(joint: InkJointDescriptor, speed: number): string {
   const rpm = jointSpeedInRpm(joint);
   const stepDecimals = decimalsForStep(jointSpeedStep(joint) / (rpm ? 6 : 1));
   const format = (n: number) =>
     formatNumber(n, Math.max(Math.abs(n) < 10 ? 1 : 0, stepDecimals), false, true);
   if (rpm) return `${format(speed / 6)} RPM`;
-  return joint.kind === "turn" ? `${format(speed)} °/s` : `${format(speed)} mm/s`;
+  const unit = jointValueUnit(joint);
+  return `${format(speed)}${unit === "deg" ? " °/s" : unit ? ` ${unit}/s` : "/s"}`;
 }
 
 const READOUT_SAMPLES = 128;
 
 /** The longest readout `format` gives anywhere in `[lo, hi]`, in characters. */
-function widestReadout(
+export function widestReadout(
   range: readonly [number, number] | null,
   extra: number,
   format: (n: number) => string,
@@ -667,6 +682,8 @@ function asJoint(value: unknown): InkJointDescriptor | null {
     typeof n === "number" && Number.isFinite(n) ? n : fallback;
   const base: InkJointDescriptor = {
     id: raw.id,
+    // A parameter control's own unit; anything else reads as the joint's deg or mm.
+    ...(raw.unit === null || (typeof raw.unit === "string" && raw.unit) ? { unit: raw.unit } : {}),
     name,
     label: typeof raw.label === "string" && raw.label.trim() ? raw.label : name,
     subsystem: typeof raw.subsystem === "string" && raw.subsystem ? raw.subsystem : null,

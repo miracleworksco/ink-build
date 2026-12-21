@@ -206,7 +206,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [Ink Build](https://ink.build).",
+    "Created in [Ink Build](https://inkbuild.com).",
     "",
   ].join("\n");
 }

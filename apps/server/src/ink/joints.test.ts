@@ -7,11 +7,12 @@ import {
   evaluateJointDriveExpr,
   type InkJointDescriptor,
 } from "@t3tools/shared/inkJoints";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { CliRun, RunCli } from "./inkUtil.ts";
 import {
   extractJointsFromCheckJson,
+  extractParamsFromCheckJson,
   humanizeJointName,
   makeJointsLoader,
   readJointsModelState,
@@ -1016,6 +1017,50 @@ describe("coupled mechanism controls", () => {
     expect(controls).toHaveLength(1);
     expect(controls[0]?.limits?.[0]).toBeCloseTo(-30, 4);
     expect(controls[0]?.limits?.[1]).toBeCloseTo(30, 4);
+    // Either way the crank turns one degree per degree of theta, so the slider reads in degrees.
+    expect(controls[0]?.unit).toBe("deg");
+  });
+
+  it.each([
+    // A normalized stroke posing a linkage has no unit of its own; `0.5` must not print `0.5°`.
+    { param: { name: "pose", value: 0 }, crank: "(* 90 pose)", unit: null },
+    // A declared unit wins, even over the primary joint's: a length that swings a hinge reads mm.
+    { param: { name: "pose", value: 0, unit: "mm" }, crank: "(* 90 pose)", unit: "mm" },
+    { param: { name: "pose", value: 0, unit: "s" }, crank: "(* 90 pose)", unit: "s" },
+    // `?` is the kernel's word for a quantity with no unit name.
+    { param: { name: "pose", value: 0, unit: "?" }, crank: "(* 90 pose)", unit: null },
+    // A nonlinear drive whose slope is one at the default is not one to one.
+    { param: { name: "pose", value: 0 }, crank: "(+ pose (* pose pose))", unit: null },
+  ])("reads a parameter control driving $crank in $unit", ({ param, crank, unit }) => {
+    const controls = extractJointsFromCheckJson({
+      ok: true,
+      params: [param],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("crank", "crank", {
+              joint: joint({ drive: crank, value: 0, params: ["pose"], limits: [-90, 90] }),
+            }),
+            body("slider", "slider", {
+              joint: joint({
+                kind: "slide",
+                axis: "x",
+                drive: "(* 40 pose)",
+                value: 0,
+                params: ["pose"],
+              }),
+            }),
+          ],
+          relations: [
+            { kind: "pin-in-slot", pair: ["crank", "slider"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(controls).toHaveLength(1);
+    expect(controls[0]?.id).toBe("root#pose");
+    expect(controls[0]?.unit).toBe(unit);
   });
 });
 
@@ -1273,6 +1318,132 @@ describe("coupled mechanism limits under adversarial drives", () => {
   });
 });
 
+describe("pose controls inside their parameter's declared limits", () => {
+  /** A `spin` param with limits -10..10, as `ink check` reports a pose-only driver. */
+  const spin = { name: "spin", default: 0, value: 0, unit: "deg", limits: [-10, 10], live: "pose" };
+  const lone = (fields: Record<string, unknown>, params: readonly unknown[] = [spin]) =>
+    extractJointsFromCheckJson({
+      ok: true,
+      params,
+      assemblies: [{ name: "root", instances: [body("dial", "p", { joint: joint(fields) })] }],
+    })[0];
+
+  it("holds an otherwise unrestricted turn to the values its driver may take", () => {
+    // Before: the guessed default range let it pose at 45 where the kernel refuses spin = 45.
+    expect(lone({ drive: "spin", value: 0, params: ["spin"] })).toMatchObject({
+      controlKind: "bounded",
+      limits: [-10, 10],
+    });
+    // In the joint's own values: a drive of twice the param reaches twice as far.
+    expect(lone({ drive: "(* 2 spin)", value: 0, params: ["spin"] })).toMatchObject({
+      limits: [-20, 20],
+    });
+    // Its own stops still narrow it further.
+    expect(lone({ drive: "spin", value: 0, params: ["spin"], limits: [-5, 30] })).toMatchObject({
+      limits: [-5, 10],
+    });
+    // Without declared limits it keeps the default range, as before.
+    expect(
+      lone({ drive: "spin", value: 0, params: ["spin"] }, [{ ...spin, limits: undefined }]),
+    ).toMatchObject({ limits: [-180, 180] });
+  });
+
+  it("turns a continuous drive with finite parameter limits into a bounded slider", () => {
+    // Spinning would carry `spin` past its limits within a turn.
+    expect(
+      lone({ drive: "spin", value: 0, params: ["spin"], speed_limits: [-90, 90] }),
+    ).toMatchObject({ controlKind: "bounded", limits: [-10, 10], defaultSpeed: 0 });
+    const [crank] = extractJointsFromCheckJson({
+      ok: true,
+      params: [spin],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("crank", "crank", {
+              joint: joint({ drive: "spin", value: 0, params: ["spin"], speed_limits: [-90, 90] }),
+            }),
+            body("idler", "idler", {
+              joint: joint({ drive: "(* -1 spin)", value: 0, params: ["spin"] }),
+            }),
+          ],
+          relations: [
+            { kind: "gear-mesh", pair: ["crank", "idler"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(crank).toMatchObject({ controlKind: "bounded", limits: [-10, 10] });
+  });
+
+  it("intersects a geared pair's travel with its driver's limits in parameter coordinates", () => {
+    // The idler turns at -2x and could go to +-90 on its own stops: spin must stay in -10..10.
+    const [pair] = extractJointsFromCheckJson({
+      ok: true,
+      params: [spin],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("pinion", "pinion", {
+              joint: joint({ drive: "spin", value: 0, params: ["spin"] }),
+            }),
+            body("idler", "idler", {
+              joint: joint({ drive: "(* -2 spin)", value: 0, params: ["spin"], limits: [-90, 90] }),
+            }),
+          ],
+          relations: [
+            { kind: "gear-mesh", pair: ["pinion", "idler"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(pair).toMatchObject({ controlKind: "bounded", limits: [-10, 10] });
+    // The idler's own stops narrow tighter than the param's when they bind first.
+    const [tight] = extractJointsFromCheckJson({
+      ok: true,
+      params: [spin],
+      assemblies: [
+        {
+          name: "root",
+          instances: [
+            body("pinion", "pinion", {
+              joint: joint({ drive: "spin", value: 0, params: ["spin"] }),
+            }),
+            body("idler", "idler", {
+              joint: joint({ drive: "(* -2 spin)", value: 0, params: ["spin"], limits: [-8, 8] }),
+            }),
+          ],
+          relations: [
+            { kind: "gear-mesh", pair: ["pinion", "idler"], clauses: [{ head: "couple" }] },
+          ],
+        },
+      ],
+    });
+    expect(tight?.limits).toEqual([-4, 4]);
+  });
+});
+
+describe("geometry parameters on the wire", () => {
+  it("carries canonical bounds, defaults and cases unrounded: only labels round", () => {
+    const third = 1 / 3;
+    const [fraction, narrow, picked] = extractParamsFromCheckJson({
+      params: [
+        { name: "gap", value: 0.5, limits: [third, 2 / 3], unit: "mm", live: "sweep" },
+        { name: "trim", value: 1 + 1e-12, limits: [1, 1 + 3e-12], unit: "mm", live: "sweep" },
+        { name: "ratio", value: third, cases: [third, 2 / 3, 1], live: "rebuild" },
+      ],
+    });
+    // Rounded to 0.333333333, the lower stop lay below the kernel's 1/3 and refused every sweep.
+    expect(fraction?.limits).toEqual([third, 2 / 3]);
+    expect(fraction!.limits[0]).toBeGreaterThanOrEqual(third);
+    // A very narrow range keeps both ends and its default apart.
+    expect([narrow?.defaultValue, narrow?.limits]).toEqual([1 + 1e-12, [1, 1 + 3e-12]]);
+    expect(narrow!.limits[1]).toBeGreaterThan(narrow!.limits[0]);
+    expect([picked?.defaultValue, picked?.cases]).toEqual([third, [third, 2 / 3, 1]]);
+  });
+});
+
 describe("readJointsModelState", () => {
   it("accepts only an absolute .ink file and reads target and bundle revision", () => {
     expect(
@@ -1355,6 +1526,75 @@ describe("makeJointsLoader", () => {
     expect(loader.cacheSize()).toBe(2);
   });
 
+  it("keys on the engine's source fingerprint, so a rebuild of unchanged sources reuses the check", async () => {
+    const f = fixture();
+    const loader = makeJointsLoader({ runCheck: f.runCheck });
+    const state = { fileAbs: f.fileAbs, target: null, bundleRevision: 3, sourceFingerprint: "aa" };
+    const first = await loader.load({ state, inkBin: "/bin/ink" });
+    expect(await loader.load({ state: { ...state, bundleRevision: 9 }, inkBin: "/bin/ink" })).toBe(
+      first,
+    );
+    expect(f.calls).toHaveLength(1);
+    await loader.load({ state: { ...state, sourceFingerprint: "bb" }, inkBin: "/bin/ink" });
+    expect(f.calls).toHaveLength(2);
+    expect(readJointsModelState({ fileAbs: f.fileAbs, sourceFingerprint: "cc" })).toMatchObject({
+      sourceFingerprint: "cc",
+    });
+  });
+
+  it("never caches a check that read a save newer than its fingerprint", async () => {
+    const f = fixture();
+    // The save lands after the engine reported fingerprint "aa" but before the check read the file.
+    let saves = 1;
+    const runCheck: RunCli = async (cli, args, options) => {
+      if (saves-- > 0) NodeFS.utimesSync(f.fileAbs, 1_000, 2_000_000);
+      return f.runCheck(cli, args, options);
+    };
+    const loader = makeJointsLoader({ runCheck });
+    const state = { fileAbs: f.fileAbs, target: null, bundleRevision: 3, sourceFingerprint: "aa" };
+    await loader.load({ state, inkBin: "/bin/ink" });
+    await vi.waitFor(() => expect(loader.cacheSize()).toBe(0));
+    // Asked again for "aa", it checks afresh; with nothing saved meanwhile, that answer stays.
+    await loader.load({ state, inkBin: "/bin/ink" });
+    expect(f.calls).toHaveLength(2);
+    await loader.load({ state, inkBin: "/bin/ink" });
+    expect(f.calls).toHaveLength(2);
+  });
+
+  it("stops a check once every request waiting on it has gone, and runs it afresh next time", async () => {
+    const f = fixture();
+    const signals: AbortSignal[] = [];
+    let finish: (() => void) | null = null;
+    const runCheck: RunCli = (_cli, _args, options) =>
+      new Promise((resolve) => {
+        signals.push(options.signal!);
+        finish = () => resolve(okRun(SHOOTER_CHECK));
+        options.signal!.addEventListener("abort", () =>
+          resolve({ code: null, stdout: "", stderr: "", timedOut: false }),
+        );
+      });
+    const loader = makeJointsLoader({ runCheck });
+    const state = { fileAbs: f.fileAbs, target: null, bundleRevision: 1, sourceFingerprint: "aa" };
+    const a = new AbortController();
+    const b = new AbortController();
+    const first = loader.load({ state, inkBin: "/bin/ink", signal: a.signal });
+    const second = loader.load({ state, inkBin: "/bin/ink", signal: b.signal });
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    a.abort();
+    expect(signals[0]!.aborted).toBe(false);
+    b.abort();
+    expect(signals[0]!.aborted).toBe(true);
+    expect((await first).ok).toBe(false);
+    expect((await second).ok).toBe(false);
+    expect(loader.cacheSize()).toBe(0);
+
+    const again = loader.load({ state, inkBin: "/bin/ink", signal: new AbortController().signal });
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    finish!();
+    expect((await again).ok).toBe(true);
+    expect(loader.cacheSize()).toBe(1);
+  });
+
   it("answers an empty success when no model is open", async () => {
     const f = fixture();
     const loader = makeJointsLoader({ runCheck: f.runCheck });
@@ -1413,5 +1653,248 @@ describe("makeJointsLoader", () => {
     f.setNext(okRun(SHOOTER_CHECK));
     expect((await loader.load({ state, inkBin: "/bin/ink" })).ok).toBe(true);
     expect(f.calls).toHaveLength(4);
+  });
+});
+
+/**
+ * Top-level params as `ink check` classes them for the viewer (`live`), with `lift` driving the
+ * `arm` slide as well as shapes, so it reaches both a joint and geometry.
+ */
+const LIVE_PARAMS_CHECK = {
+  ok: true,
+  params: [
+    {
+      name: "wall",
+      default: 2,
+      value: 2,
+      unit: "mm",
+      limits: [1.2, 4],
+      live: "sweep",
+      source: { file: "/m/live.ink", line: 2, col: 13, text: "2mm" },
+    },
+    { name: "spin", default: 30, value: 30, unit: "deg", live: "pose" },
+    { name: "n", default: 2, value: 2, live: "rebuild", live_why: "/m/live.ink:9:3: (range n)" },
+    { name: "gap", default: 1, value: 1, unit: "mm", live: "claims" },
+    { name: "tag", default: "Ada", value: "Ada", live: "rebuild", live_why: "a text param" },
+    { name: "lift", default: 40, value: 40, unit: "mm", tol: [39, 41], live: "sweep" },
+    { name: "tilt", default: 15, value: 15, unit: "deg", live: "sweep" },
+    // Kestrel's "follow the cycle" stroke: unitless, whole default, yet a continuous sweep.
+    { name: "extend", default: -1, value: -1, live: "sweep" },
+    {
+      name: "zero",
+      default: 0,
+      value: 0,
+      unit: "mm",
+      live: "rebuild",
+      live_why: "a solve reads it",
+    },
+    { name: "mode", default: 0, value: 0, cases: [0, 1, 2], live: "rebuild", live_why: "x" },
+    {
+      name: "given",
+      default: 3,
+      value: 5,
+      unit: "mm",
+      written: 3,
+      set_at: "/m/outer.ink:4:3",
+      live: "rebuild",
+    },
+    { name: "density", default: null, value: null, derived: "measured where a mass is read" },
+    // A kernel from before live classes: no slider, as before.
+    { name: "legacy", default: 3, value: 3, unit: "mm" },
+  ],
+  assemblies: [
+    {
+      name: "root",
+      instances: [
+        body("arm", "p", {
+          joint: joint({ kind: "slide", drive: "lift", value: 40, params: ["lift"] }),
+        }),
+        body("wrist", "p", { joint: joint({ drive: "spin", value: 30, params: ["spin"] }) }),
+      ],
+    },
+  ],
+};
+
+describe("extractParamsFromCheckJson", () => {
+  it("gives sweep and rebuild params sliders and leaves pose, claims, text, given and measured ones out", () => {
+    const params = extractParamsFromCheckJson(LIVE_PARAMS_CHECK);
+    expect(params.map((p) => [p.name, p.live])).toEqual([
+      ["wall", "sweep"],
+      ["n", "rebuild"],
+      ["lift", "sweep"],
+      ["tilt", "sweep"],
+      ["extend", "sweep"],
+      ["zero", "rebuild"],
+      ["mode", "rebuild"],
+    ]);
+    const byName = new Map(params.map((p) => [p.name, p]));
+    expect(byName.get("wall")).toEqual({
+      name: "wall",
+      label: "Wall",
+      unit: "mm",
+      defaultValue: 2,
+      limits: [1.2, 4],
+      limitsDeclared: true,
+      step: 0.005,
+      live: "sweep",
+      source: { file: "/m/live.ink", line: 2, col: 13, text: "2mm" },
+    });
+    // A count moves in whole steps and says where it was read at load.
+    expect(byName.get("n")).toMatchObject({
+      unit: null,
+      limits: [0, 4],
+      limitsDeclared: false,
+      step: 1,
+      why: "/m/live.ink:9:3: (range n)",
+    });
+    expect(byName.get("n")).not.toHaveProperty("source");
+  });
+
+  it("derives a range around the file's value when none is declared", () => {
+    const byName = new Map(extractParamsFromCheckJson(LIVE_PARAMS_CHECK).map((p) => [p.name, p]));
+    // Zero to twice a length, stretched over its tolerance band.
+    expect(byName.get("lift")).toMatchObject({ limits: [0, 80], step: 0.2 });
+    // An angle turns a whole revolution.
+    expect(byName.get("tilt")).toMatchObject({ limits: [-180, 180], step: 0.5 });
+    // A negative stroke reaches twice as far the other way, in fine steps: it sweeps smoothly.
+    expect(byName.get("extend")).toMatchObject({ limits: [-2, 0], step: 0.005, unit: null });
+    expect(byName.get("zero")).toMatchObject({ limits: [-1, 1], step: 0.005 });
+    // Cases widen the range and become the control.
+    expect(byName.get("mode")).toMatchObject({ limits: [-1, 2], step: 1, cases: [0, 1, 2] });
+    // A declared range always holds the file's value.
+    const [outside] = extractParamsFromCheckJson({
+      params: [{ name: "w", value: 5, unit: "mm", limits: [1, 4], live: "sweep" }],
+    });
+    expect(outside).toMatchObject({ limits: [1, 5], limitsDeclared: true });
+    // Only a rebuild says why; a sweep's site is not a reason.
+    expect(
+      extractParamsFromCheckJson({
+        params: [{ name: "w", value: 2, live: "sweep", live_why: "ignored" }],
+      })[0],
+    ).not.toHaveProperty("why");
+  });
+
+  it("ignores malformed input", () => {
+    expect(extractParamsFromCheckJson(null)).toEqual([]);
+    expect(extractParamsFromCheckJson({ params: "nope" })).toEqual([]);
+    expect(
+      extractParamsFromCheckJson({
+        params: [
+          null,
+          { value: 1, live: "sweep" },
+          { name: "", value: 1, live: "sweep" },
+          { name: "nan", value: Number.NaN, live: "sweep" },
+          { name: "odd", value: 1, live: "teleport" },
+          { name: "twice", value: 1, live: "sweep", limits: [3, 2], source: { file: "/x" } },
+          { name: "twice", value: 9, live: "rebuild" },
+        ],
+      }),
+    ).toEqual([
+      {
+        name: "twice",
+        label: "Twice",
+        unit: null,
+        defaultValue: 1,
+        limits: [0, 2],
+        limitsDeclared: false,
+        step: 0.005,
+        live: "sweep",
+      },
+    ]);
+  });
+});
+
+describe("extractParamsFromCheckJson targets", () => {
+  // As `ink check --load` names them: each sweep or pose param, the targets whose drawing it moves.
+  const TARGETED_CHECK = {
+    params: [
+      { name: "a-wall", value: 2, limits: [1, 4], live: "sweep", targets: ["plate", "a"] },
+      { name: "b-wall", value: 2, limits: [1, 4], live: "sweep", targets: ["block", "b"] },
+      { name: "b-lift", value: 0, live: "sweep", targets: ["b"] },
+      { name: "idle", value: 1, live: "sweep", targets: [] },
+      // A rebuild, or a kernel from before `targets`, names none: it keeps its slider everywhere.
+      { name: "n", value: 3, live: "rebuild" },
+      { name: "legacy", value: 5, unit: "mm", live: "sweep" },
+    ],
+  };
+  const names = (target: string | null) =>
+    extractParamsFromCheckJson(TARGETED_CHECK, new Map(), target).map((p) => p.name);
+
+  it("offers a slider only for what moves the viewed target", () => {
+    expect(names("a")).toEqual(["a-wall", "n", "legacy"]);
+    expect(names("b")).toEqual(["b-wall", "b-lift", "n", "legacy"]);
+    expect(names("block")).toEqual(["b-wall", "n", "legacy"]);
+  });
+
+  it("filters nothing when no target is in view", () => {
+    const all = ["a-wall", "b-wall", "b-lift", "idle", "n", "legacy"];
+    expect(names(null)).toEqual(all);
+    expect(extractParamsFromCheckJson(TARGETED_CHECK).map((p) => p.name)).toEqual(all);
+  });
+
+  it("filters by the target the engine is showing", async () => {
+    const dir = makeTempDir();
+    const fileAbs = NodePath.join(dir, "two.ink");
+    NodeFS.writeFileSync(fileAbs, "(assembly a)\n(assembly b)\n", "utf8");
+    const loader = makeJointsLoader({
+      runCheck: async () => ({
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          assemblies: [{ name: "a" }, { name: "b" }],
+          ...TARGETED_CHECK,
+        }),
+        stderr: "",
+        timedOut: false,
+      }),
+    });
+    const load = async (target: string | null) =>
+      (
+        await loader.load({ state: { fileAbs, target, bundleRevision: 1 }, inkBin: "/bin/ink" })
+      ).params?.map((p) => p.name);
+    expect(await load("b")).toEqual(["b-wall", "b-lift", "n", "legacy"]);
+    expect(await load("a")).toEqual(["a-wall", "n", "legacy"]);
+    expect(await load(null)).toEqual(["a-wall", "b-wall", "b-lift", "idle", "n", "legacy"]);
+  });
+});
+
+describe("makeJointsLoader params", () => {
+  it("answers geometry params beside the joints, linking each to the joints it also poses", async () => {
+    const dir = makeTempDir();
+    const fileAbs = NodePath.join(dir, "live.ink");
+    NodeFS.writeFileSync(fileAbs, "(assembly root)\n", "utf8");
+    const runs: Array<readonly string[]> = [];
+    const loader = makeJointsLoader({
+      runCheck: async (_cli, args) => {
+        runs.push(args);
+        return { code: 0, stdout: JSON.stringify(LIVE_PARAMS_CHECK), stderr: "", timedOut: false };
+      },
+    });
+    const answer = await loader.load({
+      state: { fileAbs, target: null, bundleRevision: 2 },
+      inkBin: "/bin/ink",
+    });
+    expect(runs).toEqual([["check", fileAbs, "--load", "--imports"]]);
+    // A pose-only param stays a joint control; `lift` keeps its joint row and its slider.
+    expect(answer.joints.map((j) => j.id)).toEqual(["root/arm", "root/wrist"]);
+    const params = new Map(answer.params!.map((p) => [p.name, p]));
+    expect(params.get("lift")?.joints).toEqual(["root/arm"]);
+    expect(params.get("wall")).not.toHaveProperty("joints");
+    expect(params.has("spin")).toBe(false);
+
+    // A kernel that classes no params answers exactly as before.
+    const legacy = makeJointsLoader({
+      runCheck: async () => ({
+        code: 0,
+        stdout: JSON.stringify(SHOOTER_CHECK),
+        stderr: "",
+        timedOut: false,
+      }),
+    });
+    const before = await legacy.load({
+      state: { fileAbs, target: "root", bundleRevision: 3 },
+      inkBin: "/bin/ink",
+    });
+    expect(before).not.toHaveProperty("params");
   });
 });

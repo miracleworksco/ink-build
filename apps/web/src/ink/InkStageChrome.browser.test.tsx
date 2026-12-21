@@ -374,7 +374,7 @@ describe("Ink Build viewer chrome", () => {
     }
   });
 
-  it("keeps the weight through a pause or scrub and drops it for an edit or another model", async () => {
+  it("keeps the weight through a pause or scrub, dims it through an edit, and drops it for another model", async () => {
     using _server = stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(new Response("{}", { status: 503 }))),
@@ -424,12 +424,15 @@ describe("Ink Build viewer chrome", () => {
       await expect.element(weight("1.3 kg")).toBeVisible();
       expect(weight("1.25 kg").elements()).toHaveLength(0);
 
-      // An edit is a new build: its weight is unknown until the engine answers.
+      // An edit is a new build: the last weight stays, dimmed, until the engine answers for it.
+      expect(document.querySelector("[data-ink-mass-stale]")).toBeNull();
       viewer.setEngineState(scene({ ...unweighed("weighing"), bundleRevision: 3 }));
-      await expect.poll(() => overview("Gimbal")).toBe("Gimbal");
-      expect(weight("1.3 kg").elements()).toHaveLength(0);
+      await expect.poll(() => document.querySelector("[data-ink-mass-stale]")).not.toBeNull();
+      expect(overview("Gimbal")).toBe("Gimbal1.3 kg");
       viewer.setEngineState(scene({ ...weighed(900), bundleRevision: 3 }));
       await expect.element(weight("900 g")).toBeVisible();
+      expect(weight("1.3 kg").elements()).toHaveLength(0);
+      expect(document.querySelector("[data-ink-mass-stale]")).toBeNull();
 
       // Another model can land on the same revision number and must not borrow this weight.
       const other = { fileAbs: "/work/gimbal/other.ink", modelName: "Other", bundleRevision: 3 };

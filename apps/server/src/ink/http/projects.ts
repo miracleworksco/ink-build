@@ -26,7 +26,8 @@ import {
   summarizeProject,
 } from "../projectsHome.ts";
 import {
-  appImageStarterExamples,
+  bundledInkRoots,
+  bundledStarterExamples,
   copyExampleToProject,
   createProjectFolder,
   defaultProjectsParent,
@@ -80,9 +81,10 @@ export function collectStartupThumbnailModels(input: {
       near: input.near,
       inkCli: input.inkCli,
       homeDir: input.homeDir,
+      packaged: bundledInkRoots(env).length > 0,
     }),
   });
-  for (const example of appImageStarterExamples(examples, input.stateDir, env)) {
+  for (const example of bundledStarterExamples(examples, input.stateDir, env)) {
     push(example.modelPath);
   }
   return models;
@@ -106,9 +108,13 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
         near: [status.project, config.cwd],
         inkCli: status.inkCli,
         homeDir,
+        packaged: bundledInkRoots(process.env).length > 0,
       }),
     });
   });
+
+  /** Each example's model as Home last listed it: bundled ones as copies outside the installed app. */
+  const listedModels = new Map<string, string>();
 
   const reveal = Effect.fn("ink.http.reveal")(function* (body: unknown) {
     const parsed = parseRevealPath(body);
@@ -222,19 +228,34 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
       "/api/ink/examples",
       homeHandler(auth, null, () =>
         starterExamples().pipe(
-          Effect.map((sources) => {
+          Effect.flatMap((sources) => {
+            const skipped: string[] = [];
             let examples;
             try {
-              examples = appImageStarterExamples(sources, config.stateDir, process.env);
+              examples = bundledStarterExamples(sources, config.stateDir, process.env, undefined, {
+                skipped: (example, error) =>
+                  skipped.push(`${example.id}: ${formatInkError(error)}`),
+              });
             } catch (error) {
-              return bridgeFailure(500, formatInkError(error));
+              return Effect.succeed(bridgeFailure(500, formatInkError(error)));
+            }
+            for (const example of examples) {
+              rememberBounded(listedModels, example.id, example.modelPath, 1024);
             }
             prewarmThumbnails(
               examples.map((example) => homeModel(example.dirPath, example.modelPath)),
             );
             // A source build without Ink has no starters and no viewer; Home says how to get both.
             const viewerMissing = viewerEngineMissing(engine.status());
-            return { status: 200, body: { examples, viewerMissing } };
+            const answer = { status: 200, body: { examples, viewerMissing } };
+            return skipped.length === 0
+              ? Effect.succeed(answer)
+              : Effect.as(
+                  Effect.logWarning("Left out bundled examples that could not be copied", {
+                    skipped,
+                  }),
+                  answer,
+                );
           }),
         ),
       ),
@@ -308,7 +329,9 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
               ? examples.find((candidate) => candidate.id === exampleId)
               : undefined;
             if (targetModel && sourceExample) {
-              thumbnails.seedLatest(targetModel, sourceExample.modelPath);
+              // Home rendered the listed copy of a bundled example, so its card is the one to reuse.
+              const listed = listedModels.get(sourceExample.id) ?? sourceExample.modelPath;
+              thumbnails.seedLatest(targetModel, listed);
             }
             if (targetModel) prewarmThumbnails([targetModel], true);
           }

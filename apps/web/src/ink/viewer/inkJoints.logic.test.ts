@@ -521,6 +521,30 @@ describe("drives and readouts", () => {
     expect(formatJointSpeed(LIFT, 120)).toBe("120 mm/s");
   });
 
+  it("reads a parameter control in the parameter's unit, not its primary joint's", () => {
+    // A normalized 0..1 stroke posing a hinge linkage was printed as `0.35°`.
+    const stroke = joint({ id: "root#pose", unit: null, limits: [0, 1] });
+    expect(formatJointValue(stroke, 0.35)).toBe("0.35");
+    expect(formatJointValue(stroke, -0.5)).toBe("\u22120.50");
+    // A crank angle driving a piston slide reads in degrees, a length on a hinge in mm.
+    const crank = joint({ id: "root#crank", kind: "slide", unit: "deg", limits: [0, 360] });
+    expect(formatJointValue(crank, 90)).toBe("90°");
+    const reach = joint({ id: "root#reach", kind: "turn", unit: "mm", limits: [0, 50] });
+    expect(formatJointValue(reach, 12.5)).toBe("12.5 mm");
+    expect(formatJointValue(joint({ id: "root#dwell", unit: "s", limits: [0, 2] }), 0.5)).toBe(
+      "0.50 s",
+    );
+    // Speeds follow: RPM only for degrees, a stroke per second for a dimensionless drive.
+    const fast = { controlKind: "continuous", limits: null, speedLimits: [0, 3600] } as const;
+    expect(formatJointSpeed(joint({ id: "a", kind: "slide", unit: "deg", ...fast }), 720)).toBe(
+      "120 RPM",
+    );
+    expect(formatJointSpeed(joint({ id: "b", unit: "mm", ...fast }), 720)).toBe("720 mm/s");
+    const cycle = joint({ id: "c", unit: null, ...fast, speedLimits: [-2, 2] });
+    expect(formatJointSpeed(cycle, 0.5)).toBe("0.5/s");
+    expect(jointReadoutMinCh(stroke)).toBe("0.00".length);
+  });
+
   it("steps drive speeds in units the readout shows, so every arrow press moves it", () => {
     expect(jointSpeedStep(flywheel)).toBe(6);
     expect(formatJointSpeed(flywheel, 18_000 + jointSpeedStep(flywheel))).toBe("3,001 RPM");
@@ -618,6 +642,17 @@ describe("parseJointsResponse", () => {
     expect(parsed.map((entry) => entry.id)).toEqual(["lift"]);
     expect(parsed[0]?.label).toBe("lift");
     expect(parseJointsResponse({ ok: false, joints: [LIFT] })).toEqual([]);
+    // A parameter's unit survives, a dimensionless stroke stays null, junk falls back to the joint's.
+    const units = parseJointsResponse({
+      ok: true,
+      joints: [
+        { ...LIFT, id: "a", unit: "deg" },
+        { ...LIFT, id: "b", unit: null },
+        { ...LIFT, id: "c", unit: 7 },
+      ],
+    });
+    expect(units.map((entry) => entry.unit)).toEqual(["deg", null, undefined]);
+    expect(units.map((entry) => formatJointValue(entry, 5))).toEqual(["5°", "5", "5 mm"]);
     expect(parseJointsResponse(null)).toEqual([]);
   });
 
@@ -672,6 +707,23 @@ describe("demo routine handoff", () => {
     store.setJointsForScene(null, []);
     store.setMotionScene("scene", [0, 2], 0);
     store.setJointsForScene("model", [LIFT, flywheel]);
+  });
+
+  it("leaves the store alone while a drag stays pinned at a stop, so the viewport is not re-posed", () => {
+    const store = useInkViewerStore.getState();
+    store.setJointValue("lift", 900);
+    store.setJointSpeed("flywheel", 9_000);
+    const pinned = useInkViewerStore.getState();
+    store.setJointValue("lift", 700);
+    store.setJointValue("lift", 500);
+    store.setJointSpeed("flywheel", 4_000);
+    expect(useInkViewerStore.getState()).toBe(pinned);
+    // A repeated value still pauses a playing routine.
+    store.toggleMotionPlaying();
+    store.setJointValue("lift", 500);
+    const paused = useInkViewerStore.getState();
+    expect(paused.motion.playing).toBe(false);
+    expect(paused.jointValues.lift).toBe(500);
   });
 
   it("pauses the routine when a joint moves, and takes the pose back when it plays", () => {

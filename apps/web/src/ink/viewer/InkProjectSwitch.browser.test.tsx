@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { page } from "vite-plus/test/browser";
 
-import { fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { toastManager } from "../../components/ui/toast";
 import type { InkApiTarget, InkEventsStreamHandlers } from "../inkApi";
 import { InkStageWorldSession } from "../InkViewerOverlay";
@@ -75,6 +75,10 @@ const engine = vi.hoisted(() => ({
     | ((url: string) => Promise<{ ok: boolean; status: number; body: Record<string, unknown> }>),
   /** Optional decoded overlay returned when `/api/ink/overlay/*` is fetched. */
   decodedOverlay: null as SimOverlay | null,
+  /** When set, answers any JSON request it returns a reply for. */
+  jsonReply: null as
+    | null
+    | ((url: string) => Promise<{ ok: boolean; status: number; body: object }> | null),
 }));
 
 vi.mock("../inkApi", async (importOriginal) => ({
@@ -90,6 +94,8 @@ vi.mock("../inkApi", async (importOriginal) => ({
     target: InkApiTarget | null,
   ) => {
     engine.requests.push({ url, body, target });
+    const scripted = engine.jsonReply?.(url);
+    if (scripted) return scripted;
     if (url === "/api/ink/select" && engine.selectReply) return engine.selectReply();
     if (url === "/api/ink/open" && engine.heldOpens) {
       let answer: (ok: boolean) => void = () => undefined;
@@ -296,6 +302,12 @@ function posted(url: string) {
   return engine.requests.filter((request) => request.url === url);
 }
 
+/** A slider write's own fields, without who wrote it and against what. */
+function bareWrite(body: unknown) {
+  const { writer: _writer, expect: _expect, ...rest } = (body ?? {}) as Record<string, unknown>;
+  return rest;
+}
+
 function canvasShown(): boolean {
   const canvas = document.querySelector("canvas");
   return canvas !== null && !canvas.parentElement!.classList.contains("invisible");
@@ -329,13 +341,59 @@ function emitCamera(stream: FakeStream, command: Omit<InkSseEventPayload, "type"
 }
 
 /** Boots Limestone and puts its model on screen with the stage open. */
-async function openLimestoneScene() {
+async function openLimestoneScene(prepare?: (viewport: ViewportHandle) => void) {
   await waitForStage(1, 1);
+  prepare?.(engine.viewports[0]!);
   emitState(lastStream(), LIMESTONE_BUILT);
   await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
   engine.bundles[0]!.resolve(4);
   await vi.waitFor(() => expect(canvasShown()).toBe(true));
   useInkViewerStore.getState().setOpen(true);
+}
+
+/**
+ * Gives `viewport` instance paths per revision, and a manifest placing each instance: every path
+ * sits at the origin unless `placed[revision][path]` moves it along x.
+ */
+function fakeScenes(
+  viewport: ViewportHandle,
+  scenes: Record<number, string[]>,
+  placed: Record<number, Record<string, number>> = {},
+) {
+  const paths = () => scenes[viewport.bundleRevision ?? 4] ?? [];
+  Object.assign(viewport.player, {
+    getInstancePaths: paths,
+    getSelectedInstances: () => [],
+    matchParts: (query: string) => paths().flatMap((path, i) => (path === query ? [i] : [])),
+    getLoadedBundle: () => {
+      const revision = viewport.bundleRevision ?? 4;
+      const x = placed[revision] ?? {};
+      return {
+        revision,
+        bundle: {
+          manifest: {
+            instances: paths().map((path) => ({
+              path,
+              body: 0,
+              xf: [1, 0, 0, 0, 1, 0, 0, 0, 1, x[path] ?? 0, 0, 0],
+            })),
+            bodies: [{ bounds_lo: [0, 0, 0], bounds_hi: [1, 1, 1] }],
+          },
+        },
+      };
+    },
+  });
+  Object.assign(viewport, { selectInstances: vi.fn() });
+}
+
+/** The overrides the viewport draws now: the last of `setPartOverrides` and `clearPartOverrides`. */
+function drawnOverrides(viewport: ViewportHandle): Map<number, Record<string, unknown>> {
+  const set = vi.mocked(viewport.setPartOverrides).mock;
+  const clear = vi.mocked(viewport.clearPartOverrides).mock;
+  const setAt = set.invocationCallOrder.at(-1) ?? -1;
+  const clearAt = clear.invocationCallOrder.at(-1) ?? -1;
+  if (setAt < clearAt || setAt < 0) return new Map();
+  return set.lastCall![0] as Map<number, Record<string, unknown>>;
 }
 
 function stage(session: typeof LIMESTONE, covered = false) {
@@ -385,6 +443,7 @@ function freshEngine(): Disposable {
   engine.selectReply = null;
   engine.overlayPostResponse = null;
   engine.decodedOverlay = null;
+  engine.jsonReply = null;
   // The stage checks for WebGPU before booting; the viewport itself is scripted.
   const fakedGpu = !("gpu" in navigator);
   if (fakedGpu) Object.defineProperty(navigator, "gpu", { value: {}, configurable: true });
@@ -1892,6 +1951,280 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     emitState(lastStream(), { ...built, bundleRevision: 6, build: { state: "building" } });
     await vi.waitFor(() => expect(canvasShown()).toBe(false));
     expect(engine.bundles).toHaveLength(2);
+    // The engine's own preview of the model it is building is that model's, seen built or not.
+    emitState(lastStream(), {
+      ...built,
+      bundleRevision: 7,
+      refining: true,
+      build: { state: "building" },
+    });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    engine.bundles[2]!.resolve(7);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+  });
+
+  it("keeps the model and its camera on screen while the same file rebuilds", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await openLimestoneScene();
+    const viewport = engine.viewports[0]!;
+    const fits = modelFits(viewport);
+    const homes = vi.mocked(viewport.resetHome).mock.calls.length;
+
+    // A quick edit: the last good version stays up under a quiet pill, never the blocking card.
+    emitState(lastStream(), { ...LIMESTONE_BUILT, build: { state: "building" } });
+    await expect.element(page.getByText("Rebuilding…")).toBeVisible();
+    expect(document.querySelector('[data-ink-loading-bar="blocking"]')).toBeNull();
+    expect(canvasShown()).toBe(true);
+
+    // A slow one: the engine publishes a coarse preview of the edit while the exact build runs.
+    emitState(lastStream(), {
+      ...LIMESTONE_BUILT,
+      bundleRevision: 5,
+      refining: true,
+      build: { state: "building" },
+    });
+    expect(canvasShown()).toBe(true);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    expect(engine.bundles[1]!.path).toBe("/api/ink/bundle?base=4&keep_motion=1");
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    expect(viewport.load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: true,
+      revision: 5,
+    });
+    expect(canvasShown()).toBe(true);
+    await expect.element(page.getByText("Refining detail…")).toBeVisible();
+
+    // The exact build replaces the preview from the same view.
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 6 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    engine.bundles[2]!.resolve(6);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(6));
+    expect(viewport.load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: true,
+      revision: 6,
+    });
+    expect(canvasShown()).toBe(true);
+    expect(modelFits(viewport)).toBe(fits);
+    expect(vi.mocked(viewport.resetHome).mock.calls.length).toBe(homes);
+    await vi.waitFor(() => expect(document.querySelector("[data-ink-loading-bar]")).toBeNull());
+
+    // Another model building over this scene still never shows it.
+    emitState(lastStream(), {
+      ...LIMESTONE_BUILT,
+      file: "arm.ink",
+      fileAbs: `${LIMESTONE_ROOT}/arm.ink`,
+      bundleRevision: 7,
+      build: { state: "building" },
+    });
+    await vi.waitFor(() => expect(canvasShown()).toBe(false));
+    expect(engine.bundles).toHaveLength(3);
+  });
+
+  it("carries Measure, hidden parts, isolation and a multi-selection across a same-file revision", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    // Revision 5 adds a part ahead of the rest; revision 6 deletes root/c.
+    await openLimestoneScene((viewport) =>
+      fakeScenes(viewport, {
+        4: ["root/arm", "root/b", "root/c"],
+        5: ["root/new", "root/arm", "root/b", "root/c"],
+        6: ["root/new", "root/arm", "root/b"],
+        7: ["arm/a", "arm/b", "arm/c"],
+      }),
+    );
+    const viewport = engine.viewports[0]!;
+    const points: [number, number, number][] = [
+      [0, 0, 0],
+      [12, 0, 0],
+    ];
+    useInkViewerStore.setState({
+      measuring: true,
+      measurePoints: points,
+      measureAnchors: [0, 2],
+      hidden: [1],
+      selectedParts: [
+        { part: "root/arm", instance: 0 },
+        { part: "root/c", instance: 2 },
+      ],
+      selectedPart: { part: "root/c", instance: 2 },
+      isolated: true,
+    });
+    const rebuild = async (state: InkEngineStateSummary) => {
+      const bundles = engine.bundles.length;
+      emitState(lastStream(), state);
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(bundles + 1));
+      // act() returns once React has committed the new scene revision and run its effects.
+      await act(async () => {
+        engine.bundles.at(-1)!.resolve(state.bundleRevision!);
+        await vi.waitFor(() => expect(viewport.bundleRevision).toBe(state.bundleRevision));
+      });
+    };
+
+    await rebuild({ ...LIMESTONE_BUILT, bundleRevision: 5 });
+    let state = useInkViewerStore.getState();
+    expect(state.measuring).toBe(true);
+    expect(state.measurePoints).toBe(points);
+    expect(state.measureAnchors).toEqual([1, 3]);
+    expect(state.hidden).toEqual([2]);
+    expect(state.isolated).toBe(true);
+    expect(state.selectedParts).toEqual([
+      { part: "root/arm", instance: 1, point: null },
+      { part: "root/c", instance: 3, point: null },
+    ]);
+    expect(state.selectedPart).toEqual({ part: "root/c", instance: 3, point: null });
+    expect(viewport.selectInstances).toHaveBeenLastCalledWith([1, 3]);
+    await expect.element(page.getByText("12 mm", { exact: true })).toBeVisible();
+
+    // A part that is gone takes its pin's measurement and its selection with it.
+    await rebuild({ ...LIMESTONE_BUILT, bundleRevision: 6 });
+    state = useInkViewerStore.getState();
+    expect(state.measuring).toBe(true);
+    expect(state.measurePoints).toEqual([]);
+    expect(state.hidden).toEqual([2]);
+    expect(state.selectedParts).toEqual([{ part: "root/arm", instance: 1, point: null }]);
+    expect(state.isolated).toBe(true);
+
+    // Another model starts clean, on screen too: its colors drew it with the old hidden parts.
+    await rebuild({
+      ...LIMESTONE_BUILT,
+      modelName: "Arm",
+      file: "arm.ink",
+      fileAbs: `${LIMESTONE_ROOT}/arm.ink`,
+      bundleRevision: 7,
+      partColors: { "arm/a": [1, 0, 0] },
+    });
+    state = useInkViewerStore.getState();
+    expect(state.measuring).toBe(false);
+    expect(state.hidden).toEqual([]);
+    expect(state.isolated).toBe(false);
+    for (const [index, override] of drawnOverrides(viewport)) {
+      expect({ index, hidden: override.hidden, ghost: override.ghost }).toEqual({
+        index,
+        hidden: undefined,
+        ghost: undefined,
+      });
+    }
+  });
+
+  it("drops a measurement whose part an edit moved, keeping the rest of the inspection", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    // Revision 5 moves root/c 3 mm along x under the same path; revision 6 moves only root/b.
+    await openLimestoneScene((viewport) =>
+      fakeScenes(
+        viewport,
+        { 4: ["root/arm", "root/b", "root/c"], 5: ["root/arm", "root/b", "root/c"] },
+        { 5: { "root/c": 3 } },
+      ),
+    );
+    const viewport = engine.viewports[0]!;
+    const points: [number, number, number][] = [
+      [0, 0, 0],
+      [12, 0, 0],
+    ];
+    useInkViewerStore.setState({
+      measuring: true,
+      measurePoints: points,
+      measureAnchors: [0, 2],
+      hidden: [1],
+    });
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    await act(async () => {
+      engine.bundles[1]!.resolve(5);
+      await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    });
+    const state = useInkViewerStore.getState();
+    expect(state.measuring).toBe(true);
+    expect(state.measurePoints).toEqual([]);
+    expect(state.measureAnchors).toEqual([]);
+    expect(state.hidden).toEqual([1]);
+    expect(page.getByText("12 mm", { exact: true }).query()).toBeNull();
+  });
+
+  it("carries the inspection over an upload that a newer edit superseded", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    const paths = ["root/new", "root/arm", "root/b", "root/c"];
+    await openLimestoneScene((viewport) =>
+      fakeScenes(viewport, { 4: ["root/arm", "root/b", "root/c"], 5: paths, 6: paths }),
+    );
+    const viewport = engine.viewports[0]!;
+    const points: [number, number, number][] = [
+      [0, 0, 0],
+      [12, 0, 0],
+    ];
+    useInkViewerStore.setState({
+      measuring: true,
+      measurePoints: points,
+      measureAnchors: [0, 2],
+      hidden: [1],
+      selectedPart: { part: "root/c", instance: 2 },
+      selectedParts: [{ part: "root/c", instance: 2 }],
+      isolated: true,
+    });
+    // Revision 5 uploads, but the next edit arrives before it reaches the screen.
+    let finishUpload = () => undefined as void;
+    const load = vi.mocked(viewport.load);
+    const plainLoad = load.getMockImplementation()!;
+    load.mockImplementationOnce(
+      (buffer, options) =>
+        new Promise<void>((resolve) => {
+          finishUpload = () => void plainLoad(buffer, options).then(resolve);
+        }),
+    );
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 6 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    await act(async () => {
+      finishUpload();
+      await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+      engine.bundles[2]!.resolve(6);
+      await vi.waitFor(() => expect(viewport.bundleRevision).toBe(6));
+    });
+    const state = useInkViewerStore.getState();
+    expect(state.measurePoints).toBe(points);
+    expect(state.measureAnchors).toEqual([1, 3]);
+    expect(state.hidden).toEqual([2]);
+    expect(state.isolated).toBe(true);
+    expect(state.selectedPart).toMatchObject({ part: "root/c", instance: 3 });
+    const drawn = drawnOverrides(viewport);
+    expect(drawn.get(2)).toMatchObject({ hidden: true });
+    expect(drawn.has(3)).toBe(false);
+  });
+
+  it("fetches joints once per built source fingerprint, not per revision", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const joints = () => posted("/api/ink/joints").length;
+    // act() returns once React has rendered the state and run the effects that fetch.
+    const emit = (state: InkEngineStateSummary) => act(() => emitState(lastStream(), state));
+    const built = { ...LIMESTONE_BUILT, sourceFingerprint: "aa" };
+    await emit(built);
+    expect(joints()).toBe(1);
+    // The edit builds, previews and refines: none of it has joints of its own.
+    await emit({ ...built, sourceFingerprint: null, build: { state: "building" } });
+    await emit({
+      ...built,
+      sourceFingerprint: null,
+      bundleRevision: 5,
+      refining: true,
+      build: { state: "building" },
+    });
+    expect(joints()).toBe(1);
+    // A rebuild of unchanged sources is the same answer; an edit to them is a new one.
+    await emit({ ...built, bundleRevision: 6 });
+    expect(joints()).toBe(1);
+    await emit({ ...built, bundleRevision: 7, sourceFingerprint: "bb" });
+    expect(joints()).toBe(2);
+    await emit({ ...built, bundleRevision: 8, sourceFingerprint: "bb" });
+    expect(joints()).toBe(2);
   });
 
   it("keeps visible witnesses off until selected and clears them immediately on None", async () => {
@@ -3182,5 +3515,175 @@ describe("Ink Build viewer camera and GPU recovery", () => {
       .getByRole("button", { name: /Showing last good version|Model unavailable/ })
       .click();
     await expect.element(screen.getByText("Couldn't build Limestone")).toBeVisible();
+  });
+});
+
+describe("Ink Build viewer geometry sweeps", () => {
+  const WALL = {
+    name: "wall",
+    label: "Wall",
+    unit: "mm",
+    defaultValue: 2,
+    limits: [1.2, 4],
+    limitsDeclared: true,
+    step: 0.005,
+    live: "sweep",
+  };
+  /** The sweep's playhead where the wall reads `value`. */
+  const u = (value: number) => (value - 1.2) / (4 - 1.2);
+  const ROUTINE: InkEngineStateSummary = { ...LIMESTONE_BUILT, t: 4, timeSpan: [0, 10] };
+  /** What the engine reports once `wall` sweeps as the timeline: `t` and `timeSpan` are the sweep's. */
+  const SWEPT = {
+    ...LIMESTONE_BUILT,
+    bundleRevision: 5,
+    t: u(2),
+    timeSpan: [0, 1],
+    sweep: { name: "wall", lo: 1.2, hi: 4, t: 4 },
+  } as InkEngineStateSummary;
+
+  it("drags an armed sweep through the viewport's clock, which nothing snaps back to the playhead", async () => {
+    using _engine = freshEngine();
+    engine.jsonReply = (url) =>
+      url === "/api/ink/joints"
+        ? Promise.resolve({
+            ok: true,
+            status: 200,
+            body: {
+              ok: true,
+              file: ROUTINE.fileAbs,
+              bundleRevision: 4,
+              joints: [],
+              params: [WALL],
+            },
+          })
+        : null;
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const stream = lastStream();
+    const store = useInkViewerStore.getState;
+    const viewport = engine.viewports[0]!;
+    emitState(stream, ROUTINE);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    store().setOpen(true);
+    await vi.waitFor(() => expect(store().params.map((param) => param.name)).toEqual(["wall"]));
+    await vi.waitFor(() => expect(store().motion).toMatchObject({ span: [0, 10], time: 4 }));
+    expect(viewport.player.time).toBe(4);
+
+    // Grabbing arms the sweep, the routine held where it stands. Until its scene is on screen,
+    // the routine's pose holds.
+    const gesture = store().beginParamDrag("wall")!;
+    expect(posted("/api/ink/params/sweep").map((request) => bareWrite(request.body))).toEqual([
+      { name: "wall", lo: 1.2, hi: 4, value: 2, values: {}, heldT: 4 },
+    ]);
+    expect((posted("/api/ink/params/sweep")[0]!.body as { expect: unknown }).expect).toEqual({
+      instanceId: "limestone-engine",
+      file: ROUTINE.fileAbs,
+      target: null,
+    });
+    store().setParamValue("wall", 2.5);
+    expect(viewport.player.time).toBe(4);
+    emitState(stream, SWEPT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    // The sweep's scene starts at the slider's value, not at the routine's time.
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    await vi.waitFor(() => expect(viewport.player.time).toBeCloseTo(u(2.5), 9));
+    // The routine keeps its range and place; the play bar does not jump to the sweep's axis.
+    expect(store().motion).toMatchObject({ span: [0, 10], time: 4 });
+
+    // Every move is one clock change and no request.
+    const draws = vi.mocked(viewport.setTime);
+    draws.mockClear();
+    for (const value of [3, 3.25, 3.5]) store().setParamValue("wall", value);
+    expect(draws.mock.calls.map(([time]) => time)).toEqual([u(3), u(3.25), u(3.5)]);
+    expect(posted("/api/ink/params")).toEqual([]);
+    expect(posted("/api/ink/params/sweep")).toHaveLength(1);
+
+    // The engine's sweep time is not a moment of the routine, and the playhead moving does not
+    // move a swept scene.
+    emitState(stream, { ...SWEPT, t: 0.9 });
+    expect(store().motion.time).toBe(4);
+    store().setMotionTime(6);
+    expect(viewport.player.time).toBeCloseTo(u(3.5), 9);
+    expect(draws.mock.calls.some(([time]) => time === 6)).toBe(false);
+
+    // A snapshot borrows the clock and gives back the sweep's, not the playhead's.
+    vi.mocked(viewport.captureSnapshot).mockImplementationOnce(async () => {
+      viewport.setTime(0);
+      return { pngBase64: "YQ==", width: 1, height: 1 };
+    });
+    stream.handlers.onMessage({
+      event: "ink",
+      data: JSON.stringify({ type: "snapshot_request", request_id: "swept" }),
+    });
+    await vi.waitFor(() => expect(posted("/api/ink/snapshot-reply")).toHaveLength(1));
+    expect(viewport.player.time).toBeCloseTo(u(3.5), 9);
+
+    // Letting go builds the value exactly; that scene, no longer swept, shows the playhead again.
+    store().endParamDrag(gesture);
+    expect(posted("/api/ink/params").map((request) => bareWrite(request.body))).toEqual([
+      { values: { wall: 3.5 }, units: { wall: "mm" }, settle: true },
+    ]);
+    emitState(stream, {
+      ...ROUTINE,
+      bundleRevision: 6,
+      params: { wall: 3.5 },
+    } as InkEngineStateSummary);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    engine.bundles[2]!.resolve(6);
+    await vi.waitFor(() => expect(viewport.player.time).toBe(6));
+    expect(store().paramValues).toEqual({ wall: 3.5 });
+  });
+
+  it("starts a sweep's first preview frame on the slider, before the exact scene arrives", async () => {
+    using _engine = freshEngine();
+    engine.jsonReply = (url) =>
+      url === "/api/ink/joints"
+        ? Promise.resolve({
+            ok: true,
+            status: 200,
+            body: {
+              ok: true,
+              file: ROUTINE.fileAbs,
+              bundleRevision: 4,
+              joints: [],
+              params: [WALL],
+            },
+          })
+        : null;
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const stream = lastStream();
+    const store = useInkViewerStore.getState;
+    const viewport = engine.viewports[0]!;
+    emitState(stream, { ...ROUTINE, showsFile: true } as InkEngineStateSummary);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    store().setOpen(true);
+    await vi.waitFor(() => expect(store().params.map((param) => param.name)).toEqual(["wall"]));
+    await vi.waitFor(() => expect(viewport.player.time).toBe(4));
+    const gesture = store().beginParamDrag("wall")!;
+    store().setParamValue("wall", 1.9);
+    // The routine at 4 s, the slider at a quarter: a refining preview of the swept scene, still
+    // building, draws first. The engine names the sweep it was drawn with.
+    const sweep = { name: "wall", lo: 1.2, hi: 4, t: 4 };
+    emitState(stream, {
+      ...SWEPT,
+      build: { state: "building" },
+      refining: true,
+      showsFile: false,
+      shownSweep: sweep,
+    } as InkEngineStateSummary);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    // Its very first frame is the slider's quarter, never the routine's 4 s.
+    expect(vi.mocked(viewport.setTime).mock.calls.at(-1)?.[0]).toBeCloseTo(u(1.9), 9);
+    expect(viewport.player.time).toBeCloseTo(u(1.9), 9);
+    expect(u(1.9)).toBeCloseTo(0.25, 9);
+    store().cancelParamDrag(gesture);
   });
 });

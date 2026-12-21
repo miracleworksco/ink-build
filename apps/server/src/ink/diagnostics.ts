@@ -150,7 +150,7 @@ export async function runInkDoctorJson(
     exitCode: run.code || null,
     report: null,
     error: run.timedOut
-      ? `ink doctor timed out after ${timeoutMs}ms (check Windows Defender / SmartScreen)`
+      ? `ink doctor timed out after ${timeoutMs}ms`
       : unknownCommand
         ? "Installed ink CLI does not include the 'doctor' subcommand yet"
         : redactString(run.stderr.trim() || trimmedStdout || "unknown error"),
@@ -323,9 +323,12 @@ export async function collectInkDiagnostics(input: {
     }
   }
   if (platform === "win32") {
-    hints.push(
-      "Windows SmartScreen/Defender: if first launch stalls, run `Get-ChildItem -Recurse | Unblock-File` in the Ink Build folder.",
-    );
+    // The engine's own failure hint already names the binary and the fix; this covers the rest.
+    if (!status.available && !status.lastErrorHint) {
+      hints.push(
+        "Windows Security may have blocked or removed Ink Build's engine. Open Windows Security → Protection history, allow it, then Retry. If it keeps happening, reinstall Ink Build.",
+      );
+    }
     hints.push(
       "Windows WebGPU: ensure Chrome/Edge or Electron has hardware acceleration enabled and up-to-date DX12/Vulkan GPU drivers.",
     );

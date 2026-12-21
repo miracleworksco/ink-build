@@ -48,6 +48,12 @@ export interface InkJointDescriptor {
   readonly worldAxis: readonly [number, number, number];
   /** `bounded` joints get a position slider; `continuous` ones are drives with a spin toggle. */
   readonly controlKind: "bounded" | "continuous";
+  /**
+   * The unit of a control that moves a parameter rather than one joint: `deg`, `mm` or another
+   * canonical unit from `ink check`, or null for a dimensionless stroke. Absent for a joint's own
+   * control, which reads in deg (turn) or mm (slide). Values, limits and speeds are in this unit.
+   */
+  readonly unit?: string | null;
   /** Value at t=0 (deg for turn, mm for slide). */
   readonly defaultValue: number;
   /** [lo, hi] in deg or mm when bounded. */
@@ -68,11 +74,55 @@ export interface InkJointDescriptor {
   readonly coupledJoints?: readonly InkCoupledJointDescriptor[];
 }
 
+/**
+ * How the viewer shows a geometry parameter changed, as `ink check` classes it. `sweep`: the engine
+ * can reopen once with it as the timeline, so a drag plays at frame rate. `rebuild`: something read
+ * it at load (a count, a range, a solve), so each value is a fresh build. Parameters that only pose
+ * joints stay joint controls; ones that reach only claims get no slider.
+ */
+export type InkParamLive = "sweep" | "rebuild";
+
+/** Where a parameter's default is written: `text` is the literal there, byte for byte. */
+export interface InkParamSource {
+  readonly file: string;
+  readonly line: number;
+  readonly col: number;
+  readonly text: string;
+}
+
+/** One geometry parameter of the open model the viewer can preview at another value. */
+export interface InkParamDescriptor {
+  readonly name: string;
+  /** Human-readable label (e.g. "Wall Thickness"). */
+  readonly label: string;
+  /** Canonical unit from `ink check` (`mm`, `deg`, `s`, ...), or null for a bare number. */
+  readonly unit: string | null;
+  /** The file's value, in `unit`. */
+  readonly defaultValue: number;
+  /** Slider range in `unit`: declared with `(limits lo hi)`, else derived around the default. */
+  readonly limits: readonly [number, number];
+  readonly limitsDeclared: boolean;
+  readonly step: number;
+  readonly live: InkParamLive;
+  /** Why it rebuilds (the site that read it at load), for a tooltip. */
+  readonly why?: string;
+  /** The values `(cases ...)` names, shown as a segmented control. */
+  readonly cases?: readonly number[];
+  readonly source?: InkParamSource;
+  /**
+   * Joint controls this parameter also poses. Their pose is part of the engine's picture while the
+   * parameter is previewed, so the viewer homes them rather than posing the joint twice.
+   */
+  readonly joints?: readonly string[];
+}
+
 export interface InkJointsResponse {
   readonly ok: boolean;
   readonly file: string | null;
   readonly bundleRevision: number | null;
   readonly joints: readonly InkJointDescriptor[];
+  /** Geometry parameters with a slider; absent from servers or kernels that report none. */
+  readonly params?: readonly InkParamDescriptor[];
   readonly error?: string;
 }
 

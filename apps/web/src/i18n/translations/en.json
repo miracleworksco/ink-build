@@ -16308,6 +16308,14 @@
     " from Home"
   ],
   "857a6077cf0a45f9": "Its folder and bots are kept.",
+  "2ea0cdf3d9cbd8e4": "Kestrel camera harness",
+  "4cbd6bad2ef143a0": "Six sliders flex three stock-length cables",
+  "6d06a11e7e86fcea": "Limestone FRC robot",
+  "57e05841fac5e401": "Deploys its intake, shoots and climbs",
+  "f81ab54aa199d8d9": "Pan-tilt gimbal",
+  "87e88d75799d44f0": "A depth camera on two direct-drive axes",
+  "c4291a7821832106": "Tilting inspection arm",
+  "f299deb1dbb11d35": "Sweeps a depth camera over the workbench",
   "a1c2e064ead9e88d": "Couldn’t start a new thread",
   "c9f0735ef91f895b": "The project is still available. Try opening the draft again.",
   "b3036052b23a9f21": "Could not open the link",
@@ -21915,6 +21923,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Rebuilding…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -30479,7 +30488,6 @@
   "76d55f86413808ad": "Group color background",
   "0fe6e693462795bc": "beta thread group tint colour background highlight sidebar",
   "8d64869059ad6f90": "Guest links",
-  "bbebfe9338c32ce2": "Run multi-step workflows from files in the workflows folder of this server's Ink Build home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "1c1929d5704758d3": "Linked environments",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
@@ -31030,6 +31038,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Checks describe the file's values. Reset the previewed values to check them.",
   "37e270689596f9e8": "Preview pose unchecked",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -36048,6 +36057,7 @@
   "9bca8740a3f77439": "Live ambient occlusion and full-resolution shadows",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "3D viewer quality",
+  "5332a32ffa97cc3b": "Couldn’t open the starter",
   "5c46bffea2df776d": "Selected GPU",
   "41672160686ac197": "Unload model",
   "df473787d3255703": "Release the model’s memory on the environment after it sits idle.",
@@ -39568,7 +39578,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Sliders preview geometry live. This pose is not checked against the written motion or its requirements.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Try the model's dimensions at other values",
   "a384d9991e5e2b1c": "Preview pose",
+  "ec2e2957158189d9": "Preview values",
   "399c036b467962a5": [
     [
       "count",
@@ -39589,8 +39601,52 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " dimension"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " dimensions"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Rotation preview unavailable",
+  "eead6498552ea7cb": "Dimensions",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Previewing ",
+          [
+            "count"
+          ],
+          " changed value, not yet checked"
+        ],
+        "other": [
+          "Previewing ",
+          [
+            "count"
+          ],
+          " changed values, not yet checked"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "Could not reach the model engine. The sliders show the values it has.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39618,6 +39674,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Previews live as you drag",
+  "0e2d6e73aad9aaee": [
+    "Rebuilds the model at each value (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Rebuilds the model at each value",
+  "f520bfa622eb5bd3": [
+    "Not applied: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Show 3D viewer",
   "ee76f6019c76d9d7": [
@@ -39639,6 +39710,7 @@
   "de533f3b7a625f7b": "Model unavailable",
   "2a1bb6d6e945a5e9": "Copy details",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Reinstall Ink Build",
   "b5fb6288ac95bf8e": "Get Ink Build",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -39710,6 +39782,8 @@
   "6ee34602ffc3c69e": "Retry restarts the engine.",
   "433ad15eb793e6cf": "Ink isn't installed",
   "685f1d122f67fd2d": "Install Ink 0.3.2 or later to see your models in 3D.",
+  "e8ccc804e51f0489": "Ink Build's engine is missing or was blocked",
+  "d8ea12720ba8014d": "Security software may have blocked or removed it. Reinstall Ink Build to restore it.",
   "ae583e4b85e07b05": "Couldn't build model",
   "006e76215baf016d": [
     "Couldn't build ",
@@ -40789,6 +40863,16 @@
     },
     ". Turning it off stops all guest links."
   ],
+  "d9a8cfbc93039b74": [
+    "Run multi-step workflows from the workflows folder in this server's Ink Build home, and follow them on the",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Workflows page"
+    },
+    ". While off, nothing in that folder runs; runs wait until it is on again."
+  ],
   "b83ab0cf9369ccd3": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -41206,6 +41290,8 @@
   "d474542c17ada902": "Add override",
   "d0e177b4d1695b6d": "Include at least one letter (A–Z) or number.",
   "a11739d39297b6f8": "Skip to agent setup",
+  "54029d9185363902": "Opening a starter…",
+  "77060198389218c7": "Look around first",
   "d84e402a7b7d8209": "Share link copied",
   "52b51907a193d565": "Couldn't copy link. Allow clipboard access and retry.",
   "919d86abe3011b15": "Share link removed",

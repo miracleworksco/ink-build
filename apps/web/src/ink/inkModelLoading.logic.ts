@@ -1,6 +1,7 @@
 /**
  * Pure state for the 3D viewer model-loading bar: validates build-progress events off the wire and
- * decides whether the stage shows a centered blocking card, a quiet refining pill, or nothing.
+ * decides whether the stage shows a centered blocking card, a quiet "Rebuilding…" pill over the
+ * model still on screen, or nothing.
  */
 
 export type InkBuildProgressPhase = "parsing" | "compiling" | "refining";
@@ -38,6 +39,7 @@ export function normalizeBuildProgress(value: unknown): InkBuildProgress | null 
   return { phase: record.phase, done, total, elapsedMs };
 }
 
+/** `refining` is the quiet pill over a visible model, whether it refines or rebuilds. */
 export type InkStageLoadingMode = "idle" | "blocking" | "refining";
 
 export interface InkStageLoadingInput {
@@ -50,7 +52,8 @@ export interface InkStageLoadingInput {
 
 export interface InkStageLoadingPresentation {
   readonly mode: InkStageLoadingMode;
-  readonly stage: "parsing" | "compiling" | "refining" | "preparing";
+  /** `rebuilding` is the quiet pill over a model whose new version is still building. */
+  readonly stage: "parsing" | "compiling" | "refining" | "preparing" | "rebuilding";
   readonly determinate: boolean;
   readonly fraction: number | null;
   readonly done: number | null;
@@ -106,11 +109,14 @@ export function resolveStageLoadingPresentation(
     };
   }
 
-  if (hasVisibleScene && refining && !building) {
+  // A visible model under a build is either the last good version (rebuilding) or the engine's
+  // own coarse preview of the new one (refining).
+  if (hasVisibleScene && (building || refining)) {
+    const stage = refining ? "refining" : "rebuilding";
     if (buildProgress && hasCounts(buildProgress)) {
-      return { mode: "refining", stage: "refining", determinate: true, ...counts(buildProgress) };
+      return { mode: "refining", stage, determinate: true, ...counts(buildProgress) };
     }
-    return { ...IDLE, mode: "refining", stage: "refining" };
+    return { ...IDLE, mode: "refining", stage };
   }
 
   return IDLE;
@@ -121,6 +127,7 @@ const BLOCKING_STAGE_RANK: Readonly<Record<InkStageLoadingPresentation["stage"],
   compiling: 1,
   refining: 2,
   preparing: 3,
+  rebuilding: 4,
 };
 
 /**

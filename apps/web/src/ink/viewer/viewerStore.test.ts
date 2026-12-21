@@ -17,18 +17,86 @@ const LIMESTONE_BUILT: InkEngineStateSummary = {
   catalog: [{ name: "Limestone", path: `${LIMESTONE_ROOT}/limestone.ink` }],
 };
 
-it("keeps a measured weight only while the same build is moving", () => {
+it("keeps a measured weight as current while the same build is moving", () => {
   const viewer = useInkViewerStore.getState();
   const mass = { total_g: 1250 };
   const pending = { ...LIMESTONE_BUILT, massState: "pending" as const, mass };
   viewer.setEngineState({ ...LIMESTONE_BUILT, mass });
   viewer.setEngineState({ ...pending, t: 2, mass: null });
-  expect(useInkViewerStore.getState().displayMass).toEqual({ grams: 1250, unweighed: 0 });
-  viewer.setEngineState({ ...pending, sourceFingerprint: "edited" });
-  expect(useInkViewerStore.getState().displayMass).toBeNull();
+  expect(useInkViewerStore.getState()).toMatchObject({
+    displayMass: { grams: 1250, unweighed: 0 },
+    displayMassStale: false,
+  });
   viewer.setEngineState({ ...pending, massState: "failed" });
   expect(useInkViewerStore.getState().displayMass).toBeNull();
   viewer.clearScene();
+});
+
+describe("the model card's mass across edits", () => {
+  const mass = { total_g: 1250 };
+  const weighed = { grams: 1250, unweighed: 0 };
+  const shown = () => {
+    const { displayMass, displayMassStale } = useInkViewerStore.getState();
+    return { displayMass, displayMassStale };
+  };
+
+  it("keeps the last weight, marked stale, while an edit rebuilds and re-weighs", () => {
+    const viewer = useInkViewerStore.getState();
+    viewer.setEngineState({ ...LIMESTONE_BUILT, target: "root", mass });
+    expect(shown()).toEqual({ displayMass: weighed, displayMassStale: false });
+
+    // The save: a building frame (which can omit the target), then a pending weigh of revision 5.
+    viewer.setEngineState({
+      ...LIMESTONE_BUILT,
+      bundleRevision: 5,
+      build: { state: "building" },
+      mass: null,
+    });
+    expect(shown()).toEqual({ displayMass: weighed, displayMassStale: true });
+    viewer.setEngineState({
+      ...LIMESTONE_BUILT,
+      target: "root",
+      bundleRevision: 5,
+      sourceFingerprint: "edited",
+      massState: "pending",
+      mass: null,
+    });
+    expect(shown()).toEqual({ displayMass: weighed, displayMassStale: true });
+
+    // The new weight lands.
+    viewer.setEngineState({
+      ...LIMESTONE_BUILT,
+      target: "root",
+      bundleRevision: 5,
+      sourceFingerprint: "edited",
+      mass: { total_g: 900 },
+    });
+    expect(shown()).toEqual({
+      displayMass: { grams: 900, unweighed: 0 },
+      displayMassStale: false,
+    });
+    viewer.clearScene();
+  });
+
+  it("drops the weight for a failed rebuild, another model, target, engine or project", () => {
+    for (const next of [
+      { bundleRevision: 5, build: { state: "failed" as const, message: "x" } },
+      {
+        bundleRevision: 5,
+        build: { state: "building" as const },
+        fileAbs: "/work/limestone/arm.ink",
+      },
+      { bundleRevision: 5, build: { state: "building" as const }, target: "root/arm" },
+      { bundleRevision: 5, build: { state: "building" as const }, instanceId: "other-engine" },
+      { bundleRevision: 5, massState: "pending" as const, project: ARBOR_ROOT },
+    ]) {
+      const viewer = useInkViewerStore.getState();
+      viewer.setEngineState({ ...LIMESTONE_BUILT, target: "root", mass });
+      viewer.setEngineState({ ...LIMESTONE_BUILT, target: "root", mass: null, ...next });
+      expect(shown()).toEqual({ displayMass: null, displayMassStale: false });
+      viewer.clearScene();
+    }
+  });
 });
 
 describe("viewer store scene clearing", () => {
@@ -198,6 +266,50 @@ describe("viewer store playhead", () => {
     store().setMotionTime(7);
     store().setMotionScene("limestone", null, 2);
     expect(store().motion).toMatchObject({ time: 2, scrubbing: false, timeCommitSeq: stops });
+    store().clearScene();
+  });
+});
+
+describe("viewer store geometry drags", () => {
+  const wall = (limits: readonly [number, number]) => ({
+    name: "wall",
+    label: "Wall",
+    unit: "mm",
+    defaultValue: 2,
+    limits,
+    limitsDeclared: true,
+    step: 0.005,
+    live: "sweep" as const,
+  });
+
+  it("cancels back inside limits a save tightened mid-drag, and only for the drag's own gesture", () => {
+    const store = useInkViewerStore.getState;
+    store().setJointsForScene("model", [], [wall([1.2, 4])]);
+    store().commitParamValue("wall", 3.5);
+    const gesture = store().beginParamDrag("wall")!;
+    // A second grab while one is held takes nothing over.
+    expect(store().beginParamDrag("wall")).toBeNull();
+    store().setParamValue("wall", 3.8);
+    // A save tightens the wall to 3 at most while the slider is held.
+    store().setJointsForScene("model", [], [wall([1.2, 3])]);
+    expect(store().paramDrag?.gesture).toBe(gesture);
+    store().cancelParamDrag(gesture + 1);
+    expect(store().paramDrag?.gesture).toBe(gesture);
+    store().cancelParamDrag(gesture);
+    expect(store().paramValues).toEqual({ wall: 3 });
+    store().clearScene();
+  });
+
+  it("shows no file mass on a scene that previews other values", () => {
+    const store = useInkViewerStore.getState;
+    const mass = { total_g: 1250 };
+    store().setEngineState({ ...LIMESTONE_BUILT, mass });
+    expect(store().displayMass).not.toBeNull();
+    // A stale reading would be the file's wall on the preview's shape.
+    store().setEngineState({ ...LIMESTONE_BUILT, mass, params: { wall: 6 }, showsFile: false });
+    expect(store().displayMass).toBeNull();
+    store().setEngineState({ ...LIMESTONE_BUILT, mass, shownSweep: { name: "wall", lo: 2, hi: 8, t: 0 } });
+    expect(store().displayMass).toBeNull();
     store().clearScene();
   });
 });

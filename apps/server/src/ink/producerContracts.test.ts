@@ -96,7 +96,7 @@ const SIM_PACKAGE_SECTION = [
 const HOSTED_PACKAGE_SECTION = [
   SIM_PACKAGE_SECTION,
   "  parts       Search the installed parts catalog by WORDS.",
-  "  share       Write the GLB ink.build shows.",
+  "  share       Write the GLB inkbuild.com shows.",
 ].join("\n");
 
 const UNIFIED_BUILTINS_SECTION = [

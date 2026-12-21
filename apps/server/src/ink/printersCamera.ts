@@ -1,8 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Camera transport and local transcoder.
 // oxlint-disable effecttsgo/global-timers -- Node transport deadlines are canceled on socket or scope teardown.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as NodeTls from "node:tls";
-import { rtspCameraModels, type Printer } from "./printersStore.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { inkTreeDetached, stopInkTree } from "./inkUtil.ts";
+import { findExecutable } from "./slicerBridge.ts";
+import { refusal, rtspCameraModels, type Printer } from "./printersStore.ts";
 
 const maxFrame = 4 * 1024 * 1024;
 export function jpegReader(native: boolean) {
@@ -39,18 +43,47 @@ export function rtspManifest(p: Printer) {
   );
 }
 
+/**
+ * ffmpeg on PATH, or where Homebrew, Linux distributions and common Windows installs put it. A
+ * desktop app launched from the Dock or Start menu often has a shorter PATH than a terminal.
+ */
+export function findFfmpeg(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): string | null {
+  const windows = (root: string | undefined, ...rest: string[]) =>
+    root ? [NodePath.join(root, ...rest)] : [];
+  return findExecutable(["ffmpeg"], {
+    installed:
+      platform === "win32"
+        ? [
+            ...windows(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
+            ...windows(env.USERPROFILE, "scoop", "shims", "ffmpeg.exe"),
+            ...windows(env.ProgramData, "chocolatey", "bin", "ffmpeg.exe"),
+            ...windows(env.ProgramFiles, "ffmpeg", "bin", "ffmpeg.exe"),
+            String.raw`C:\ffmpeg\bin\ffmpeg.exe`,
+          ]
+        : ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"],
+    env,
+    platform,
+  });
+}
+
+export const FFMPEG_MISSING =
+  "Camera needs ffmpeg to show this printer's video. Install ffmpeg, then start the camera again.";
+
 export interface CameraOptions {
   /** The printer's JPEG stream port. */
   readonly port?: number;
-  /** The transcoder for RTSPS cameras. */
-  readonly ffmpeg?: string;
+  /** The transcoder for RTSPS cameras; found on this machine when not given. */
+  readonly ffmpeg?: string | null;
 }
 
-/** Tests point the options at local stand-ins for the printer and transcoder. */
-export function camera(
-  p: Printer,
-  { port = 6000, ffmpeg = "/usr/bin/ffmpeg" }: CameraOptions = {},
-) {
+/**
+ * The printer's live video as MJPEG parts. An RTSPS camera without ffmpeg on this machine errors
+ * the stream with {@link FFMPEG_MISSING}. Tests point the options at local stand-ins.
+ */
+export function camera(p: Printer, { port = 6000, ffmpeg }: CameraOptions = {}) {
   let stop = () => {};
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -74,19 +107,20 @@ export function camera(
         if (closed) return;
         try {
           for (const jpeg of read(chunk)) {
+            // Only a frame the viewer takes keeps the stream alive: a stalled one lets it close.
+            if ((controller.desiredSize ?? 0) <= 0) continue;
             watchdog.refresh();
-            if ((controller.desiredSize ?? 0) > 0)
-              controller.enqueue(
-                Buffer.concat([
-                  Buffer.from(
-                    "--ink\r\nContent-Type: image/jpeg\r\nContent-Length: " +
-                      jpeg.length +
-                      "\r\n\r\n",
-                  ),
-                  jpeg,
-                  Buffer.from("\r\n"),
-                ]),
-              );
+            controller.enqueue(
+              Buffer.concat([
+                Buffer.from(
+                  "--ink\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                    jpeg.length +
+                    "\r\n\r\n",
+                ),
+                jpeg,
+                Buffer.from("\r\n"),
+              ]),
+            );
           }
         } catch {
           finish();
@@ -104,9 +138,15 @@ export function camera(
         dispose = () => socket.destroy();
         socket.on("data", onData).on("error", finish).on("close", finish);
       } else {
+        const transcoder = ffmpeg === undefined ? findFfmpeg() : ffmpeg;
+        if (!transcoder) {
+          stop();
+          controller.error(refusal(FFMPEG_MISSING));
+          return;
+        }
         // Feed the stream URL on stdin so the access code stays out of process listings.
         const child = NodeChildProcess.spawn(
-          ffmpeg,
+          transcoder,
           [
             "-loglevel",
             "quiet",
@@ -125,9 +165,10 @@ export function camera(
             "mjpeg",
             "pipe:1",
           ],
-          { stdio: ["pipe", "pipe", "ignore"] },
+          { stdio: ["pipe", "pipe", "ignore"], detached: inkTreeDetached(), windowsHide: true },
         );
-        dispose = () => child.kill("SIGKILL");
+        // A package manager's ffmpeg may be a launcher shim; stop the real one under it too.
+        dispose = () => stopInkTree(child);
         child.on("error", finish).on("close", finish);
         child.stdin.on("error", finish);
         child.stdout.on("data", onData);

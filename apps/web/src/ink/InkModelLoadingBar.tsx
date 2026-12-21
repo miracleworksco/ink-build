@@ -28,8 +28,8 @@ export interface InkModelLoadingBarProps {
 
 /**
  * Model loading feedback on the 3D viewer: a centered glass card while there is nothing to look at
- * yet, and a quiet bottom pill while a visible model refines. Never takes pointer input, so orbit
- * and pan on the canvas keep working underneath it.
+ * yet, and a quiet bottom pill while a visible model rebuilds or refines. Never takes pointer
+ * input, so orbit and pan on the canvas keep working underneath it.
  */
 export function InkModelLoadingBar({
   visible,
@@ -161,7 +161,7 @@ function BlockingCard({
 
 function RefiningPill({ presentation }: { readonly presentation: InkStageLoadingPresentation }) {
   const gt = useGT();
-  const label = gt`Refining detail…`;
+  const label = presentation.stage === "rebuilding" ? gt`Rebuilding…` : gt`Refining detail…`;
   const { done, total } = presentation;
   const counter =
     presentation.determinate && done !== null && total !== null

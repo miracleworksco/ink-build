@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 /**
  * Low-core machines (<= 8 logical CPUs, e.g. 4-core Windows laptops) can starve the Node/Electron
@@ -667,35 +668,99 @@ export function buildInkBackgroundSubprocessEnv(
 }
 
 /**
+ * Whether to spawn a child `detached` so {@link stopInkTree} can stop its process group. POSIX
+ * only: on Windows `detached` would open a console window, and taskkill walks the tree instead.
+ */
+export const inkTreeDetached = (platform: NodeJS.Platform = HostProcess.Platform.defaultValue()) =>
+  platform !== "win32";
+
+export interface StopInkTreeOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+  /** Tests observe the taskkill launch. */
+  readonly spawn?: typeof NodeChildProcess.spawn;
+}
+
+/**
+ * Stops a child spawned with `detached: inkTreeDetached()` and every process it started, so the
+ * children holding its pipes cannot keep a cancelled run open. POSIX kills the process group;
+ * Windows runs `taskkill /T /F` on the tree. Either way a failure still ends the child itself.
+ */
+export function stopInkTree(
+  child: NodeChildProcess.ChildProcess,
+  {
+    platform = HostProcess.Platform.defaultValue(),
+    env = process.env,
+    spawn = NodeChildProcess.spawn,
+  }: StopInkTreeOptions = {},
+): void {
+  const pid = child.pid;
+  const killChild = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  };
+  if (pid === undefined) return killChild();
+  if (platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // The group is gone; fall back to the direct child.
+      killChild();
+    }
+    return;
+  }
+  // Once the child has exited its pid may belong to another process; leave it alone. A plugin it
+  // started may still hold the pipes, out of taskkill's reach, so let go of our ends: the run
+  // settles on `close`, which waits for them.
+  if (child.exitCode !== null || child.signalCode !== null) {
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe?.destroy();
+    return;
+  }
+  let done = false;
+  const finish = (killed: boolean) => {
+    if (done) return;
+    done = true;
+    if (!killed) killChild();
+  };
+  try {
+    spawn(windowsSystem32Path(env, "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    })
+      .once("error", () => finish(false))
+      .once("exit", (code) => finish(code === 0));
+  } catch {
+    finish(false);
+  }
+}
+
+/**
  * Runs an `ink` CLI subprocess with bounded timeout, bounded output, hidden Windows console, and
- * Rayon core cap. `ink` runs plugins as child processes, so on POSIX each run gets its own process
- * group and a timeout, cancel or output overflow stops the whole group, not just `ink`.
+ * Rayon core cap. `ink` runs plugins as child processes, so a timeout, cancel or output overflow
+ * stops the whole tree (see {@link stopInkTree}), not just `ink`.
  */
 export const runInkCli: RunCli = (cli, args, { cwd, timeoutMs, stdin, env, maxBuffer, signal }) =>
   new Promise((resolve) => {
-    const group = HostProcess.Platform.defaultValue() !== "win32";
     const limit = maxBuffer ?? DEFAULT_CLI_MAX_BUFFER;
     const child = NodeChildProcess.spawn(cli, [...args], {
       cwd,
       env: buildInkSubprocessEnv(env),
       stdio: ["pipe", "pipe", "pipe"],
-      detached: group,
+      detached: inkTreeDetached(),
       windowsHide: true,
     });
     const output = { stdout: "", stderr: "" };
     let failure = "";
     let timedOut = false;
     let settled = false;
+    let stopped = false;
     const stop = () => {
-      if (group && child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-          return;
-        } catch {
-          // The group is gone; fall back to the direct child.
-        }
-      }
-      child.kill("SIGKILL");
+      if (stopped) return;
+      stopped = true;
+      stopInkTree(child);
     };
     for (const name of ["stdout", "stderr"] as const) {
       child[name]?.setEncoding("utf8");

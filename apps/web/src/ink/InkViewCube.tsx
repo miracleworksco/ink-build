@@ -3,6 +3,7 @@ import { HouseIcon } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import {
@@ -17,7 +18,8 @@ import {
 } from "./inkViewCube.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkCameraTools } from "./viewer/InkCameraTools";
-import { currentStageFrame, stageDetailsRect } from "./viewer/stageFrame";
+import { currentStageFrame, stageDetailsRect, subscribeStageFrame } from "./viewer/stageFrame";
+import { useInkViewerStore } from "./viewer/viewerStore";
 import type { InkStageActions } from "./viewer/types";
 
 /** Cube edge in CSS pixels; the box around it fits the cube's widest silhouette. */
@@ -72,6 +74,36 @@ function cubeCorner(root: HTMLElement): { right: number; top: number } {
   return { right: Math.round(right), top: Math.round(top) };
 }
 const CELLS = [-1, 0, 1] as const;
+/** Frames the cube keeps watching after the last change before it sleeps (about 0.2 s). */
+const SETTLE_FRAMES = 12;
+
+type Player = ViewportHandle["player"];
+
+/**
+ * Calls `onDirty` whenever `player` marks itself dirty: every orbit, pan, zoom, flight, playback
+ * frame and scene change goes through `markDirty`, so a cube woken by it never polls a resting
+ * camera. Returns the undo; a later wrapper stacked on top keeps working, minus this cue.
+ */
+function onPlayerDirty(player: Player, onDirty: () => void): () => void {
+  const original = player.markDirty;
+  let active = true;
+  const wrapped: Player["markDirty"] = function (this: Player, moving) {
+    if (active) onDirty();
+    return original.call(this, moving);
+  };
+  player.markDirty = wrapped;
+  return () => {
+    active = false;
+    if (player.markDirty === wrapped) player.markDirty = original;
+  };
+}
+
+/** What moves the cube's corner: the window, the details card and the top lane's controls. */
+function layoutTargets(doc: Document): Element[] {
+  const lane = doc.querySelector("[data-ink-stage-top-lane]");
+  const card = doc.querySelector('[data-workspace-area="details"]');
+  return [doc.documentElement, ...(card ? [card] : []), ...(lane ? [lane, ...lane.children] : [])];
+}
 
 /**
  * An Onshape-style view cube in the stage's top-right corner. It turns with the camera, flies to a
@@ -106,27 +138,75 @@ export function InkViewCube({
     bottom: gt({ context: "camera view of a 3D model" })`Bottom view`,
   };
 
-  // Follows the camera every frame it moves, and the stage's corner as panels come and go; no React
-  // render, and nothing written while both rest.
+  // Follows the camera while it moves, and the stage's corner as panels come and go; no React
+  // render. Woken by the player's own dirty marks and by layout changes, it sleeps once both have
+  // rested a few frames, so a resting scene runs no frame loop and reads no layout here.
   const followCamera = (cube: HTMLDivElement | null) => {
     const root = cube?.closest<HTMLElement>("[data-ink-view-cube]");
     if (!cube || !root) return;
+    const doc = root.ownerDocument;
+    const win = doc.defaultView ?? window;
     let frameId = 0;
+    let idleFrames = 0;
+    let placing = false;
     let corner = "";
-    const tick = () => {
-      frameId = requestAnimationFrame(tick);
-      const place = cubeCorner(root);
-      const nextCorner = `${place.right} ${place.top}`;
-      if (nextCorner !== corner) {
-        corner = nextCorner;
-        const view = root.ownerDocument.documentElement;
-        root.style.right = `${view.clientWidth - place.right}px`;
-        root.style.top = `${place.top}px`;
-      }
-      const camera = viewportRef.current?.player?.getCameraState?.();
-      if (!camera || !Number.isFinite(camera.yaw) || !Number.isFinite(camera.pitch)) return;
+    let disposed = false;
+    let player: Player | null = null;
+    let releasePlayer = () => {};
+    let targets: Element[] = [];
+    let stopResize = () => {};
+    let laneRoot: Element | null = null;
+
+    const wake = (layout: boolean) => {
+      if (disposed) return;
+      idleFrames = 0;
+      if (layout) placing = true;
+      if (!frameId) frameId = win.requestAnimationFrame(tick);
+    };
+    const wakeCamera = () => wake(false);
+    const wakeLayout = () => wake(true);
+    // The top lane's controls can change size, or swap in and out, without resizing the lane.
+    const lane = new MutationObserver(wakeLayout);
+
+    const watchPlayer = () => {
+      const next = viewportRef.current?.player ?? null;
+      if (next === player) return;
+      releasePlayer();
+      player = next;
+      releasePlayer =
+        next && typeof next.markDirty === "function" ? onPlayerDirty(next, wakeCamera) : () => {};
+    };
+    const watchLayout = () => {
+      const next = layoutTargets(doc);
+      if (next.length === targets.length && next.every((element, i) => element === targets[i]))
+        return;
+      stopResize();
+      targets = next;
+      stopResize = observeResize(targets, wakeLayout);
+      const nextLane = doc.querySelector("[data-ink-stage-top-lane]");
+      if (nextLane === laneRoot) return;
+      lane.disconnect();
+      laneRoot = nextLane;
+      if (laneRoot) lane.observe(laneRoot, { childList: true, subtree: true, attributes: true });
+    };
+
+    /** Moves the cube to its corner; true when it moved. */
+    const place = () => {
+      const at = cubeCorner(root);
+      const nextCorner = `${at.right} ${at.top}`;
+      if (nextCorner === corner) return false;
+      corner = nextCorner;
+      root.style.right = `${doc.documentElement.clientWidth - at.right}px`;
+      root.style.top = `${at.top}px`;
+      return true;
+    };
+
+    /** Turns the cube to the camera; true when it turned. */
+    const turn = () => {
+      const camera = player?.getCameraState?.();
+      if (!camera || !Number.isFinite(camera.yaw) || !Number.isFinite(camera.pitch)) return false;
       const pose = `${camera.yaw.toFixed(3)} ${camera.pitch.toFixed(3)}`;
-      if (pose === lastPose.current) return;
+      if (pose === lastPose.current) return false;
       lastPose.current = pose;
       cube.style.transform = viewCubeTransform(camera.yaw, camera.pitch);
       cube.dataset.yaw = camera.yaw.toFixed(3);
@@ -143,10 +223,41 @@ export function InkViewCube({
         button.tabIndex = facing ? 0 : -1;
         button.ariaHidden = facing ? null : "true";
       }
+      return true;
     };
+
+    function tick() {
+      frameId = 0;
+      watchPlayer();
+      let changed = turn();
+      if (placing) {
+        watchLayout();
+        changed = place() || changed;
+      }
+      idleFrames = changed ? 0 : idleFrames + 1;
+      if (idleFrames < SETTLE_FRAMES) frameId = win.requestAnimationFrame(tick);
+      else placing = false;
+    }
+
+    // Portals (a narrow window's details popover) mount at the body, and the stage frame moves
+    // with panels. A viewer store change can come with a new viewport to follow.
+    const portals = new MutationObserver(wakeLayout);
+    portals.observe(doc.body, { childList: true });
+    const stopFrame = subscribeStageFrame(wakeLayout);
+    const stopStore = useInkViewerStore.subscribe(wakeCamera);
+    win.addEventListener("resize", wakeLayout);
+    placing = true;
     tick();
     return () => {
-      cancelAnimationFrame(frameId);
+      disposed = true;
+      win.cancelAnimationFrame(frameId);
+      win.removeEventListener("resize", wakeLayout);
+      portals.disconnect();
+      lane.disconnect();
+      stopFrame();
+      stopStore();
+      stopResize();
+      releasePlayer();
       lastPose.current = "";
     };
   };

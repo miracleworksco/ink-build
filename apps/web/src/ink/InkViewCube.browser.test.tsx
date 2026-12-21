@@ -18,6 +18,8 @@ function fakeViewport(camera: { yaw: number; pitch: number; eye: number[] }) {
     setSlicePlane,
     player: {
       getCameraState: () => ({ ...camera, center: [0, 0, 0], radius: 300, time: 0 }),
+      // The real player marks itself dirty for every camera move.
+      markDirty: () => {},
       state: {
         bundle: { manifest: { lo: [-20, 0, 10], hi: [340, 162, 62] } },
         sweptBounds: () => [
@@ -104,6 +106,7 @@ describe("view cube", () => {
     // An orbit to look straight down the front follows on the next frame, Front square on.
     camera.yaw = -90;
     camera.pitch = 0;
+    viewport.player.markDirty("drag");
     await expect.poll(() => body.dataset.yaw).toBe("-90.000");
     const front = faceBox("front");
     expect(front.width).toBeGreaterThan(40);
@@ -129,6 +132,72 @@ describe("view cube", () => {
     await home.click();
     expect(onResetView).toHaveBeenCalledOnce();
   });
+  it("runs no frame loop at rest, and wakes for a camera move or a layout change", async () => {
+    await page.viewport(1000, 700);
+    // Frames run only when the test runs them, so "at rest" is a frame queue left empty.
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    using _request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      queue.set(nextFrame, callback);
+      return nextFrame++;
+    });
+    using _cancel = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation((id) => void queue.delete(id));
+    /** Runs frames until none is asked for; how many rounds that took. */
+    const runFrames = () => {
+      let rounds = 0;
+      while (queue.size > 0 && rounds < 100) {
+        rounds += 1;
+        const due = [...queue.values()];
+        queue.clear();
+        for (const callback of due) callback(rounds * 16);
+      }
+      return rounds;
+    };
+    const camera = { yaw: -55, pitch: 30, eye: [170, -245, 150] };
+    const { viewport } = fakeViewport(camera);
+    const readCamera = vi.spyOn(viewport.player, "getCameraState");
+    await using _view = await render(
+      <>
+        <div
+          data-workspace-area="details"
+          style={{ position: "fixed", top: 64, right: 12, width: 300, height: 400 }}
+        />
+        <InkViewCube
+          viewportRef={{ current: viewport }}
+          onSetView={vi.fn()}
+          onResetView={vi.fn()}
+        />
+      </>,
+    );
+    const root = document.querySelector<HTMLElement>("[data-ink-view-cube]")!;
+    const body = document.querySelector<HTMLElement>("[data-ink-view-cube-body]")!;
+
+    // It places and turns itself, then stops asking for frames.
+    expect(runFrames()).toBeLessThan(20);
+    expect(body.dataset.yaw).toBe("-55.000");
+    expect(queue.size).toBe(0);
+    const reads = readCamera.mock.calls.length;
+
+    // A camera move marks the player dirty: it wakes, follows, and rests again.
+    camera.yaw = 10;
+    viewport.player.markDirty(true);
+    expect(queue.size).toBe(1);
+    expect(runFrames()).toBeLessThan(20);
+    expect(body.dataset.yaw).toBe("10.000");
+    expect(queue.size).toBe(0);
+    expect(readCamera.mock.calls.length).toBeGreaterThan(reads);
+
+    // The details card closing resizes it: the cube moves into the stage's own corner.
+    const card = document.querySelector<HTMLElement>('[data-workspace-area="details"]')!;
+    card.style.display = "none";
+    await vi.waitFor(() => expect(queue.size).toBeGreaterThan(0));
+    expect(runFrames()).toBeLessThan(20);
+    expect(Math.round(1000 - root.getBoundingClientRect().right)).toBe(16);
+    expect(queue.size).toBe(0);
+  });
+
   it("sits in the top-right corner, left of the details card and clear of the top lane", async () => {
     await page.viewport(1000, 700);
     const { viewport } = fakeViewport({ yaw: -55, pitch: 30, eye: [170, -245, 150] });

@@ -403,7 +403,12 @@ function ExportRow({
 }
 
 function ArtifactRow({ artifact }: { readonly artifact: InkProjectArtifact }) {
-  const Icon = artifact.kind === "wiring-sheet" ? CableIcon : BookOpenIcon;
+  const Icon =
+    artifact.kind === "wiring-sheet"
+      ? CableIcon
+      : artifact.kind === "drawing"
+        ? DraftingCompassIcon
+        : BookOpenIcon;
   const environmentId = useInkExportStore((store) => store.target?.environmentId ?? null);
   const href = resolveInkAssetUrl(environmentId, artifact.url) ?? artifact.url;
   return (

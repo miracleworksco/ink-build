@@ -69,18 +69,6 @@ describe("resolveStageLoadingPresentation", () => {
     });
   });
 
-  it("is idle while a build runs behind a model already on screen", () => {
-    expect(
-      resolveStageLoadingPresentation(
-        input({
-          building: true,
-          hasVisibleScene: true,
-          buildProgress: progress("compiling", 1, 4),
-        }),
-      ).mode,
-    ).toBe("idle");
-  });
-
   it("blocks with an indeterminate 'preparing' while only the bundle loads", () => {
     expect(resolveStageLoadingPresentation(input({ loadingBundle: true }))).toEqual({
       mode: "blocking",
@@ -177,11 +165,32 @@ describe("resolveStageLoadingPresentation", () => {
     ).toMatchObject({ mode: "refining", stage: "refining", determinate: false, fraction: null });
   });
 
-  it("leaves the stage clear while refining during a rebuild", () => {
+  it("shows a quiet pill, never the blocking card, while a visible model rebuilds", () => {
+    // The last good version stays on screen while the new one builds.
+    expect(
+      resolveStageLoadingPresentation(
+        input({
+          building: true,
+          hasVisibleScene: true,
+          buildProgress: progress("compiling", 1, 4),
+        }),
+      ),
+    ).toEqual({
+      mode: "refining",
+      stage: "rebuilding",
+      determinate: true,
+      fraction: 0.25,
+      done: 1,
+      total: 4,
+    });
+    // The engine refines only while building: its own coarse preview is on screen.
     expect(
       resolveStageLoadingPresentation(
         input({ refining: true, building: true, hasVisibleScene: true }),
-      ).mode,
+      ),
+    ).toMatchObject({ mode: "refining", stage: "refining", determinate: false });
+    expect(
+      resolveStageLoadingPresentation(input({ hasVisibleScene: true, loadingBundle: true })).mode,
     ).toBe("idle");
   });
 });

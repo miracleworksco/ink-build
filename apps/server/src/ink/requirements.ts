@@ -16,6 +16,7 @@ import {
   type CliRun,
 } from "./inkUtil.ts";
 import {
+  PREVIEWING_ANSWER,
   verifyCommand,
   VERIFY_TIMEOUT_MS,
   type EngineRequest,
@@ -308,6 +309,7 @@ function sceneIdentity(ctx: OverlayContext): string {
     ctx.caseRevision,
     ctx.buildState ?? null,
     ctx.buildError ?? null,
+    ctx.previewing ?? null,
   ]);
 }
 
@@ -401,6 +403,8 @@ export function makeRequirementsBridge(
     engineRequest: EngineRequest | undefined,
   ): Promise<BridgeAnswer> => {
     if (!isEngineBuildHealthy(ctx)) return bridgeFailure(409, STALE_ANSWER);
+    // A check runs the file's own values: it would describe another shape than the preview.
+    if (ctx.previewing) return bridgeFailure(409, PREVIEWING_ANSWER);
     const startedAtMs = now();
     const effectiveEnv = modelCliEnv(ctx.fileAbs, ctx.inkCli, options.env ?? process.env);
     if (ctx.sourceIdentity != null && inkSourceIdentity(ctx.fileAbs) !== ctx.sourceIdentity) {

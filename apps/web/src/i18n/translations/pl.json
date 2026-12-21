@@ -21002,6 +21002,14 @@
     " ze strony głównej"
   ],
   "857a6077cf0a45f9": "Folder i boty pozostają bez zmian.",
+  "2ea0cdf3d9cbd8e4": "Wiązka kamery Kestrel",
+  "4cbd6bad2ef143a0": "Sześć suwaków wygina trzy kable o standardowej długości",
+  "6d06a11e7e86fcea": "Robot FRC Limestone",
+  "57e05841fac5e401": "Wysuwa intake, strzela i się wspina",
+  "f81ab54aa199d8d9": "Gimbal obrotowo-uchylny",
+  "87e88d75799d44f0": "Kamera głębi na dwóch osiach z napędem bezpośrednim",
+  "c4291a7821832106": "Uchylne ramię inspekcyjne",
+  "f299deb1dbb11d35": "Przesuwa kamerę głębi nad stołem warsztatowym",
   "a1c2e064ead9e88d": "Nie udało się rozpocząć nowego wątku",
   "c9f0735ef91f895b": "Projekt jest nadal dostępny. Spróbuj otworzyć szkic ponownie.",
   "b3036052b23a9f21": "Nie udało się otworzyć linku",
@@ -27182,6 +27190,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Przebudowywanie…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -36917,7 +36926,6 @@
   "76d55f86413808ad": "Tło w kolorze grupy",
   "0fe6e693462795bc": "beta grupa wątków odcień kolor tło wyróżnienie pasek boczny tint colour background",
   "8d64869059ad6f90": "Linki dla gości",
-  "bbebfe9338c32ce2": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym Ink Build tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "1c1929d5704758d3": "Powiązane środowiska",
   "b43641ed4dc3539a": "Przepływy pracy",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
@@ -37524,6 +37532,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Checks dotyczą wartości z pliku. Zresetuj wartości podglądu, aby je sprawdzić.",
   "37e270689596f9e8": "Pozycja podglądu niesprawdzona",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -42865,6 +42874,7 @@
   "9bca8740a3f77439": "Okluzja otoczenia na żywo i cienie w pełnej rozdzielczości",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Jakość obrazu w przeglądarce 3D",
+  "5332a32ffa97cc3b": "Nie udało się otworzyć projektu startowego",
   "5c46bffea2df776d": "Wybrane GPU",
   "41672160686ac197": "Zwolnij model",
   "df473787d3255703": "Zwalnia pamięć modelu na środowisku po okresie bezczynności.",
@@ -47033,7 +47043,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Suwaki pokazują podgląd geometrii na żywo. Ta poza nie jest sprawdzana względem zapisanego ruchu ani jego wymagań.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Wypróbuj wymiary modelu z innymi wartościami",
   "a384d9991e5e2b1c": "Poza podglądu",
+  "ec2e2957158189d9": "Wartości podglądu",
   "399c036b467962a5": [
     [
       "count",
@@ -47054,8 +47066,78 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          [
+            "count"
+          ],
+          " wymiary"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " wymiarów"
+        ],
+        "one": [
+          [
+            "count"
+          ],
+          " wymiar"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " wymiaru"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Podgląd obrotu niedostępny",
+  "eead6498552ea7cb": "Wymiary",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Podgląd ",
+          [
+            "count"
+          ],
+          " zmienionych wartości, jeszcze niesprawdzonych"
+        ],
+        "many": [
+          "Podgląd ",
+          [
+            "count"
+          ],
+          " zmienionych wartości, jeszcze niesprawdzonych"
+        ],
+        "one": [
+          "Podgląd ",
+          [
+            "count"
+          ],
+          " zmienionej wartości, jeszcze niesprawdzonej"
+        ],
+        "other": [
+          "Podgląd ",
+          [
+            "count"
+          ],
+          " zmienionej wartości, jeszcze niesprawdzonych"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "Nie udało się połączyć z silnikiem modelu. Suwaki pokazują jego wartości.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -47083,6 +47165,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Podgląd na żywo podczas przeciągania",
+  "0e2d6e73aad9aaee": [
+    "Przebudowuje model przy każdej wartości (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Przebudowuje model przy każdej wartości",
+  "f520bfa622eb5bd3": [
+    "Nie zastosowano: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Pokaż przeglądarkę 3D",
   "ee76f6019c76d9d7": [
@@ -47104,6 +47201,7 @@
   "de533f3b7a625f7b": "Model niedostępny",
   "2a1bb6d6e945a5e9": "Kopiuj szczegóły",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Zainstaluj ponownie Ink Build",
   "b5fb6288ac95bf8e": "Pobierz Ink Build",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -47175,6 +47273,8 @@
   "6ee34602ffc3c69e": "Ponowienie uruchomi silnik od nowa.",
   "433ad15eb793e6cf": "Ink nie jest zainstalowany",
   "685f1d122f67fd2d": "Zainstaluj Ink 0.3.2 lub nowszy, aby oglądać modele w 3D.",
+  "e8ccc804e51f0489": "Brakuje silnika Ink Build lub został zablokowany",
+  "d8ea12720ba8014d": "Oprogramowanie zabezpieczające mogło go zablokować lub usunąć. Zainstaluj ponownie Ink Build, aby go przywrócić.",
   "ae583e4b85e07b05": "Nie udało się zbudować modelu",
   "006e76215baf016d": [
     "Nie udało się zbudować ",
@@ -48354,6 +48454,16 @@
     },
     ". Wyłączenie kończy wszystkie linki gości."
   ],
+  "d9a8cfbc93039b74": [
+    "Uruchamiaj wieloetapowe przepływy pracy z folderu workflows w katalogu domowym Ink Build tego serwera i śledź je na",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "stronie przepływów pracy"
+    },
+    ". Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie."
+  ],
   "b83ab0cf9369ccd3": [
     "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
     " ",
@@ -48858,6 +48968,8 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "d0e177b4d1695b6d": "Użyj co najmniej jednej litery (A–Z) lub cyfry.",
   "a11739d39297b6f8": "Przejdź do konfiguracji agentów",
+  "54029d9185363902": "Otwieranie projektu startowego…",
+  "77060198389218c7": "Najpierw się rozejrzyj",
   "d84e402a7b7d8209": "Skopiowano link udostępniania",
   "52b51907a193d565": "Nie udało się skopiować linku. Zezwól na dostęp do schowka i spróbuj ponownie.",
   "919d86abe3011b15": "Usunięto link udostępniania",

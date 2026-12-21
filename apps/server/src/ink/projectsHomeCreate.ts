@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -53,9 +54,15 @@ const DEFAULT_PROJECT_GITIGNORE = [
   "",
 ].join("\n");
 
-interface ProjectCreationOptions {
-  readonly env?: Readonly<Record<string, string | undefined>>;
+interface GitOptions {
   readonly gitBin?: string;
+  readonly gitTimeoutMs?: number;
+  /** For tests: the `xcode-select` the macOS developer-tools check runs. */
+  readonly xcodeSelectBin?: string;
+}
+
+interface ProjectCreationOptions extends GitOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** A safe single folder name from what the user typed: `FRC 2026 Robot` → `frc-2026-robot`. */
@@ -121,25 +128,38 @@ function writeDefaultGitignore(projectDir: string): void {
 }
 
 /**
+ * Whether `command` is macOS's `/usr/bin/git`, a stub that opens a "requires the command line
+ * developer tools" dialog until they are installed. A Homebrew or Xcode git earlier on PATH is real.
+ */
+function isMacGitStub(command: string, platform: NodeJS.Platform): boolean {
+  if (platform !== "darwin") return false;
+  if (NodePath.isAbsolute(command)) return command === "/usr/bin/git";
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    const candidate = dir ? NodePath.join(dir, command) : "";
+    if (candidate && isFile(candidate)) return candidate === "/usr/bin/git";
+  }
+  return false;
+}
+
+/**
  * Puts `projectDir` under Git with a default `.gitignore` and an initial commit; false when Git is
  * unavailable. Runs off the event loop through `ProcessRunner`, which ends a timed-out git's whole
  * process group (hooks and filters included) with SIGTERM, then SIGKILL.
  */
 export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializeProjectGitRepo")(
-  function* (
-    projectDir: string,
-    options: { readonly gitBin?: string; readonly gitTimeoutMs?: number } = {},
-  ) {
+  function* (projectDir: string, options: GitOptions = {}) {
     if (!isDir(projectDir)) return false;
     const gitDir = NodePath.join(projectDir, ".git");
     if (NodeFS.existsSync(gitDir)) return true;
 
     writeDefaultGitignore(projectDir);
     const runner = yield* ProcessRunner.ProcessRunner;
-    const git = (args: readonly string[]) =>
+    const platform = yield* HostProcess.Platform;
+    const command = options.gitBin ?? "git";
+    const run = (bin: string, args: readonly string[]) =>
       runner
         .run({
-          command: options.gitBin ?? "git",
+          command: bin,
           args,
           cwd: projectDir,
           env: { GIT_TERMINAL_PROMPT: "0" },
@@ -149,6 +169,7 @@ export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializePr
           maxOutputBytes: GIT_OUTPUT_BYTES,
         })
         .pipe(Effect.result);
+    const git = (args: readonly string[]) => run(command, args);
     type GitResult = Effect.Success<ReturnType<typeof git>>;
     const ok = (result: GitResult) =>
       Result.isSuccess(result) && !result.success.timedOut && result.success.code === 0;
@@ -162,6 +183,13 @@ export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializePr
       result.success.code !== null &&
       result.success.code !== 0;
 
+    // Without the developer tools, never call the stub: it would raise a dialog on a first open.
+    if (
+      isMacGitStub(command, platform) &&
+      !ok(yield* run(options.xcodeSelectBin ?? "/usr/bin/xcode-select", ["-p"]))
+    ) {
+      return false;
+    }
     // Older Git has no `-b`.
     const init = yield* git(["init", "-b", "main"]);
     if (!ok(init) && !(refused(init) && ok(yield* git(["init"])))) return false;
@@ -245,10 +273,37 @@ function makeProjectFolder(
   return { answer: { status: 200, body: { path: target, name } }, created: target };
 }
 
-/** Detaches Git init so an HTTP disconnect cannot cancel it between init and commit. */
-function finishProjectGitRepo(projectDir: string, options: ProjectCreationOptions) {
-  return Effect.forkDetach(initializeProjectGitRepo(projectDir, options)).pipe(
-    Effect.flatMap((fiber) => Fiber.await(fiber)),
+/** Git setup still running for a new project folder, by folder. */
+const pendingGit = new Map<string, Fiber.Fiber<boolean>>();
+
+/**
+ * Starts Git setup without waiting for it, so a new project opens before three git processes run.
+ * Detached, so an HTTP disconnect cannot cancel it between init and commit.
+ */
+const startProjectGitRepo = Effect.fn("ink.projectsHome.startProjectGitRepo")(function* (
+  projectDir: string,
+  options: ProjectCreationOptions,
+) {
+  const fiber = yield* Effect.forkDetach(initializeProjectGitRepo(projectDir, options));
+  pendingGit.set(projectDir, fiber);
+  yield* Effect.forkDetach(
+    Fiber.await(fiber).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pendingGit.get(projectDir) === fiber) pendingGit.delete(projectDir);
+        }),
+      ),
+    ),
+  );
+});
+
+/** Waits for background Git setup still running for `projectDir`, or for every folder. */
+export function projectGitSettled(projectDir?: string) {
+  const fibers = projectDir === undefined ? [...pendingGit.values()] : [pendingGit.get(projectDir)];
+  return Effect.forEach(
+    fibers.filter((fiber) => fiber !== undefined),
+    (fiber) => Fiber.await(fiber),
+    { discard: true },
   );
 }
 
@@ -259,7 +314,7 @@ export const createProjectFolder = Effect.fn("ink.projectsHome.createProjectFold
   options: ProjectCreationOptions = {},
 ) {
   const { answer, created } = makeProjectFolder(body, homeDir, options);
-  if (created) yield* finishProjectGitRepo(created, options);
+  if (created) yield* startProjectGitRepo(created, options);
   return answer;
 });
 
@@ -373,45 +428,111 @@ function copyStarterFiles(example: StarterExample, target: string): void {
   rewriteCopiedExampleImports(example.dirPath, target);
 }
 
+/** A packaged Ink runtime folder (`…/resources/ink`) and the hash of the catalog it ships. */
+interface BundledInkRoot {
+  readonly root: string;
+  readonly hash: string;
+}
+
 /**
- * An AppImage gets a different mount point on each launch. Home saves the folder it opens,
- * so expose a stable copy of each bundled starter. Imports still use the mounted parts library.
- * Keep "Copy to project" reading the original, even if the opened copy was edited.
+ * The Ink runtime folders an installer or updater owns: each `INK_PATH` catalog whose parent holds
+ * the bundle's `release.json`, plus an AppImage's current mount. A developer checkout has none.
  */
-export function appImageStarterExamples(
+export function bundledInkRoots(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): BundledInkRoot[] {
+  const candidates = (env.INK_PATH ?? "")
+    .split(platform === "win32" ? ";" : ":")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .map((entry) => NodePath.dirname(NodePath.resolve(entry)));
+  if (env.APPIMAGE && env.APPDIR) candidates.push(NodePath.join(env.APPDIR, "resources", "ink"));
+  const roots: BundledInkRoot[] = [];
+  for (const root of new Set(candidates)) {
+    const release = readText(NodePath.join(root, "release.json"));
+    const catalog = release ? parseJsonEnvelope(release)?.catalog : null;
+    const hash = isRecord(catalog) ? catalog.sha256 : null;
+    if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) roots.push({ root, hash });
+  }
+  return roots;
+}
+
+/** Errors Windows gives while antivirus or the search indexer briefly holds a new file open. */
+const TRANSIENT_FS_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+/** Waits between tries: about 1.5 s in all, like graceful-fs on Windows. */
+const RENAME_BACKOFF_MS = [20, 40, 80, 160, 250, 250, 250, 250, 250];
+
+function sleepSync(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export interface BundledStarterOptions {
+  /** Tests stand in for the filesystem's rename and the wait between tries. */
+  readonly rename?: (from: string, to: string) => void;
+  readonly sleep?: (ms: number) => void;
+  /** An example that could not be copied this time; the next listing tries again. */
+  readonly skipped?: (example: StarterExample, error: unknown) => void;
+}
+
+/**
+ * Lists each bundled example as a stable, writable copy keyed by its catalog, never the installed
+ * folder: an update replaces it, macOS seals it, a `.deb` is read-only and an AppImage moves.
+ * "Copy to project" still reads the original. One example that cannot be copied is left out (and
+ * reported to `skipped`) rather than costing the whole list.
+ */
+export function bundledStarterExamples(
   examples: StarterExample[],
   stateDir: string,
   env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  { rename = NodeFS.renameSync, sleep = sleepSync, skipped }: BundledStarterOptions = {},
 ): StarterExample[] {
-  if (!env.APPIMAGE || !env.APPDIR) return examples;
-  const ink = NodePath.join(env.APPDIR, "resources", "ink");
-  const assemblies = NodePath.join(ink, "catalog", "assemblies");
-  const release = readText(NodePath.join(ink, "release.json"));
-  if (!release) return examples;
-  const catalog = parseJsonEnvelope(release)?.catalog;
-  const hash = isRecord(catalog) ? catalog.sha256 : null;
-  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return examples;
-
-  return examples.map((example) => {
-    if (NodePath.dirname(example.dirPath) !== assemblies) return example;
-    const parent = NodePath.join(stateDir, "ink-starters", hash);
-    const dirPath = NodePath.join(parent, NodePath.basename(example.dirPath));
-    if (!isDir(dirPath)) {
-      NodeFS.mkdirSync(parent, { recursive: true });
-      const temp = NodeFS.mkdtempSync(NodePath.join(parent, ".copy-"));
+  const roots = bundledInkRoots(env, platform);
+  if (roots.length === 0) return examples;
+  const renameSoon = (from: string, to: string) => {
+    for (let attempt = 0; ; attempt++) {
       try {
-        const staged = NodePath.join(temp, "example");
-        copyStarterFiles(example, staged);
-        NodeFS.renameSync(staged, dirPath);
-      } finally {
-        NodeFS.rmSync(temp, { recursive: true, force: true });
+        return rename(from, to);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        const wait = RENAME_BACKOFF_MS[attempt];
+        if (wait === undefined || !code || !TRANSIENT_FS_CODES.has(code)) throw error;
+        sleep(wait);
       }
     }
-    return {
-      ...example,
-      dirPath,
-      modelPath: NodePath.join(dirPath, NodePath.basename(example.modelPath)),
-    };
+  };
+  return examples.flatMap((example) => {
+    const bundle = roots.find((root) => isPathInsideDir(root.root, example.dirPath));
+    if (!bundle) return [example];
+    const parent = NodePath.join(stateDir, "ink-starters", bundle.hash);
+    const dirPath = NodePath.join(parent, example.id);
+    if (!isDir(dirPath)) {
+      try {
+        NodeFS.mkdirSync(parent, { recursive: true });
+        const temp = NodeFS.mkdtempSync(NodePath.join(parent, ".copy-"));
+        try {
+          const staged = NodePath.join(temp, "example");
+          copyStarterFiles(example, staged);
+          renameSoon(staged, dirPath);
+        } finally {
+          NodeFS.rmSync(temp, { recursive: true, force: true });
+        }
+      } catch (error) {
+        // A concurrent listing may have finished the same copy first.
+        if (!isDir(dirPath)) {
+          skipped?.(example, error);
+          return [];
+        }
+      }
+    }
+    return [
+      {
+        ...example,
+        dirPath,
+        modelPath: NodePath.join(dirPath, NodePath.relative(example.dirPath, example.modelPath)),
+      },
+    ];
   });
 }
 
@@ -468,6 +589,6 @@ export const copyExampleToProject = Effect.fn("ink.projectsHome.copyExampleToPro
   options: ProjectCreationOptions = {},
 ) {
   const { answer, created } = copyExampleFolder(body, examples, homeDir, options);
-  if (created) yield* finishProjectGitRepo(created, options);
+  if (created) yield* startProjectGitRepo(created, options);
   return answer;
 });

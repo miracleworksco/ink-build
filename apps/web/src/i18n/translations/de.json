@@ -16277,6 +16277,14 @@
     " von der Startseite entfernt"
   ],
   "857a6077cf0a45f9": "Ordner und Bots bleiben erhalten.",
+  "2ea0cdf3d9cbd8e4": "Kestrel-Kamerakabelbaum",
+  "4cbd6bad2ef143a0": "Sechs Schieberegler biegen drei Kabel in Standardlänge",
+  "6d06a11e7e86fcea": "Limestone-FRC-Roboter",
+  "57e05841fac5e401": "Fährt den Intake aus, wirft und klettert",
+  "f81ab54aa199d8d9": "Schwenk-Neige-Gimbal",
+  "87e88d75799d44f0": "Eine Tiefenkamera auf zwei Direktantriebsachsen",
+  "c4291a7821832106": "Schwenkbarer Inspektionsarm",
+  "f299deb1dbb11d35": "Schwenkt eine Tiefenkamera über die Werkbank",
   "a1c2e064ead9e88d": "Neuer Thread konnte nicht gestartet werden",
   "c9f0735ef91f895b": "Das Projekt ist noch verfügbar. Versuche, den Entwurf erneut zu öffnen.",
   "b3036052b23a9f21": "Der Link konnte nicht geöffnet werden",
@@ -21929,6 +21937,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Wird neu erstellt…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -30486,7 +30495,6 @@
   "76d55f86413808ad": "Gruppenfarbe als Hintergrund",
   "0fe6e693462795bc": "beta thread gruppe tönung farbe hintergrund hervorhebung seitenleiste tint colour background",
   "8d64869059ad6f90": "Gastlinks",
-  "bbebfe9338c32ce2": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des Ink Build-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
@@ -31033,6 +31041,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Checks beziehen sich auf die Werte der Datei. Setze die Vorschauwerte zurück, um sie zu prüfen.",
   "37e270689596f9e8": "Vorschauposition ungeprüft",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -36029,6 +36038,7 @@
   "9bca8740a3f77439": "Echtzeit-Umgebungsverdeckung und hochauflösende Schatten",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Qualität des 3D-Viewers",
+  "5332a32ffa97cc3b": "Startprojekt konnte nicht geöffnet werden",
   "5c46bffea2df776d": "Ausgewählte GPU",
   "41672160686ac197": "Modell entladen",
   "df473787d3255703": "Den Speicher des Modells in der Umgebung freigeben, nachdem es inaktiv war.",
@@ -39534,7 +39544,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Schieberegler zeigen die Geometrie live als Vorschau. Diese Pose wird nicht gegen die geschriebene Bewegung oder ihre Anforderungen geprüft.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Die Maße des Modells mit anderen Werten ausprobieren",
   "a384d9991e5e2b1c": "Vorschaupose",
+  "ec2e2957158189d9": "Vorschauwerte",
   "399c036b467962a5": [
     [
       "count",
@@ -39555,8 +39567,52 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " Maß"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " Maße"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Drehvorschau nicht verfügbar",
+  "eead6498552ea7cb": "Maße",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Vorschau mit ",
+          [
+            "count"
+          ],
+          " geändertem Wert, noch nicht geprüft"
+        ],
+        "other": [
+          "Vorschau mit ",
+          [
+            "count"
+          ],
+          " geänderten Werten, noch nicht geprüft"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "Die Modell-Engine ist nicht erreichbar. Die Schieberegler zeigen ihre Werte.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39584,6 +39640,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Live-Vorschau beim Ziehen",
+  "0e2d6e73aad9aaee": [
+    "Baut das Modell bei jedem Wert neu auf (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Baut das Modell bei jedem Wert neu auf",
+  "f520bfa622eb5bd3": [
+    "Nicht übernommen: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "3D-Viewer anzeigen",
   "ee76f6019c76d9d7": [
@@ -39605,6 +39676,7 @@
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Ink Build neu installieren",
   "b5fb6288ac95bf8e": "Ink Build holen",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -39675,6 +39747,8 @@
   "6ee34602ffc3c69e": "Erneut versuchen startet die Engine neu.",
   "433ad15eb793e6cf": "Ink ist nicht installiert",
   "685f1d122f67fd2d": "Installiere Ink 0.3.2 oder neuer, um deine Modelle in 3D zu sehen.",
+  "e8ccc804e51f0489": "Die Engine von Ink Build fehlt oder wurde blockiert",
+  "d8ea12720ba8014d": "Sicherheitssoftware hat sie möglicherweise blockiert oder entfernt. Installiere Ink Build neu, um sie wiederherzustellen.",
   "ae583e4b85e07b05": "Modell konnte nicht erstellt werden",
   "006e76215baf016d": [
     [
@@ -40745,6 +40819,16 @@
     },
     ". Beim Ausschalten werden alle Gastlinks beendet."
   ],
+  "d9a8cfbc93039b74": [
+    "Führe mehrstufige Workflows aus dem Ordner workflows im Ink Build-Home dieses Servers aus und verfolge sie auf der",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Workflows-Seite"
+    },
+    ". Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist."
+  ],
   "b83ab0cf9369ccd3": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
     " ",
@@ -41161,6 +41245,8 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "d0e177b4d1695b6d": "Verwende mindestens einen Buchstaben (A–Z) oder eine Ziffer.",
   "a11739d39297b6f8": "Direkt zur Agenteneinrichtung",
+  "54029d9185363902": "Startprojekt wird geöffnet…",
+  "77060198389218c7": "Erst mal umsehen",
   "d84e402a7b7d8209": "Freigabelink kopiert",
   "52b51907a193d565": "Link konnte nicht kopiert werden. Zugriff auf die Zwischenablage erlauben und erneut versuchen.",
   "919d86abe3011b15": "Freigabelink entfernt",

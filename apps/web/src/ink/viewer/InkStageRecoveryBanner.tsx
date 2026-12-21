@@ -11,6 +11,7 @@ import {
 import { useState } from "react";
 
 import { DESKTOP_DOWNLOAD_URL } from "../../branding";
+import { isElectron } from "../../env";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -37,6 +38,7 @@ export function InkStageRecoveryBanner({
   onDismissError,
   onRetryViewport,
   onRetryError,
+  desktop = isElectron,
 }: {
   readonly covered: boolean;
   readonly recoveryNotice: ViewportRecoveryNotice | null;
@@ -46,6 +48,8 @@ export function InkStageRecoveryBanner({
   readonly onDismissError: () => void;
   readonly onRetryViewport: () => void;
   readonly onRetryError: () => void;
+  /** The desktop app ships its engine: a missing one is reinstalled, not fetched. */
+  readonly desktop?: boolean;
 }) {
   if (covered) return null;
   if (recoveryNotice?.kind === "engine_starting") {
@@ -54,6 +58,7 @@ export function InkStageRecoveryBanner({
   if (recoveryNotice) {
     return (
       <RecoveryNoticeCard
+        desktop={desktop}
         notice={recoveryNotice}
         onDismiss={onDismissNotice}
         onRetryViewport={onRetryViewport}
@@ -225,10 +230,12 @@ function StageErrorCard({
 }
 
 function RecoveryNoticeCard({
+  desktop,
   notice,
   onDismiss,
   onRetryViewport,
 }: {
+  readonly desktop: boolean;
   readonly notice: ViewportRecoveryNotice;
   readonly onDismiss: () => void;
   readonly onRetryViewport: () => void;
@@ -290,7 +297,7 @@ function RecoveryNoticeCard({
             render={<a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer noopener" />}
           >
             <DownloadIcon className="size-3" />
-            <span>{gt`Get Ink Build`}</span>
+            <span>{desktop ? gt`Reinstall Ink Build` : gt`Get Ink Build`}</span>
           </Button>
         ) : (
           <Button

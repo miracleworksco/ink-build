@@ -142,7 +142,8 @@ it.effect(
           } as unknown as InkHttpDeps,
           hub,
           undefined,
-          (printer) => camera(printer, { ffmpeg: fake.bin }),
+          camera,
+          () => fake.bin,
         );
         yield* Effect.addFinalizer(() => Effect.sync(() => routes.dispose()));
         const services = yield* Layer.build(

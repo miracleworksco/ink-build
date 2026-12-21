@@ -16329,6 +16329,14 @@
     " de Inicio"
   ],
   "857a6077cf0a45f9": "Su carpeta y sus bots se conservan.",
+  "2ea0cdf3d9cbd8e4": "Arnés de cámara Kestrel",
+  "4cbd6bad2ef143a0": "Seis controles deslizantes doblan tres cables de longitud estándar",
+  "6d06a11e7e86fcea": "Robot FRC Limestone",
+  "57e05841fac5e401": "Despliega su intake, lanza y trepa",
+  "f81ab54aa199d8d9": "Gimbal de giro e inclinación",
+  "87e88d75799d44f0": "Una cámara de profundidad sobre dos ejes de accionamiento directo",
+  "c4291a7821832106": "Brazo de inspección basculante",
+  "f299deb1dbb11d35": "Recorre el banco de trabajo con una cámara de profundidad",
   "a1c2e064ead9e88d": "No se pudo iniciar un hilo nuevo",
   "c9f0735ef91f895b": "El proyecto sigue disponible. Vuelve a intentar abrir el borrador.",
   "b3036052b23a9f21": "No se pudo abrir el enlace",
@@ -21940,6 +21948,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Reconstruyendo…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -30503,7 +30512,6 @@
   "76d55f86413808ad": "Fondo con el color del grupo",
   "0fe6e693462795bc": "beta grupo hilos tinte color fondo resaltar barra lateral tint colour background",
   "8d64869059ad6f90": "Enlaces de invitado",
-  "bbebfe9338c32ce2": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio Ink Build de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "1c1929d5704758d3": "Entornos vinculados",
   "b43641ed4dc3539a": "Flujos de trabajo",
   "1740c3938dd7faa9": "Cuántas ejecuciones omitidas conserva cada flujo de trabajo en su historial. Las ejecuciones omitidas más antiguas se eliminan; las que hicieron algo se conservan siempre.",
@@ -31051,6 +31059,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Los checks describen los valores del archivo. Restablece los valores de la vista previa para comprobarlos.",
   "37e270689596f9e8": "Posición de vista previa sin comprobar",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -36055,6 +36064,7 @@
   "9bca8740a3f77439": "Oclusión ambiental en vivo y sombras a resolución completa",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Calidad del visor 3D",
+  "5332a32ffa97cc3b": "No se pudo abrir el proyecto de ejemplo",
   "5c46bffea2df776d": "GPU seleccionada",
   "41672160686ac197": "Descargar modelo de memoria",
   "df473787d3255703": "Libera la memoria del modelo en el entorno cuando lleva un rato inactivo.",
@@ -39572,7 +39582,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Los controles deslizantes previsualizan la geometría en vivo. Esta pose no se comprueba con el movimiento escrito ni con sus requisitos.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Prueba las dimensiones del modelo con otros valores",
   "a384d9991e5e2b1c": "Pose de vista previa",
+  "ec2e2957158189d9": "Valores de vista previa",
   "399c036b467962a5": [
     [
       "count",
@@ -39593,8 +39605,52 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " dimensión"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " dimensiones"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Vista previa de rotación no disponible",
+  "eead6498552ea7cb": "Dimensiones",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Vista previa de ",
+          [
+            "count"
+          ],
+          " valor cambiado, aún sin comprobar"
+        ],
+        "other": [
+          "Vista previa de ",
+          [
+            "count"
+          ],
+          " valores cambiados, aún sin comprobar"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "No se pudo conectar con el motor del modelo. Los controles deslizantes muestran sus valores.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39622,6 +39678,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Vista previa en vivo al arrastrar",
+  "0e2d6e73aad9aaee": [
+    "Reconstruye el modelo con cada valor (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Reconstruye el modelo con cada valor",
+  "f520bfa622eb5bd3": [
+    "No aplicado: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Mostrar el visor 3D",
   "ee76f6019c76d9d7": [
@@ -39643,6 +39714,7 @@
   "de533f3b7a625f7b": "Modelo no disponible",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Reinstalar Ink Build",
   "b5fb6288ac95bf8e": "Obtener Ink Build",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -39714,6 +39786,8 @@
   "6ee34602ffc3c69e": "Reintentar reinicia el motor.",
   "433ad15eb793e6cf": "Ink no está instalado",
   "685f1d122f67fd2d": "Instala Ink 0.3.2 o posterior para ver tus modelos en 3D.",
+  "e8ccc804e51f0489": "Falta el motor de Ink Build o se bloqueó",
+  "d8ea12720ba8014d": "Es posible que un software de seguridad lo haya bloqueado o eliminado. Reinstala Ink Build para restaurarlo.",
   "ae583e4b85e07b05": "No se pudo compilar el modelo",
   "006e76215baf016d": [
     "No se pudo compilar ",
@@ -40790,6 +40864,16 @@
     },
     ". Al desactivarlo se detienen todos los enlaces de invitado."
   ],
+  "d9a8cfbc93039b74": [
+    "Ejecuta flujos de trabajo de varios pasos desde la carpeta workflows del directorio Ink Build de este servidor y síguelos en la",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "página de flujos de trabajo"
+    },
+    ". Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar."
+  ],
   "b83ab0cf9369ccd3": [
     "Permite que el panel Dispositivo alquile simuladores y emuladores de tu propio",
     " ",
@@ -41209,6 +41293,8 @@
   "d474542c17ada902": "Añadir anulación",
   "d0e177b4d1695b6d": "Incluye al menos una letra (A–Z) o un número.",
   "a11739d39297b6f8": "Ir a la configuración de agentes",
+  "54029d9185363902": "Abriendo un proyecto de ejemplo…",
+  "77060198389218c7": "Echar un vistazo primero",
   "d84e402a7b7d8209": "Enlace compartido copiado",
   "52b51907a193d565": "No se pudo copiar el enlace. Permite el acceso al portapapeles e inténtalo de nuevo.",
   "919d86abe3011b15": "Enlace compartido eliminado",

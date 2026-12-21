@@ -63,6 +63,7 @@ import {
   waitForArchiveStamp,
 } from "./useInkProjectsHome";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
+import { useInkViewerStore } from "./viewer/viewerStore";
 
 const GRID_CLASS = "grid grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3";
 const GRID_KEYS: ReadonlySet<string> = new Set<GridKey>([
@@ -97,6 +98,39 @@ function moveFocusInGrid(event: ReactKeyboardEvent<HTMLElement>, onBefore?: () =
   event.preventDefault();
   if (target === "before") onBefore?.();
   else cards[target]?.focus();
+}
+
+/** How long a freshly copied starter may take to show its first frame before autoplay gives up. */
+const DEMO_AUTOPLAY_WAIT_MS = 120_000;
+
+/**
+ * Plays a freshly copied model's demo motion once it is on screen, so a first look moves on its
+ * own instead of waiting for someone to find Space. A model without motion, or a move to another
+ * one first, leaves the viewer as it was.
+ */
+export function playDemoOnceLoaded(modelPath: string | null | undefined) {
+  // Someone who asked for less motion starts it themselves, from the play button.
+  if (!modelPath || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let unsubscribe = () => {};
+  let seen = false;
+  const timer = window.setTimeout(() => unsubscribe(), DEMO_AUTOPLAY_WAIT_MS);
+  const stop = () => {
+    window.clearTimeout(timer);
+    unsubscribe();
+  };
+  const check = (state: ReturnType<typeof useInkViewerStore.getState>) => {
+    const file = state.engineState?.fileAbs || state.engineState?.file;
+    // Until the switch lands the engine may still name the last model; after it, another is a move away.
+    if (!file || !isSamePath(file, modelPath)) return seen ? stop() : undefined;
+    seen = true;
+    // The motion playhead names the scene it belongs to; wait for this model's, with its span.
+    const own = state.motion.sceneKey?.split("\0").some((part) => isSamePath(part, modelPath));
+    if (!own || !state.motion.span) return;
+    stop();
+    if (!state.motion.playing) state.setMotionPlaying(true, "start");
+  };
+  unsubscribe = useInkViewerStore.subscribe(check);
+  check(useInkViewerStore.getState());
 }
 
 /** Keep the desktop drag region clear of macOS traffic lights. */
@@ -307,7 +341,30 @@ export function InkProjectsHome() {
   const isEntryFile = (entry: InkStarterExample) =>
     isSamePath(entry.modelPath, joinPath(entry.dirPath, entry.id + ".ink"));
   // Match the shipped entry files, never a loose example with a similar title.
+  // The ones that move or hold the most parts lead: they show the most in the first minute.
   const featured = [
+    {
+      id: "avionics-harness",
+      entry: "harness.ink",
+      name: gt`Kestrel camera harness`,
+      description: gt`Six sliders flex three stock-length cables`,
+    },
+    {
+      id: "frc-limestone",
+      entry: "demo.ink",
+      name: gt`Limestone FRC robot`,
+      description: gt`Deploys its intake, shoots and climbs`,
+    },
+    {
+      id: "pan-tilt-gimbal",
+      name: gt`Pan-tilt gimbal`,
+      description: gt`A depth camera on two direct-drive axes`,
+    },
+    {
+      id: "oshcut-inspection-arm",
+      name: gt`Tilting inspection arm`,
+      description: gt`Sweeps a depth camera over the workbench`,
+    },
     {
       id: "oshcut-chopper",
       name: gt`Optical chopper`,
@@ -323,8 +380,14 @@ export function InkProjectsHome() {
       name: gt`Raspberry Pi 5 enclosure`,
       description: gt`Two folded shells in 1.6 mm aluminum`,
     },
-  ].flatMap((design) => {
-    const source = starters?.find((entry) => entry.id === design.id && isEntryFile(entry));
+  ].flatMap(({ entry, ...design }) => {
+    const source = starters?.find(
+      (example) =>
+        example.id === design.id &&
+        (entry
+          ? isSamePath(example.modelPath, joinPath(example.dirPath, entry))
+          : isEntryFile(example)),
+    );
     return source ? [{ ...source, ...design }] : [];
   });
   const starterView = featured.length > 0 && (showStarters ?? projects.length === 0);
@@ -368,27 +431,28 @@ export function InkProjectsHome() {
     run(item.key, async () => {
       if (item.kind === "registered")
         return openProject(item.project, item.summary?.primaryModelPath);
-      if (item.kind === "example" && item.starterId) {
-        if (localRequestHost === undefined)
-          throw new Error(gt`Ink Build isn’t connected to this computer yet.`);
-        setShowStarters(starterView);
-        const copy =
-          pendingCopies.current.get(item.root) ??
-          (await copyExampleToProject({
-            exampleId: item.example.id,
-            name: item.title,
-            requestHost: localRequestHost,
-          }));
-        pendingCopies.current.set(item.root, copy);
-        await openFolder(copy);
-        pendingCopies.current.delete(item.root);
-        return;
-      }
-      return openFolder({
-        path: item.root,
-        title: item.title,
-        model: item.kind === "example" ? item.example.modelPath : item.summary.primaryModelPath,
-      });
+      if (item.kind === "discovered")
+        return openFolder({
+          path: item.root,
+          title: item.title,
+          model: item.summary.primaryModelPath,
+        });
+      // Every example opens as the user's own copy: one inside the installed app would be
+      // lost to the next update, and on macOS an edit there breaks the app's signature.
+      if (localRequestHost === undefined)
+        throw new Error(gt`Ink Build isn’t connected to this computer yet.`);
+      setShowStarters(starterView);
+      const copy =
+        pendingCopies.current.get(item.root) ??
+        (await copyExampleToProject({
+          exampleId: item.example.id,
+          name: item.title,
+          requestHost: localRequestHost,
+        }));
+      pendingCopies.current.set(item.root, copy);
+      await openFolder(copy);
+      pendingCopies.current.delete(item.root);
+      playDemoOnceLoaded(copy.model);
     });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the window for the "/" shortcut that jumps to Find
@@ -540,7 +604,7 @@ export function InkProjectsHome() {
                           priority={index < 6 ? "high" : undefined}
                           revealLabel={revealLabel}
                           onOpen={
-                            item.kind === "example" && item.starterId && !canCopyStarter
+                            item.kind === "example" && !canCopyStarter
                               ? undefined
                               : () => openItem(item)
                           }

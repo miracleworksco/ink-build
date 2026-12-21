@@ -35,6 +35,19 @@ import {
   type JointNumbers,
 } from "./inkJoints.logic";
 import {
+  clampParamValue,
+  hasParamPreview,
+  isParamModified,
+  knownParamValues,
+  paramPosedJoints,
+  paramValueOf,
+  sameParamValues,
+  sweepTime,
+  type InkParamDescriptor,
+  type InkParamSweepAxis,
+} from "./inkParams.logic";
+import {
+  engineBundleKey,
   IDLE_MOTION,
   NO_JOINTS,
   NO_STUDIES,
@@ -68,21 +81,82 @@ export function modelCheckKey(
   return sceneKey(state, openingModelPath) + "\0" + (state?.caseRevision ?? 0);
 }
 
-function massForDisplay(state: InkViewerStore, next: InkEngineStateSummary | null) {
-  if (!next || !isInkBuildReady(next)) return null;
-  if (next.massState === "failed" || next.massState === "unavailable") return null;
+/**
+ * The same model in the same engine and project: an edit or rebuild of what is open, not a switch.
+ * Progress frames can omit the target of the scene still on screen.
+ */
+export function isSameOpenModel(
+  a: InkEngineStateSummary | null,
+  b: InkEngineStateSummary | null,
+): boolean {
+  if (!a || !b) return false;
+  const file = a.fileAbs || a.file;
+  return (
+    Boolean(file) &&
+    file === (b.fileAbs || b.file) &&
+    a.project === b.project &&
+    a.instanceId === b.instanceId &&
+    (a.target == null || b.target == null || a.target === b.target)
+  );
+}
+
+/**
+ * Which model the card describes. The card keeps its last checks only while this stays the same,
+ * so an edit dims them and a switch (another file, target, engine or project) starts clean.
+ */
+export function selectSteadyModelKey(state: InkViewerStore): string {
+  const engine = state.engineState;
+  return [
+    engine?.instanceId,
+    engine?.project,
+    engine?.fileAbs || engine?.file,
+    state.resolvedTarget,
+    state.openingModelPath,
+  ].join("\0");
+}
+
+const NO_MASS = { displayMass: null, displayMassStale: false } as const;
+
+/**
+ * True while the engine's scene previews values the file does not say (asked or drawn): its
+ * checks and mass are of the file's own values, so none describes what is on screen.
+ */
+export function enginePreviewsValues(state: InkEngineStateSummary | null | undefined): boolean {
+  if (!state) return false;
+  return (
+    state.showsFile === false ||
+    Object.keys(state.params ?? {}).length > 0 ||
+    state.sweep != null ||
+    state.shownSweep != null
+  );
+}
+
+/** The mass to show, and whether it is the last build's, kept while this one rebuilds or weighs. */
+function massForDisplay(
+  state: InkViewerStore,
+  next: InkEngineStateSummary | null,
+): Pick<InkViewerStore, "displayMass" | "displayMassStale"> {
+  if (!next || enginePreviewsValues(next)) return NO_MASS;
+  const kept =
+    state.displayMass && isSameOpenModel(next, state.engineState)
+      ? { displayMass: state.displayMass, displayMassStale: true }
+      : NO_MASS;
+  if (next.build?.state === "building") return kept;
+  if (!isInkBuildReady(next)) return NO_MASS;
+  if (next.massState === "failed" || next.massState === "unavailable") return NO_MASS;
   if (
     next.massState === "pending" ||
     next.mass?.status === "weighing" ||
     next.mass?.status === "moving"
   ) {
-    if (next.bundleRevision == null || !(next.fileAbs || next.file)) return null;
-    return next.project === state.engineState?.project &&
-      sceneKey(next, null) === sceneKey(state.engineState, null)
-      ? state.displayMass
-      : null;
+    if (next.bundleRevision == null || !(next.fileAbs || next.file)) return NO_MASS;
+    // Playback re-weighs the scene on screen: its mass stays as current (or as stale) as it was.
+    return kept.displayMass && sceneKey(next, null) === sceneKey(state.engineState, null)
+      ? { displayMass: kept.displayMass, displayMassStale: state.displayMassStale }
+      : kept;
   }
-  return modelMass(next.mass);
+  const displayMass = modelMass(next.mass);
+  return { displayMass, displayMassStale: false };
 }
 
 /** Requirements answered for another scene or a failed/loading rebuild read as never run. */
@@ -235,6 +309,8 @@ interface InkViewerStore {
   readonly engineState: InkEngineStateSummary | null;
   /** Display only. A pending engine payload can still contain the previous build's mass. */
   readonly displayMass: InkModelMass | null;
+  /** True while `displayMass` is the last build's, kept on screen while an edit rebuilds. */
+  readonly displayMassStale: boolean;
   /** Progress frames can omit the target of the scene still on screen. */
   readonly resolvedTarget: string | null;
   /** Ordered occurrences. The last one remains the primary selection for Parts and the engine. */
@@ -380,9 +456,11 @@ interface InkViewerStore {
   /** True once the viewport applies rotation overrides, so turning joints move live in 3D. */
   readonly jointRotationLive: boolean;
   readonly setJointRotationLive: (live: boolean) => void;
+  /** A new scene starts every joint and parameter at home; the same one carries what still fits. */
   readonly setJointsForScene: (
     sceneKey: string | null,
     joints: readonly InkJointDescriptor[],
+    params?: readonly InkParamDescriptor[],
   ) => void;
   /** Moving a joint pauses the demo routine and enters manual joint mode. */
   readonly setJointValue: (jointId: string, value: number) => void;
@@ -398,6 +476,64 @@ interface InkViewerStore {
   readonly pauseJointSpins: () => void;
   readonly setControlsOpen: (open: boolean) => void;
 
+  /** The open model's geometry parameters with a slider, from `GET /api/ink/joints`. */
+  readonly params: readonly InkParamDescriptor[];
+  /** Values the user previews, in each parameter's unit; one absent sits at the file's value. */
+  readonly paramValues: JointNumbers;
+  /**
+   * The parameter slider held down, every previewed value when it was grabbed, and the gesture
+   * that holds it: only that gesture's release or cancel ends it.
+   */
+  readonly paramDrag: {
+    readonly name: string;
+    readonly from: JointNumbers;
+    readonly gesture: number;
+  } | null;
+  /** Bumps when the previewed values stand and are built exactly now: a release, reset or pick. */
+  readonly paramsCommitSeq: number;
+  /**
+   * Bumps when the user moves a value (a drag, a key step). Values the engine reports, and a new
+   * scene's, never do: only a move is the user's to send.
+   */
+  readonly paramsMoveSeq: number;
+  /** Values the engine refused and dropped, by parameter, with the kernel's reason. */
+  readonly paramsRefused: Readonly<Record<string, string>>;
+  /** True when the engine could not be reached with the last values: the sliders show its own. */
+  readonly paramsWriteFailed: boolean;
+  /** Sweep parameters the engine would not sweep; they rebuild for the rest of the scene. */
+  readonly paramsRebuildOnly: JointFlags;
+  /** Recent scenes the engine drew with a parameter swept as the timeline, by bundle key. */
+  readonly paramSweepScenes: Readonly<Record<string, InkParamSweepScene>>;
+  /** Moves a parameter's preview; a held sweep follows at frame rate, a rebuild after a pause. */
+  readonly setParamValue: (name: string, value: number) => void;
+  /** Sets a value that stands at once (a case picked). */
+  readonly commitParamValue: (name: string, value: number) => void;
+  /**
+   * Grabs a parameter's slider: playback pauses, and the joints it poses go home. The gesture
+   * that holds it, or null when another already does.
+   */
+  readonly beginParamDrag: (name: string) => number | null;
+  /** Gesture `gesture` lets go: the value stands. */
+  readonly endParamDrag: (gesture: number) => void;
+  /**
+   * Gesture `gesture` was cut short: every value goes back to where it was at the grab, inside
+   * the limits the parameters have now.
+   */
+  readonly cancelParamDrag: (gesture: number) => void;
+  readonly resetParam: (name: string) => void;
+  readonly resetAllParams: () => void;
+  readonly markParamRebuildOnly: (name: string) => void;
+  /**
+   * Takes the values the engine reports previewing (one it dropped, another tab's, a restart),
+   * and why it refused any it dropped.
+   */
+  readonly adoptEngineParams: (
+    values: JointNumbers,
+    dropped?: readonly { readonly name: string; readonly reason: string }[],
+  ) => void;
+  /** Records whether the last values reached the engine. */
+  readonly noteParamsWrite: (failed: boolean) => void;
+
   /** The quality the user picked, saved on this device. */
   readonly quality: InkViewportQuality;
   readonly orthographic: boolean;
@@ -410,8 +546,20 @@ interface InkViewerStore {
 
 type ViewerState = InkViewerStore;
 
+/** A scene drawn with `name` swept as its timeline, and where the engine's playhead stood on it. */
+export interface InkParamSweepScene extends InkParamSweepAxis {
+  readonly at: number;
+}
+
 const NO_NUMBERS: JointNumbers = {};
 const NO_FLAGS: JointFlags = {};
+const NO_PARAMS: readonly InkParamDescriptor[] = [];
+const NO_SWEEP_SCENES: Readonly<Record<string, InkParamSweepScene>> = {};
+const NO_REFUSALS: Readonly<Record<string, string>> = {};
+/** Drag gestures only grow, so a gesture from before a scene clear never ends a later drag. */
+let lastParamGesture = 0;
+/** Swept scenes remembered: enough for the one on screen and the builds racing it. */
+const SWEEP_SCENES_KEPT = 8;
 
 const withMotion = (state: ViewerState, patch: Partial<InkMotionState>) => ({
   motion: { ...state.motion, ...patch },
@@ -421,7 +569,7 @@ const withMotion = (state: ViewerState, patch: Partial<InkMotionState>) => ({
  * The moment the stage shows. The playhead holds it once it points at a scene, including what
  * this tab has told the engine and not yet heard back.
  */
-export function selectStageTime(state: ViewerState): number | undefined {
+function selectStageTime(state: ViewerState): number | undefined {
   return state.motion.sceneKey !== null ? state.motion.time : state.engineState?.t;
 }
 
@@ -430,9 +578,62 @@ export function selectManualJointsActive(state: ViewerState): boolean {
   return hasAnyActiveJointOverride(state.joints, state.jointValues, state.jointSpins);
 }
 
-/** True while `Reset all` has something to undo: a manual pose or a dialed drive speed. */
+/** True while any geometry parameter shows a value the file does not say. */
+export function selectParamsPreviewing(state: ViewerState): boolean {
+  return hasParamPreview(state.params, state.paramValues);
+}
+
+/** True while `Reset all` has something to undo: a pose, a dialed drive speed or a previewed value. */
 export function selectJointsResettable(state: ViewerState): boolean {
-  return selectManualJointsActive(state) || Object.keys(state.jointSpeeds).length > 0;
+  return (
+    selectManualJointsActive(state) ||
+    Object.keys(state.jointSpeeds).length > 0 ||
+    selectParamsPreviewing(state)
+  );
+}
+
+/** Joint controls whose pose a previewed or held parameter already sets in the engine's picture. */
+export function selectParamPosedJoints(state: ViewerState): ReadonlySet<string> {
+  return paramPosedJoints(state.params, state.paramValues, state.paramDrag?.name ?? null);
+}
+
+/**
+ * The moment the viewport shows for scene `loadedBundleKey`. A scene the engine drew with a
+ * parameter swept as its timeline shows that parameter's value; any other shows the playhead.
+ * Keyed on the scene on screen, not on what was asked: an armed sweep is never pulled back to the
+ * playhead, and the playhead never lands on a sweep's axis.
+ */
+export function selectViewportTime(
+  state: ViewerState,
+  loadedBundleKey: string | null,
+): number | undefined {
+  const swept = loadedBundleKey ? state.paramSweepScenes[loadedBundleKey] : undefined;
+  if (!swept) return selectStageTime(state);
+  const param = state.params.find((candidate) => candidate.name === swept.name);
+  return param ? sweepTime(swept, paramValueOf(param, state.paramValues)) : swept.at;
+}
+
+/** Remembers the scene of an engine state drawn with a parameter swept as its timeline. */
+function rememberSweepScene(
+  scenes: Readonly<Record<string, InkParamSweepScene>>,
+  state: InkEngineStateSummary | null,
+): Readonly<Record<string, InkParamSweepScene>> {
+  if (!state || typeof state.bundleRevision !== "number") return scenes;
+  // The engine names the sweep each drawable bundle was drawn with, a preview frame included,
+  // so the first frame of a swept scene never starts on the routine's clock. An engine that does
+  // not (no `showsFile`) has only the sweep asked for, which its finished builds draw.
+  const axis =
+    state.showsFile !== undefined ? state.shownSweep : isInkBuildReady(state) ? state.sweep : null;
+  if (!axis) return scenes;
+  const key = engineBundleKey(state);
+  const known = scenes[key];
+  if (known && known.name === axis.name && known.lo === axis.lo && known.hi === axis.hi)
+    return scenes;
+  const at = typeof state.t === "number" ? sweepTime({ lo: 0, hi: 1 }, state.t) : 0;
+  const kept = Object.entries(scenes)
+    .filter(([other]) => other !== key)
+    .slice(-(SWEEP_SCENES_KEPT - 1));
+  return Object.fromEntries([...kept, [key, { ...axis, at }]]);
 }
 
 /** True while any drive is turning, so Space stops the drives before it touches the routine. */
@@ -442,11 +643,21 @@ export function selectAnyJointSpinning(state: ViewerState): boolean {
 
 const CLEARED_JOINT_POSES = { jointValues: NO_NUMBERS, jointSpins: NO_FLAGS } as const;
 
+const CLEARED_PARAMS = {
+  params: NO_PARAMS,
+  paramValues: NO_NUMBERS,
+  paramDrag: null,
+  paramsRebuildOnly: NO_FLAGS,
+  paramsRefused: NO_REFUSALS,
+  paramsWriteFailed: false,
+} as const;
+
 const CLEARED_JOINTS = {
   joints: NO_JOINTS,
   jointsSceneKey: null,
   ...CLEARED_JOINT_POSES,
   jointSpeeds: NO_NUMBERS,
+  ...CLEARED_PARAMS,
 } as const;
 
 /** Every way a measurement ends clears its points and their anchors together. */
@@ -465,7 +676,7 @@ const CLOSED_EXPLODE = { explodeOpen: false, explode: 0 } as const;
 
 const CLEARED_SCENE = {
   engineState: null,
-  displayMass: null,
+  ...NO_MASS,
   resolvedTarget: null,
   ...CLEARED_SELECTION,
   ...CLOSED_EXPLODE,
@@ -482,6 +693,7 @@ const CLEARED_SCENE = {
   openingModelAccepted: false,
   motion: IDLE_MOTION,
   ...CLEARED_JOINTS,
+  paramSweepScenes: NO_SWEEP_SCENES,
   controlsOpen: false,
   sceneVisible: false,
 } as const satisfies Partial<ViewerState>;
@@ -504,6 +716,30 @@ function findJoint(state: ViewerState, jointId: string): InkJointDescriptor | un
   return state.joints.find((joint) => joint.id === jointId);
 }
 
+function findParam(state: ViewerState, name: string): InkParamDescriptor | undefined {
+  return state.params.find((param) => param.name === name);
+}
+
+function sameRecord(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+/** Homes `ids`: their pose is in the engine's picture now, and an override would add to it. */
+function homedJoints(state: ViewerState, ids: readonly string[] | undefined) {
+  if (!ids?.some((id) => id in state.jointValues || state.jointSpins[id])) return {};
+  const away = new Set(ids);
+  const keep = <T>(record: Readonly<Record<string, T>>) =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => !away.has(id)));
+  return { jointValues: keep(state.jointValues), jointSpins: keep(state.jointSpins) };
+}
+
+/** `values` with `param` at `value`, its key dropped once it is back at the file's value. */
+function withParamValue(values: JointNumbers, param: InkParamDescriptor, value: number) {
+  const { [param.name]: _previous, ...rest } = values;
+  return isParamModified(param, value) ? { ...rest, [param.name]: value } : rest;
+}
+
 /** The open is over. An overlay run started while it was pending was asked about a scene now gone. */
 const OPEN_ENDED = {
   openingModelPath: null,
@@ -520,7 +756,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   activeTarget: null,
   checkTone: "idle",
   engineState: null,
-  displayMass: null,
+  ...NO_MASS,
   resolvedTarget: null,
   ...CLEARED_SELECTION,
   ...CLOSED_EXPLODE,
@@ -560,7 +796,8 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   setEngineState: (engineState) =>
     set((state) => ({
       engineState,
-      displayMass: massForDisplay(state, engineState),
+      paramSweepScenes: rememberSweepScene(state.paramSweepScenes, engineState),
+      ...massForDisplay(state, engineState),
       resolvedTarget:
         engineState && !isInkBuildReady(engineState)
           ? state.resolvedTarget
@@ -733,6 +970,8 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     set((state) => {
       const { motion } = state;
       if (!motion.span || (from === undefined && playing === motion.playing)) return state;
+      // A held geometry slider owns the timeline; the routine waits where the grab paused it.
+      if (playing && state.paramDrag) return state;
       if (!playing && from === undefined) return pausedMotion(state);
       // A numeric seek came from the engine. Only a restart paused during loading
       // leaves a new local time to report before the first frame.
@@ -793,11 +1032,17 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     ),
   jointRotationLive: false,
   setJointRotationLive: (jointRotationLive) => set({ jointRotationLive }),
-  setJointsForScene: (sceneKey, joints) =>
+  setJointsForScene: (sceneKey, joints, params = NO_PARAMS) =>
     set((state) => {
       if (sceneKey !== state.jointsSceneKey) {
         // A new model starts with its controls closed, so no stale drawer survives the switch.
-        return { ...CLEARED_JOINTS, joints, jointsSceneKey: sceneKey, controlsOpen: false };
+        return {
+          ...CLEARED_JOINTS,
+          joints,
+          params,
+          jointsSceneKey: sceneKey,
+          controlsOpen: false,
+        };
       }
       const carried = carryJointState(
         joints,
@@ -805,21 +1050,34 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
         state.jointSpins,
         state.jointSpeeds,
       );
+      const clamped: Record<string, number> = {};
+      for (const param of params) {
+        if (param.name in state.paramValues)
+          clamped[param.name] = clampParamValue(param, state.paramValues[param.name]!);
+      }
+      const paramValues = knownParamValues(params, clamped);
+      const held = state.paramDrag && params.some((param) => param.name === state.paramDrag!.name);
       return {
         joints,
         jointValues: carried.values,
         jointSpins: carried.spins,
         jointSpeeds: carried.speeds,
+        params,
+        paramValues: sameParamValues(paramValues, state.paramValues)
+          ? state.paramValues
+          : paramValues,
+        paramDrag: held ? state.paramDrag : null,
       };
     }),
   setJointValue: (jointId, value) =>
     set((state) => {
       const joint = findJoint(state, jointId);
-      if (!joint) return state;
-      return {
-        ...pausedMotion(state),
-        jointValues: { ...state.jointValues, [jointId]: clampJointValue(joint, value) },
-      };
+      if (!joint || selectParamPosedJoints(state).has(jointId)) return state;
+      const next = clampJointValue(joint, value);
+      const motion = pausedMotion(state);
+      // A drag pinned at a stop or detent repeats its value. Re-posing the viewport would be waste.
+      if (state.jointValues[jointId] === next && !("motion" in motion)) return state;
+      return { ...motion, jointValues: { ...state.jointValues, [jointId]: next } };
     }),
   resetJoint: (jointId) =>
     set((state) => {
@@ -838,7 +1096,12 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   toggleJointSpin: (jointId) =>
     set((state) => {
       const joint = findJoint(state, jointId);
-      if (!joint || joint.controlKind !== "continuous") return state;
+      if (
+        !joint ||
+        joint.controlKind !== "continuous" ||
+        selectParamPosedJoints(state).has(jointId)
+      )
+        return state;
       if (state.jointSpins[jointId]) {
         const { [jointId]: _spin, ...jointSpins } = state.jointSpins;
         return { jointSpins };
@@ -849,7 +1112,9 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     set((state) => {
       const joint = findJoint(state, jointId);
       if (!joint) return state;
-      return { jointSpeeds: { ...state.jointSpeeds, [jointId]: clampJointSpeed(joint, speed) } };
+      const next = clampJointSpeed(joint, speed);
+      if (state.jointSpeeds[jointId] === next) return state;
+      return { jointSpeeds: { ...state.jointSpeeds, [jointId]: next } };
     }),
   stepJointSpins: (dt) =>
     set((state) => {
@@ -866,6 +1131,122 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   pauseJointSpins: () =>
     set((state) => (Object.keys(state.jointSpins).length > 0 ? { jointSpins: NO_FLAGS } : state)),
   setControlsOpen: (controlsOpen) => set({ controlsOpen }),
+
+  paramsCommitSeq: 0,
+  paramsMoveSeq: 0,
+  paramSweepScenes: NO_SWEEP_SCENES,
+  setParamValue: (name, value) =>
+    set((state) => {
+      const param = findParam(state, name);
+      if (!param) return state;
+      const next = clampParamValue(param, value);
+      // A drag pinned at an end repeats its value; nothing to send or draw.
+      if (paramValueOf(param, state.paramValues) === next) return state;
+      return {
+        paramValues: withParamValue(state.paramValues, param, next),
+        paramsMoveSeq: state.paramsMoveSeq + 1,
+        paramsRefused: NO_REFUSALS,
+        ...homedJoints(state, param.joints),
+      };
+    }),
+  commitParamValue: (name, value) =>
+    set((state) => {
+      const param = findParam(state, name);
+      if (!param) return state;
+      const next = clampParamValue(param, value);
+      if (paramValueOf(param, state.paramValues) === next) return state;
+      return {
+        paramValues: withParamValue(state.paramValues, param, next),
+        paramsCommitSeq: state.paramsCommitSeq + 1,
+        paramsRefused: NO_REFUSALS,
+        ...homedJoints(state, param.joints),
+      };
+    }),
+  beginParamDrag: (name) => {
+    const state = get();
+    const param = findParam(state, name);
+    // One drag at a time: a second pointer never takes over, nor ends, the first one's.
+    if (!param || state.paramDrag) return null;
+    const gesture = ++lastParamGesture;
+    // A sweep borrows the timeline, so the routine stops where it is.
+    set({
+      ...pausedMotion(state),
+      paramDrag: { name, from: state.paramValues, gesture },
+      paramsRefused: NO_REFUSALS,
+      ...homedJoints(state, param.joints),
+    });
+    return gesture;
+  },
+  endParamDrag: (gesture) =>
+    set((state) =>
+      state.paramDrag?.gesture === gesture
+        ? { paramDrag: null, paramsCommitSeq: state.paramsCommitSeq + 1 }
+        : state,
+    ),
+  cancelParamDrag: (gesture) =>
+    set((state) => {
+      if (state.paramDrag?.gesture !== gesture) return state;
+      // A save mid-drag can tighten a limit: the grab's value goes back inside it.
+      const from: Record<string, number> = {};
+      for (const param of state.params) {
+        const value = state.paramDrag.from[param.name];
+        if (value !== undefined) from[param.name] = clampParamValue(param, value);
+      }
+      const restored = knownParamValues(state.params, from);
+      return {
+        paramDrag: null,
+        paramValues: sameParamValues(restored, state.paramDrag.from)
+          ? state.paramDrag.from
+          : restored,
+        paramsCommitSeq: state.paramsCommitSeq + 1,
+      };
+    }),
+  resetParam: (name) =>
+    set((state) => {
+      if (!(name in state.paramValues)) return state;
+      const { [name]: _value, ...paramValues } = state.paramValues;
+      return {
+        paramValues,
+        paramsCommitSeq: state.paramsCommitSeq + 1,
+        paramsRefused: NO_REFUSALS,
+      };
+    }),
+  resetAllParams: () =>
+    set((state) =>
+      Object.keys(state.paramValues).length > 0
+        ? {
+            paramValues: NO_NUMBERS,
+            paramsCommitSeq: state.paramsCommitSeq + 1,
+            paramsRefused: NO_REFUSALS,
+          }
+        : state,
+    ),
+  markParamRebuildOnly: (name) =>
+    set((state) =>
+      state.paramsRebuildOnly[name]
+        ? state
+        : { paramsRebuildOnly: { ...state.paramsRebuildOnly, [name]: true } },
+    ),
+  adoptEngineParams: (values, dropped = []) =>
+    set((state) => {
+      const known = knownParamValues(state.params, values);
+      const refused: Record<string, string> = {};
+      for (const { name, reason } of dropped)
+        if (state.params.some((param) => param.name === name)) refused[name] = reason;
+      const sameValues = sameParamValues(known, state.paramValues);
+      const sameRefusals = sameRecord(refused, state.paramsRefused);
+      if (sameValues && sameRefusals) return state;
+      return {
+        paramValues: sameValues ? state.paramValues : known,
+        paramsRefused: sameRefusals
+          ? state.paramsRefused
+          : Object.keys(refused).length > 0
+            ? refused
+            : NO_REFUSALS,
+      };
+    }),
+  noteParamsWrite: (failed) =>
+    set((state) => (state.paramsWriteFailed === failed ? state : { paramsWriteFailed: failed })),
 
   orthographic: readOrthographic(),
   toggleProjection: () =>

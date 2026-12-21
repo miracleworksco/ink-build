@@ -30,6 +30,8 @@ import {
 } from "./types.ts";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
+// Real-time scanning of a freshly installed, unsigned engine can take most of a minute.
+const WINDOWS_STARTUP_TIMEOUT_MS = 45_000;
 const MIN_STARTUP_TIMEOUT_MS = 200;
 const MAX_STARTUP_TIMEOUT_MS = 120_000;
 
@@ -87,13 +89,15 @@ export function configuredInkEngineBin(
   return cleaned.length > 0 ? cleaned : null;
 }
 
-function resolveStartupTimeoutMs(
-  env: Readonly<Record<string, string | undefined>> = process.env,
+export function resolveStartupTimeoutMs(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
 ): number {
+  const fallback = platform === "win32" ? WINDOWS_STARTUP_TIMEOUT_MS : DEFAULT_STARTUP_TIMEOUT_MS;
   const raw = env.INK_ENGINE_STARTUP_TIMEOUT_MS?.trim();
-  if (!raw) return DEFAULT_STARTUP_TIMEOUT_MS;
+  if (!raw) return fallback;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return DEFAULT_STARTUP_TIMEOUT_MS;
+  if (!Number.isFinite(parsed)) return fallback;
   return Math.max(MIN_STARTUP_TIMEOUT_MS, Math.min(MAX_STARTUP_TIMEOUT_MS, Math.round(parsed)));
 }
 
@@ -215,10 +219,12 @@ export function classifyEngineFailureHint(
     return "The project folder may have been moved or deleted. Restore the folder or open another project from Home.";
   }
   if (platform === "win32") {
+    // The installer writes `resources\ink\bin`; anything else is a downloaded or built binary.
+    const installed =
+      binaryPath !== null && /[\\/]resources[\\/]ink[\\/]bin[\\/]/i.test(binaryPath);
+    const name = binaryPath ? NodePath.win32.basename(binaryPath) : "ink.exe";
     if (lower.includes("did not report ready") || lower.includes("timed out")) {
-      return binaryPath
-        ? `Windows SmartScreen or Defender may be blocking ${NodePath.basename(binaryPath)}. Run in PowerShell: Unblock-File -Path "${binaryPath}" and exclude the Ink Build folder.`
-        : "Windows SmartScreen or Defender may be blocking ink-engine.exe. Run `Get-ChildItem -Recurse | Unblock-File` in the Ink Build folder.";
+      return "The engine took too long to start. The first launch can take up to a minute while Windows scans it, so click Retry. If it keeps happening, copy diagnostics from Settings → Diagnostics.";
     }
     if (
       lower.includes("0xc0000135") ||
@@ -228,8 +234,16 @@ export function classifyEngineFailureHint(
     ) {
       return "A required Windows runtime DLL (Visual C++ Redistributable) appears to be missing. Install the Microsoft Visual C++ 2015–2022 Redistributable (x64) and retry.";
     }
-    if (lower.includes("eacces") || lower.includes("eperm") || lower.includes("blocked")) {
-      return "Windows blocked ink-engine.exe from launching. Unblock the extracted folder (`Get-ChildItem -Recurse | Unblock-File`) or check antivirus quarantine.";
+    if (
+      lower.includes("enoent") ||
+      lower.includes("eacces") ||
+      lower.includes("eperm") ||
+      lower.includes("blocked")
+    ) {
+      const blocked = `Windows Security may have blocked or removed ${name}. Open Windows Security → Protection history, allow it, then Retry.`;
+      return installed
+        ? `${blocked} If it keeps happening, reinstall Ink Build.`
+        : `${blocked} If you unzipped Ink yourself, run Unblock-File on ${name} in PowerShell.`;
     }
   }
   if (lower.includes("enoent")) {
@@ -314,7 +328,7 @@ export function spawnInkEngine(
 }> {
   const { platform } = options;
   const env = buildInkSubprocessEnv(options.env ?? process.env, options.logicalCores);
-  const startupTimeoutMs = options.startupTimeoutMs ?? resolveStartupTimeoutMs(env);
+  const startupTimeoutMs = options.startupTimeoutMs ?? resolveStartupTimeoutMs(env, platform);
   const stderrBuffer = options.stderrBuffer ?? createStderrRingBuffer();
   const startedAt = performance.now();
   const effectiveMode =

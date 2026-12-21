@@ -16304,6 +16304,14 @@
     " foi removido do Início"
   ],
   "857a6077cf0a45f9": "A pasta e os bots são mantidos.",
+  "2ea0cdf3d9cbd8e4": "Chicote da câmera Kestrel",
+  "4cbd6bad2ef143a0": "Seis controles deslizantes dobram três cabos de comprimento padrão",
+  "6d06a11e7e86fcea": "Robô FRC Limestone",
+  "57e05841fac5e401": "Abre o intake, arremessa e escala",
+  "f81ab54aa199d8d9": "Gimbal pan-tilt",
+  "87e88d75799d44f0": "Uma câmera de profundidade em dois eixos de acionamento direto",
+  "c4291a7821832106": "Braço de inspeção basculante",
+  "f299deb1dbb11d35": "Varre a bancada com uma câmera de profundidade",
   "a1c2e064ead9e88d": "Não foi possível iniciar uma nova thread",
   "c9f0735ef91f895b": "O projeto continua disponível. Tente abrir o rascunho novamente.",
   "b3036052b23a9f21": "Não foi possível abrir o link",
@@ -21901,6 +21909,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Reconstruindo…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -30444,7 +30453,6 @@
   "76d55f86413808ad": "Fundo com a cor do grupo",
   "0fe6e693462795bc": "beta grupo threads tom cor fundo destaque barra lateral tint colour background",
   "8d64869059ad6f90": "Links de convidado",
-  "bbebfe9338c32ce2": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta Ink Build deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "1c1929d5704758d3": "Ambientes vinculados",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Quantas execuções ignoradas cada workflow mantém no histórico. Execuções ignoradas mais antigas são excluídas; execuções que fizeram algo são sempre mantidas.",
@@ -30991,6 +30999,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Os checks descrevem os valores do arquivo. Redefina os valores da prévia para verificá-los.",
   "37e270689596f9e8": "Posição de prévia não verificada",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -35998,6 +36007,7 @@
   "9bca8740a3f77439": "Oclusão de ambiente em tempo real e sombras em resolução máxima",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Qualidade do visualizador 3D",
+  "5332a32ffa97cc3b": "Não foi possível abrir o projeto inicial",
   "5c46bffea2df776d": "GPU selecionada",
   "41672160686ac197": "Descarregar modelo",
   "df473787d3255703": "Libera a memória do modelo no ambiente depois que ele fica ocioso.",
@@ -39513,7 +39523,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Os controles deslizantes pré-visualizam a geometria ao vivo. Esta pose não é verificada em relação ao movimento escrito nem aos seus requisitos.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Experimente as dimensões do modelo com outros valores",
   "a384d9991e5e2b1c": "Pose de pré-visualização",
+  "ec2e2957158189d9": "Valores de pré-visualização",
   "399c036b467962a5": [
     [
       "count",
@@ -39534,8 +39546,52 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " dimensão"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " dimensões"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Prévia de rotação indisponível",
+  "eead6498552ea7cb": "Dimensões",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Pré-visualizando ",
+          [
+            "count"
+          ],
+          " valor alterado, ainda não verificado"
+        ],
+        "other": [
+          "Pré-visualizando ",
+          [
+            "count"
+          ],
+          " valores alterados, ainda não verificados"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "Não foi possível acessar o mecanismo do modelo. Os controles deslizantes mostram os valores dele.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39563,6 +39619,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Pré-visualiza ao vivo enquanto você arrasta",
+  "0e2d6e73aad9aaee": [
+    "Reconstrói o modelo a cada valor (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Reconstrói o modelo a cada valor",
+  "f520bfa622eb5bd3": [
+    "Não aplicado: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Mostrar o visualizador 3D",
   "ee76f6019c76d9d7": [
@@ -39584,6 +39655,7 @@
   "de533f3b7a625f7b": "Modelo indisponível",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Reinstalar o Ink Build",
   "b5fb6288ac95bf8e": "Obter o Ink Build",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -39655,6 +39727,8 @@
   "6ee34602ffc3c69e": "Tentar novamente reinicia o mecanismo.",
   "433ad15eb793e6cf": "O Ink não está instalado",
   "685f1d122f67fd2d": "Instale o Ink 0.3.2 ou posterior para ver seus modelos em 3D.",
+  "e8ccc804e51f0489": "O motor do Ink Build está ausente ou foi bloqueado",
+  "d8ea12720ba8014d": "Um software de segurança pode tê-lo bloqueado ou removido. Reinstale o Ink Build para restaurá-lo.",
   "ae583e4b85e07b05": "Não foi possível compilar o modelo",
   "006e76215baf016d": [
     "Não foi possível compilar ",
@@ -40729,6 +40803,16 @@
     },
     ". Desativar encerra todos os links de convidado."
   ],
+  "d9a8cfbc93039b74": [
+    "Execute workflows de várias etapas a partir da pasta workflows da pasta Ink Build deste servidor e acompanhe-os na",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "página de workflows"
+    },
+    ". Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente."
+  ],
   "b83ab0cf9369ccd3": [
     "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
     " ",
@@ -41149,6 +41233,8 @@
   "d474542c17ada902": "Adicionar substituição",
   "d0e177b4d1695b6d": "Inclua pelo menos uma letra (A–Z) ou um número.",
   "a11739d39297b6f8": "Ir para a configuração de agentes",
+  "54029d9185363902": "Abrindo um projeto inicial…",
+  "77060198389218c7": "Dar uma olhada primeiro",
   "d84e402a7b7d8209": "Link de compartilhamento copiado",
   "52b51907a193d565": "Não foi possível copiar o link. Permita o acesso à área de transferência e tente novamente.",
   "919d86abe3011b15": "Link de compartilhamento removido",

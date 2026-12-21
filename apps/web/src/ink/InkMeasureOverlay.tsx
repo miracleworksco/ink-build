@@ -12,6 +12,7 @@ import { CLEARED_MEASURE, useInkViewerStore } from "./viewer/viewerStore";
 import { explodeOffsetOf, shownExplodeFactor } from "./viewer/explodeState";
 import { assembledPoint, displayedPoint } from "./inkExplode.logic";
 import { playerFrame } from "./viewer/viewportPlayer";
+import { sceneCarriesInspection, shownSceneCount } from "./viewer/viewportBundles";
 
 function CopyDistance({ label }: { label: string }) {
   const gt = useGT();
@@ -261,7 +262,7 @@ export function useInkPicking(
   markup: boolean,
   threadId: string | null = null,
 ) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- index-based overrides belong to one loaded scene
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- index-based overrides belong to one loaded scene, or follow it by path to the same model's next revision
   useLayoutEffect(() => {
     const stop = useInkViewerStore.subscribe((state, prev) => {
       if (
@@ -271,7 +272,12 @@ export function useInkPicking(
       )
         syncPartOverrides(refs);
     });
+    const viewport = refs.viewportRef.current;
+    const shownAtMount = shownSceneCount(viewport);
     return () => {
+      stop();
+      // A newer revision of the same model already carried the inspection over by path.
+      if (sceneCarriesInspection(viewport, shownAtMount)) return;
       const state = useInkViewerStore.getState();
       const selectedPart = state.selectedPart?.point
         ? { ...state.selectedPart, point: null }
@@ -284,7 +290,9 @@ export function useInkPicking(
         selectedPart,
         selectedParts: selectedPart ? [selectedPart] : [],
       });
-      stop();
+      // The new scene was drawn with the old hidden and isolated parts; the subscription above is
+      // gone, so show them again here or they stay invisible while the store says otherwise.
+      if (state.hidden.length > 0 || state.isolated) syncPartOverrides(refs);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- detach index-based overrides when a new bundle replaces the same viewport
   }, [refs, revision]);

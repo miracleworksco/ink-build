@@ -54,7 +54,8 @@ import {
   applyPlaybackCommand,
   type PlaybackCommand,
 } from "./useInkMotionController";
-import { selectManualJointsActive, selectStageTime, useInkViewerStore } from "./viewerStore";
+import { selectManualJointsActive, useInkViewerStore } from "./viewerStore";
+import { driveViewportTime } from "./viewportTime";
 import {
   DEVICE_LOST_PREFIX,
   ENGINE_BOOT_NOTICE_MS,
@@ -136,13 +137,15 @@ const builtByEngine = new Map<
 
 /**
  * Whether the scene a state offers is its own model's. A building or failed model this tab never
- * saw built gets none, because its scene cannot be told from the last model's.
+ * saw built gets none, because its scene cannot be told from the last model's. A building model
+ * that is refining serves its own preview: the engine clears `refining` when a load begins.
  */
 function showsOwnScene(state: InkEngineStateSummary): boolean {
   const lastBuilt = state.instanceId ? builtByEngine.get(state.instanceId) : undefined;
   return (
     hasRenderableScene(state) &&
     (isInkBuildReady(state) ||
+      (state.refining === true && state.build?.state === "building") ||
       (lastBuilt !== undefined &&
         lastBuilt.revision === state.bundleRevision &&
         isSamePath(lastBuilt.file, state.fileAbs || state.file)))
@@ -480,19 +483,15 @@ export function useInkViewportLifecycle({
       afterCapture: async (payload, lostScene) => {
         const viewport = viewportRef.current;
         if (!viewport || isDisposed()) return;
-        const viewer = useInkViewerStore.getState();
-        const { engineState } = viewer;
+        const { engineState } = useInkViewerStore.getState();
         if (lostScene) {
           // The next upload must start from a full scene. Never wait on our own capture queue.
           resetSceneLoad();
           if (engineState && showsOwnScene(engineState)) void bundles.loadEngineScene(engineState);
           return;
         }
-        // The player restores the time it saved, even if the user scrubbed meanwhile.
-        const time = selectStageTime(viewer);
-        if (typeof time === "number" && Number.isFinite(time) && viewport.player.time !== time) {
-          viewport.setTime(time);
-        }
+        // The player restores the time it saved, even if the user scrubbed (or swept) meanwhile.
+        driveViewportTime(viewport, refs.loadedBundleKeyRef.current);
         if (payload.bundle_url != null || payload.only?.length || payload.hide?.length) {
           syncPartOverrides(refs);
         }
@@ -667,7 +666,15 @@ export function useInkViewportLifecycle({
         summarizeChecks(state.checks ?? [], state.checksState, checksCoverage(state.checksMeta))
           .tone,
       );
-      if (typeof state.t === "number" && Number.isFinite(state.t) && state.t !== lastEngineTime) {
+      // A swept parameter's `t` is a place along its sweep, not a moment of the routine: while one
+      // is asked, or the scene shown was drawn along one, the routine's playhead stays put.
+      if (
+        typeof state.t === "number" &&
+        Number.isFinite(state.t) &&
+        state.t !== lastEngineTime &&
+        !state.sweep &&
+        !state.shownSweep
+      ) {
         lastEngineTime = state.t;
         adoptEngineTime(refs, state.t, motionSpan(state, projectRoot));
       }
@@ -738,6 +745,15 @@ export function useInkViewportLifecycle({
             if (oldest !== undefined) builtByEngine.delete(oldest);
           }
         }
+      } else if (
+        state.refining === true &&
+        lastReady &&
+        loadedBundleKeyRef.current !== engineBundleKey(state) &&
+        (lastReady.instanceId !== state.instanceId ||
+          (state.target != null && state.target !== lastReady.target))
+      ) {
+        // A preview of another target or engine frames afresh; one of the same file keeps the view.
+        bundles.forgetFile();
       }
       void bundles.loadEngineScene(state);
     };

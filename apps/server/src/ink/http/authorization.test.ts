@@ -161,6 +161,8 @@ function protectedRoutes(base: string, project: string): Route[] {
     "/snapshot-reply",
     "/command-reply",
     "/viewer-control-reply",
+    "/params",
+    "/params/sweep",
     "/overlay",
     "/overlays/clear",
     "/overlay/witness-1/delete",
@@ -178,6 +180,8 @@ function protectedRoutes(base: string, project: string): Route[] {
   return [
     ...engineChanges.map((path): Route => ["POST", `/api/ink${path}`, {}]),
     ...engineChanges.map((path): Route => ["POST", `/api/ink/p/proj${path}`, {}]),
+    ["DELETE", "/api/ink/params/sweep"],
+    ["DELETE", "/api/ink/p/proj/params/sweep"],
     ["DELETE", "/api/ink/overlay"],
     ["DELETE", "/api/ink/overlay/witness-1"],
     ["DELETE", "/api/ink/share/abc123"],

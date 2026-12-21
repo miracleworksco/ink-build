@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Gzips plain (pre-`framed`) `/bundle` frames with node:zlib.
-/** Engine lifecycle and scene routes: status, diagnostics, restart, state, bundle, events, joints and JSON proxies. */
+/** Engine lifecycle and scene routes: status, diagnostics, restart, state, bundle, events, joints, params and JSON proxies. */
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
@@ -101,6 +101,10 @@ export const ENGINE_JSON_POST_ROUTES = [
   "/inspect",
   "/snapshot-reply",
   "/command-reply",
+  // Preview values for the open file's params, and arm one as the timeline. A refused sweep
+  // answers 409 `{ fallback: "rebuild", why }`, passed through for the viewer to rebuild instead.
+  "/params",
+  "/params/sweep",
   // Answered here, not by the engine: a tab's reply to an agent's view command.
   "/viewer-control-reply",
 ] as const;
@@ -400,14 +404,33 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
             handle.status().reason ?? `ink-engine state is unavailable (HTTP ${result.status}).`,
           )
         : yield* Effect.tryPromise({
-            try: () =>
+            // A client that gave up (a newer edit) stops its check unless another still waits.
+            try: (signal) =>
               joints.load({
                 state: readJointsModelState(new TextDecoder().decode(result.body)),
                 inkBin: handle.getToolbelt().inkBin ?? handle.status().inkCli,
+                signal,
               }),
             catch: formatInkError,
           }).pipe(Effect.catch((message) => Effect.succeed(unavailable(message))));
     return HttpServerResponse.jsonUnsafe(answer, { headers: NO_STORE });
+  });
+
+  /**
+   * `DELETE /params/sweep`: the timeline is the file's own again, at the previewed values. Its
+   * body (the writing tab, and the model it was made against) lets the engine drop only that
+   * tab's sweep, in that tab's order.
+   */
+  const handleDisarmSweep = Effect.fn("ink.http.handleDisarmSweep")(function* (
+    handle: EngineHandle,
+    request: Request,
+  ) {
+    const denied = yield* authorizeSession(auth, request, writeScope(request));
+    if (denied) return denied;
+    const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+    return proxyResponse(
+      yield* handle.proxyJson("DELETE", "/params/sweep", body.trim() ? body : undefined),
+    );
   });
 
   const handleJsonPost = Effect.fn("ink.http.handleJsonPost")(function* (
@@ -463,6 +486,7 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     handleDiagnostics,
     handleRestart,
     handleJoints,
+    handleDisarmSweep,
     handleJsonPost,
   };
 }
@@ -478,6 +502,7 @@ export function makeEngineRoutes(deps: InkHttpDeps, h: EngineHandlers) {
     HttpRouter.route("GET", "/api/ink/bundle", (r) => h.handleBundle(engine, r)),
     HttpRouter.route("GET", "/api/ink/events", (r) => h.handleEvents(engine, r)),
     HttpRouter.route("GET", "/api/ink/joints", (r) => h.handleJoints(engine, r)),
+    HttpRouter.route("DELETE", "/api/ink/params/sweep", (r) => h.handleDisarmSweep(engine, r)),
     ...ENGINE_JSON_POST_ROUTES.map((subpath) =>
       HttpRouter.route("POST", `/api/ink${subpath}`, (r) => h.handleJsonPost(engine, r, subpath)),
     ),

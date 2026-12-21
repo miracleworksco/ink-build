@@ -13,7 +13,9 @@ import { selectManualJointsActive, useInkViewerStore } from "./viewer/viewerStor
 export function InkMotionSection() {
   const gt = useGT();
   const span = useInkViewerStore((state) => state.motion.span);
-  const showJoints = useInkViewerStore((state) => state.sceneVisible && state.joints.length > 0);
+  const showJoints = useInkViewerStore(
+    (state) => state.sceneVisible && (state.joints.length > 0 || state.params.length > 0),
+  );
   const markup = useInkMarkupStore((state) => state.active);
   if (markup || (!span && !showJoints)) return null;
   return (

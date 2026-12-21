@@ -41,6 +41,7 @@ const IGNORED_PROJECT_DIRS = new Set([
 /** Flagship examples lead the gallery in this order; any others follow alphabetically. */
 const FLAGSHIP_EXAMPLES = [
   ...oshcutStarters,
+  "avionics-harness",
   "frc-limestone",
   "pan-tilt-gimbal",
   "corexy",
@@ -517,6 +518,8 @@ export function resolveExampleDirs(input: {
   readonly inkCli: string | null;
   readonly homeDir: string;
   readonly delimiter?: string;
+  /** An installed app never browses a developer checkout that happens to sit in the home folder. */
+  readonly packaged?: boolean;
 }): string[] {
   const delimiter = input.delimiter ?? NodePath.delimiter;
   const dirs: string[] = [];
@@ -547,7 +550,7 @@ export function resolveExampleDirs(input: {
   if (input.inkCli) {
     for (const dir of ancestors(NodePath.dirname(input.inkCli), 4)) addCheckout(dir);
   }
-  addCheckout(NodePath.join(input.homeDir, "Projects", "miracleworks"));
+  if (!input.packaged) addCheckout(NodePath.join(input.homeDir, "Projects", "miracleworks"));
   return dirs;
 }
 

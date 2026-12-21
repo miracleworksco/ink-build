@@ -1,11 +1,18 @@
 import { formatInkError, inkFetch, inkJsonRequest } from "../inkApi";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { isLoadedSceneForProject, type LoadedViewportScene } from "../inkProjectsHome.logic";
-import type { ViewportHandle } from "../vendor/ink-viewport.js";
+import type { SceneBundle, ViewportHandle } from "../vendor/ink-viewport.js";
 import { syncPartOverrides } from "./overlayController";
 import { withViewportScene } from "./stageFrame";
-import { engineBundleKey, type InkEngineStateSummary, type InkStageRefs } from "./types";
-import { selectStageTime, useInkViewerStore } from "./viewerStore";
+import { selectedIndices } from "../inkMeasure.logic";
+import {
+  engineBundleKey,
+  type InkEngineStateSummary,
+  type InkSelectionSummary,
+  type InkStageRefs,
+} from "./types";
+import { CLEARED_MEASURE, useInkViewerStore } from "./viewerStore";
+import { driveViewportTime } from "./viewportTime";
 
 export function parseBundleKey(
   key: string | null,
@@ -97,6 +104,120 @@ function syncSelectionAfterLoad(
   }
 }
 
+/** Which instance of `after` each instance of `before` became: the same path's same occurrence. */
+function instanceRemap(
+  before: readonly string[],
+  after: readonly string[],
+): (index: number | null | undefined) => number | null {
+  const slots = new Map<string, number[]>();
+  after.forEach((path, i) => {
+    const list = slots.get(path);
+    if (list) list.push(i);
+    else slots.set(path, [i]);
+  });
+  const occurrence: number[] = [];
+  const seen = new Map<string, number>();
+  for (const path of before) {
+    const n = seen.get(path) ?? 0;
+    occurrence.push(n);
+    seen.set(path, n + 1);
+  }
+  return (index) => {
+    if (index == null) return null;
+    const path = before[index];
+    if (path === undefined) return null;
+    return slots.get(path)?.[occurrence[index]!] ?? null;
+  };
+}
+
+type SceneManifest = SceneBundle["manifest"];
+
+/** Where instance `index` sits and how big it is: its placement and its body's bounds. */
+function instancePlacement(manifest: SceneManifest, index: number): string | null {
+  const instance = manifest.instances[index];
+  if (!instance) return null;
+  const body = manifest.bodies[instance.body];
+  return JSON.stringify([instance.xf, body?.bounds_lo ?? null, body?.bounds_hi ?? null]);
+}
+
+type CarriedInspection = Pick<
+  ReturnType<typeof useInkViewerStore.getState>,
+  "hidden" | "selectedParts" | "measurePoints" | "measureAnchors"
+>;
+
+/**
+ * Follows hidden parts, a multi-selection and Measure's anchors by path to the model's next
+ * revision. A part that is gone drops out; a measurement clears if either anchor's part is gone
+ * or `moved`, since its world-space points no longer touch what they measured. Unchanged fields
+ * keep their identity, so a reload that moved nothing re-renders nothing.
+ */
+function remapInspection(
+  state: CarriedInspection,
+  before: readonly string[],
+  after: readonly string[],
+  matches: (query: string) => boolean,
+  moved: (beforeIndex: number, afterIndex: number) => boolean,
+): CarriedInspection {
+  const remap = instanceRemap(before, after);
+  const same = <T>(a: readonly T[], b: readonly T[]) =>
+    a.length === b.length && a.every((value, i) => value === b[i]);
+
+  const hiddenNext = state.hidden.flatMap((index) => {
+    const next = remap(index);
+    return next === null ? [] : [next];
+  });
+  const selectedNext =
+    state.selectedParts.length > 1
+      ? state.selectedParts.flatMap((sel): InkSelectionSummary[] => {
+          if (typeof sel.instance === "number") {
+            const next = remap(sel.instance);
+            if (next === null) return [];
+            return next === sel.instance && !sel.point
+              ? [sel]
+              : [{ ...sel, instance: next, point: null }];
+          }
+          if (sel.exact ? !after.includes(sel.part) : !matches(sel.part)) return [];
+          return [sel.point ? { ...sel, point: null } : sel];
+        })
+      : state.selectedParts;
+  const anchorsNext = state.measureAnchors.map((anchor) => (anchor == null ? null : remap(anchor)));
+  const anchorLost = state.measureAnchors.some((anchor, i) => {
+    if (anchor == null) return false;
+    const next = anchorsNext[i];
+    return next == null || moved(anchor, next);
+  });
+  return {
+    hidden: same(hiddenNext, state.hidden) ? state.hidden : hiddenNext,
+    selectedParts: same(selectedNext, state.selectedParts) ? state.selectedParts : selectedNext,
+    measurePoints: anchorLost ? CLEARED_MEASURE.measurePoints : state.measurePoints,
+    measureAnchors: anchorLost
+      ? CLEARED_MEASURE.measureAnchors
+      : same(anchorsNext, state.measureAnchors)
+        ? state.measureAnchors
+        : anchorsNext,
+  };
+}
+
+/**
+ * How many scenes each viewport has shown, and the last one that was another model's. Measure's
+ * per-scene reset skips a reload that carried the inspection over (`sceneCarriesInspection`).
+ */
+const shownScenes = new WeakMap<ViewportHandle, { shown: number; lastFresh: number }>();
+
+/** The count of scenes `viewport` has shown, to compare against later (`sceneCarriesInspection`). */
+export function shownSceneCount(viewport: ViewportHandle | null): number {
+  return viewport ? (shownScenes.get(viewport)?.shown ?? 0) : 0;
+}
+
+/**
+ * True when `viewport` has shown a newer scene since `since`, and every one of them was a reload
+ * of the same model that carried hidden parts, selection and Measure over by path.
+ */
+export function sceneCarriesInspection(viewport: ViewportHandle | null, since: number): boolean {
+  const record = viewport ? shownScenes.get(viewport) : undefined;
+  return record !== undefined && record.shown > since && record.lastFresh <= since;
+}
+
 interface BundleLoaderInput {
   readonly refs: Pick<InkStageRefs, "viewportRef" | "activeTargetRef" | "loadedBundleKeyRef"> &
     Partial<Pick<InkStageRefs, "visualOverridesRef" | "jointOverridesRef">>;
@@ -151,6 +272,11 @@ export function createBundleLoader({
   let inFlightBundleKey: string | null = null;
   let inFlightBundlePromise: Promise<void> | null = null;
   let bundleAbort: AbortController | null = null;
+  let lastShown: {
+    readonly viewport: ViewportHandle;
+    readonly paths: readonly string[];
+    readonly manifest: SceneManifest | null;
+  } | null = null;
 
   // The engine mirrors the stage. Send one choice at a time so a late reply can't
   // undo a newer click or clear. Only the latest unsent choice still matters.
@@ -190,6 +316,54 @@ export function createBundleLoader({
     { bundleKey, file, project }: LoadedViewportScene,
     preserveCamera: boolean,
   ) => {
+    const record = shownScenes.get(viewport) ?? { shown: 0, lastFresh: 0 };
+    record.shown += 1;
+    const paths =
+      typeof viewport.player?.getInstancePaths === "function"
+        ? viewport.player.getInstancePaths()
+        : null;
+    const manifest =
+      typeof viewport.player?.getLoadedBundle === "function"
+        ? (viewport.player.getLoadedBundle()?.bundle.manifest ?? null)
+        : null;
+    // The store's indices name instances of the last scene shown on this viewport, never one a
+    // superseded or failed upload left behind.
+    const previous = lastShown?.viewport === viewport ? lastShown : null;
+    lastShown = paths ? { viewport, paths: [...paths], manifest } : null;
+    const previousPaths = previous?.paths ?? null;
+    const carry = preserveCamera && previousPaths !== null && paths !== null;
+    if (!carry) record.lastFresh = record.shown;
+    shownScenes.set(viewport, record);
+    // A new revision of the same model keeps what the user hid, isolated and measured, by path, so
+    // a measured gap stays measured while the agent edits it. Indices are remapped before the
+    // overrides are recomposed below.
+    const prior = useInkViewerStore.getState();
+    const wasIsolated = prior.isolated;
+    if (carry) {
+      const before = previous?.manifest ?? null;
+      const next = remapInspection(
+        prior,
+        previousPaths,
+        paths,
+        (query) =>
+          typeof viewport.player?.matchParts === "function"
+            ? viewport.player.matchParts(query).length > 0
+            : paths.includes(query),
+        // Without both manifests nothing says the part stayed put, so its measurement goes.
+        (from, to) =>
+          !before ||
+          !manifest ||
+          instancePlacement(before, from) !== instancePlacement(manifest, to),
+      );
+      if (
+        next.hidden !== prior.hidden ||
+        next.selectedParts !== prior.selectedParts ||
+        next.measurePoints !== prior.measurePoints ||
+        next.measureAnchors !== prior.measureAnchors
+      ) {
+        useInkViewerStore.setState(next);
+      }
+    }
     onSceneShown(!preserveCamera);
     if (!preserveCamera) {
       // Marks drawn over another model (or its retry and undo toasts) never carry over.
@@ -213,18 +387,35 @@ export function createBundleLoader({
       syncPartOverrides(refs as InkStageRefs);
     }
     bumpSceneRevision();
-    syncSelectionAfterLoad(viewport, preserveCamera, postSelection);
+    const { selectedParts } = useInkViewerStore.getState();
+    if (carry && prior.selectedParts.length > 1) {
+      // A multi-selection follows its parts as a whole; its primary is its last pick.
+      const primary = selectedParts.at(-1) ?? null;
+      if (primary && primary.part !== prior.selectedPart?.part) postSelection(primary.part);
+      useInkViewerStore.setState({
+        selectedPart: primary,
+        isolated: wasIsolated && primary !== null,
+      });
+      if (primary) {
+        if (typeof viewport.selectInstances === "function")
+          viewport.selectInstances(selectedIndices(viewport.player, selectedParts));
+        else viewport.selectPart(primary.part);
+      } else {
+        viewport.selectPart(null);
+        postSelection(null);
+      }
+    } else {
+      syncSelectionAfterLoad(viewport, preserveCamera, postSelection);
+      // Following the primary pick to its new index must not end isolation.
+      const after = useInkViewerStore.getState();
+      if (carry && wasIsolated && after.selectedPart && !after.isolated) {
+        useInkViewerStore.setState({ isolated: true });
+      }
+    }
     // The player starts a scene it did not hold at the routine's start. Nothing else moves it to
     // a playhead that has not changed: a model first seen mid-routine, a scene lost to a capture.
-    const latestTime = selectStageTime(viewer);
-    const viewportTime = typeof viewport.player?.time === "number" ? viewport.player.time : null;
-    if (
-      typeof latestTime === "number" &&
-      Number.isFinite(latestTime) &&
-      latestTime !== viewportTime
-    ) {
-      viewport.setTime(latestTime);
-    }
+    // A scene drawn with a parameter swept as its timeline starts at that parameter's value.
+    driveViewportTime(viewport, bundleKey);
   };
 
   const load = async (
@@ -384,6 +575,7 @@ export function createBundleLoader({
     forgetFile: () => {
       queued = null;
       loadedFile = null;
+      lastShown = null;
     },
   };
 }

@@ -36,14 +36,14 @@ const CAMERA_RECONNECTS = 3;
 /**
  * One camera connection: hands over each frame until the stream ends, fails, goes silent or
  * `signal` aborts. Resolves with the time from its first frame to its last, or -1 when it showed
- * none, so a silent tail never counts as playing.
+ * none, so a silent tail never counts as playing; or with the server's reason when it refused.
  */
 async function connectCamera(
   host: Host,
   id: string,
   signal: AbortSignal,
   onFrame: (jpeg: Blob) => void,
-): Promise<number> {
+): Promise<number | { readonly refused: string }> {
   const controller = new AbortController();
   const stopped = Promise.withResolvers<null>();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -89,8 +89,15 @@ async function connectCamera(
       }
       if (bytes.length > 5 * 1024 * 1024) break;
     }
-  } catch {
-    // Any failure ends this connection; the caller decides whether to reconnect.
+  } catch (error) {
+    // Any failure ends this connection; the caller decides whether to reconnect. A refusal (no
+    // ffmpeg for this camera) says why in words to show, and retrying will not change it.
+    const reason = (error as RequestError | null)?.reason;
+    if (first === undefined && typeof reason === "string" && reason) {
+      signal.removeEventListener("abort", abort);
+      abort();
+      return { refused: reason };
+    }
   }
   signal.removeEventListener("abort", abort);
   abort();
@@ -107,6 +114,7 @@ function Camera({ host, id, model }: { host: Host; id: string; model: Printer["m
   const [live, start] = useState(false);
   const [frame, show] = useState("");
   const [failed, fail] = useState(false);
+  const [refused, refuse] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the camera connection and frame URLs only while live and visible.
   useEffect(() => {
     if (!live) return;
@@ -132,6 +140,12 @@ function Camera({ host, id, model }: { host: Host; id: string; model: Printer["m
           show(url);
         });
         if (stopped.signal.aborted) return;
+        if (typeof played !== "number") {
+          refuse(played.refused);
+          fail(true);
+          start(false);
+          return;
+        }
         // Before any frame there is nothing to keep up, so a failed start offers the retry at once.
         // After one, a reconnect that shows nothing is just another drop.
         if (played >= 0) seen = true;
@@ -154,6 +168,7 @@ function Camera({ host, id, model }: { host: Host; id: string; model: Printer["m
   }, [host, id, live]);
   const toggle = () => {
     fail(false);
+    refuse(null);
     show("");
     start(!live);
   };
@@ -200,7 +215,7 @@ function Camera({ host, id, model }: { host: Host; id: string; model: Printer["m
         <span className="relative flex flex-col items-center gap-2">
           {failed && (
             <span role="status" className="text-xs text-muted-foreground">
-              {gt`Camera unavailable`}
+              {refused ?? gt`Camera unavailable`}
             </span>
           )}
           <Button variant="glass" size="icon-lg" aria-label={gt`Start camera`} onClick={toggle}>

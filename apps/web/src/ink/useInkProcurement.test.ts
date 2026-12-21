@@ -528,6 +528,84 @@ describe("useInkProcurementStore without a revision", () => {
   });
 });
 
+describe("useInkProcurementStore across edits to the open model", () => {
+  const SHOWN = {
+    project: "/work/alpha",
+    instanceId: "engine-a",
+    fileAbs: "/work/alpha/shade.ink",
+    target: "root",
+    bundleRevision: 7,
+    sourceFingerprint: "abc",
+    build: { state: "ok" },
+  } as never as Record<string, unknown>;
+  const show = (patch: Record<string, unknown>) =>
+    useInkViewerStore.setState({ engineState: { ...SHOWN, ...patch } as never });
+
+  it("keeps the last parts list, as loading, while an edit rebuilds, then swaps in the new one", async () => {
+    show({});
+    await openModel(PROJECT_A, 7);
+    void store().runLive();
+
+    // The agent saves: the engine rebuilds the same model under a new revision.
+    show({ bundleRevision: 8, sourceFingerprint: "def", build: { state: "building" } });
+    expect(store().revision).toBeNull();
+    expect(store().bom.status).toBe("loading");
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r7");
+    // Prices and vendor actions still retire with the revision.
+    expect(store()).toMatchObject({ plan: { status: "idle" }, live: { status: "idle" } });
+    take("live", "alpha").resolve(packetAnswer("alpha live r7"));
+    await settle();
+    expect(store().live).toEqual({ status: "idle" });
+
+    // The sync clears the revision while the build runs; the kept list stays.
+    store().setRevision(null);
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r7");
+
+    show({ bundleRevision: 8, sourceFingerprint: "def", build: { state: "ok" } });
+    store().setRevision(8);
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r7");
+    take("bom", "alpha").resolve(bomAnswer("alpha r8"));
+    await settle();
+    expect(store().bom.status).toBe("ready");
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r8");
+  });
+
+  it("drops the parts list for a failed build, another model, or another project", async () => {
+    for (const next of [
+      { bundleRevision: 8, build: { state: "failed", message: "x" } },
+      { bundleRevision: 8, fileAbs: "/work/alpha/arm.ink" },
+      { bundleRevision: 8, target: "root/arm" },
+      { bundleRevision: 8, instanceId: "engine-b" },
+      { project: "/work/beta", fileAbs: "/work/beta/shade.ink" },
+    ]) {
+      show({});
+      await openModel(PROJECT_A, 7);
+      show(next);
+      expect(store().bom).toEqual({ status: "idle" });
+      useInkViewerStore.setState({ engineState: null });
+      requests.length = 0;
+      store().setTarget(null);
+    }
+  });
+
+  it("drops the kept parts list when the rebuild fails", async () => {
+    show({});
+    await openModel(PROJECT_A, 7);
+    show({ bundleRevision: 8, build: { state: "building" } });
+    expect(store().bom.status).toBe("loading");
+    show({ bundleRevision: 8, build: { state: "failed", message: "x" } });
+    expect(store().bom).toEqual({ status: "idle" });
+  });
+
+  it("drops the parts list when the stage starts opening another model", async () => {
+    show({});
+    await openModel(PROJECT_A, 7);
+    useInkViewerStore.setState({ openingModelPath: "/work/alpha/arm.ink" });
+    expect(store().bom).toEqual({ status: "idle" });
+    useInkViewerStore.setState({ openingModelPath: null });
+  });
+});
+
 describe("useInkProcurementStore order status", () => {
   it("prevents a save from clearing stale prices", async () => {
     await openModel(PROJECT_A, 1);

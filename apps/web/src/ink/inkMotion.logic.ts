@@ -1,6 +1,7 @@
 import type { MotionVerdict } from "./vendor/engine-dto";
 import { engineStateBelongsToProject, hasRenderableScene } from "./inkProjectsHome.logic";
 import type { InkEngineSceneIdentity } from "./inkProjectsHome.logic";
+import type { InkEngineStateSummary } from "./viewer/types";
 
 /** `loop` wraps t1 → t0; `pingpong` bounces back and forth between the ends. */
 export type InkMotionMode = "loop" | "pingpong";
@@ -20,19 +21,28 @@ export type MotionCheck =
 /** Spans shorter than this are a static model that happens to carry a time axis. */
 const MIN_MOTION_SPAN = 1e-6;
 
-export interface InkMotionSceneState extends InkEngineSceneIdentity {
+export interface InkMotionSceneState
+  extends InkEngineSceneIdentity, Pick<InkEngineStateSummary, "sweep" | "shownSweep"> {
   readonly timeSpan?: readonly [number, number] | null;
 }
 
 /**
  * The open model's motion range, or null when there is nothing to play: no scene, a scene from
- * another project, or a static model (missing, non-finite or zero-length `timeSpan`).
+ * another project, a static model (missing, non-finite or zero-length `timeSpan`), or a geometry
+ * parameter swept as the timeline (asked, or drawn on the scene shown), whose `timeSpan` and `t`
+ * are the sweep's, not a routine's.
  */
 export function motionSpan(
   state: InkMotionSceneState | null | undefined,
   projectRoot: string | null | undefined,
 ): InkMotionSpan | null {
-  if (!state || !hasRenderableScene(state) || !engineStateBelongsToProject(state, projectRoot)) {
+  if (
+    !state ||
+    !hasRenderableScene(state) ||
+    !engineStateBelongsToProject(state, projectRoot) ||
+    state.sweep ||
+    state.shownSweep
+  ) {
     return null;
   }
   const span = state.timeSpan;

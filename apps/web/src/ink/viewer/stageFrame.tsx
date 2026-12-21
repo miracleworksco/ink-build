@@ -43,6 +43,13 @@ export function currentStageFrame() {
   return useInkStageFrameStore.getState().frame;
 }
 
+/** Calls `listener` each time the measured stage frame changes. */
+export function subscribeStageFrame(listener: () => void): () => void {
+  return useInkStageFrameStore.subscribe((state, previous) => {
+    if (state.frame !== previous.frame) listener();
+  });
+}
+
 /** A narrow window can put Details in a popover outside the measured chat lane. */
 export function stageDetailsRect(doc: Document) {
   const card = doc.querySelector('[data-workspace-area="details"]')?.getBoundingClientRect();

@@ -4,7 +4,7 @@ Start with [Build from source](../README.md#build-from-source).
 
 ## Add Ink
 
-[Ink 0.3.2](https://github.com/miracleworksco/ink) includes the CAD kernel, simulation tools, the live engine (`ink engine`) and the 3D viewer (`viewport/`) under the MIT license. The desktop app includes Ink. For a source build, use Rust 1.95 or newer to build the full CLI from the Ink checkout.
+[Ink](https://github.com/miracleworksco/ink) includes the CAD kernel, simulation tools, the live engine (`ink engine`) and the 3D viewer (`viewport/`) under the MIT license. The desktop app includes Ink. For a source build, use Rust 1.95 or newer to build the full CLI from the Ink checkout.
 
 ```sh
 git clone https://github.com/miracleworksco/ink.git

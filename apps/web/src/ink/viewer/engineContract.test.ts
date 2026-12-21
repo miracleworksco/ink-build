@@ -80,6 +80,7 @@ const state = {
   caseRevision: 0,
   refining: false,
   mcpUrl: "http://127.0.0.1:0/mcp",
+  showsFile: true,
 } satisfies EngineStateDto;
 const event = { type: "state", state } satisfies EngineEvent;
 it("reads measured mass at each engine boundary and the actual build counters", () => {

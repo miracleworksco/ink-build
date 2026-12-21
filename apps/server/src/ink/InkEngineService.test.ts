@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/any-unknown-in-error-context -- Upstream SSE Stream uses unknown error type in tests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -20,7 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { EMPTY_TOOLBELT, viewerEngineMissing } from "./engine/spawn.ts";
+import { EMPTY_TOOLBELT, resolveStartupTimeoutMs, viewerEngineMissing } from "./engine/spawn.ts";
 import type { SpawnInkEngineFn } from "./engine/types.ts";
 import { makeInkHttpLayer } from "./http.ts";
 import { liveProcurementContext, parseProjectScopedInkPath } from "./http/shared.ts";
@@ -45,6 +46,7 @@ import {
   computeInkBackgroundRayonThreads,
   computeInkWorkerRayonThreads,
   runInkCli,
+  stopInkTree,
 } from "./inkUtil.ts";
 import {
   createTempDirTracker,
@@ -164,6 +166,31 @@ async function startMockInkEngine(
         const { file } = JSON.parse(body) as { file: string };
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ instanceId, project: projectRoot, file, fileAbs: file }));
+        return;
+      }
+      if (method === "POST" && url === "/params") {
+        const { values } = JSON.parse(body) as { values: Record<string, number> };
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ instanceId, project: projectRoot, params: values }));
+        return;
+      }
+      if (url === "/params/sweep" && (method === "POST" || method === "DELETE")) {
+        const name = method === "POST" ? (JSON.parse(body) as { name: string }).name : null;
+        // A count is read at load, so the kernel refuses to sweep it.
+        if (name === "n") {
+          const why = "sweep: 'n' is read at load (model.ink:9)";
+          res.writeHead(409, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: why, fallback: "rebuild", why }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            instanceId,
+            project: projectRoot,
+            ...(name ? { sweep: { name } } : {}),
+          }),
+        );
         return;
       }
       if (method === "POST" && url === "/inspect") {
@@ -643,7 +670,7 @@ describe("InkEngineService", () => {
     expect(ring.lines()).toEqual([]);
   });
 
-  it("times out a stalled engine process, captures stderr tail, and surfaces Windows SmartScreen hint", async () => {
+  it("times out a stalled engine process, captures stderr tail, and says Windows may still be scanning", async () => {
     const root = makeTempDir("ink-engine-timeout-");
     const spacedProject = NodePath.join(root, "My Robot Project");
     NodeFS.mkdirSync(spacedProject, { recursive: true });
@@ -668,7 +695,8 @@ describe("InkEngineService", () => {
     expect(err.timedOut).toBe(true);
     expect(err.message).toContain("did not report ready");
     expect(err.stderrTail.some((l) => l.includes("waiting on scan"))).toBe(true);
-    expect(err.hint).toContain("Unblock-File");
+    expect(err.hint).toContain("while Windows scans it");
+    expect(err.hint).not.toMatch(/Unblock-File|exclu/i);
   });
 
   it("captures stderr tail when ink-engine exits before ready", async () => {
@@ -759,13 +787,41 @@ describe("InkEngineService", () => {
     expect(viewerEngineMissing({ bootState: "failed", lastErrorHint: "port in use" })).toBe(false);
   });
 
-  it("classifies Windows DLL and SmartScreen failure hints cleanly", () => {
-    expect(
-      classifyEngineFailureHint("exit 3221225781", "win32", "C:\\Ink\\ink-engine.exe"),
-    ).toContain("Visual C++");
-    expect(
-      classifyEngineFailureHint("EACCES blocked", "win32", "C:\\Ink\\ink-engine.exe"),
-    ).toContain("Unblock-File");
+  it("gives Windows engine failures advice that fits how Ink was installed", () => {
+    const installed = String.raw`C:\Users\Ada\AppData\Local\Programs\Ink Build\resources\ink\bin\ink.exe`;
+    const unzipped = String.raw`C:\Tools\ink-0.3.7\ink.exe`;
+    const hint = (message: string, binary: string | null = installed) =>
+      classifyEngineFailureHint(message, "win32", binary);
+    const quarantined = "spawn " + installed + " ENOENT";
+
+    expect(hint("exit 3221225781")).toContain("Visual C++");
+    // Defender quarantine removes the file, so Node reports ENOENT; a blocked launch is EPERM.
+    for (const message of [quarantined, "spawn EPERM", "EACCES blocked"]) {
+      expect(hint(message)).toBe(
+        "Windows Security may have blocked or removed ink.exe. Open Windows Security → Protection history, allow it, then Retry. If it keeps happening, reinstall Ink Build.",
+      );
+    }
+    // Unblock-File only helps a binary that came from a downloaded zip.
+    expect(hint("spawn EPERM", unzipped)).toContain("Unblock-File on ink.exe");
+    expect(hint("ink-engine did not report ready within 45.0s")).toContain(
+      "while Windows scans it",
+    );
+    for (const message of [quarantined, "spawn EPERM", "did not report ready", "EACCES blocked"]) {
+      for (const binary of [installed, unzipped, null]) {
+        const text = hint(message, binary);
+        // No security exclusions, no environment variables, no portable-bundle jargon.
+        expect(text).not.toMatch(/exclu|INK_[A-Z_]+|Re-extract|SmartScreen/);
+        if (binary === installed) expect(text).not.toContain("Unblock-File");
+      }
+    }
+  });
+
+  it("gives a Windows engine longer to start the first time it is scanned", () => {
+    expect(resolveStartupTimeoutMs({}, "win32")).toBe(45_000);
+    expect(resolveStartupTimeoutMs({}, "linux")).toBe(15_000);
+    expect(resolveStartupTimeoutMs({}, "darwin")).toBe(15_000);
+    expect(resolveStartupTimeoutMs({ INK_ENGINE_STARTUP_TIMEOUT_MS: "5000" }, "win32")).toBe(5_000);
+    expect(resolveStartupTimeoutMs({ INK_ENGINE_STARTUP_TIMEOUT_MS: "x" }, "win32")).toBe(45_000);
   });
 
   effectIt.live(
@@ -1369,6 +1425,65 @@ describe("InkEngineService", () => {
     expect(delOverlayRes.status).toBe(200);
     const clearOverlaysRes = await authed("/api/ink/p/proj-a/overlays/clear", { method: "POST" });
     expect(clearOverlaysRes.status).toBe(200);
+
+    // Previewed values, sweeps and their disarm reach the project's own engine as sent, and a
+    // refused sweep's 409 comes back whole, so the viewer can rebuild instead.
+    const sent = (path: string, method: string, payload?: unknown) =>
+      authed(path, {
+        method,
+        ...(payload === undefined
+          ? {}
+          : { headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }),
+      });
+    const values = { values: { wall: 2.4 }, units: { wall: "mm" }, settle: true };
+    const previewed = await sent("/api/ink/p/proj-a/params", "POST", values);
+    expect(previewed.status).toBe(200);
+    expect(await previewed.json()).toMatchObject({ params: { wall: 2.4 } });
+    const refused = await sent("/api/ink/p/proj-a/params/sweep", "POST", {
+      name: "n",
+      lo: 0,
+      hi: 4,
+      value: 2,
+    });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: "sweep: 'n' is read at load (model.ink:9)",
+      fallback: "rebuild",
+      why: "sweep: 'n' is read at load (model.ink:9)",
+    });
+    const armed = await sent("/api/ink/p/proj-a/params/sweep", "POST", {
+      name: "wall",
+      lo: 1.2,
+      hi: 4,
+      value: 2,
+    });
+    expect(armed.status).toBe(200);
+    expect(await armed.json()).toMatchObject({ sweep: { name: "wall" } });
+    expect((await sent("/api/ink/p/proj-a/params/sweep", "DELETE")).status).toBe(200);
+    expect(
+      mocks
+        .get(realA)!
+        .requests.filter((r) => r.url.startsWith("/params"))
+        .map((r) => [r.method, r.url, r.body ? JSON.parse(r.body) : null]),
+    ).toEqual([
+      ["POST", "/params", values],
+      ["POST", "/params/sweep", { name: "n", lo: 0, hi: 4, value: 2 }],
+      ["POST", "/params/sweep", { name: "wall", lo: 1.2, hi: 4, value: 2 }],
+      ["DELETE", "/params/sweep", null],
+    ]);
+    // The default project's routes go to the default engine.
+    const realDefault = NodeFS.realpathSync(dirDefault);
+    expect((await sent("/api/ink/params", "POST", { values: {} })).status).toBe(200);
+    expect((await sent("/api/ink/params/sweep", "DELETE")).status).toBe(200);
+    expect(
+      mocks
+        .get(realDefault)!
+        .requests.filter((r) => r.url.startsWith("/params"))
+        .map((r) => [r.method, r.url]),
+    ).toEqual([
+      ["POST", "/params"],
+      ["DELETE", "/params/sweep"],
+    ]);
   });
 
   it("serves /api/ink/joints and /api/ink/p/:projectId/joints behind auth from the open model", async () => {
@@ -1592,81 +1707,143 @@ describe("InkEngineService", () => {
     expect(missing.stderr).toContain("ENOENT");
   });
 
-  // `ink` runs plugins as child processes. Process groups are POSIX-only.
-  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "stops a plugin the ink CLI launched",
-    () => {
-      const startWithPlugin = (beforeWait = "") => {
-        const dir = makeTempDir("ink-cli-plugin-");
-        const cli = NodePath.join(dir, "ink");
-        const pidFile = NodePath.join(dir, "plugin.pid");
-        const script = `#!/bin/sh\nsleep 300 &\necho $! > "${pidFile}"\n${beforeWait}wait\n`;
-        NodeFS.writeFileSync(cli, script, { mode: 0o755 });
-        const pluginPid = () => {
-          try {
-            return Number(NodeFS.readFileSync(pidFile, "utf8")) || 0;
-          } catch {
-            return 0;
-          }
-        };
-        const alive = (pid: number) => {
-          try {
-            process.kill(pid, 0);
-            return true;
-          } catch {
-            return false;
-          }
-        };
-        cleanupFns.push(() => {
-          try {
-            if (pluginPid()) process.kill(pluginPid(), "SIGKILL");
-          } catch {
-            // Already stopped.
-          }
-        });
-        return { cli, dir, pluginPid, alive };
+  // `ink` runs plugins as child processes. The stand-in is Node itself, so the same test runs on
+  // every OS: Windows refuses to spawn a `.cmd` without a shell, and `ink.exe` never needs one.
+  describe("stops a plugin the ink CLI launched", () => {
+    const startWithPlugin = (beforeWait = "") => {
+      const dir = makeTempDir("ink-cli-plugin-");
+      const pidFile = NodePath.join(dir, "plugin.pid");
+      // The plugin inherits ink's stdout and stderr, as a real plugin does.
+      const script = [
+        "const cp = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "const plugin = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });",
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(plugin.pid));`,
+        beforeWait,
+        "setInterval(() => {}, 1000);",
+      ].join("\n");
+      const pluginPid = () => {
+        try {
+          return Number(NodeFS.readFileSync(pidFile, "utf8")) || 0;
+        } catch {
+          return 0;
+        }
       };
-
-      it("on timeout", async () => {
-        const { cli, dir, pluginPid, alive } = startWithPlugin();
-        const run = await runInkCli(cli, ["export"], { cwd: dir, timeoutMs: 1_000 });
-        expect(run.timedOut).toBe(true);
-        expect(pluginPid()).toBeGreaterThan(0);
-        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      cleanupFns.push(() => {
+        try {
+          if (pluginPid()) process.kill(pluginPid(), "SIGKILL");
+        } catch {
+          // Already stopped.
+        }
       });
+      return { cli: process.execPath, args: ["-e", script], dir, pluginPid, alive };
+    };
 
-      it("on cancel, and settles without waiting for the plugin to finish", async () => {
-        const { cli, dir, pluginPid, alive } = startWithPlugin();
-        const controller = new AbortController();
-        let settled = false;
-        const running = runInkCli(cli, ["export"], {
-          cwd: dir,
-          timeoutMs: 600_000,
-          signal: controller.signal,
-        });
-        void running.finally(() => (settled = true));
-        await expect.poll(pluginPid).toBeGreaterThan(0);
-        controller.abort();
-        // The plugin inherits ink's stdout, so only its exit lets the run settle.
-        await expect.poll(() => settled, { timeout: 5_000 }).toBe(true);
-        expect((await running).timedOut).toBe(false);
-        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
-      });
+    it("on timeout", async () => {
+      const { cli, args, dir, pluginPid, alive } = startWithPlugin();
+      const run = await runInkCli(cli, args, { cwd: dir, timeoutMs: 1_500 });
+      expect(run.timedOut).toBe(true);
+      expect(pluginPid()).toBeGreaterThan(0);
+      await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+    });
 
-      it("when its output overflows", async () => {
-        const { cli, dir, pluginPid, alive } = startWithPlugin("head -c 4096 /dev/zero\n");
-        const run = await runInkCli(cli, ["bom"], {
-          cwd: dir,
-          timeoutMs: 600_000,
-          maxBuffer: 1024,
-        });
-        expect(run).toMatchObject({ code: null, timedOut: false });
-        expect(run.stdout).toHaveLength(1024);
-        expect(run.stderr).toContain("maxBuffer");
-        await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+    it("on cancel, and settles without waiting for the plugin to finish", async () => {
+      const { cli, args, dir, pluginPid, alive } = startWithPlugin();
+      const controller = new AbortController();
+      let settled = false;
+      const running = runInkCli(cli, args, {
+        cwd: dir,
+        timeoutMs: 600_000,
+        signal: controller.signal,
       });
-    },
-  );
+      void running.finally(() => (settled = true));
+      await expect.poll(pluginPid).toBeGreaterThan(0);
+      controller.abort();
+      // The plugin inherits ink's stdout, so only its exit lets the run settle.
+      await expect.poll(() => settled, { timeout: 5_000 }).toBe(true);
+      expect((await running).timedOut).toBe(false);
+      await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+    });
+
+    it("when its output overflows", async () => {
+      const { cli, args, dir, pluginPid, alive } = startWithPlugin(
+        "process.stdout.write('0'.repeat(4096));",
+      );
+      const run = await runInkCli(cli, args, {
+        cwd: dir,
+        timeoutMs: 600_000,
+        maxBuffer: 1024,
+      });
+      expect(run).toMatchObject({ code: null, timedOut: false });
+      expect(run.stdout).toHaveLength(1024);
+      expect(run.stderr).toContain("maxBuffer");
+      await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+    });
+
+    it("on Windows through taskkill on the whole tree, and ends ink itself if taskkill fails", () => {
+      const launches: { file: string; args: readonly string[]; options: unknown }[] = [];
+      const exitWith = (code: number | null, error = false) =>
+        ((file: string, args: readonly string[], options: unknown) => {
+          launches.push({ file, args, options });
+          const taskkill = new NodeEvents.EventEmitter();
+          queueMicrotask(() =>
+            error ? taskkill.emit("error", new Error("ENOENT")) : taskkill.emit("exit", code),
+          );
+          return taskkill;
+        }) as unknown as typeof NodeChildProcess.spawn;
+      const fakeInk = () => {
+        const kills: unknown[] = [];
+        const child = Object.assign(new NodeEvents.EventEmitter(), {
+          pid: 4242,
+          exitCode: null,
+          signalCode: null,
+          kill: (signal: unknown) => kills.push(signal),
+        }) as unknown as NodeChildProcess.ChildProcess;
+        return { child, kills };
+      };
+      const env = { SystemRoot: String.raw`D:\Win` };
+
+      const ok = fakeInk();
+      stopInkTree(ok.child, { platform: "win32", env, spawn: exitWith(0) });
+      expect(launches).toEqual([
+        {
+          file: String.raw`D:\Win\System32\taskkill.exe`,
+          args: ["/pid", "4242", "/T", "/F"],
+          options: { stdio: "ignore", windowsHide: true },
+        },
+      ]);
+
+      const failed = fakeInk();
+      const missing = fakeInk();
+      stopInkTree(failed.child, { platform: "win32", env, spawn: exitWith(1) });
+      stopInkTree(missing.child, { platform: "win32", env, spawn: exitWith(null, true) });
+      // ink already exited, but an orphaned plugin holds its pipes: let go of them, kill nothing.
+      const destroyed: string[] = [];
+      const pipe = (name: string) => ({ destroy: () => destroyed.push(name) });
+      const exited = Object.assign(fakeInk().child, {
+        exitCode: 101,
+        stdin: pipe("stdin"),
+        stdout: pipe("stdout"),
+        stderr: pipe("stderr"),
+      });
+      stopInkTree(exited, { platform: "win32", env, spawn: exitWith(0) });
+      expect(destroyed).toEqual(["stdin", "stdout", "stderr"]);
+      expect(launches).toHaveLength(3);
+      return Promise.resolve().then(() => {
+        expect(ok.kills).toEqual([]);
+        expect(failed.kills).toEqual(["SIGKILL"]);
+        expect(missing.kills).toEqual(["SIGKILL"]);
+      });
+    });
+  });
 
   it("survives a CLI that exits without reading its input", async () => {
     const run = await runInkCli(process.execPath, ["-e", "process.exit(3)"], {

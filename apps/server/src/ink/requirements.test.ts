@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import type { CliRun, RunCli } from "./inkUtil.ts";
 import { inkSourceIdentity } from "./inkUtil.ts";
-import type { OverlayContext } from "./overlays.ts";
+import { PREVIEWING_ANSWER, type OverlayContext } from "./overlays.ts";
 import {
   makeRequirementsBridge,
   parseRequirementsReport,
@@ -277,6 +277,36 @@ describe("makeRequirementsBridge", () => {
     expect((await check(4)).status).toBe(409);
     expect(calls.every((call) => call.args[0] === "check")).toBe(true);
     expect((await bridge.run(ctx, async () => ctx)).status).toBe(501);
+  });
+
+  it("runs no file check on a preview of other values, and drops one a preview began during", async () => {
+    const sweep = {
+      command: "poses",
+      sweep: { mode: "assembly_motion", t_span: [0, 1], steps: 36 },
+      problems: [],
+      status: "clash",
+      passed: false,
+      n_poses: 36,
+      n_clashes: 1,
+      uncertified_intervals: 0,
+      worst_pair: ["shuttle", "obstacle"],
+      worst_param: 0.5,
+      samples: [{ n_clashes: 1, param: 0.5, worst_pair: ["shuttle", "obstacle"] }],
+    };
+    const { ctx, calls, runCli } = setup(JSON.stringify(sweep), 1);
+    const scene = { ...ctx, target: "root", timeSpan: [0, 1] as const, previewing: null };
+    const bridge = makeRequirementsBridge({ runCli });
+    // The wall previewed at 6: `ink verify` would clear the file's wall of 4 instead.
+    const previewed = { ...scene, previewing: JSON.stringify([{ wall: 6 }, null, null]) };
+    for (const kind of ["motion", "require"] as const) {
+      const refused = await bridge.run(previewed, async () => previewed, kind);
+      expect(refused).toMatchObject({ status: 409, body: { error: PREVIEWING_ANSWER } });
+    }
+    expect(calls).toEqual([]);
+    // A preview that began while the file's motion was checked: the answer is dropped.
+    const raced = await bridge.run(scene, async () => previewed, "motion");
+    expect(raced.status).toBe(409);
+    expect((await bridge.run(scene, async () => scene, "motion")).status).toBe(200);
   });
 
   it("checks the displayed target's motion separately from requirements and rejects a superseded sweep", async () => {

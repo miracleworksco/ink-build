@@ -18,10 +18,11 @@ import {
   type StarterExample,
 } from "./projectsHome.ts";
 import {
-  appImageStarterExamples,
+  bundledStarterExamples,
   copyExampleToProject,
   createProjectFolder,
   initializeProjectGitRepo,
+  projectGitSettled,
 } from "./projectsHomeCreate.ts";
 import oshcutStarters from "./oshcutStarters.json" with { type: "json" };
 import {
@@ -350,6 +351,22 @@ describe("starter examples", () => {
     expect(examples[3]).toMatchObject({ name: "Zeta widget", description: null });
   });
 
+  it("opens Kestrel at its live harness, ahead of Limestone", () => {
+    const { assemblies } = makeExamples();
+    for (const file of ["boards", "bought-harness", "connectors", "harness"])
+      write(assemblies, `avionics-harness/${file}.ink`);
+    write(assemblies, "avionics-harness/README.md", "# Kestrel\n\nA camera pod on three cables.\n");
+    const examples = listStarterExamples({ engineExamples: [], exampleDirs: [assemblies] });
+    expect(examples.map((example) => example.id).slice(0, 2)).toEqual([
+      "avionics-harness",
+      "frc-limestone",
+    ]);
+    expect(examples[0]).toMatchObject({
+      name: "Kestrel",
+      modelPath: NodePath.join(assemblies, "avionics-harness", "harness.ink"),
+    });
+  });
+
   it("finds a checkout's examples walking up from a project inside it", () => {
     const { root, assemblies } = makeExamples();
     const dirs = resolveExampleDirs({
@@ -399,8 +416,8 @@ describe("starter examples", () => {
         engineExamples: [],
         exampleDirs: [assemblies, external],
       });
-      expect(appImageStarterExamples(sources, state, {})).toBe(sources);
-      const examples = appImageStarterExamples(sources, state, {
+      expect(bundledStarterExamples(sources, state, {})).toBe(sources);
+      const examples = bundledStarterExamples(sources, state, {
         APPIMAGE: "/Ink.AppImage",
         APPDIR: appDir,
       });
@@ -417,6 +434,141 @@ describe("starter examples", () => {
     expect(mount("a".repeat(64))).toEqual(opened);
     expect(mount("b".repeat(64)).dirPath).not.toBe(opened.dirPath);
     expect(NodeFS.readFileSync(opened.modelPath, "utf8")).toBe("; local edit");
+  });
+
+  it("rides out a briefly locked copy and leaves out only an example that cannot be copied", () => {
+    const ink = NodePath.join(makeTempDir(), "resources", "ink");
+    const catalog = NodePath.join(ink, "catalog");
+    const hash = "d".repeat(64);
+    write(ink, "release.json", JSON.stringify({ catalog: { sha256: hash } }));
+    write(catalog, "assemblies/frc-limestone/demo.ink", "(body limestone)");
+    write(catalog, "assemblies/pan-tilt-gimbal/gimbal.ink", "(body gimbal)");
+    const userDir = makeTempDir();
+    write(userDir, "personal/demo.ink");
+    const sources = listStarterExamples({
+      engineExamples: [],
+      exampleDirs: [NodePath.join(catalog, "assemblies"), userDir],
+    });
+    const env = { INK_PATH: catalog };
+    const state = makeTempDir();
+    const fsError = (code: string) => Object.assign(new Error(code), { code });
+    // Antivirus holds the Limestone copy for two tries; the gimbal's stays locked throughout.
+    let limestoneTries = 0;
+    const waits: number[] = [];
+    const skipped: string[] = [];
+    const listed = bundledStarterExamples(sources, state, env, "win32", {
+      rename: (from, to) => {
+        if (to.endsWith("pan-tilt-gimbal")) throw fsError("EBUSY");
+        if (++limestoneTries <= 2) throw fsError("EPERM");
+        NodeFS.renameSync(from, to);
+      },
+      sleep: (ms) => waits.push(ms),
+      skipped: (example, error) => skipped.push(`${example.id} ${(error as Error).message}`),
+    });
+    expect(listed.map((example) => example.id).toSorted()).toEqual(["frc-limestone", "personal"]);
+    expect(limestoneTries).toBe(3);
+    expect(skipped).toEqual(["pan-tilt-gimbal EBUSY"]);
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(2000);
+    const limestone = listed.find((example) => example.id === "frc-limestone")!;
+    expect(NodeFS.readFileSync(limestone.modelPath, "utf8")).toBe("(body limestone)");
+    // No half copy is left behind, and the next listing copies what was skipped.
+    expect(
+      NodeFS.readdirSync(NodePath.join(state, "ink-starters", hash)).filter((name) =>
+        name.startsWith(".copy-"),
+      ),
+    ).toEqual([]);
+    const again = bundledStarterExamples(sources, state, env, "win32");
+    expect(again.map((example) => example.id).toSorted()).toEqual([
+      "frc-limestone",
+      "pan-tilt-gimbal",
+      "personal",
+    ]);
+  });
+
+  // Each installer puts the runtime somewhere the next update or the OS owns.
+  it.each([
+    ["win32", ["AppData", "Local", "Programs", "Ink Build", "resources"], ";"],
+    ["darwin", ["Applications", "Ink Build.app", "Contents", "Resources"], ":"],
+    ["linux", ["opt", "Ink Build", "resources"], ":"],
+  ] as const)(
+    "never lists a bundled example inside the installed app on %s",
+    (platform, install, delimiter) => {
+      const resources = NodePath.join(makeTempDir(), ...install);
+      const ink = NodePath.join(resources, "ink");
+      const catalog = NodePath.join(ink, "catalog");
+      const hash = "c".repeat(64);
+      write(ink, "release.json", JSON.stringify({ catalog: { sha256: hash } }));
+      write(catalog, "assemblies/frc-limestone/demo.ink", '(import "../../parts/wheel.ink")');
+      write(catalog, "assemblies/frc-limestone/subsystems/arm.ink", "(body arm)");
+      write(ink, "electronics/examples/bench-fan-station/bench-fan-station.ink", "(body fan)");
+      const userDir = makeTempDir();
+      write(userDir, "personal/demo.ink");
+      const env = { INK_PATH: ["/elsewhere/catalog", catalog].join(delimiter) };
+      const exampleDirs = resolveExampleDirs({
+        env,
+        near: [],
+        inkCli: null,
+        homeDir: makeTempDir(),
+        delimiter,
+        packaged: true,
+      });
+      const sources = listStarterExamples({
+        engineExamples: [],
+        exampleDirs: [...exampleDirs, userDir],
+      });
+      expect(sources.map((example) => example.id).toSorted()).toEqual([
+        "bench-fan-station",
+        "frc-limestone",
+        "personal",
+      ]);
+
+      const state = makeTempDir();
+      const listed = bundledStarterExamples(sources, state, env, platform);
+      for (const example of listed) {
+        if (example.id === "personal") {
+          expect(example.dirPath).toBe(NodePath.join(userDir, "personal"));
+          continue;
+        }
+        expect(example.dirPath).toBe(NodePath.join(state, "ink-starters", hash, example.id));
+        expect(NodePath.relative(resources, example.dirPath).startsWith("..")).toBe(true);
+        expect(NodePath.relative(example.dirPath, example.modelPath).startsWith("..")).toBe(false);
+        expect(NodeFS.existsSync(example.modelPath)).toBe(true);
+      }
+      const limestone = listed.find((example) => example.id === "frc-limestone")!;
+      expect(limestone.modelPath).toBe(NodePath.join(limestone.dirPath, "demo.ink"));
+      expect(NodeFS.readFileSync(limestone.modelPath, "utf8")).toBe('(import "parts/wheel.ink")');
+      expect(
+        NodeFS.readFileSync(NodePath.join(limestone.dirPath, "subsystems", "arm.ink"), "utf8"),
+      ).toBe("(body arm)");
+
+      // An edit to the copy survives the next listing; the bundled original is never written.
+      NodeFS.writeFileSync(limestone.modelPath, "; my edit");
+      expect(bundledStarterExamples(sources, state, env, platform)).toEqual(listed);
+      expect(NodeFS.readFileSync(limestone.modelPath, "utf8")).toBe("; my edit");
+      expect(
+        NodeFS.readFileSync(
+          NodePath.join(catalog, "assemblies", "frc-limestone", "demo.ink"),
+          "utf8",
+        ),
+      ).toBe('(import "../../parts/wheel.ink")');
+    },
+  );
+
+  it("browses a developer checkout in the home folder only when not packaged", () => {
+    const home = makeTempDir();
+    const checkout = NodePath.join(
+      home,
+      "Projects",
+      "miracleworks",
+      "ink",
+      "catalog",
+      "assemblies",
+    );
+    write(checkout, "corexy/demo.ink");
+    const dirs = (packaged: boolean) =>
+      resolveExampleDirs({ env: {}, near: [], inkCli: null, homeDir: home, packaged });
+    expect(dirs(false)).toEqual([checkout]);
+    expect(dirs(true)).toEqual([]);
   });
 
   it.live("copies an example by id into a fresh, auto-suffixed folder", () =>
@@ -437,6 +589,7 @@ describe("starter examples", () => {
         "/home",
       );
       const firstPath = NodePath.join(parent, "corexy-gantry");
+      yield* projectGitSettled(firstPath);
       expect(first).toEqual({
         status: 200,
         body: {
@@ -465,6 +618,7 @@ describe("starter examples", () => {
         "/home",
       );
       expect((second.body as { path: string }).path).toBe(NodePath.join(parent, "corexy-gantry-2"));
+      yield* projectGitSettled();
     }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
   );
 
@@ -529,6 +683,7 @@ describe("starter examples", () => {
       expect(
         NodeFS.readFileSync(NodePath.join(fanPath, "lib", "breadboard-topper.ink"), "utf8"),
       ).toBe('(import "parts/electronics/TACT.ink" as btn)\n');
+      yield* projectGitSettled();
     }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
   );
 });
@@ -545,6 +700,7 @@ describe("auto-discovery of managed projects", () => {
           env: { INK_PROJECTS_DIR: managedDir },
         });
         expect(created.status).toBe(200);
+        yield* projectGitSettled();
 
         // 2. Externally dropped folder with a .ink model + README title (no .git).
         const dropped = NodePath.join(managedDir, "desk-lamp");

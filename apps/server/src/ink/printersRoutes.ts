@@ -18,6 +18,7 @@ import {
   noChamberModels,
   PrinterRefusal,
   refusal,
+  rtspCameraModels,
   unknownPrinter,
   type Printer,
 } from "./printersStore.ts";
@@ -29,7 +30,7 @@ import {
   upload,
   type Report,
 } from "./printersLan.ts";
-import { camera } from "./printersCamera.ts";
+import { camera, type CameraOptions, FFMPEG_MISSING, findFfmpeg } from "./printersCamera.ts";
 import { checklist, writeChecklistParts } from "./checklist.ts";
 import {
   detectSlicers,
@@ -371,7 +372,8 @@ export function makePrinterRoutes(
   deps: InkHttpDeps,
   hub: PrinterHub = makePrinterHub(deps.config.baseDir, deps.homeDir),
   uploadJob = upload,
-  openCamera: (p: Printer) => ReadableStream<Uint8Array> = camera,
+  openCamera: (p: Printer, options?: CameraOptions) => ReadableStream<Uint8Array> = camera,
+  locateFfmpeg: () => string | null = findFfmpeg,
 ) {
   const base = deps.config.baseDir;
   const { store, connections } = hub;
@@ -514,8 +516,12 @@ export function makePrinterRoutes(
       if (hub.prepared(p.id)?.token === body.prepared) hub.drop(p.id);
       return json({ ok: true });
     }
-    if (action === "camera")
-      return stream(() => openCamera(p), "multipart/x-mixed-replace; boundary=ink");
+    if (action === "camera") {
+      // Refuse before the stream starts: once it has, an error reaches the panel only as a drop.
+      const ffmpeg = rtspCameraModels.includes(p.model) ? locateFfmpeg() : null;
+      if (rtspCameraModels.includes(p.model) && !ffmpeg) throw refusal(FFMPEG_MISSING);
+      return stream(() => openCamera(p, { ffmpeg }), "multipart/x-mixed-replace; boundary=ink");
+    }
     if (!connection)
       throw refusal(
         action === "print"

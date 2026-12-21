@@ -11,10 +11,10 @@ Ask for a wider tilt range on a camera gimbal. Your agent edits the model, runs 
 ### macOS (Apple Silicon) and Linux (x64)
 
 ```sh
-curl -fsSL https://ink.build/install.sh | sh
+curl -fsSL https://inkbuild.com/install.sh | sh
 ```
 
-See [downloads](https://ink.build/download) for other platforms and checksums. The desktop app includes Ink and starter projects. Open a starter and sign in to an agent such as Claude Code or Codex.
+See [downloads](https://inkbuild.com/download) for other platforms and checksums. The desktop app includes Ink and starter projects. Open a starter and sign in to an agent such as Claude Code or Codex.
 
 ## Build from source
 

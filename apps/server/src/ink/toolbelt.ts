@@ -129,7 +129,7 @@ function splitDelimited(value: string | undefined, delimiter: string): string[] 
     .filter((entry) => entry.length > 0);
 }
 
-function findOnPath(
+export function findOnPath(
   name: string,
   pathDirs: readonly string[],
   platform: NodeJS.Platform,

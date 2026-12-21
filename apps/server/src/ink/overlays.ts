@@ -28,6 +28,9 @@ export const VERIFY_TIMEOUT_MS = 180_000;
 const MAX_CACHE_ENTRIES = 16;
 const VALID_STUDY = /^[^\s()";]{1,128}$/;
 const STALE_REPORT = "The model changed while checks ran. Run them again.";
+/** Why a check waits: it would describe the file's own values, not the preview on screen. */
+export const PREVIEWING_ANSWER =
+  "Checks describe the file's own values. Reset or apply the previewed values to check them.";
 
 export type OverlayContext = Pick<
   ProcurementContext,
@@ -53,6 +56,11 @@ export type OverlayContext = Pick<
   readonly buildError?: string | null;
   /** The loaded document's studies and flows (own file, then imports) from `/state`. */
   readonly studies?: readonly EngineStudyEntry[];
+  /**
+   * The values the viewer previews on the scene, asked or drawn, as `/state` reports them (empty:
+   * the file's own). A check of the file says nothing of a preview, so none runs or lands meanwhile.
+   */
+  readonly previewing?: string | null;
 };
 
 export type EngineRequest = (request: InkProxyRequest) => Promise<InkProxyResult>;
@@ -152,6 +160,7 @@ export function readOverlayScene(
     | "buildState"
     | "buildError"
     | "studies"
+    | "previewing"
   >
 > {
   const state = parseJsonEnvelope(stateJson);
@@ -159,7 +168,16 @@ export function readOverlayScene(
   const overlays = state?.overlays;
   const studies = state?.studies;
   const build = isRecord(state?.build) ? state.build : null;
+  const params = isRecord(state?.params) ? state.params : {};
+  const previews =
+    state?.showsFile === false ||
+    Object.keys(params).length > 0 ||
+    isRecord(state?.sweep) ||
+    isRecord(state?.shownSweep);
   return {
+    previewing: previews
+      ? JSON.stringify([params, state?.sweep ?? null, state?.shownSweep ?? null])
+      : null,
     overlayIds: Array.isArray(overlays)
       ? overlays.flatMap((entry: unknown) =>
           isRecord(entry) && typeof entry.id === "string" ? [entry.id] : [],
@@ -364,6 +382,7 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
       ctx.target ?? "",
       ctx.bundleRevision ?? "",
       ctx.sourceFingerprint ?? "",
+      ctx.previewing ?? "",
     ].join("\0");
 
   const engineHolds = (ctx: OverlayContext, id: string) =>
@@ -555,6 +574,7 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
     startVerify: async (ctx, engine, hooks) => {
       const fileAbs = ctx.fileAbs;
       if (!fileAbs) return bridgeFailure(404, "Open a model to run checks.");
+      if (ctx.previewing) return bridgeFailure(409, PREVIEWING_ANSWER);
       const scene = { ...ctx, fileAbs };
       const { key, cached, hit } = lookup(scene);
       if (hit) return { status: 200, body: { overlay: hit } };
@@ -633,6 +653,7 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
     runSolve: (ctx, engine, requestOrStudy) => {
       const fileAbs = ctx.fileAbs;
       if (!fileAbs) return Promise.resolve(bridgeFailure(404, "Open a model to run a study."));
+      if (ctx.previewing) return Promise.resolve(bridgeFailure(409, PREVIEWING_ANSWER));
       const req: SolveRequest =
         typeof requestOrStudy === "string" ? { study: requestOrStudy } : (requestOrStudy ?? {});
       if (req.study !== undefined && !VALID_STUDY.test(req.study)) {

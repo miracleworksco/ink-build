@@ -40,9 +40,17 @@ const RESULT: InkViewerControlResult = {
   },
 };
 
-/** An engine whose event stream has `tabs` listeners; each answer runs as the event is published. */
-function engine(tabs: number, answer?: (event: InkViewerControlEvent) => void) {
+/**
+ * An engine whose event stream has `tabs` listeners; each answer runs as the event is published.
+ * `/state` polls return `states` in order, then the last one forever.
+ */
+function engine(
+  tabs: number,
+  answer?: (event: InkViewerControlEvent) => void,
+  states: readonly (Record<string, unknown> | null)[] = [READY],
+) {
   const published: InkViewerControlEvent[] = [];
+  let polls = 0;
   const handle = {
     publishEvent: vi.fn((payload: Record<string, unknown>) => {
       const event = payload as unknown as InkViewerControlEvent;
@@ -50,8 +58,9 @@ function engine(tabs: number, answer?: (event: InkViewerControlEvent) => void) {
       answer?.(event);
       return tabs;
     }),
+    probeEngineJson: vi.fn(() => Effect.sync(() => states[Math.min(polls++, states.length - 1)]!)),
   } as unknown as InkProjectEngineHandle;
-  return { handle, published };
+  return { handle, published, polls: () => polls };
 }
 
 describe("sendViewerControl", () => {
@@ -97,6 +106,37 @@ describe("sendViewerControl", () => {
     expect(!outcome.ok && outcome.message).toMatch(/revision 6, not 7.*Try again/);
   });
 
+  it("waits out a build in flight, then sends to the revision it settled on", async () => {
+    const building = { build: { state: "building" }, bundleRevision: 6, instanceId: "engine-a" };
+    const { handle, published, polls } = engine(
+      1,
+      (event) =>
+        settleViewerControlReply({ request_id: event.request_id, ok: true, result: RESULT }),
+      [building, READY],
+    );
+    const outcome = await sendViewerControl(handle, "t", { kind: "view", view: "top" }, building);
+    expect(outcome).toEqual({ ok: true, result: RESULT });
+    expect(polls()).toBe(2);
+    expect(published).toHaveLength(1);
+    expect(published[0]!.bundle_revision).toBe(7);
+  });
+
+  it("refuses a build that outlasts the wait, without publishing", async () => {
+    const building = { build: { state: "building" }, bundleRevision: 3 };
+    const { handle, published, polls } = engine(1, undefined, [building]);
+    const outcome = await sendViewerControl(
+      handle,
+      null,
+      { kind: "explode", factor: 0 },
+      building,
+      10_000,
+      600,
+    );
+    expect(!outcome.ok && outcome.message).toMatch(/still building after 1 s/);
+    expect(polls()).toBeGreaterThanOrEqual(2);
+    expect(published).toHaveLength(0);
+  });
+
   it("refuses without publishing while the model builds, failed, or is not open", async () => {
     for (const [state, message] of [
       [{ build: { state: "building" }, bundleRevision: 3 }, /still building/],
@@ -104,12 +144,14 @@ describe("sendViewerControl", () => {
       [{ build: { state: "empty" } }, /No model is open/],
       [null, /not answering/],
     ] as const) {
-      const { handle, published } = engine(1);
+      const { handle, published } = engine(1, undefined, [state]);
       const outcome = await sendViewerControl(
         handle,
         null,
         { kind: "explode", factor: 0 },
         state as Record<string, unknown> | null,
+        10_000,
+        0,
       );
       expect(!outcome.ok && outcome.message).toMatch(message);
       expect(published).toHaveLength(0);

@@ -25,7 +25,13 @@ import { useInkBomKey, useInkProcurementSync } from "../useInkProcurement";
 import { useInkModelStudies } from "./overlayController";
 import { engineModelName } from "./stageActions";
 import { NO_OVERLAYS } from "./types";
-import { modelCheckKey, selectManualJointsActive, useInkViewerStore } from "./viewerStore";
+import {
+  enginePreviewsValues,
+  modelCheckKey,
+  selectManualJointsActive,
+  selectParamsPreviewing,
+  useInkViewerStore,
+} from "./viewerStore";
 
 /**
  * Main workspace pane wrapper so empty space passes pointer events to the 3D world in 3D mode.
@@ -209,6 +215,10 @@ export function useInkThreadDetailsSection(
   const storedRequirements = useInkViewerStore((state) =>
     enabled ? state.requirements : IDLE_REQUIREMENTS,
   );
+  const previewingValues = useInkViewerStore(
+    (state) =>
+      enabled && (enginePreviewsValues(state.engineState) || selectParamsPreviewing(state)),
+  );
   const manualJointPoseActive = useInkViewerStore((state) =>
     enabled ? selectManualJointsActive(state) : false,
   );
@@ -242,7 +252,7 @@ export function useInkThreadDetailsSection(
     ? engineModelName(scopedEngineState)
     : null;
   return {
-    contentKey: `ink:${modelName ?? ""}:${checks.length}:${checksState ?? ""}:${modelBuilding}:${mass?.grams ?? ""}:${mass?.unweighed ?? ""}:${bomKey}:${overlays.length}:${studies.length}:${declaredRequirements?.length ?? 0}:${checksMeta?.stopped ?? ""}:${checksMeta?.notChecked.length ?? 0}:${checksMeta?.coverageLine ?? ""}:${requirements.status}:${manualJointPoseActive}:${motionRange}`,
+    contentKey: `ink:${modelName ?? ""}:${checks.length}:${checksState ?? ""}:${modelBuilding}:${mass?.grams ?? ""}:${mass?.unweighed ?? ""}:${bomKey}:${overlays.length}:${studies.length}:${declaredRequirements?.length ?? 0}:${checksMeta?.stopped ?? ""}:${checksMeta?.notChecked.length ?? 0}:${checksMeta?.coverageLine ?? ""}:${requirements.status}:${manualJointPoseActive}:${previewingValues}:${motionRange}`,
     props: {
       modelName,
       // The primary model the stage is auto-opening reads as chosen, never "Choose a model".
@@ -260,6 +270,7 @@ export function useInkThreadDetailsSection(
       showMotionControls: stageOpen && modelName !== null && !openingModelPath,
       motionRange,
       manualJointPoseActive,
+      previewingValues,
       mass,
       ...(INK_UI_FEATURES.procurement
         ? { onOpenParts: () => useRightPanelStore.getState().open(threadRef, "parts") }

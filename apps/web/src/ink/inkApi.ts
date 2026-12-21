@@ -68,6 +68,8 @@ export async function inkJsonRequest(
     readonly signal?: AbortSignal;
     readonly headers?: Record<string, string>;
     readonly timeoutMs?: number;
+    /** Overrides the method a body implies (POST, else GET). */
+    readonly method?: "DELETE";
   } = {},
 ): Promise<InkJsonAnswer> {
   const headers: Record<string, string> = {
@@ -76,7 +78,7 @@ export async function inkJsonRequest(
   };
   const send = async (signal?: AbortSignal) => {
     const response = await inkFetch(target, url, {
-      method: body ? "POST" : "GET",
+      method: options.method ?? (body ? "POST" : "GET"),
       cache: "no-store",
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(body ? { body: JSON.stringify(body) } : {}),

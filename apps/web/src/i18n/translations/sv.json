@@ -16290,6 +16290,14 @@
     " togs bort från Hem"
   ],
   "857a6077cf0a45f9": "Mappen och botarna finns kvar.",
+  "2ea0cdf3d9cbd8e4": "Kestrel kamerakablage",
+  "4cbd6bad2ef143a0": "Sex reglage böjer tre kablar i standardlängd",
+  "6d06a11e7e86fcea": "Limestone FRC-robot",
+  "57e05841fac5e401": "Fäller ut sitt intag, skjuter och klättrar",
+  "f81ab54aa199d8d9": "Pan-tilt-gimbal",
+  "87e88d75799d44f0": "En djupkamera på två direktdrivna axlar",
+  "c4291a7821832106": "Lutande inspektionsarm",
+  "f299deb1dbb11d35": "Sveper en djupkamera över arbetsbänken",
   "a1c2e064ead9e88d": "Kunde inte starta en ny tråd",
   "c9f0735ef91f895b": "Projektet är fortfarande tillgängligt. Försök öppna utkastet igen.",
   "b3036052b23a9f21": "Kunde inte öppna länken",
@@ -21896,6 +21904,7 @@
       }
     ]
   ],
+  "34c95cee5ceb5dd1": "Bygger om…",
   "f12b7d5eeda3ad33": "Refining detail…",
   "1184794ca9e3c285": [
     [
@@ -30442,7 +30451,6 @@
   "76d55f86413808ad": "Gruppfärg som bakgrund",
   "0fe6e693462795bc": "beta trådgrupp ton färg bakgrund markering sidofält tint colour background",
   "8d64869059ad6f90": "Gästlänkar",
-  "bbebfe9338c32ce2": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Ink Build-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "1c1929d5704758d3": "Länkade miljöer",
   "b43641ed4dc3539a": "Arbetsflöden",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
@@ -30991,6 +30999,7 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
+  "a729693d64a0bda4": "Checks gäller filens värden. Återställ förhandsvärdena för att kontrollera dem.",
   "37e270689596f9e8": "Förhandsläget är inte kontrollerat",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
@@ -35996,6 +36005,7 @@
   "9bca8740a3f77439": "Omgivande ocklusion i realtid och skuggor i full upplösning",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Kvalitet i 3D-visaren",
+  "5332a32ffa97cc3b": "Det gick inte att öppna startprojektet",
   "5c46bffea2df776d": "Vald GPU",
   "41672160686ac197": "Ladda ur modellen",
   "df473787d3255703": "Frigör modellens minne i miljön när den har varit inaktiv.",
@@ -39481,7 +39491,9 @@
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Reglagen förhandsvisar geometrin live. Det här läget kontrolleras inte mot den skrivna rörelsen eller dess krav.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
+  "99d34af497ff2726": "Prova modellens mått med andra värden",
   "a384d9991e5e2b1c": "Förhandsläge",
+  "ec2e2957158189d9": "Förhandsvärden",
   "399c036b467962a5": [
     [
       "count",
@@ -39502,8 +39514,52 @@
       }
     ]
   ],
+  "b975bc0a91810483": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " mått"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " mått"
+        ]
+      }
+    ]
+  ],
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Rotation kan inte förhandsvisas",
+  "eead6498552ea7cb": "Mått",
+  "977104c7aba17649": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Förhandsvisar ",
+          [
+            "count"
+          ],
+          " ändrat värde, ännu inte kontrollerat"
+        ],
+        "other": [
+          "Förhandsvisar ",
+          [
+            "count"
+          ],
+          " ändrade värden, ännu inte kontrollerade"
+        ]
+      }
+    ]
+  ],
+  "da8adf725f0788ed": "Det gick inte att nå modellmotorn. Reglagen visar dess värden.",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39531,6 +39587,21 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "d5d20f3642ac1414": "Förhandsvisas live medan du drar",
+  "0e2d6e73aad9aaee": [
+    "Bygger om modellen för varje värde (",
+    [
+      "why"
+    ],
+    ")"
+  ],
+  "0f2ce8dc3006b8a4": "Bygger om modellen för varje värde",
+  "f520bfa622eb5bd3": [
+    "Inte tillämpat: ",
+    [
+      "reason"
+    ]
+  ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Visa 3D-visaren",
   "ee76f6019c76d9d7": [
@@ -39552,6 +39623,7 @@
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "2a5e6141d57e5d7d": "Dismiss status",
+  "0a7d82f39ced7b34": "Installera om Ink Build",
   "b5fb6288ac95bf8e": "Hämta Ink Build",
   "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
@@ -39623,6 +39695,8 @@
   "6ee34602ffc3c69e": "Försök igen startar om motorn.",
   "433ad15eb793e6cf": "Ink är inte installerat",
   "685f1d122f67fd2d": "Installera Ink 0.3.2 eller senare för att se dina modeller i 3D.",
+  "e8ccc804e51f0489": "Ink Builds motor saknas eller blockerades",
+  "d8ea12720ba8014d": "Säkerhetsprogram kan ha blockerat eller tagit bort den. Installera om Ink Build för att återställa den.",
   "ae583e4b85e07b05": "Det gick inte att bygga modellen",
   "006e76215baf016d": [
     "Det gick inte att bygga ",
@@ -40695,6 +40769,16 @@
     },
     ". Om du stänger av det stoppas alla gästlänkar."
   ],
+  "d9a8cfbc93039b74": [
+    "Kör arbetsflöden i flera steg från mappen workflows i serverns Ink Build-hemkatalog och följ dem på",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "sidan Arbetsflöden"
+    },
+    ". När det är av körs inget i mappen; körningar väntar tills det slås på igen."
+  ],
   "b83ab0cf9369ccd3": [
     "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
     " ",
@@ -41110,6 +41194,8 @@
   "d474542c17ada902": "Lägg till åsidosättning",
   "d0e177b4d1695b6d": "Ange minst en bokstav (A–Z) eller siffra.",
   "a11739d39297b6f8": "Gå direkt till agentinställningarna",
+  "54029d9185363902": "Öppnar ett startprojekt…",
+  "77060198389218c7": "Titta runt först",
   "d84e402a7b7d8209": "Delningslänk kopierad",
   "52b51907a193d565": "Kunde inte kopiera länken. Tillåt åtkomst till urklipp och försök igen.",
   "919d86abe3011b15": "Delningslänk borttagen",

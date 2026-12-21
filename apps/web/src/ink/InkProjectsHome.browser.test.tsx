@@ -28,8 +28,11 @@ import {
 import { useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { inkFetch, inkJsonRequest } from "./inkApi";
+import { useInkViewerStore } from "./viewer/viewerStore";
 import { NewProjectDialog } from "./InkHomeProjectDialogs";
-import { InkProjectsHome as Gallery } from "./InkProjectsHome";
+import { completeOnboarding } from "../onboarding/firstRun";
+import { InkProjectsHome as Gallery, playDemoOnceLoaded } from "./InkProjectsHome";
+import { InkWelcome } from "./InkWelcome";
 import type { InkDiscoveredProject, InkProjectSummary } from "./inkProjectsHome.logic";
 import {
   useInkDiscoveredProjects,
@@ -48,6 +51,7 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("./inkApi", { spy: true });
+vi.mock("../onboarding/firstRun", { spy: true });
 // The server-backed lists are stubbed; creating a folder still goes through `fetch`.
 vi.mock(import("./useInkProjectsHome"), async (original) => {
   const actual = await original();
@@ -278,7 +282,7 @@ it("puts the first starter in view on a small screen straight from Welcome", asy
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
   };
-  const { opener } = setUpHome([]);
+  setUpHome([]);
   const example = {
     id: "gimbal",
     name: "Gimbal",
@@ -307,12 +311,241 @@ it("puts the first starter in view on a small screen straight from Welcome", asy
   await expect.element(starter).toBeVisible();
   expect(starter.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   expect(screen.getByRole("button", { name: "New project" }).all()).toHaveLength(1);
-  await userEvent.click(starter);
-  expect(opener.openFolder).toHaveBeenCalledWith({
-    path: example.dirPath,
-    title: example.name,
-    model: example.modelPath,
+});
+
+it("opens every example as the user's own copy, never the bundled folder", async () => {
+  const { opener } = setUpHome([]);
+  vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+  // Not a featured starter: before, this opened in place inside the installed app.
+  const example = {
+    id: "bench-fan-station",
+    name: "Bench fan station",
+    description: null,
+    dirPath: "/app/resources/ink/electronics/examples/bench-fan-station",
+    modelPath: "/app/resources/ink/electronics/examples/bench-fan-station/bench-fan-station.ink",
+  };
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples: [example],
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
   });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  const path = "/home/me/.ink-build/projects/bench-fan-station";
+  const model = path + "/bench-fan-station.ink";
+  vi.mocked(inkJsonRequest)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { path, name: "Bench fan station", primaryModelPath: model },
+    })
+    .mockResolvedValue({ ok: true, status: 200, body: { projects: [] } });
+  await using screen = await render(<InkProjectsHome />);
+  await userEvent.click(screen.getByRole("button", { name: "Open Bench fan station" }));
+  await vi.waitFor(() =>
+    expect(opener.openFolder).toHaveBeenCalledWith({ path, model, title: "Bench fan station" }),
+  );
+  expect(opener.openFolder).toHaveBeenCalledOnce();
+  expect(
+    vi
+      .mocked(inkJsonRequest)
+      .mock.calls.filter(([url]) => url.endsWith("/copy-example"))
+      .map(([, body, target]) => [body, target?.environmentId]),
+  ).toEqual([[{ exampleId: "bench-fan-station", name: "Bench fan station" }, LOCAL]]);
+});
+
+it("leads the starters with the moving robot and the gimbal, and plays the robot once it loads", async () => {
+  const { opener } = setUpHome([]);
+  vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+  const entry = (id: string) => (id === "frc-limestone" ? "demo.ink" : `${id}.ink`);
+  const examples = [
+    "oshcut-chopper",
+    "oshcut-tray",
+    "oshcut-enclosure",
+    "oshcut-inspection-arm",
+    "frc-limestone",
+    "pan-tilt-gimbal",
+  ].map((id) => ({
+    id,
+    name: id,
+    description: null,
+    dirPath: "/catalog/assemblies/" + id,
+    modelPath: `/catalog/assemblies/${id}/${entry(id)}`,
+  }));
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples,
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
+  });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  const path = "/home/me/.ink-build/projects/limestone-frc-robot";
+  const model = path + "/demo.ink";
+  vi.mocked(inkJsonRequest)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { path, name: "Limestone FRC robot", primaryModelPath: model },
+    })
+    .mockResolvedValue({ ok: true, status: 200, body: { projects: [] } });
+  await using screen = await render(<InkProjectsHome />);
+  expect(cardLabels(screen.container)).toEqual([
+    "Open Limestone FRC robot",
+    "Open Pan-tilt gimbal",
+    "Open Tilting inspection arm",
+    "Open Optical chopper",
+    "Open Instrument tray",
+    "Open Raspberry Pi 5 enclosure",
+  ]);
+  await vi.waitFor(() => {
+    for (const card of cards(screen.container))
+      expect(card.querySelector("img")?.naturalWidth).toBeGreaterThan(0);
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: "Open Limestone FRC robot" }));
+  await vi.waitFor(() =>
+    expect(opener.openFolder).toHaveBeenCalledWith({ path, model, title: "Limestone FRC robot" }),
+  );
+  // The engine names the new model, then the viewer gives its motion a span: play from the start.
+  const store = useInkViewerStore.getState();
+  await using _reset = {
+    [Symbol.asyncDispose]: async () => {
+      useInkViewerStore.getState().setMotionScene(null, null, undefined);
+      useInkViewerStore.setState({ engineState: null });
+    },
+  };
+  useInkViewerStore.setState({ engineState: { ...store.engineState, fileAbs: model } as never });
+  expect(useInkViewerStore.getState().motion.playing).toBe(false);
+  useInkViewerStore
+    .getState()
+    .setMotionScene(["session", "inst", model, ""].join("\0"), [0, 12], 0);
+  expect(useInkViewerStore.getState().motion).toMatchObject({ playing: true, time: 0 });
+});
+
+it("leads with Kestrel's harness, opens its own entry file and plays it", async () => {
+  const { opener } = setUpHome([]);
+  vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+  const example = (id: string, entry: string) => ({
+    id,
+    name: id,
+    description: null,
+    dirPath: "/catalog/assemblies/" + id,
+    modelPath: `/catalog/assemblies/${id}/${entry}`,
+  });
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples: [
+      example("frc-limestone", "demo.ink"),
+      example("pan-tilt-gimbal", "pan-tilt-gimbal.ink"),
+      example("avionics-harness", "harness.ink"),
+    ],
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
+  });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  const path = "/home/me/.ink-build/projects/kestrel-camera-harness";
+  const model = path + "/harness.ink";
+  vi.mocked(inkJsonRequest)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { path, name: "Kestrel camera harness", primaryModelPath: model },
+    })
+    .mockResolvedValue({ ok: true, status: 200, body: { projects: [] } });
+  await using screen = await render(<InkProjectsHome />);
+  // Limestone and the gimbal stay; Kestrel's six live sliders lead.
+  expect(cardLabels(screen.container)).toEqual([
+    "Open Kestrel camera harness",
+    "Open Limestone FRC robot",
+    "Open Pan-tilt gimbal",
+  ]);
+  await vi.waitFor(() => {
+    for (const card of cards(screen.container))
+      expect(card.querySelector("img")?.naturalWidth).toBeGreaterThan(0);
+  });
+  expect(cards(screen.container)[0]!.querySelector("img")?.getAttribute("src")).toBe(
+    "/starters/avionics-harness.webp",
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Open Kestrel camera harness" }));
+  await vi.waitFor(() =>
+    expect(opener.openFolder).toHaveBeenCalledWith({
+      path,
+      model,
+      title: "Kestrel camera harness",
+    }),
+  );
+  expect(
+    vi
+      .mocked(inkJsonRequest)
+      .mock.calls.filter(([url]) => url.endsWith("/copy-example"))
+      .map(([, body]) => body),
+  ).toEqual([{ exampleId: "avionics-harness", name: "Kestrel camera harness" }]);
+  const store = useInkViewerStore.getState();
+  await using _reset = {
+    [Symbol.asyncDispose]: async () => {
+      useInkViewerStore.getState().setMotionScene(null, null, undefined);
+      useInkViewerStore.setState({ engineState: null });
+    },
+  };
+  useInkViewerStore.setState({ engineState: { ...store.engineState, fileAbs: model } as never });
+  useInkViewerStore.getState().setMotionScene(["session", "inst", model, ""].join("\0"), [0, 1], 0);
+  expect(useInkViewerStore.getState().motion).toMatchObject({ playing: true, time: 0 });
+});
+
+it("features Kestrel only from its harness, never its native-routing companion", async () => {
+  setUpHome([]);
+  vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+  vi.mocked(useInkStarterExamples).mockReturnValue({
+    examples: [
+      {
+        id: "avionics-harness",
+        name: "Kestrel",
+        description: null,
+        dirPath: "/catalog/assemblies/avionics-harness",
+        modelPath: "/catalog/assemblies/avionics-harness/bought-harness.ink",
+      },
+      {
+        id: "pan-tilt-gimbal",
+        name: "pan-tilt-gimbal",
+        description: null,
+        dirPath: "/catalog/assemblies/pan-tilt-gimbal",
+        modelPath: "/catalog/assemblies/pan-tilt-gimbal/pan-tilt-gimbal.ink",
+      },
+    ],
+    viewerMissing: false,
+    failed: false,
+    retry: vi.fn(),
+  });
+  vi.mocked(inkFetch).mockResolvedValue(new Response(null, { status: 404 }));
+  await using screen = await render(<InkProjectsHome />);
+  expect(cardLabels(screen.container)).toEqual(["Open Pan-tilt gimbal"]);
+});
+
+it("leaves a starter's motion paused for someone who asked for reduced motion", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  using _reduced = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) =>
+      query === "(prefers-reduced-motion: reduce)"
+        ? ({ ...matchMedia(query), matches: true, media: query } as MediaQueryList)
+        : matchMedia(query),
+    );
+  const model = "/home/me/.ink-build/projects/limestone-frc-robot/demo.ink";
+  await using _reset = {
+    [Symbol.asyncDispose]: async () => {
+      useInkViewerStore.getState().setMotionScene(null, null, undefined);
+      useInkViewerStore.setState({ engineState: null });
+    },
+  };
+  playDemoOnceLoaded(model);
+  useInkViewerStore.setState({
+    engineState: { ...useInkViewerStore.getState().engineState, fileAbs: model } as never,
+  });
+  useInkViewerStore
+    .getState()
+    .setMotionScene(["session", "inst", model, ""].join("\0"), [0, 12], 0);
+  expect(useInkViewerStore.getState().motion.playing).toBe(false);
 });
 
 it("copies a featured assembly once and opens the copy even after a failed first open", async () => {
@@ -413,6 +646,16 @@ it("distinguishes the editable copy and loads every bundled preview without a re
 describe("finding a project on Home", () => {
   it("walks from projects to unopened examples and searches both in one grid", async () => {
     const { opener } = setUpHome(TITLES);
+    vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+    vi.mocked(inkJsonRequest).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        path: "/projects/camera-mount",
+        name: "Camera mount",
+        primaryModelPath: "/projects/camera-mount/bracket.ink",
+      },
+    });
     const example = {
       id: "oshcut-camera",
       name: "Camera mount",
@@ -450,11 +693,13 @@ describe("finding a project on Home", () => {
     await userEvent.fill(find, "oshcut bracket");
     expect(cardLabels(screen.container)).toEqual(["Open Camera mount"]);
     await userEvent.keyboard("{Enter}");
-    expect(opener.openFolder).toHaveBeenCalledWith({
-      path: example.dirPath,
-      model: example.modelPath,
-      title: example.name,
-    });
+    await vi.waitFor(() =>
+      expect(opener.openFolder).toHaveBeenCalledWith({
+        path: "/projects/camera-mount",
+        model: "/projects/camera-mount/bracket.ink",
+        title: example.name,
+      }),
+    );
   });
 
   it("wraps an unbroken search beside Clear search", async () => {
@@ -1093,4 +1338,97 @@ it("says nothing about Ink once starters arrive, even from an older server", asy
   await expect.element(screen.getByText("No projects yet")).toBeVisible();
   expect(screen.getByRole("button", { name: "New project" }).all()).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Get Ink Build" }).query()).toBeNull();
+});
+
+describe("Look around first", () => {
+  function Welcome() {
+    return (
+      <SidebarProvider>
+        <InkWelcome busy={false} onSignIn={vi.fn()} onSkip={vi.fn()} />
+      </SidebarProvider>
+    );
+  }
+
+  function setUpStarters(ids: readonly string[]) {
+    const home = setUpHome([]);
+    vi.mocked(useInkHomeRequestHost).mockReturnValue(LOCAL);
+    vi.mocked(completeOnboarding).mockResolvedValue(undefined);
+    vi.mocked(useInkStarterExamples).mockReturnValue({
+      examples: ids.map((id) => ({
+        id,
+        name: id,
+        description: null,
+        dirPath: "/app/resources/ink/catalog/assemblies/" + id,
+        modelPath: `/app/resources/ink/catalog/assemblies/${id}/demo.ink`,
+      })),
+      viewerMissing: false,
+      failed: false,
+      retry: vi.fn(),
+    });
+    return home;
+  }
+
+  it("skips setup straight into the user's own copy of the moving robot", async () => {
+    const { opener } = setUpStarters(["pan-tilt-gimbal", "frc-limestone"]);
+    const path = "/home/me/.ink-build/projects/limestone-frc-robot";
+    const model = path + "/demo.ink";
+    vi.mocked(inkJsonRequest)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { path, name: "Limestone FRC robot", primaryModelPath: model },
+      })
+      .mockResolvedValue({ ok: true, status: 200, body: { projects: [] } });
+    await using screen = await render(<Welcome />);
+    const look = screen.getByRole("button", { name: "Look around first" });
+    await expect.element(look).toBeVisible();
+    await userEvent.click(look);
+    await vi.waitFor(() => expect(completeOnboarding).toHaveBeenCalledOnce());
+    expect(opener.openFolder).toHaveBeenCalledExactlyOnceWith({
+      path,
+      model,
+      title: "Limestone FRC robot",
+    });
+    expect(
+      vi
+        .mocked(inkJsonRequest)
+        .mock.calls.filter(([url]) => url.endsWith("/copy-example"))
+        .map(([, body, target]) => [body, target?.environmentId]),
+    ).toEqual([[{ exampleId: "frc-limestone", name: "Limestone FRC robot" }, LOCAL]]);
+  });
+
+  it("keeps setup on screen, and the copy, when the open fails", async () => {
+    const { opener } = setUpStarters(["frc-limestone"]);
+    const path = "/home/me/.ink-build/projects/limestone-frc-robot";
+    vi.mocked(inkJsonRequest)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { path, name: "Limestone FRC robot", primaryModelPath: path + "/demo.ink" },
+      })
+      .mockResolvedValue({ ok: true, status: 200, body: { projects: [] } });
+    opener.openFolder.mockRejectedValueOnce(new Error("Disconnected"));
+    using addToast = vi.spyOn(toastManager, "add");
+    await using screen = await render(<Welcome />);
+    await userEvent.click(screen.getByRole("button", { name: "Look around first" }));
+    await vi.waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Couldn’t open the starter" }),
+      ),
+    );
+    expect(completeOnboarding).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Look around first" }));
+    await vi.waitFor(() => expect(completeOnboarding).toHaveBeenCalledOnce());
+    expect(opener.openFolder).toHaveBeenCalledTimes(2);
+    expect(
+      vi.mocked(inkJsonRequest).mock.calls.filter(([url]) => url.endsWith("/copy-example")),
+    ).toHaveLength(1);
+  });
+
+  it("offers nothing to open when this computer has no starter to show", async () => {
+    setUpStarters(["oshcut-tray"]);
+    await using screen = await render(<Welcome />);
+    await expect.element(screen.getByRole("button", { name: "Create account" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Look around first" }).query()).toBeNull();
+  });
 });

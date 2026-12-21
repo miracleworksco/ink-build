@@ -200,6 +200,27 @@ it("quietly reconnects a camera that drops while playing, and offers a calm retr
   expect(screen.container.querySelector(".bg-black")).toBeNull();
   expect(cameras).toBe(4);
 });
+it("says why when the server refuses the camera, without retrying", async () => {
+  const reason =
+    "Camera needs ffmpeg to show this printer's video. Install ffmpeg, then start the camera again.";
+  let cameras = 0;
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    if (JSON.parse(String(init.body)).action !== "camera")
+      return Response.json({ printers: cards });
+    cameras++;
+    return Response.json({ message: reason }, { status: 400 });
+  });
+  await using screen = await render(panel());
+  await screen.getByText("Studio X1 Carbon").click();
+  await screen.getByRole("button", { name: "Start camera" }).click();
+  await expect.element(screen.getByText(reason)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Camera unavailable");
+  expect(cameras).toBe(1);
+  // Starting again asks again.
+  await screen.getByRole("button", { name: "Start camera" }).click();
+  await vi.waitFor(() => expect(cameras).toBe(2));
+  await expect.element(screen.getByText(reason)).toBeVisible();
+});
 it("stops quietly reconnecting a camera that keeps dropping", async () => {
   let cameras = 0;
   using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {

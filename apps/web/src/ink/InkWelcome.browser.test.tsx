@@ -6,7 +6,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { AgentFeedbackOptInView } from "./AgentFeedbackOptIn";
 import { InkBuildWordmark } from "./InkLogo";
 import { InkOnboarding } from "./InkOnboarding";
-import { InkWelcome } from "./InkWelcome";
+import { InkWelcomeView } from "./InkWelcome";
 
 it("holds the signature and the crew on their first frame until fonts and paint are ready", async () => {
   using _timers = fakeTimers();
@@ -64,7 +64,7 @@ it("keeps the welcome artwork and Skip in view down to the minimum desktop windo
   await using screen = await render(
     <InkOnboarding
       step="scene"
-      scene={<InkWelcome busy={false} onSignIn={onSignIn} onSkip={onSkip} />}
+      scene={<InkWelcomeView busy={false} onSignIn={onSignIn} onSkip={onSkip} />}
       agents={null}
       permissions={null}
     />,
@@ -153,7 +153,7 @@ it("keeps the pen tip on the signature through the wave and allows Skip while bu
   await using screen = await render(
     <InkOnboarding
       step="scene"
-      scene={<InkWelcome busy onSignIn={vi.fn()} onSkip={onSkip} />}
+      scene={<InkWelcomeView busy onSignIn={vi.fn()} onSkip={onSkip} />}
       agents={null}
       permissions={null}
     />,
@@ -219,7 +219,7 @@ function stage(step: "scene" | "agents" | "permissions", change = vi.fn()) {
   return (
     <InkOnboarding
       step={step}
-      scene={<InkWelcome busy={false} onSignIn={vi.fn()} onSkip={vi.fn()} />}
+      scene={<InkWelcomeView busy={false} onSignIn={vi.fn()} onSkip={vi.fn()} />}
       agents={<InkBuildWordmark className="w-56" />}
       permissions={
         <>
@@ -389,7 +389,7 @@ it("tracks the pointer with just the eyes, resets on leave and keeps controls cl
   const view = (step: "scene" | "agents" | "permissions") => (
     <InkOnboarding
       step={step}
-      scene={<InkWelcome busy={false} onSignIn={vi.fn()} onSkip={skip} />}
+      scene={<InkWelcomeView busy={false} onSignIn={vi.fn()} onSkip={skip} />}
       agents={<button onClick={skip}>Continue</button>}
       permissions={
         <>

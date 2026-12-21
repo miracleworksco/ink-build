@@ -14,10 +14,16 @@ import {
 
 /**
  * The files export links serve: each run's own copy under `exports/.runs`, kept while a link
- * points into it, and the wiring sheets and assembly manuals found beside the model.
+ * points into it, and the wiring sheets, assembly manuals and drawings found beside the model.
  */
 
-type ProjectArtifactKind = "wiring-sheet" | "assembly-manual";
+type ProjectArtifactKind = "wiring-sheet" | "assembly-manual" | "drawing";
+
+const ARTIFACT_LABELS: Record<ProjectArtifactKind, string> = {
+  "wiring-sheet": "Breadboard wiring sheet",
+  "assembly-manual": "3D assembly manual",
+  drawing: "2D drawing",
+};
 
 export interface InkProjectArtifact {
   readonly id: string;
@@ -111,8 +117,9 @@ interface DiscoveredArtifact {
 }
 
 /**
- * Scans the active model directory (and immediate `exports/`, `out/`, `docs/` folders) for
- * generated Breadboard Wiring Sheets and 3D Assembly Manuals.
+ * Scans the active model directory (and immediate `exports/`, `out/`, `docs/`, `drawings/`
+ * folders) for generated Breadboard Wiring Sheets, 3D Assembly Manuals, and the SVG sheets
+ * `ink drawing --out drawings` writes.
  */
 export function scanProjectArtifacts(
   fileAbs: string | null,
@@ -124,11 +131,13 @@ export function scanProjectArtifacts(
   const slug = modelSlug(fileAbs, modelName).toLowerCase();
 
   const canonicalModelDir = canonicalizePath(modelDir);
+  const drawingsDir = NodePath.join(modelDir, "drawings");
   const searchDirs = [
     modelDir,
     NodePath.join(modelDir, "exports"),
     NodePath.join(modelDir, "out"),
     NodePath.join(modelDir, "docs"),
+    drawingsDir,
   ];
 
   const found: DiscoveredArtifact[] = [];
@@ -178,7 +187,10 @@ export function scanProjectArtifacts(
           }
         }
       } else if (lower.endsWith(".svg")) {
-        if (lower.includes("wiring") || lower.endsWith("-assembly.svg")) {
+        if (dir === drawingsDir) {
+          // `ink drawing` names its sheet MODEL.svg (MODEL-TARGET.svg with --target).
+          kind = "drawing";
+        } else if (lower.includes("wiring") || lower.endsWith("-assembly.svg")) {
           kind = "wiring-sheet";
           priority += 2; // Prefer the interactive HTML sheet when both exist
         }
@@ -197,7 +209,7 @@ export function scanProjectArtifacts(
         artifact: {
           id,
           kind,
-          label: kind === "wiring-sheet" ? "Breadboard wiring sheet" : "3D assembly manual",
+          label: ARTIFACT_LABELS[kind],
           filename: entry.name,
           url: `/api/ink/export/artifact?id=${encodeURIComponent(id)}`,
         },

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 
+import { isElectron } from "../../env";
 import { createViewport, type PickResult, type ViewportHandle } from "../vendor/ink-viewport.js";
 import { inkViewportQualityOptions } from "./inkViewportQuality";
 import type { InkEngineStatusReply, ViewportRecoveryNotice } from "./types";
@@ -35,6 +36,9 @@ export function useViewportCopy() {
     engineFailed: gt`Retry restarts the engine.`,
     engineMissingTitle: gt`Ink isn't installed`,
     engineMissing: gt`Install Ink 0.3.2 or later to see your models in 3D.`,
+    // The desktop app ships its engine, so a missing one was removed or blocked, not never installed.
+    engineBlockedTitle: gt`Ink Build's engine is missing or was blocked`,
+    engineBlocked: gt`Security software may have blocked or removed it. Reinstall Ink Build to restore it.`,
     buildFailedTitle: gt`Couldn't build model`,
     buildFailedNamed: (model: string) => gt`Couldn't build ${{ model }}`,
     bundleFailedTitle: gt`Couldn't load the 3D scene`,
@@ -70,12 +74,13 @@ export function engineRecoveryNotice(
   status: InkEngineStatusReply,
   text: ViewportCopy,
   startingForMs: number,
+  desktop = isElectron,
 ): ViewportRecoveryNotice {
   if (status.viewerMissing === true) {
     return {
       kind: "engine_missing",
-      title: text.engineMissingTitle,
-      detail: text.engineMissing,
+      title: desktop ? text.engineBlockedTitle : text.engineMissingTitle,
+      detail: desktop ? text.engineBlocked : text.engineMissing,
       hint: null,
     };
   }

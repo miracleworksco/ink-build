@@ -10,6 +10,7 @@ import {
   defaultProjectsParent,
   initializeProjectGitRepo,
   projectFolderName,
+  projectGitSettled,
 } from "./projectsHomeCreate.ts";
 import {
   createTempDirTracker,
@@ -21,6 +22,13 @@ import {
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-home-");
 afterEach(cleanup);
+
+/** A git that only creates `.git` and succeeds at everything. */
+function fakeGitThatInits(bin: string): string {
+  const path = NodePath.join(bin, "fake-git");
+  writeExecutableScript(path, "#!/bin/sh\nmkdir -p .git\nexit 0\n");
+  return path;
+}
 
 /** Whether `pid` is a live process; an exited child its parent has not reaped yet is not. */
 function isRunning(pid: number): boolean {
@@ -60,6 +68,8 @@ describe("creating project folders", () => {
         const path = NodePath.join(home, ".ink-build", "projects", "frc-2026-robot");
         expect(answer).toEqual({ status: 200, body: { path, name: "FRC 2026 Robot" } });
         expect(NodeFS.statSync(path).isDirectory()).toBe(true);
+        // The answer comes first; Git setup finishes behind it.
+        yield* projectGitSettled(path);
         expect(NodeFS.existsSync(NodePath.join(home, "Projects", "frc-2026-robot"))).toBe(false);
         expect(NodeFS.existsSync(NodePath.join(path, ".git"))).toBe(true);
         expect(NodeFS.readFileSync(NodePath.join(path, ".gitignore"), "utf8")).toContain(
@@ -88,6 +98,7 @@ describe("creating project folders", () => {
           status: 200,
           body: { path: customPath, name: "No Git Bot" },
         });
+        yield* projectGitSettled(customPath);
         expect(NodeFS.existsSync(NodePath.join(customPath, ".gitignore"))).toBe(true);
         expect(NodeFS.existsSync(NodePath.join(customPath, ".git"))).toBe(false);
 
@@ -177,6 +188,40 @@ describe("creating project folders", () => {
       }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
   );
 
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "never calls macOS's git stub without the developer tools, which would raise a dialog",
+    () =>
+      Effect.gen(function* () {
+        const bin = makeTempDir();
+        const calls = NodePath.join(bin, "calls.log");
+        const xcodeSelect = (code: number) => {
+          const path = NodePath.join(bin, `xcode-select-${code}`);
+          writeExecutableScript(path, `#!/bin/sh\necho "$*" >> "${calls}"\nexit ${code}\n`);
+          return path;
+        };
+        const onMac = Effect.provideService(HostProcess.Platform, "darwin");
+        const missing = makeTempDir();
+        expect(
+          yield* initializeProjectGitRepo(missing, {
+            gitBin: "/usr/bin/git",
+            xcodeSelectBin: xcodeSelect(2),
+          }).pipe(onMac),
+        ).toBe(false);
+        expect(NodeFS.existsSync(NodePath.join(missing, ".git"))).toBe(false);
+        expect(NodeFS.readFileSync(calls, "utf8")).toBe("-p\n");
+
+        // Any other git, or the stub once the tools exist, is real and runs as usual.
+        const other = fakeGitThatInits(bin);
+        expect(
+          yield* initializeProjectGitRepo(makeTempDir(), {
+            gitBin: other,
+            xcodeSelectBin: xcodeSelect(2),
+          }).pipe(onMac),
+        ).toBe(true);
+        expect(NodeFS.readFileSync(calls, "utf8")).toBe("-p\n");
+      }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
+  );
+
   it.live(
     "reuses an empty folder but refuses a non-empty one, a bad name or a relative parent",
     () =>
@@ -215,6 +260,7 @@ describe("creating project folders", () => {
           (yield* createProjectFolder({ name: "X", parentDir: "relative/dir" }, home, { env: {} }))
             .status,
         ).toBe(400);
+        yield* projectGitSettled();
       }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
   );
 });

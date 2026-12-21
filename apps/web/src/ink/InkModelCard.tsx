@@ -8,6 +8,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
   ScanSearchIcon,
+  SlidersHorizontalIcon,
   XCircleIcon,
 } from "lucide-react";
 import { part as gtPart, plural, useGT } from "gt-react";
@@ -60,6 +61,7 @@ import {
 } from "./inkOverlays.logic";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { InkClampedText } from "./InkClampedText";
+import { selectSteadyModelKey, useInkViewerStore } from "./viewer/viewerStore";
 
 import {
   summarizeChecks,
@@ -75,6 +77,49 @@ export type { InkCheckSummary } from "./inkChecks.logic";
 export interface InkCatalogEntry {
   readonly name: string;
   readonly path: string;
+}
+
+/** What the card last showed as the model's checks, and for which model. */
+interface SettledChecks {
+  readonly key: string;
+  readonly checks: readonly InkCheckSummary[];
+  readonly checksState: InkEvidenceState | undefined;
+  readonly checksMeta: InkChecksMeta | null;
+  readonly declaredRequirements: readonly InkDeclaredRequirement[] | undefined;
+}
+
+/**
+ * The model's last settled checks, kept on screen (and marked `rechecking`) while an edit rebuilds
+ * and re-checks the same model, so the card does not collapse and regrow on every save. Another
+ * model, target, engine or project starts clean, and a failed build drops them.
+ */
+function useSteadyChecks(
+  live: Omit<SettledChecks, "key">,
+  modelKey: string | null,
+  modelBuilding: boolean,
+): Omit<SettledChecks, "key"> & { readonly rechecking: boolean } {
+  const key = `${useInkViewerStore(selectSteadyModelKey)}\0${modelKey ?? ""}`;
+  const [kept, setKept] = useState<SettledChecks | null>(null);
+  if (modelBuilding || live.checksState === "pending") {
+    // A problem this revision has already found is real; it shows over the last answer.
+    const found = problemChecks(live.checks).length > 0;
+    return kept?.key === key && !found
+      ? { ...kept, rechecking: true }
+      : { ...live, rechecking: false };
+  }
+  const settled = live.checksState === "ready" || live.checksState === "failed";
+  if (!settled) {
+    if (kept !== null) setKept(null);
+  } else if (
+    kept?.key !== key ||
+    kept.checks !== live.checks ||
+    kept.checksState !== live.checksState ||
+    kept.checksMeta !== live.checksMeta ||
+    kept.declaredRequirements !== live.declaredRequirements
+  ) {
+    setKept({ key, ...live });
+  }
+  return { ...live, rechecking: false };
 }
 
 /** Every problem, worst first: failures, then warnings, each in the engine's order. */
@@ -113,6 +158,11 @@ interface InkModelCardProps {
   readonly onFocusRequirement?: (requirement: InkRequirementItem) => void;
   /** True while joint sliders or drives pose the 3D viewer away from the written motion. */
   readonly manualJointPoseActive?: boolean;
+  /**
+   * True while the scene previews geometry values the file does not say. Checks, mass and any
+   * check run now describe the file's own values, so none is offered or shown for the preview.
+   */
+  readonly previewingValues?: boolean;
   readonly showMotionControls?: boolean;
   readonly motionRange?: InkMotionSpan | null;
   readonly mass: InkModelMass | null;
@@ -294,15 +344,16 @@ export function InkModelDetailsSections({
   activeModelPath = null,
   catalog = [],
   onOpenModel,
-  checks,
-  checksState,
+  checks: liveChecks,
+  checksState: liveChecksState,
   modelBuilding = false,
-  checksMeta = null,
-  declaredRequirements,
+  checksMeta: liveChecksMeta = null,
+  declaredRequirements: liveDeclaredRequirements,
   requirements = IDLE_REQUIREMENTS,
   onRunRequirements,
   onFocusRequirement,
   manualJointPoseActive = false,
+  previewingValues = false,
   showMotionControls = false,
   motionRange = null,
   mass,
@@ -320,6 +371,17 @@ export function InkModelDetailsSections({
   density = "full",
 }: InkModelCardProps) {
   const gt = useGT();
+  const { checks, checksState, checksMeta, declaredRequirements, rechecking } = useSteadyChecks(
+    {
+      checks: liveChecks,
+      checksState: liveChecksState,
+      checksMeta: liveChecksMeta,
+      declaredRequirements: liveDeclaredRequirements,
+    },
+    activeModelPath ?? modelName,
+    modelBuilding,
+  );
+  const massStale = useInkViewerStore((state) => state.displayMassStale);
   const unweighed = mass?.unweighed ?? 0;
   const weight = formatGrams(mass?.grams);
   const requirementsSummary =
@@ -366,7 +428,8 @@ export function InkModelDetailsSections({
       (scope.requirementsNotRun > 0 ||
         scope.requirementsIncomplete ||
         canRunOlderEngineRequirements));
-  const showChecks = showQuickChecks || showRequirements || motionRange !== null;
+  const showChecks =
+    showQuickChecks || showRequirements || motionRange !== null || previewingValues;
 
   return (
     <div>
@@ -379,19 +442,24 @@ export function InkModelDetailsSections({
             onOpenModel={onOpenModel}
           />
           {weight ? (
-            unweighed > 0 ? (
-              <SharedTooltipTrigger
-                render={
-                  <span className="w-fit text-xs text-muted-foreground tabular-nums">
-                    {gt`${{ mass: weight }} · ${{ unweighed }} unweighed`}
-                  </span>
-                }
-                label={gt`Partial mass: some parts are not weighed yet`}
-                side="bottom"
-              />
-            ) : (
-              <span className="text-xs text-muted-foreground tabular-nums">{weight}</span>
-            )
+            <span
+              className={cn("flex", massStale && "opacity-60")}
+              data-ink-mass-stale={massStale || undefined}
+            >
+              {unweighed > 0 ? (
+                <SharedTooltipTrigger
+                  render={
+                    <span className="w-fit text-xs text-muted-foreground tabular-nums">
+                      {gt`${{ mass: weight }} · ${{ unweighed }} unweighed`}
+                    </span>
+                  }
+                  label={gt`Partial mass: some parts are not weighed yet`}
+                  side="bottom"
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground tabular-nums">{weight}</span>
+              )}
+            </span>
           ) : null}
         </div>
         {modelName ? (
@@ -414,6 +482,7 @@ export function InkModelDetailsSections({
               motionRange={motionRange}
               checksState={checksState}
               modelBuilding={modelBuilding}
+              rechecking={rechecking}
               scope={scope}
               busyOverlayKey={busyOverlayKey}
               onFocusCheck={onFocusCheck}
@@ -427,11 +496,20 @@ export function InkModelDetailsSections({
               requirements={requirements}
               scope={scope}
               overlays={overlays}
-              onRun={onRunRequirements}
+              onRun={previewingValues ? undefined : onRunRequirements}
               onFocus={onFocusRequirement}
             />
           ) : null}
-          {motionRange ? <InkMotionCheck range={motionRange} /> : null}
+          {motionRange && !previewingValues ? <InkMotionCheck range={motionRange} /> : null}
+          {previewingValues ? (
+            <p
+              data-ink-preview-values-note=""
+              className="mx-2.5 mt-0.5 mb-1 flex items-start gap-1.5 text-xs text-muted-foreground"
+            >
+              <SlidersHorizontalIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+              <span>{gt`Checks describe the file's values. Reset the previewed values to check them.`}</span>
+            </p>
+          ) : null}
           {manualJointPoseActive ? (
             <p
               data-ink-preview-pose-note=""
@@ -479,6 +557,7 @@ function InkChecksSummary({
   checks,
   checksState,
   modelBuilding,
+  rechecking,
   scope,
   busyOverlayKey,
   onFocusCheck,
@@ -489,6 +568,8 @@ function InkChecksSummary({
   readonly motionRange: InkMotionSpan | null;
   readonly checksState: InkEvidenceState | undefined;
   readonly modelBuilding: boolean;
+  /** These are the last build's checks, kept dimmed while the edit is rebuilt and checked. */
+  readonly rechecking: boolean;
   /** What the quick checks left out; a clean run reads as a pass only when it is nothing. */
   readonly scope: InkQuickChecksScope;
   readonly busyOverlayKey: string | null;
@@ -563,20 +644,21 @@ function InkChecksSummary({
     );
 
   const showCoverage = showSummary && pass === total && total > 0 && summarized.notRunGroups > 0;
-  const meta = focusing ? (
-    <span className="flex items-center gap-1 text-xs font-normal whitespace-normal text-foreground/70">
-      <Spinner size="xs" />
-      {gt`Checking…`}
-    </span>
-  ) : showCoverage ? (
-    <span className="text-2xs font-normal whitespace-normal text-foreground/70 tabular-nums">
-      {gt`Passed`} {pass} · {gt`Not run`} {summarized.notRunGroups}
-    </span>
-  ) : showSummary && total > 0 && problems.length === 0 ? (
-    <span className="shrink-0 text-xs font-normal text-foreground/70 tabular-nums">
-      {pass}/{total}
-    </span>
-  ) : null;
+  const meta =
+    rechecking || focusing ? (
+      <span className="flex items-center gap-1 text-xs font-normal whitespace-normal text-foreground/70">
+        <Spinner size="xs" />
+        {gt`Checking…`}
+      </span>
+    ) : showCoverage ? (
+      <span className="text-2xs font-normal whitespace-normal text-foreground/70 tabular-nums">
+        {gt`Passed`} {pass} · {gt`Not run`} {summarized.notRunGroups}
+      </span>
+    ) : showSummary && total > 0 && problems.length === 0 ? (
+      <span className="shrink-0 text-xs font-normal text-foreground/70 tabular-nums">
+        {pass}/{total}
+      </span>
+    ) : null;
 
   const summary = (
     <>
@@ -606,9 +688,11 @@ function InkChecksSummary({
   return (
     <>
       <div
-        className="flex min-w-0 flex-wrap items-center gap-x-1"
+        className={cn("flex min-w-0 flex-wrap items-center gap-x-1", rechecking && "opacity-60")}
         data-ink-checks-summary={tone}
         data-ink-checks-state={checksState}
+        data-ink-checks-rechecking={rechecking || undefined}
+        aria-busy={rechecking || undefined}
       >
         {expandable ? (
           <SharedTooltipTrigger

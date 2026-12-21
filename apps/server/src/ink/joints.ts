@@ -20,6 +20,8 @@ import {
   type InkCoupledJointDescriptor,
   type InkJointDescriptor,
   type InkJointsResponse,
+  type InkParamDescriptor,
+  type InkParamSource,
   type SExpr,
 } from "@t3tools/shared/inkJoints";
 
@@ -57,6 +59,8 @@ const DEFAULT_SPEED_RANGE = { turn: [-360, 360], slide: [-100, 100] } as const;
 const MAX_DEFAULT_SPEED = { turn: 360, slide: 250 } as const;
 const CHECK_TIMEOUT_MS = 10_000;
 const CACHE_ENTRIES = 32;
+/** How close to one to one a unitless parameter must move its joint to read in the joint's unit. */
+const UNIT_SLOPE_EPSILON = 1e-6;
 /** Tolerance between kernel-evaluated `joint.value` and our JS evaluation at default params. */
 const VERIFY_VALUE_EPSILON = 1e-3;
 /** Known mechanical coupling relation kinds (in addition to any relation carrying a `couple` clause). */
@@ -463,6 +467,8 @@ function defaultContinuousSpeed(kind: "turn" | "slide", [lo, hi]: readonly [numb
 interface Classified {
   readonly controlKind: "bounded" | "continuous";
   readonly limits: readonly [number, number] | null;
+  /** The limits are a guess around the joint's value, not stops the model declares. */
+  readonly guessed?: boolean;
   readonly speedLimits: readonly [number, number] | null;
   readonly defaultSpeed: number;
 }
@@ -492,9 +498,29 @@ function classify(joint: CheckJoint): Classified | null {
     controlKind: "bounded",
     // Widen the default range so the model's own value is always reachable.
     limits: [Math.min(lo, joint.value), Math.max(hi, joint.value)],
+    guessed: true,
     speedLimits: null,
     defaultSpeed: 0,
   };
+}
+
+/** Samples across a declared parameter range when mapping it onto a lone joint's values. */
+const REACH_SAMPLES = 256;
+
+/**
+ * A lone joint's control held to `reach`, the values its parameter's declared limits allow:
+ * stops narrow to it, a spinning drive (which would turn past it) becomes a bounded slider over
+ * it, and the guessed default range gives way to it. Null when no value is left to pose.
+ */
+function withinDeclaredReach(
+  classified: Classified | null,
+  reach: readonly [number, number] | null,
+): Classified | null {
+  if (!classified || !reach) return classified;
+  if (classified.controlKind === "continuous" || classified.limits === null || classified.guessed)
+    return { ...classified, controlKind: "bounded", limits: reach, defaultSpeed: 0 };
+  const limits = intersectRanges(classified.limits, reach);
+  return limits ? { ...classified, limits } : null;
 }
 
 /** Picks distinct labels: colliding leaf labels get their subsystem prefix, then a counter. */
@@ -839,7 +865,19 @@ export function extractJointsFromCheckJson(
   checkJson: unknown,
   targetAssembly?: string | null,
 ): readonly InkJointDescriptor[] {
-  if (!isRecord(checkJson) || !Array.isArray(checkJson.assemblies)) return [];
+  return extractJointControls(checkJson, targetAssembly).joints;
+}
+
+interface JointControls {
+  readonly joints: readonly InkJointDescriptor[];
+  /** Each top-level parameter's name to the joint controls whose pose it sets. */
+  readonly jointsByParam: ReadonlyMap<string, readonly string[]>;
+}
+
+const NO_JOINT_CONTROLS: JointControls = { joints: [], jointsByParam: new Map() };
+
+function extractJointControls(checkJson: unknown, targetAssembly?: string | null): JointControls {
+  if (!isRecord(checkJson) || !Array.isArray(checkJson.assemblies)) return NO_JOINT_CONTROLS;
   const assemblies = new Map<string, CheckAssembly>();
   for (const asm of checkJson.assemblies) {
     if (!isRecord(asm) || typeof asm.name !== "string") continue;
@@ -852,7 +890,7 @@ export function extractJointsFromCheckJson(
       relations: readRelations(asm.relations),
     });
   }
-  if (assemblies.size === 0) return [];
+  if (assemblies.size === 0) return NO_JOINT_CONTROLS;
 
   const names = [...assemblies.keys()];
   const rootName =
@@ -864,12 +902,20 @@ export function extractJointsFromCheckJson(
 
   const topParams = new Map<string, number>();
   const angleParams = new Set<string>();
+  /** Each top-level parameter's canonical unit as `ink check` reports it (`deg`, `mm`, `s`, ...). */
+  const paramUnits = new Map<string, string>();
+  /** Each top-level parameter's declared `(limits lo hi)`: no pose may move it past them. */
+  const paramLimits = new Map<string, readonly [number, number]>();
   if (Array.isArray(checkJson.params)) {
     for (const p of checkJson.params) {
       if (!isRecord(p) || typeof p.name !== "string" || !p.name) continue;
       if (finite(p.value)) topParams.set(p.name, p.value);
       else if (finite(p.default)) topParams.set(p.name, p.default);
+      const declared = readRange(p.limits);
+      if (declared) paramLimits.set(`${rootName}#${p.name}`, declared);
       if (isJointAngleUnit(p.unit)) angleParams.add(`${rootName}#${p.name}`);
+      if (typeof p.unit === "string" && p.unit && p.unit !== "?")
+        paramUnits.set(`${rootName}#${p.name}`, p.unit);
     }
   }
   const topDefs = new Map<string, SExpr>();
@@ -1305,14 +1351,49 @@ export function extractJointsFromCheckJson(
   type DraftControl = Omit<InkJointDescriptor, "label"> & { readonly baseLabel: string };
   const draftControls: DraftControl[] = [];
   const activePhysicalIds = new Set<string>();
+  const controlsByParam = new Map<string, string[]>();
+  /** Records that top-level parameter `key` poses control `controlId`. */
+  const linkParam = (key: string, controlId: string) => {
+    const param = canonicalParams.get(key);
+    if (!param?.isTopLevel) return;
+    const ids = controlsByParam.get(param.name);
+    if (!ids) controlsByParam.set(param.name, [controlId]);
+    else if (!ids.includes(controlId)) ids.push(controlId);
+  };
+
+  /**
+   * The joint values a lone joint reaches with the one parameter driving it inside that
+   * parameter's declared `(limits lo hi)`: posing it further would show what the kernel refuses
+   * to build. Null when nothing is declared, or the drive reads more than that one parameter.
+   */
+  const declaredReach = (raw: RawPhysicalJoint): readonly [number, number] | null => {
+    const keys = [...raw.referencedParams];
+    const declared = keys.length === 1 ? paramLimits.get(keys[0]!) : undefined;
+    if (!declared || !raw.driveAst || !raw.isEvaluable) return null;
+    const ast = raw.driveAst;
+    const key = keys[0]!;
+    const [lo, hi] = declared;
+    // The joint's own value is reached at the parameter's default, inside its limits.
+    let min = raw.joint.value;
+    let max = raw.joint.value;
+    // The image of an interval: exact at both ends of an affine drive, sampled finely otherwise.
+    for (let i = 0; i <= REACH_SAMPLES; i += 1) {
+      const y = evalSexpNode(ast, { [key]: lo + ((hi - lo) * i) / REACH_SAMPLES });
+      if (y === null || !Number.isFinite(y)) continue;
+      min = Math.min(min, y);
+      max = Math.max(max, y);
+    }
+    return max > min ? [min, max] : null;
+  };
 
   for (const comp of components) {
     // Standalone uncoupled joint: preserve exact legacy 1:1 behavior.
     if (comp.length === 1) {
       const raw = comp[0]!;
-      const classified = classify(raw.joint);
+      const classified = withinDeclaredReach(classify(raw.joint), declaredReach(raw));
       if (!classified) continue;
       activePhysicalIds.add(raw.id);
+      for (const key of raw.referencedParams) linkParam(key, raw.id);
       draftControls.push({
         id: raw.id,
         name: raw.name,
@@ -1417,14 +1498,17 @@ export function extractJointsFromCheckJson(
       const exclusive = driven.filter((raw) => raw.referencedParams.size === 1);
       const primaryPool = exclusive.length > 0 ? exclusive : driven;
 
-      // Where every joint this parameter drives is defined and inside its stops.
+      // Where every joint this parameter drives is defined and inside its stops, and the
+      // parameter inside its own declared `(limits lo hi)`: the kernel refuses a value past them.
       const domain = solveParamDomain(driven, paramKey, p0, baseEnv);
-      if (!domain) {
+      const declared = paramLimits.get(paramKey) ?? null;
+      const reach = domain && intersectRanges(domain.range, declared);
+      if (!domain || !reach) {
         componentAborted = true;
         break;
       }
-      const hasLimits = driven.some((raw) => raw.joint.limits !== null);
-      const solvedLimits = hasLimits ? domain.range : null;
+      const hasLimits = driven.some((raw) => raw.joint.limits !== null) || declared !== null;
+      const solvedLimits = hasLimits ? reach : null;
 
       // Pick primary joint (for kind/axis/anchor): prefer explicit limits, else non-rotor, slope ~ 1.
       const slopeDistToOne = (raw: RawPhysicalJoint): number => {
@@ -1455,7 +1539,7 @@ export function extractJointsFromCheckJson(
       } else {
         controlKind = "bounded";
         const [lo, hi] = DEFAULT_PARAM_RANGE[primary.joint.kind];
-        limits = intersectRanges([Math.min(lo, p0), Math.max(hi, p0)], domain.range);
+        limits = intersectRanges([Math.min(lo, p0), Math.max(hi, p0)], reach);
         if (!limits) {
           componentAborted = true;
           break;
@@ -1540,6 +1624,20 @@ export function extractJointsFromCheckJson(
       }
     }
 
+    // A parameter control's slider moves the parameter, not its primary joint, so it reads in the
+    // parameter's own unit. A unitless one reads as its joint only where it moves it one to one
+    // (a bare `(turn z a)`); a normalized stroke driving a linkage is dimensionless.
+    const paramControlUnit = (paramKey: string, primary: RawPhysicalJoint): string | null => {
+      const unit = paramUnits.get(paramKey) ?? (angleParams.has(paramKey) ? "deg" : null);
+      if (unit) return unit;
+      const linear = affineSlope(primary.driveAst!, paramKey, baseEnv[paramKey]!, baseEnv);
+      return linear && Math.abs(Math.abs(linear.slope) - 1) <= UNIT_SLOPE_EPSILON
+        ? primary.joint.kind === "turn"
+          ? "deg"
+          : "mm"
+        : null;
+    };
+
     for (const ctrl of pendingControls) {
       const coupledJoints: InkCoupledJointDescriptor[] = [];
       const allParts = new Set<string>();
@@ -1569,8 +1667,10 @@ export function extractJointsFromCheckJson(
           ...(raw.joint.speedLimits ? { speedLimits: raw.joint.speedLimits } : {}),
         });
       }
+      linkParam(ctrl.paramKey, controlIdByParam.get(ctrl.paramKey)!);
       draftControls.push({
         id: controlIdByParam.get(ctrl.paramKey)!,
+        unit: paramControlUnit(ctrl.paramKey, ctrl.primary),
         name: ctrl.param.name,
         baseLabel: humanizeJointName(ctrl.param.name),
         subsystem: ctrl.subsystem,
@@ -1600,7 +1700,7 @@ export function extractJointsFromCheckJson(
     return null;
   };
 
-  return disambiguateLabels(
+  const joints = disambiguateLabels(
     draftControls.map((draft) => {
       if (!draft.coupledJoints) {
         return { ...draft, parentJointId: activeAncestorOf(draft.id) };
@@ -1614,12 +1714,115 @@ export function extractJointsFromCheckJson(
       };
     }),
   );
+  return { joints, jointsByParam: controlsByParam };
+}
+
+/** Slider steps across a parameter's range: fine enough to feel continuous. */
+const PARAM_STEPS = 400;
+
+/** 1, 2 or 5 times a power of ten, at or below `x`. */
+function niceStep(x: number): number {
+  if (!(x > 0) || !Number.isFinite(x)) return 1;
+  const power = 10 ** Math.floor(Math.log10(x));
+  const mantissa = x / power;
+  return clean((mantissa >= 5 ? 5 : mantissa >= 2 ? 2 : 1) * power);
+}
+
+/**
+ * A slider range for a parameter that declares no `(limits ...)`: zero to twice the value (an
+ * angle turns a whole revolution, zero gets ±1), stretched over its tolerance band and cases.
+ */
+function deriveParamLimits(
+  value: number,
+  unit: string | null,
+  reach: readonly number[],
+): readonly [number, number] {
+  const base: readonly [number, number] = isJointAngleUnit(unit)
+    ? [-180, 180]
+    : value > 0
+      ? [0, 2 * value]
+      : value < 0
+        ? [2 * value, 0]
+        : [-1, 1];
+  return [Math.min(base[0], value, ...reach), Math.max(base[1], value, ...reach)];
+}
+
+/**
+ * Pure: sliders for the params `ink check` says the viewer can preview (`live: "sweep" | "rebuild"`),
+ * none for pose-only, claims-only, text, measured, solved or importer-given ones, nor for one whose
+ * `targets` leave out the `target` in view. `jointsByParam` names the joints each one also poses.
+ */
+export function extractParamsFromCheckJson(
+  checkJson: unknown,
+  jointsByParam: ReadonlyMap<string, readonly string[]> = new Map(),
+  target: string | null = null,
+): readonly InkParamDescriptor[] {
+  if (!isRecord(checkJson) || !Array.isArray(checkJson.params)) return [];
+  const params: InkParamDescriptor[] = [];
+  const seen = new Set<string>();
+  for (const p of checkJson.params) {
+    if (!isRecord(p) || typeof p.name !== "string" || !p.name || seen.has(p.name)) continue;
+    if (p.live !== "sweep" && p.live !== "rebuild") continue;
+    // A value given by an importing file belongs to that file's author (`set_at`).
+    if (!finite(p.value) || (p.set_at !== undefined && p.set_at !== null)) continue;
+    if (target && Array.isArray(p.targets) && !p.targets.includes(target)) continue;
+    seen.add(p.name);
+    // Canonical values exactly as the kernel holds them: a bound rounded for show (1/3 as
+    // 0.333333333) would lie past the kernel's own and refuse the whole sweep. Labels round.
+    const value = p.value;
+    const unit = typeof p.unit === "string" && p.unit && p.unit !== "?" ? p.unit : null;
+    const cases = Array.isArray(p.cases) ? p.cases.filter(finite) : [];
+    const declared = readRange(p.limits);
+    const tol = readRange(p.tol) ?? [];
+    const limits = declared
+      ? ([Math.min(declared[0], value), Math.max(declared[1], value)] as const)
+      : deriveParamLimits(value, unit, [...tol, ...cases]);
+    // A bare whole number read at load (a count, a mode) moves in whole steps. A sweep reaches
+    // geometry smoothly, so even a whole default (a -1 stroke) slides finely.
+    const whole =
+      p.live === "rebuild" &&
+      unit === null &&
+      [value, ...limits, ...cases].every((n) => Number.isInteger(n));
+    const why = typeof p.live_why === "string" && p.live_why.trim() ? p.live_why.trim() : null;
+    const source = readParamSource(p.source);
+    const joints = jointsByParam.get(p.name);
+    params.push({
+      name: p.name,
+      label: humanizeJointName(p.name),
+      unit,
+      defaultValue: value,
+      limits: [limits[0], limits[1]],
+      limitsDeclared: declared !== null,
+      step: whole ? 1 : niceStep((limits[1] - limits[0]) / PARAM_STEPS),
+      live: p.live,
+      ...(why && p.live === "rebuild" ? { why } : {}),
+      ...(cases.length > 1 ? { cases } : {}),
+      ...(source ? { source } : {}),
+      ...(joints?.length ? { joints: [...joints] } : {}),
+    });
+  }
+  return params;
+}
+
+function readParamSource(value: unknown): InkParamSource | null {
+  if (!isRecord(value)) return null;
+  const { file, line, col, text } = value;
+  return typeof file === "string" &&
+    file &&
+    Number.isInteger(line) &&
+    Number.isInteger(col) &&
+    typeof text === "string" &&
+    text
+    ? { file, line: line as number, col: col as number, text }
+    : null;
 }
 
 export interface JointsModelState {
   readonly fileAbs: string | null;
   readonly target: string | null;
   readonly bundleRevision: number | null;
+  /** The engine's hash of every source the built model read; absent while it builds or fails. */
+  readonly sourceFingerprint?: string;
 }
 
 /** The open model from the engine's `/state` JSON; only an absolute `.ink` path is used. */
@@ -1638,6 +1841,9 @@ export function readJointsModelState(state: unknown): JointsModelState {
     fileAbs: fileAbs.endsWith(".ink") && NodePath.isAbsolute(fileAbs) ? fileAbs : null,
     target: typeof parsed.target === "string" && parsed.target ? parsed.target : null,
     bundleRevision: finite(parsed.bundleRevision) ? parsed.bundleRevision : null,
+    ...(typeof parsed.sourceFingerprint === "string" && parsed.sourceFingerprint
+      ? { sourceFingerprint: parsed.sourceFingerprint }
+      : {}),
   };
 }
 
@@ -1660,6 +1866,8 @@ export interface LoadProjectJointsInput {
   readonly engineHandle?: Pick<InkProjectEngineHandle, "proxyJson" | "getToolbelt" | "status">;
   readonly state?: JointsModelState | null;
   readonly inkBin?: string | null;
+  /** The request's: once every request waiting on a check has gone, the check is stopped. */
+  readonly signal?: AbortSignal;
 }
 
 export interface JointsLoader {
@@ -1668,8 +1876,10 @@ export interface JointsLoader {
 }
 
 /**
- * Loads joints for the open model, caching by file, bundle revision and mtime so repeat requests
- * for an unchanged model never re-run `ink check`. Never rejects: failures answer `ok: false`.
+ * Loads joints for the open model, caching by the engine's source fingerprint (or, from an engine
+ * without one, by bundle revision and mtime) so repeat requests for unchanged sources never re-run
+ * `ink check`. Concurrent requests share one check, which stops once all of them are gone.
+ * Never rejects: failures answer `ok: false`.
  */
 export function makeJointsLoader(
   options: { readonly runCheck?: RunCli; readonly timeoutMs?: number } = {},
@@ -1677,16 +1887,23 @@ export function makeJointsLoader(
   const runCheck = options.runCheck ?? runInkCli;
   const timeoutMs = options.timeoutMs ?? CHECK_TIMEOUT_MS;
   const cache = new Map<string, Promise<InkJointsResponse>>();
+  /** Checks still running, with how many requests wait on each. */
+  const running = new Map<Promise<InkJointsResponse>, { waiters: number; stop: () => void }>();
 
   const runAndParse = async (
     inkBin: string,
     state: JointsModelState & { readonly fileAbs: string },
+    signal: AbortSignal,
   ): Promise<InkJointsResponse> => {
     const base = { file: state.fileAbs, bundleRevision: state.bundleRevision };
     const run = await runCheck(inkBin, ["check", state.fileAbs, "--load", "--imports"], {
       cwd: NodePath.dirname(state.fileAbs),
       timeoutMs,
+      signal,
     });
+    if (signal.aborted) {
+      return { ok: false, ...base, joints: [], error: "The joints request was cancelled." };
+    }
     if (run.timedOut) {
       return {
         ok: false,
@@ -1704,7 +1921,9 @@ export function makeJointsLoader(
         error: checkFailure(run.stdout, run.stderr, run.code),
       };
     }
-    return { ok: true, ...base, joints: extractJointsFromCheckJson(parsed, state.target) };
+    const { joints, jointsByParam } = extractJointControls(parsed, state.target);
+    const params = extractParamsFromCheckJson(parsed, jointsByParam, state.target);
+    return { ok: true, ...base, joints, ...(params.length > 0 ? { params } : {}) };
   };
 
   const load = async (input: LoadProjectJointsInput): Promise<InkJointsResponse> => {
@@ -1740,27 +1959,68 @@ export function makeJointsLoader(
       };
     }
 
-    let mtimeMs = -1;
-    try {
-      mtimeMs = NodeFS.statSync(modelState.fileAbs).mtimeMs;
-    } catch {
-      // A missing file still gets a clean answer from `ink check`.
+    // The fingerprint names every source the model read, imports included, so a rebuild of
+    // unchanged sources (a preview, a new engine revision) reuses the answer.
+    const mtimeMs = () => {
+      try {
+        return NodeFS.statSync(modelState.fileAbs).mtimeMs;
+      } catch {
+        // A missing file still gets a clean answer from `ink check`.
+        return -1;
+      }
+    };
+    const readBefore = mtimeMs();
+    const version = modelState.sourceFingerprint
+      ? `src:${modelState.sourceFingerprint}`
+      : `rev:${modelState.bundleRevision ?? ""}|${readBefore}`;
+    const key = `${modelState.fileAbs}|${version}|${modelState.target ?? ""}`;
+    let pending = cache.get(key);
+    if (!pending) {
+      const controller = new AbortController();
+      const started = runAndParse(inkBin, modelState, controller.signal).catch(
+        (error: unknown): InkJointsResponse => ({
+          ok: false,
+          ...base,
+          joints: [],
+          error: formatInkError(error),
+        }),
+      );
+      pending = started;
+      running.set(started, { waiters: 0, stop: () => controller.abort() });
+      rememberBounded(cache, key, started, CACHE_ENTRIES);
+      void started.then((answer) => {
+        running.delete(started);
+        // Only successful answers stay cached; a failed check (timeout, broken model, every
+        // request gone) retries next time. `ink check` reads the disk, not the engine's build, so
+        // a save during the check answered for newer sources than the key names.
+        if ((!answer.ok || mtimeMs() !== readBefore) && cache.get(key) === started)
+          cache.delete(key);
+      });
     }
-    const key = `${modelState.fileAbs}|${modelState.bundleRevision ?? ""}|${mtimeMs}|${modelState.target ?? ""}`;
-    const cached = cache.get(key);
-    if (cached) return cached;
-
-    const pending = runAndParse(inkBin, modelState).catch((error: unknown): InkJointsResponse => ({
-      ok: false,
-      ...base,
-      joints: [],
-      error: formatInkError(error),
-    }));
-    rememberBounded(cache, key, pending, CACHE_ENTRIES);
-    const answer = await pending;
-    // Only successful answers stay cached; a failed check (timeout, broken model) retries next time.
-    if (!answer.ok && cache.get(key) === pending) cache.delete(key);
-    return answer;
+    const job = running.get(pending);
+    const signal = input.signal;
+    if (job && signal) {
+      if (signal.aborted) {
+        if (job.waiters === 0) {
+          job.stop();
+          if (cache.get(key) === pending) cache.delete(key);
+        }
+      } else {
+        job.waiters += 1;
+        const leave = () => {
+          job.waiters -= 1;
+          if (job.waiters > 0 || !running.has(pending)) return;
+          job.stop();
+          if (cache.get(key) === pending) cache.delete(key);
+        };
+        signal.addEventListener("abort", leave, { once: true });
+        void pending.finally(() => signal.removeEventListener("abort", leave));
+      }
+    } else if (job) {
+      // A caller that cannot cancel keeps the check alive.
+      job.waiters += 1;
+    }
+    return pending;
   };
 
   return { load, cacheSize: () => cache.size };

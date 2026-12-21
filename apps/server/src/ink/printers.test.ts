@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTls from "node:tls";
 import { it, expect, afterEach, vi } from "vite-plus/test";
-import { camera, jpegReader, rtspManifest } from "./printersCamera.ts";
+import { FFMPEG_MISSING, camera, findFfmpeg, jpegReader, rtspManifest } from "./printersCamera.ts";
 import {
   chosenSpool,
   connectionProblem,
@@ -503,15 +503,159 @@ it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 it("detects executable slicers and confines inputs to the project", () => {
   const dir = temp();
   const other = temp();
-  expect(detectSlicers({ PATH: dir }).ink).toBeUndefined();
+  expect(detectSlicers({ PATH: dir }).ink).toBeNull();
   for (const name of ["ink-slicer", "orca-slicer", "part.ink"])
     NodeFS.writeFileSync(NodePath.join(dir, name), "", { mode: 0o700 });
   expect(detectSlicers({ PATH: dir })).toEqual({
     ink: NodePath.join(dir, "ink-slicer"),
     studio: NodePath.join(dir, "orca-slicer"),
+    problems: { ink: null, studio: null },
   });
   expect(projectInput(dir, "part.ink")).toBe(NodeFS.realpathSync(NodePath.join(dir, "part.ink")));
   expect(() => projectInput(other, NodePath.join(dir, "part.ink"))).toThrow();
+});
+
+it("finds slicers where Windows and macOS install them", () => {
+  // Windows: `.exe` names on a quoted, `Path`-cased PATH, then Program Files.
+  const bin = temp();
+  NodeFS.writeFileSync(NodePath.join(bin, "bambu-studio.exe"), "");
+  NodeFS.writeFileSync(NodePath.join(bin, "ink-slicer.exe"), "");
+  expect(detectSlicers({ Path: `"${bin}";${temp()}` }, "win32")).toEqual({
+    ink: NodePath.join(bin, "ink-slicer.exe"),
+    studio: NodePath.join(bin, "bambu-studio.exe"),
+    problems: { ink: null, studio: null },
+  });
+  // Node will not spawn a .cmd or .bat shim without a shell, so one earlier on PATH is passed over.
+  const shims = temp();
+  NodeFS.writeFileSync(NodePath.join(shims, "bambu-studio.cmd"), "");
+  NodeFS.writeFileSync(NodePath.join(shims, "orca-slicer.bat"), "");
+  expect(detectSlicers({ PATH: `${shims};${bin}` }, "win32").studio).toBe(
+    NodePath.join(bin, "bambu-studio.exe"),
+  );
+  expect(detectSlicers({ PATH: shims }, "win32").studio).toBeNull();
+  const programFiles = temp();
+  NodeFS.mkdirSync(NodePath.join(programFiles, "OrcaSlicer"));
+  NodeFS.writeFileSync(NodePath.join(programFiles, "OrcaSlicer", "orca-slicer.exe"), "");
+  expect(detectSlicers({ PATH: temp(), ProgramFiles: programFiles }, "win32").studio).toBe(
+    NodePath.join(programFiles, "OrcaSlicer", "orca-slicer.exe"),
+  );
+  // An explicit INK_STUDIO_BIN wins, and gains its `.exe` on Windows.
+  const custom = temp();
+  NodeFS.writeFileSync(NodePath.join(custom, "studio.exe"), "");
+  expect(
+    detectSlicers({ PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio") }, "win32").studio,
+  ).toBe(NodePath.join(custom, "studio.exe"));
+  // One that cannot run is reported, never swapped for the slicer on PATH.
+  const broken = detectSlicers(
+    { PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "missing") },
+    "win32",
+  );
+  expect(broken.studio).toBeNull();
+  expect(broken.ink).toBe(NodePath.join(bin, "ink-slicer.exe"));
+  expect(broken.problems.studio).toMatch(
+    /^INK_STUDIO_BIN is set to .*missing.*Fix it or unset it[.]$/,
+  );
+  NodeFS.writeFileSync(NodePath.join(custom, "studio.cmd"), "");
+  expect(
+    detectSlicers({ PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio.cmd") }, "win32")
+      .problems.studio,
+  ).toContain("(it must be an .exe)");
+
+  // macOS: the app bundle's binary, outside PATH.
+  const home = temp();
+  const app = NodePath.join(home, "Applications", "BambuStudio.app", "Contents", "MacOS");
+  NodeFS.mkdirSync(app, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(app, "BambuStudio"), "", { mode: 0o700 });
+  expect(detectSlicers({ PATH: temp(), HOME: home }, "darwin").studio).toBe(
+    NodePath.join(app, "BambuStudio"),
+  );
+  // A file that can't run is not a slicer on macOS or Linux.
+  NodeFS.chmodSync(NodePath.join(app, "BambuStudio"), 0o600);
+  // (Only where no real slicer can sit in /Applications.)
+  if (HostProcess.Platform.defaultValue() === "linux")
+    expect(detectSlicers({ PATH: temp(), HOME: home }, "darwin").studio).toBeNull();
+});
+
+it("finds ffmpeg on PATH, and an RTSP camera without it says so", async () => {
+  const bin = temp();
+  NodeFS.writeFileSync(NodePath.join(bin, "ffmpeg.exe"), "");
+  expect(findFfmpeg({ PATH: bin }, "win32")).toBe(NodePath.join(bin, "ffmpeg.exe"));
+  const shim = temp();
+  NodeFS.writeFileSync(NodePath.join(shim, "ffmpeg.cmd"), "");
+  expect(findFfmpeg({ PATH: `${shim};${bin}` }, "win32")).toBe(NodePath.join(bin, "ffmpeg.exe"));
+  const links = NodePath.join(temp(), "Microsoft", "WinGet", "Links");
+  NodeFS.mkdirSync(links, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(links, "ffmpeg.exe"), "");
+  expect(
+    findFfmpeg({ PATH: temp(), LOCALAPPDATA: NodePath.resolve(links, "../../..") }, "win32"),
+  ).toBe(NodePath.join(links, "ffmpeg.exe"));
+
+  const reader = camera(parsePrinter({ ...fixture(), model: "X1C" }), { ffmpeg: null }).getReader();
+  await expect(reader.read()).rejects.toMatchObject({ message: FFMPEG_MISSING });
+  expect(FFMPEG_MISSING).toMatch(/^Camera needs ffmpeg/);
+});
+
+it("refuses an RTSP camera without ffmpeg in plain words, before any stream starts", async () => {
+  const dir = temp();
+  const opened: { model: string; ffmpeg: string | null | undefined }[] = [];
+  let ffmpeg: string | null = null;
+  const routes = makePrinterRoutes(
+    {
+      config: { baseDir: dir },
+      homeDir: dir,
+      resolveProjectRoot: () => Effect.succeed(null),
+      auth: {
+        getSessionState: () =>
+          Effect.succeed({
+            authenticated: true,
+            permissions: ["orchestration:operate", "settings:write"],
+            sessionId: "session",
+          }),
+      },
+    } as unknown as InkHttpDeps,
+    undefined,
+    undefined,
+    (p, options) => {
+      opened.push({ model: p.model, ffmpeg: options?.ffmpeg });
+      return new ReadableStream({ start: (controller) => controller.close() });
+    },
+    () => ffmpeg,
+  );
+  const { handler, dispose } = HttpRouter.toWebHandler(routes.layer, { disableLogger: true });
+  const post = (action: string, data: Record<string, unknown> = {}) =>
+    handler(
+      new Request("http://localhost/api/ink/printers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, ...data }),
+      }),
+    );
+  try {
+    await post("add", {
+      config: {
+        connections: [
+          { ...fixture(), host: "10.0.0.21" },
+          { ...fixture(), host: "10.0.0.22", model: "A1", name: "Bench" },
+        ],
+      },
+    });
+    const [x1c, a1] = makeStore(dir, dir).list();
+    const refused = await post("camera", { id: x1c?.id });
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("content-type")).toContain("application/json");
+    expect(await refused.json()).toMatchObject({ message: FFMPEG_MISSING });
+    // A JPEG-native camera needs no ffmpeg; an RTSP one streams once ffmpeg is found.
+    expect((await post("camera", { id: a1?.id })).status).toBe(200);
+    ffmpeg = "/usr/bin/ffmpeg";
+    expect((await post("camera", { id: x1c?.id })).status).toBe(200);
+    expect(opened).toEqual([
+      { model: "A1", ffmpeg: null },
+      { model: "X1C", ffmpeg: "/usr/bin/ffmpeg" },
+    ]);
+  } finally {
+    routes.dispose();
+    await dispose();
+  }
 });
 
 it.runIf(Boolean(process.env.INK_SLICER_BIN && process.env.INK_SOURCE))(

@@ -19,6 +19,7 @@ import { setInkMeasuring } from "./inkTopbarSlot";
 import { engineBundleKey, isChoiceControl, type InkStageRefs } from "./types";
 import { isCapturingSnapshot } from "./stageFrame";
 import { selectAnyJointSpinning, useInkViewerStore } from "./viewerStore";
+import { driveViewportTime } from "./viewportTime";
 
 const MAX_MOTION_FRAME_SECONDS = 0.1;
 /** Bound the history if the state stream misses replies. */
@@ -323,6 +324,14 @@ export function useInkMotionController({
     const store = useInkViewerStore.getState();
     const span: InkMotionSpan | null =
       motionStart !== null && motionEnd !== null ? [motionStart, motionEnd] : null;
+    // A geometry sweep borrows the engine's timeline for a moment. The routine's playhead keeps
+    // its range and place meanwhile, so the play bar neither vanishes nor tells the engine a stop.
+    if (
+      span === null &&
+      (store.engineState?.sweep || store.engineState?.shownSweep) &&
+      store.motion.sceneKey === motionSceneKey
+    )
+      return;
     store.setMotionScene(motionSceneKey, span, store.engineState?.t);
     if (store.motion.sceneKey !== motionSceneKey) motionDirectionRef.current = 1;
   }, [motionSceneKey, motionStart, motionEnd]);
@@ -351,8 +360,8 @@ export function useInkMotionController({
       const viewport = viewportRef.current;
       // An inspection temporarily borrows the viewport. Its cleanup restores
       // the latest playhead, including ticks that happened during capture.
-      if (motion.time !== before.time && viewport && !isCapturingSnapshot(viewport))
-        viewport.setTime(motion.time);
+      if (motion.time !== before.time && viewport)
+        driveViewportTime(viewport, refs.loadedBundleKeyRef?.current ?? null);
       if (motion.sceneKey !== before.sceneKey) {
         // Times told about another scene are not this one's to send or to take for an echo.
         motionStopsRef.current = null;
@@ -364,7 +373,7 @@ export function useInkMotionController({
       motionStopsRef.current = null;
       unsubscribe();
     };
-  }, [motionStopsRef, viewportRef, playbackReplyRef]);
+  }, [motionStopsRef, viewportRef, playbackReplyRef, refs]);
 
   // Playback steps the playhead itself each frame (the viewport's own clock stays off), so the
   // scrubber, the readout and the model move in lockstep.

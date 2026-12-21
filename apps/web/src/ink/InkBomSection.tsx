@@ -40,6 +40,7 @@ export function InkBomSection({ onOpen }: { readonly onOpen: () => void }) {
   const bom = useInkProcurementStore((state) => state.bom);
   const report = bomReportOf(bom);
   const summary = report ? summarizeBom(report) : null;
+  const stale = bom.status === "loading" && report !== null;
 
   let body: ReactNode = null;
   if (summary && !summary.empty) {
@@ -92,8 +93,10 @@ export function InkBomSection({ onOpen }: { readonly onOpen: () => void }) {
 
   return (
     <ThreadDetailsSection headingId="ink-model-parts-heading" title={gt`Parts`}>
-      {/* An empty last div collapses the section. */}
-      <div>{body}</div>
+      {/* An empty last div collapses the section. A kept count dims while an edit is recounted. */}
+      <div className={cn(stale && "opacity-60")} data-ink-parts-stale={stale || undefined}>
+        {body}
+      </div>
     </ThreadDetailsSection>
   );
 }

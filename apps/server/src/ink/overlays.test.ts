@@ -135,6 +135,7 @@ describe("request parsing", () => {
       buildState: null,
       buildError: null,
       studies: [],
+      previewing: null,
     });
     const older = {
       overlayIds: [],
@@ -147,10 +148,24 @@ describe("request parsing", () => {
       buildState: null,
       buildError: null,
       studies: [],
+      previewing: null,
     };
     expect(readOverlayScene("{}")).toEqual(older);
     expect(readOverlayScene(JSON.stringify({ sourceFingerprint: null }))).toEqual(older);
     expect(readOverlayScene("not json")).toEqual(older);
+  });
+
+  it("names the values a scene previews, asked or drawn, so no file check lands on them", () => {
+    const previewing = (state: Record<string, unknown>) =>
+      readOverlayScene(JSON.stringify({ showsFile: true, ...state })).previewing;
+    expect(previewing({})).toBeNull();
+    const wall = previewing({ params: { wall: 6 }, showsFile: false });
+    expect(wall).toBeTruthy();
+    expect(previewing({ params: { wall: 7 }, showsFile: false })).not.toBe(wall);
+    // A sweep asked, or still drawn while Reset rebuilds, is a preview too.
+    expect(previewing({ sweep: { name: "lift", lo: 0, hi: 20, t: 4 } })).toBeTruthy();
+    expect(previewing({ shownSweep: { name: "lift", lo: 0, hi: 20, t: 4 } })).toBeTruthy();
+    expect(previewing({ showsFile: false })).toBeTruthy();
   });
 
   it("reads the loaded document's studies, skipping malformed and invalid entries", () => {

@@ -351,7 +351,16 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-      description={gt`Run multi-step workflows from files in the workflows folder of this server's Ink Build home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
+      description={
+        <T>
+          Run multi-step workflows from the workflows folder in this server&apos;s Ink Build home,
+          and follow them on the{" "}
+          <Link to="/workflows" className="underline underline-offset-2">
+            Workflows page
+          </Link>
+          . While off, nothing in that folder runs; runs wait until it is on again.
+        </T>
+      }
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}

@@ -7,7 +7,7 @@
 import { isRecord } from "./inkUtil";
 
 export type InkExportKind = "step" | "drawing" | "gcode-3mf" | "3mf" | "stl";
-export type InkProjectArtifactKind = "wiring-sheet" | "assembly-manual";
+export type InkProjectArtifactKind = "wiring-sheet" | "assembly-manual" | "drawing";
 
 export interface InkExportPrinter {
   readonly id: string;
@@ -80,7 +80,7 @@ export interface InkExportResult {
 }
 
 const EXPORT_KINDS = new Set<string>(["step", "drawing", "gcode-3mf", "3mf", "stl"]);
-const ARTIFACT_KINDS = new Set<string>(["wiring-sheet", "assembly-manual"]);
+const ARTIFACT_KINDS = new Set<string>(["wiring-sheet", "assembly-manual", "drawing"]);
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;

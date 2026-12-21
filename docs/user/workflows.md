@@ -39,7 +39,7 @@ export default workflow(
 
 ## Wait for delegated work
 
-If a later step needs the result of delegated work, give `T3.agent` a `returns` schema. In the `brief`, tell the agent to end its turn while it waits and call `t3_submit_output` when the result arrives.
+If a later step needs the result of delegated work, give `InkBuild.agent` a `returns` schema. In the `brief`, tell the agent to end its turn while it waits and call `t3_submit_output` when the result arrives.
 
 Choose a `quiet` period longer than the expected wait. With `quiet: "20 minutes"`, the workflow can prompt the agent for a missing result after its thread has been idle for 20 minutes, even if a delegated task is still running. The `timeout: "45 minutes"` timer starts after the first turn launches and includes the wait for the result and any corrections.
 
@@ -47,7 +47,7 @@ Without `quiet`, the workflow asks for a missing result as soon as the turn ends
 
 ## CLI commands
 
-From a [built source checkout](../SETUP.md), run the server CLI from the repository root. The commands below use a shell function so you can work without installing a global command.
+From a source checkout ([Build from source](../../README.md#build-from-source)), run `pnpm build` once, then run the server CLI from the repository root. The desktop app's bundled `t3` command takes the same arguments (`t3 workflow …`). The commands below use a shell function so you can work without installing a global command.
 
 ```sh
 workflow() { node apps/server/dist/bin.mjs workflow "$@"; }
@@ -87,11 +87,11 @@ workflow store set <key> '<json>'
 
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
 - **Webhooks**: Run `workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
-- **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
+- **Issues & PRs**: Triggers automatically on new issues or PRs in the project's repository, read with the server's own sign-in to that host (for GitHub, `GH_TOKEN` or `gh auth login` on the server). Polled about every minute; only items opened after the workflow first loads count.
 
 ## Follow runs, agent threads, and failures
 
-Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
+Open the **Workflows page** from the link in **Settings → Labs → Workflows** (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
 
 - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and linked environments.
 - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.

@@ -8,32 +8,121 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as zip from "yauzl";
 import { refusal, type Printer } from "./printersStore.ts";
-import { isRecord, parseJsonEnvelope } from "./inkUtil.ts";
+import { inkTreeDetached, isRecord, parseJsonEnvelope, stopInkTree } from "./inkUtil.ts";
+import { findOnPath, resolveExecutablePath, stripSurroundingQuotes } from "./toolbelt.ts";
 
-export function detectSlicers(env: NodeJS.ProcessEnv = process.env) {
-  const dirs = (env.PATH ?? "").split(NodePath.delimiter).filter(NodePath.isAbsolute);
-  const find = (name: string, extra: (string | undefined)[] = []) =>
-    [...extra, ...dirs.map((dir) => NodePath.join(dir, name))].find((file) => {
-      if (!file) return false;
-      try {
-        NodeFS.accessSync(file, NodeFS.constants.X_OK);
-        return NodeFS.statSync(file).isFile();
-      } catch {
-        return false;
-      }
-    });
-  return {
-    ink: find("ink-slicer", [
-      env.INK_SLICER_BIN,
-      ...[env.INK_SOURCE, process.cwd()].flatMap((root) =>
-        root
-          ? ["release", "debug"].map((mode) =>
-              NodePath.join(root, "ink/plugins/slicer/target", mode, "ink-slicer"),
-            )
-          : [],
+/**
+ * The first runnable executable among `explicit` paths, `names` on PATH, then `installed` paths.
+ * Handles quoted PATH entries and a `Path`-cased variable. On Windows only an `.exe` counts: Node
+ * refuses to spawn a `.cmd` or `.bat` without a shell (CVE-2024-27980), so an npm or Volta shim
+ * earlier on PATH must not hide the real program.
+ */
+export function findExecutable(
+  names: readonly string[],
+  {
+    explicit = [],
+    installed = [],
+    env = process.env,
+    platform = HostProcess.Platform.defaultValue(),
+  }: {
+    readonly explicit?: readonly (string | undefined)[];
+    readonly installed?: readonly string[];
+    readonly env?: NodeJS.ProcessEnv;
+    readonly platform?: NodeJS.Platform;
+  } = {},
+): string | null {
+  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const dirs = (env.PATH ?? (platform === "win32" ? env.Path : undefined) ?? "")
+    .split(platform === "win32" ? ";" : ":")
+    .map(stripSurroundingQuotes)
+    .filter((dir) => dir && path.isAbsolute(dir));
+  const spawnable = (found: string | null) =>
+    found && (platform !== "win32" || found.toLowerCase().endsWith(".exe")) ? found : null;
+  const resolve = (file: string | undefined) =>
+    spawnable(resolveExecutablePath(file, platform)) ??
+    (platform === "win32" && file && !/[.]exe$/i.test(file)
+      ? spawnable(resolveExecutablePath(`${file}.exe`, platform))
+      : null);
+  for (const file of explicit) {
+    const found = resolve(file);
+    if (found) return found;
+  }
+  for (const name of names) {
+    const found = spawnable(
+      findOnPath(
+        platform === "win32" && !/[.]exe$/i.test(name) ? `${name}.exe` : name,
+        dirs,
+        platform,
       ),
-    ]),
-    studio: find("bambu-studio") ?? find("orca-slicer"),
+    );
+    if (found) return found;
+  }
+  for (const file of installed) {
+    const found = resolve(file);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Where Bambu Studio and OrcaSlicer install themselves, outside PATH. */
+function studioInstalls(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  if (platform === "win32") {
+    const roots = [env.ProgramFiles, env.ProgramW6432, String.raw`C:\Program Files`];
+    return [...new Set(roots.filter((root): root is string => Boolean(root)))].flatMap((root) => [
+      NodePath.join(root, "Bambu Studio", "bambu-studio.exe"),
+      NodePath.join(root, "OrcaSlicer", "orca-slicer.exe"),
+    ]);
+  }
+  if (platform === "darwin") {
+    const roots = [...(env.HOME ? [NodePath.join(env.HOME, "Applications")] : []), "/Applications"];
+    return roots.flatMap((root) => [
+      NodePath.join(root, "BambuStudio.app/Contents/MacOS/BambuStudio"),
+      NodePath.join(root, "OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
+    ]);
+  }
+  return [];
+}
+
+export function detectSlicers(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+) {
+  const checkouts = [env.INK_SOURCE, process.cwd()].flatMap((root) =>
+    root
+      ? ["release", "debug"].map((mode) =>
+          NodePath.join(root, "ink/plugins/slicer/target", mode, "ink-slicer"),
+        )
+      : [],
+  );
+  // A slicer named in the environment is the one meant: one that cannot run is reported, never
+  // quietly swapped for another found on PATH.
+  const named = (variable: "INK_SLICER_BIN" | "INK_STUDIO_BIN") => {
+    const value = env[variable]?.trim();
+    if (!value) return { found: null, problem: null };
+    const found = findExecutable([], { explicit: [value], env, platform });
+    return {
+      found,
+      problem: found
+        ? null
+        : `${variable} is set to ${JSON.stringify(value)}, which is not a program this machine can run${platform === "win32" ? " (it must be an .exe)" : ""}. Fix it or unset it.`,
+    };
+  };
+  const ink = named("INK_SLICER_BIN");
+  const studio = named("INK_STUDIO_BIN");
+  return {
+    ink: ink.problem
+      ? null
+      : (ink.found ?? findExecutable(["ink-slicer"], { explicit: checkouts, env, platform })),
+    studio: studio.problem
+      ? null
+      : (studio.found ??
+        findExecutable(["bambu-studio", "orca-slicer"], {
+          installed: studioInstalls(env, platform),
+          env,
+          platform,
+        })),
+    /** Why a slicer named in the environment cannot be used. */
+    problems: { ink: ink.problem, studio: studio.problem },
   };
 }
 /** A slice that did not finish, with Ink Slicer's reasons when it gave them. */
@@ -222,14 +311,15 @@ export async function slice(
   signal?.throwIfAborted();
   if (material !== "pla" && material !== "petg" && material !== "abs") throw Error();
   const input = projectInput(root, file);
-  const { ink, studio } = detectSlicers();
+  const { ink, studio, problems } = detectSlicers();
   const direct = input.toLowerCase().endsWith(".ink");
   const bin = direct ? ink : studio;
   if (!bin)
     throw refusal(
-      direct
-        ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
-        : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here.",
+      (direct ? problems.ink : problems.studio) ??
+        (direct
+          ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
+          : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here."),
     );
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-slice-"));
   const dispose = () => NodeFS.rmSync(dir, { recursive: true, force: true });
@@ -261,25 +351,15 @@ export async function slice(
           input,
         ];
     const stdout = await new Promise<string>((resolve, reject) => {
-      // Installed slicers are often wrapper scripts. Give each its own process group so a
-      // cancel or timeout also stops the real slicer, which holds our pipes open.
-      const group = HostProcess.Platform.defaultValue() !== "win32";
+      // Installed slicers are often wrapper scripts. Stop the whole tree on cancel or timeout,
+      // since the real slicer holds our pipes open.
       const child = NodeChildProcess.spawn(bin, args, {
         cwd: dir,
         stdio: ["ignore", direct ? "pipe" : "ignore", "pipe"],
-        detached: group,
+        detached: inkTreeDetached(),
+        windowsHide: true,
       });
-      const kill = () => {
-        if (group && child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-            return;
-          } catch {
-            // The group is gone; fall back to the direct child.
-          }
-        }
-        child.kill("SIGKILL");
-      };
+      const kill = () => stopInkTree(child);
       // oxlint-disable-next-line effecttsgo/global-timers -- Cleared when the slicer closes.
       const timer = setTimeout(kill, 180000);
       const chunks: Buffer[] = [];
@@ -325,9 +405,10 @@ export async function slice(
       ? await inspectPackage(output, printer?.model)
       : { matches: false, minutes: null, grams: null };
     const reported = direct ? inkSlicerStats(stdout) : null;
-    const tool = NodePath.basename(bin).replace(/[.]exe$/i, "");
+    // `orca-slicer.exe` on Windows, `OrcaSlicer` inside the macOS app.
+    const orca = /orca/i.test(NodePath.basename(bin));
     const stats: SliceStats = {
-      slicer: direct ? "ink-slicer" : tool === "orca-slicer" ? "orca-slicer" : "bambu-studio",
+      slicer: direct ? "ink-slicer" : orca ? "orca-slicer" : "bambu-studio",
       minutes: reported?.minutes ?? info.minutes,
       grams: reported?.grams ?? info.grams,
       layers: reported?.layers ?? null,

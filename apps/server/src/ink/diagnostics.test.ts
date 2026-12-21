@@ -130,10 +130,67 @@ exit 1
 
     expect(report.overallStatus).toBe("healthy");
     expect(report.engine.version).toBe("0.1.0");
-    expect(report.hints.some((h) => h.includes("Unblock-File"))).toBe(true);
+    // A healthy engine gets no blocked-binary advice, and no one is told to unblock or exclude it.
+    expect(report.hints.some((h) => /Protection history/.test(h))).toBe(false);
+    expect(report.hints.some((h) => /Unblock-File|SmartScreen|exclu/i.test(h))).toBe(false);
     const serialized = JSON.stringify(report);
     expect(serialized).not.toContain("leakme12345");
     expect(serialized).not.toContain("must-redact");
+  });
+
+  it("sends a blocked Windows engine to Protection history and reinstall, never to exclusions", async () => {
+    const collect = (lastErrorHint: string | null) =>
+      collectInkDiagnostics({
+        cwd: "C:\\Users\\Will\\My Project",
+        platform: "win32",
+        arch: "x64",
+        snapshot: {
+          status: {
+            available: false,
+            bootState: "failed",
+            mcpUrl: null,
+            inkCli: "C:\\Ink Build\\resources\\ink\\bin\\ink.exe",
+            project: "C:\\Users\\Will\\My Project",
+            reason: "spawn EPERM",
+            binaryPath: "C:\\Ink Build\\resources\\ink\\bin\\ink.exe",
+            engineVersion: null,
+            startupMs: null,
+            startupAttempts: 1,
+            startedAt: null,
+            lastError: "spawn EPERM",
+            lastErrorHint,
+            stderrTail: [],
+          },
+        },
+        toolbelt: {
+          path: "C:\\Ink Build\\resources\\ink\\bin",
+          inkBin: "C:\\Ink Build\\resources\\ink\\bin\\ink.exe",
+          inkPath: null,
+          inkPlugins: null,
+          skillPath: null,
+          builderAltitude: "adaptive",
+          pluginManifests: [],
+        },
+        runDoctor: async () => ({
+          available: false,
+          timedOut: false,
+          durationMs: 1,
+          exitCode: null,
+          error: "spawn EPERM",
+          report: null,
+        }),
+      });
+
+    const bare = await collect(null);
+    expect(bare.overallStatus).toBe("error");
+    expect(bare.hints).toContainEqual(
+      expect.stringMatching(/Protection history.*reinstall Ink Build/),
+    );
+    // The engine's own hint already names the binary and fix; the generic one is not repeated.
+    const named = await collect("Windows Security may have blocked or removed ink.exe.");
+    expect(named.hints.filter((h) => /Protection history/.test(h))).toEqual([]);
+    for (const report of [bare, named])
+      expect(report.hints.some((h) => /Unblock-File|SmartScreen|exclu/i.test(h))).toBe(false);
   });
 
   describe("capabilities", () => {

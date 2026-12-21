@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from "lucide-react";
-import { useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -26,13 +26,18 @@ import {
 import type { InkJointDescriptor } from "./types";
 import { useInkViewerStore } from "./viewerStore";
 
-const sliderClassName = `ink-motion-range min-w-0 w-full rounded-sm ${INK_INSET_FOCUS_RING}`;
+export const sliderClassName = `ink-motion-range min-w-0 w-full rounded-sm ${INK_INSET_FOCUS_RING}`;
 
 /**
  * Joint sliders share the motion scrubber's hairline track, filled from the start to the value,
  * or outward from zero for a drive that runs both ways.
  */
-function rangeStyle(value: number, min: number, max: number, fromZero: boolean): CSSProperties {
+export function rangeStyle(
+  value: number,
+  min: number,
+  max: number,
+  fromZero: boolean,
+): CSSProperties {
   const { start, end } = fromZero
     ? rangeFill(value, min, max)
     : { start: 0, end: jointProgress(value, min, max) };
@@ -43,26 +48,53 @@ function rangeStyle(value: number, min: number, max: number, fromZero: boolean):
 }
 
 /** The thumb's 10px keeps its centre 5px inside each end of the track. */
-function tickStyle(progress: number): CSSProperties {
+export function tickStyle(progress: number): CSSProperties {
   return { left: `calc(5px + (100% - 10px) * ${progress.toFixed(4)})` };
 }
 
 /**
- * Pointer drags click onto a slider's detents (home, zero); arrow-key steps stay exact, and
- * Shift+arrow takes ten native slider steps via `stepUp`/`stepDown` so the store always matches
- * the browser's exact grid (even for fractional minima or non-dividing ranges).
+ * What a slider's owner hears as a pointer grabs it, lets go, or loses the drag. `grab` answers
+ * with the gesture it began (or null when another holds it), which `release` and `cancel` end.
  */
-function useSliderInput(onCommit: (value: number) => void) {
+export interface SliderDragHandlers {
+  readonly grab: () => number | null;
+  readonly release: (gesture: number) => void;
+  readonly cancel: (gesture: number) => void;
+}
+
+/**
+ * Pointer drags snap to detents; Shift+arrow takes ten native steps (`stepUp`/`stepDown`) so the
+ * store matches the browser's grid. A drag belongs to the pointer that began it, and a slider
+ * leaving the screen mid-drag cancels it and stops listening.
+ */
+export function useSliderInput(onCommit: (value: number) => void, handlers?: SliderDragHandlers) {
   const draggingRef = useRef(false);
-  const onPointerDown = () => {
+  /** Ends the drag in progress: cancelled, or let go. */
+  const endRef = useRef<((cancelled: boolean) => void) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a drag outliving its slider (a scene switch, the drawer closing) must not keep window listeners
+  useEffect(() => () => endRef.current?.(true), []);
+  const onPointerDown = (event: Pick<PointerEvent, "pointerId">) => {
+    // A second pointer while one drags: the first keeps the drag.
+    if (endRef.current) return;
+    const pointerId = event.pointerId;
     draggingRef.current = true;
-    const end = () => {
-      draggingRef.current = false;
-      window.removeEventListener("pointerup", end, true);
-      window.removeEventListener("pointercancel", end, true);
+    const gesture = handlers ? handlers.grab() : null;
+    const finish = (up: PointerEvent) => {
+      if (up.pointerId === pointerId) end(up.type === "pointercancel");
     };
-    window.addEventListener("pointerup", end, true);
-    window.addEventListener("pointercancel", end, true);
+    const end = (cancelled: boolean) => {
+      if (endRef.current !== end) return;
+      endRef.current = null;
+      draggingRef.current = false;
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+      if (gesture === null) return;
+      if (cancelled) handlers?.cancel(gesture);
+      else handlers?.release(gesture);
+    };
+    endRef.current = end;
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", finish, true);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     draggingRef.current = false;
@@ -312,7 +344,7 @@ export function DriveRow({
 }
 
 /** Keeps its slot while hidden so readouts never shift as joints leave and return home. */
-function JointResetButton({
+export function JointResetButton({
   visible,
   label,
   onReset,

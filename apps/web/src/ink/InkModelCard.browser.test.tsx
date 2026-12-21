@@ -28,6 +28,7 @@ import { useInkExportStore } from "./useInkExport";
 import { modelMass } from "./inkMass";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { useInkViewerStore } from "./viewer/viewerStore";
+import { makeBomReport, makeBuyItem } from "./testHelpers";
 
 const tooltipText = () =>
   document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent;
@@ -354,6 +355,130 @@ describe("model card freshness", () => {
     await expect.element(screen.getByText("Fit")).toBeVisible();
     await expect.element(screen.getByText("1/2")).toBeVisible();
     expect(summary()?.dataset.inkChecksSummary).toBe("scoped");
+  });
+});
+
+describe("model card across edits", () => {
+  const summary = () => document.querySelector<HTMLElement>("[data-ink-checks-summary]");
+  const A = { modelName: "Gimbal", activeModelPath: "/work/gimbal/gimbal.ink" } as const;
+
+  it("keeps the last checks, dimmed, while an edit rebuilds and re-checks the same model", async () => {
+    await using screen = await render(<Card {...A} checks={[PASS, FAIL]} checksState="ready" />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
+
+    // The save: the engine rebuilds, sending no checks while it does.
+    await screen.rerender(<Card {...A} checks={[]} checksState="unavailable" modelBuilding />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    await expect.element(screen.getByText("Checking…")).toBeVisible();
+    expect(summary()?.dataset.inkChecksRechecking).toBe("true");
+    expect(summary()?.getAttribute("aria-busy")).toBe("true");
+    expect(getComputedStyle(summary()!).opacity).toBe("0.6");
+
+    // Exact geometry is done; the checks run.
+    await screen.rerender(<Card {...A} checks={[]} checksState="pending" />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    await expect.element(screen.getByText("Checking…")).toBeVisible();
+
+    // A problem this revision has already found shows at once, over the last answer.
+    await screen.rerender(<Card {...A} checks={[OVERHANG]} checksState="pending" />);
+    await expect.element(screen.getByText("1 warning")).toBeVisible();
+    expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
+
+    // The new answer replaces them.
+    await screen.rerender(<Card {...A} checks={[PASS, PASS]} checksState="ready" />);
+    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+    expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
+    expect(page.getByText("1 check failed").elements()).toHaveLength(0);
+  });
+
+  it("starts clean on another model or project, and drops the checks when the rebuild fails", async () => {
+    const viewer = useInkViewerStore.getState();
+    using _cleared = { [Symbol.dispose]: () => viewer.clearScene() };
+    await using screen = await render(<Card {...A} checks={[FAIL]} checksState="ready" />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    await screen.rerender(
+      <Card
+        modelName="Arm"
+        activeModelPath="/work/gimbal/arm.ink"
+        checks={[]}
+        checksState="unavailable"
+        modelBuilding
+      />,
+    );
+    await expect.poll(summary).toBeNull();
+
+    // Another project with the same path: the store's scene says whose model it is.
+    viewer.setEngineState({
+      project: "/work/gimbal",
+      fileAbs: A.activeModelPath,
+      bundleRevision: 1,
+    });
+    await screen.rerender(<Card {...A} checks={[FAIL]} checksState="ready" />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    viewer.setEngineState({ project: "/work/copy", fileAbs: A.activeModelPath, bundleRevision: 1 });
+    await screen.rerender(<Card {...A} checks={[]} checksState="pending" modelBuilding />);
+    await expect.element(screen.getByText("Building model…")).toBeVisible();
+    expect(page.getByText("1 check failed").elements()).toHaveLength(0);
+
+    // A failed rebuild has no checks; the next rebuild has nothing old to show.
+    await screen.rerender(<Card {...A} checks={[FAIL]} checksState="ready" />);
+    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    await screen.rerender(<Card {...A} checks={[]} checksState="unavailable" />);
+    await expect.poll(summary).toBeNull();
+    await screen.rerender(<Card {...A} checks={[]} checksState="unavailable" modelBuilding />);
+    expect(summary()).toBeNull();
+  });
+
+  it("dims the last weight and parts count while they are recounted", async () => {
+    const { bom } = useInkProcurementStore.getState();
+    using _restore = {
+      [Symbol.dispose]: () => {
+        useInkProcurementStore.setState({ bom });
+        useInkViewerStore.setState({ displayMassStale: false });
+      },
+    };
+    const report = makeBomReport({
+      buy_by_vendor: [
+        {
+          vendor: "McMaster-Carr",
+          matched_vendor: true,
+          line_count: 1,
+          total_quantity: 8,
+          priced_subtotal_usd: 4.12,
+          order_subtotal_usd: 4.12,
+          priced_lines: 1,
+          unpriced_lines: 0,
+          items: [
+            makeBuyItem({
+              id: "screw",
+              name: "M3 × 8 socket head screw",
+              quantity: 8,
+              price: { currency: "USD", basis: "each", unit_price: 0.515 },
+              order_cost: 4.12,
+            }),
+          ],
+        },
+      ],
+    });
+    useInkProcurementStore.setState({ bom: { status: "ready", value: report } });
+    const mass = modelMass({ total_g: 1250 });
+    await using screen = await render(<Card {...A} mass={mass} onOpenParts={vi.fn()} />);
+    const row = screen.getByRole("button", { name: /1 to order/ });
+    await expect.element(row).toBeVisible();
+    expect(document.querySelector("[data-ink-parts-stale]")).toBeNull();
+    expect(document.querySelector("[data-ink-mass-stale]")).toBeNull();
+
+    useInkProcurementStore.setState({ bom: { status: "loading", previous: report } });
+    useInkViewerStore.setState({ displayMassStale: true });
+    await expect.element(row).toBeVisible();
+    await expect.poll(() => document.querySelector("[data-ink-parts-stale]")).not.toBeNull();
+    const parts = document.querySelector<HTMLElement>("[data-ink-parts-stale]")!;
+    expect(parts.contains(row.element())).toBe(true);
+    expect(getComputedStyle(parts).opacity).toBe("0.6");
+    await expect.element(screen.getByText("1.25 kg")).toBeVisible();
+    const weight = document.querySelector<HTMLElement>("[data-ink-mass-stale]");
+    expect(weight && getComputedStyle(weight).opacity).toBe("0.6");
   });
 });
 

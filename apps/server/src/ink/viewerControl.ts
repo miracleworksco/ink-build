@@ -3,6 +3,7 @@
  * stamped with the revision the engine serves; the tab showing that thread's model applies it
  * through the viewer's own state and replies at `/api/ink/viewer-control-reply`.
  */
+import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type {
   InkViewerControlCommand,
@@ -17,6 +18,12 @@ import { isRecord } from "./inkUtil.ts";
 
 /** Longer than a tab's wait for a loading scene (4 s) plus a camera's first frame. */
 const VIEWER_CONTROL_TIMEOUT_MS = 10_000;
+/**
+ * How long a command waits for an in-flight build before refusing. An agent's view call usually
+ * lands right after its own edit; a refusal costs it a whole model round trip, far slower than this.
+ */
+const BUILD_WAIT_MS = 20_000;
+const BUILD_POLL_MS = 250;
 
 export type ViewerControlOutcome =
   | { readonly ok: true; readonly result: InkViewerControlResult }
@@ -83,12 +90,16 @@ export function settleViewerControlReply(body: unknown): boolean {
   return false;
 }
 
+function isBuilding(state: Record<string, unknown> | null): boolean {
+  return isRecord(state?.build) && state.build.state === "building";
+}
+
 /** Why the engine's current scene cannot take a view command, or null when it can. */
-function sceneRefusal(state: Record<string, unknown> | null): string | null {
+function sceneRefusal(state: Record<string, unknown> | null, waitedMs: number): string | null {
   if (!state) return "Ink Build's engine is not answering for this project.";
   const build = isRecord(state.build) ? state.build.state : undefined;
   if (build === "building")
-    return "The model is still building, so the viewer has nothing current to change. Try again once the build finishes.";
+    return `The model is still building after ${Math.round(waitedMs / 1000)} s, so the viewer has nothing current to change. Try again once the build finishes.`;
   if (build === "failed")
     return "The model's last build failed, so the viewer has no current scene. Fix the build first.";
   if (build === "empty" || typeof state.bundleRevision !== "number")
@@ -96,8 +107,28 @@ function sceneRefusal(state: Record<string, unknown> | null): string | null {
   return null;
 }
 
+/** Re-reads the engine's `/state` until the build settles or `budgetMs` runs out. */
+async function settledState(
+  engine: InkProjectEngineHandle,
+  state: Record<string, unknown> | null,
+  budgetMs: number,
+): Promise<Record<string, unknown> | null> {
+  const deadline = performance.now() + budgetMs;
+  while (isBuilding(state)) {
+    const left = deadline - performance.now();
+    if (left <= 0) break;
+    // oxlint-disable-next-line effecttsgo/global-timers -- A short pause between /state polls.
+    await new Promise((resolve) => setTimeout(resolve, Math.min(BUILD_POLL_MS, left)));
+    state = await Effect.runPromise(
+      engine.probeEngineJson("/state", Math.max(BUILD_POLL_MS, Math.min(2_000, left))),
+    );
+  }
+  return state;
+}
+
 /**
  * Sends one command to the tabs watching `engine` and waits for the one showing `origin`'s model.
+ * A build in flight is waited out (up to `buildWaitMs`) rather than refused.
  * Never acts on a stale scene: tabs showing another revision refuse.
  */
 export async function sendViewerControl(
@@ -105,10 +136,12 @@ export async function sendViewerControl(
   origin: string | null,
   command: InkViewerControlCommand,
   /** The engine's `/state` now, or null when it does not answer. */
-  state: Record<string, unknown> | null,
+  initialState: Record<string, unknown> | null,
   timeoutMs = VIEWER_CONTROL_TIMEOUT_MS,
+  buildWaitMs = BUILD_WAIT_MS,
 ): Promise<ViewerControlOutcome> {
-  const refusal = sceneRefusal(state);
+  const state = await settledState(engine, initialState, buildWaitMs);
+  const refusal = sceneRefusal(state, buildWaitMs);
   if (refusal) return { ok: false, message: refusal };
   const event: InkViewerControlEvent = {
     type: "viewer_control",
