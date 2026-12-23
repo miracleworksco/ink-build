@@ -24,7 +24,11 @@ import {
   type InkRequirementsReport,
   type InkRequirementsState,
 } from "../inkEvidence.logic";
-import { engineStateBelongsToProject, isSamePath } from "../inkProjectsHome.logic";
+import {
+  engineStateBelongsToProject,
+  isSamePath,
+  isSettledEmptyProject,
+} from "../inkProjectsHome.logic";
 import {
   advanceSpinningJoints,
   carryJointState,
@@ -244,6 +248,16 @@ function readOrthographic() {
   }
 }
 
+export const TRACKPAD_PAN_KEY = "ink.viewport.trackpadPan";
+
+function readTrackpadPan() {
+  try {
+    return browserStorage()?.getItem(TRACKPAD_PAN_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 type QualityStorage = Pick<Storage, "getItem" | "setItem">;
 
 function browserStorage(): QualityStorage | null {
@@ -295,6 +309,12 @@ export function matchesPartPath(query: string, picked: string): boolean {
   });
 }
 
+/** Two picked points, and the instance each was picked on. */
+export interface InkMeasurement {
+  readonly points: readonly Point[];
+  readonly anchors: readonly (number | null)[];
+}
+
 export type InspectPart = (
   query: string,
   name: string,
@@ -303,7 +323,11 @@ export type InspectPart = (
 
 interface InkViewerStore {
   readonly open: boolean;
-  /** A foreground send from an empty stage shows progress until its first model arrives. */
+  /**
+   * The chat whose send is making a project's first model. The stage opens when that model is
+   * drawn, however much the user types, clicks or scrolls meanwhile. Only choosing chat, or
+   * leaving for another one, cancels it; the next send to a still-empty project asks again.
+   */
   readonly waitingForDesign: string | null;
   readonly showBuildProgress: (threadKey: string) => void;
   readonly activeTarget: InkApiTarget | null;
@@ -325,6 +349,18 @@ interface InkViewerStore {
    * that part while the view is exploded. Null for a free point.
    */
   readonly measureAnchors: readonly (number | null)[];
+  /** The last finished measurement, kept on screen after Measure until dismissed or replaced. */
+  readonly measured: InkMeasurement | null;
+  /**
+   * The menu a right-click opened: where, and the parts it is for (none over empty space), by
+   * instances of the scene `revision` alone.
+   */
+  readonly canvasMenu: {
+    readonly revision: number | null;
+    readonly x: number;
+    readonly y: number;
+    readonly parts: readonly InkSelectionSummary[];
+  } | null;
   /** True while the Explode tool is on and its slider shows, including at 0%. */
   readonly explodeOpen: boolean;
   /** How far apart the parts are asked to be, 0 (assembled) to 1; the stage eases toward it. */
@@ -404,6 +440,7 @@ interface InkViewerStore {
   readonly setActions: (actions: InkStageActions) => void;
   readonly askAboutPart: (part: string) => void;
   readonly clearPendingPartPrompt: (nonce: number) => void;
+  /** Puts `text` in the message box, which stays on screen beside the open viewer. */
   readonly askInChat: (text: string, checkReport?: string) => void;
   readonly suggestStarter: (text: string) => void;
   readonly clearPendingChatPrompt: (nonce: number) => void;
@@ -548,6 +585,9 @@ interface InkViewerStore {
   readonly quality: InkViewportQuality;
   readonly orthographic: boolean;
   readonly toggleProjection: () => void;
+  /** Two fingers on a trackpad pan the model instead of zooming it. Saved on this device. */
+  readonly trackpadPan: boolean;
+  readonly setTrackpadPan: (trackpadPan: boolean) => void;
   /** The tier the viewport draws moving views at now, as it reports. */
   readonly resolvedQuality: InkResolvedViewportQuality;
   readonly setQuality: (quality: InkViewportQuality) => void;
@@ -680,6 +720,8 @@ const CLEARED_SELECTION = {
   hidden: [],
   measuring: false,
   ...CLEARED_MEASURE,
+  measured: null,
+  canvasMenu: null,
 } as const;
 
 const CLOSED_EXPLODE = { explodeOpen: false, explode: 0 } as const;
@@ -803,7 +845,10 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   waitingForDesign: null,
   showBuildProgress: (threadKey) =>
     set((state) =>
-      state.open && !state.sceneVisible ? { open: false, waitingForDesign: threadKey } : state,
+      !state.sceneVisible &&
+      (state.open || isSettledEmptyProject(state.engineState, state.engineState?.project))
+        ? { open: false, waitingForDesign: threadKey }
+        : state,
     ),
   setOpen: (open) => set({ open, waitingForDesign: null }),
   setActiveTarget: (activeTarget) =>
@@ -826,7 +871,12 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
       ...sceneAnswers(state, engineState, state.openingModelPath),
     })),
   clearInspection: () =>
-    set({ ...CLEARED_SELECTION, ...CLOSED_EXPLODE, jointSpins: NO_FLAGS, controlsOpen: false }),
+    set({
+      ...CLEARED_SELECTION,
+      ...CLOSED_EXPLODE,
+      ...CLEARED_JOINT_POSES,
+      controlsOpen: false,
+    }),
   clearScene: () => set(CLEARED_SCENE),
   clearSceneForProject: (projectRoot) =>
     set((state) =>
@@ -906,7 +956,6 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     ),
   askInChat: (text, checkReport) =>
     set({
-      open: false,
       waitingForDesign: null,
       pendingChatPrompt: { text, nonce: Date.now(), checkReport },
     }),
@@ -1174,7 +1223,8 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
       return {
         paramValues: withParamValue(state.paramValues, param, next),
         paramsMoveSeq: state.paramsMoveSeq + 1,
-        paramsRefused: NO_REFUSALS,
+        // A reason under another slider leaves only once the drag ends, or it would move this one.
+        paramsRefused: state.paramDrag ? state.paramsRefused : NO_REFUSALS,
         ...homedJoints(state, param.joints),
       };
     }),
@@ -1201,7 +1251,6 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     set({
       ...pausedMotion(state),
       paramDrag: { name, from: state.paramValues, gesture },
-      paramsRefused: NO_REFUSALS,
       ...homedJoints(state, param.joints),
     });
     return gesture;
@@ -1209,7 +1258,11 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   endParamDrag: (gesture) =>
     set((state) =>
       state.paramDrag?.gesture === gesture
-        ? { paramDrag: null, paramsCommitSeq: state.paramsCommitSeq + 1 }
+        ? {
+            paramDrag: null,
+            paramsCommitSeq: state.paramsCommitSeq + 1,
+            paramsRefused: NO_REFUSALS,
+          }
         : state,
     ),
   cancelParamDrag: (gesture) =>
@@ -1228,6 +1281,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
           ? state.paramDrag.from
           : restored,
         paramsCommitSeq: state.paramsCommitSeq + 1,
+        paramsRefused: NO_REFUSALS,
       };
     }),
   resetParam: (name) =>
@@ -1288,6 +1342,15 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
       }
       return { orthographic };
     }),
+  trackpadPan: readTrackpadPan(),
+  setTrackpadPan: (trackpadPan) => {
+    try {
+      browserStorage()?.setItem(TRACKPAD_PAN_KEY, String(trackpadPan));
+    } catch {
+      // Storage can be disabled. Keep the choice for this session.
+    }
+    set({ trackpadPan });
+  },
   ...qualityState(readInkViewportQuality()),
   setQuality: (quality) =>
     set((state) => {

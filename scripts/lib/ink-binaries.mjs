@@ -335,19 +335,27 @@ export function copyFilteredTree(srcDir, dstDir, predicate) {
   }
 }
 
-/** Drop parts whose sources forbid commercial use (parts/held.json). held_parts.py has the rule. */
-function removeHeldParts(catalogDir) {
-  if (!isFile(NodePath.join(catalogDir, "parts", "held.json"))) return;
+/**
+ * Drop parts whose sources forbid commercial use (parts/held.json), or with `onDemand` every part
+ * but the few a starter needs and ink.parts won't send. held_parts.py has the rule.
+ */
+function removeHeldParts(catalogDir, onDemand) {
+  if (!onDemand && !isFile(NodePath.join(catalogDir, "parts", "held.json"))) return;
   const python = NodeProcess.platform === "win32" ? "python" : "python3";
   const script = NodePath.join(import.meta.dirname, "held_parts.py");
-  const result = capture(python, [script, catalogDir]);
+  const result = capture(python, [script, ...(onDemand ? ["--on-demand"] : []), catalogDir]);
   if (result.status !== 0) {
     throw new Error(`Could not remove held parts: ${result.error?.message ?? result.stderr}`);
   }
   console.log(`[catalog] Held parts: ${result.stdout.trim()}`);
 }
 
-export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir) {
+/** With `onDemand` only the starters and notice stay: Ink fetches their parts from ink.parts. */
+export function copyCatalogLightweight(
+  miracleworksOrCatalogDir,
+  destCatalogDir,
+  { onDemand = false } = {},
+) {
   const nestedCatalog = NodePath.join(miracleworksOrCatalogDir, "ink", "catalog");
   const srcCatalog = NodeFS.existsSync(nestedCatalog) ? nestedCatalog : miracleworksOrCatalogDir;
   if (!NodeFS.existsSync(srcCatalog)) {
@@ -418,7 +426,7 @@ export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir)
   // The catalog-wide notice covers the assemblies too.
   const notice = NodePath.join(srcCatalog, "LICENSE.txt");
   if (isFile(notice)) NodeFS.copyFileSync(notice, NodePath.join(destCatalogDir, "LICENSE.txt"));
-  removeHeldParts(destCatalogDir);
+  removeHeldParts(destCatalogDir, onDemand);
   return destCatalogDir;
 }
 

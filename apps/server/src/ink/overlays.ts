@@ -262,25 +262,16 @@ export function parseSolveRequest(body: unknown): SolveRequest | null {
 
 /** The engine keeps the overlay title across reconnects, but drops the CLI's pair decisions. */
 function clearanceTitle(check: Record<string, unknown> | null): string | null {
-  if (check?.command !== "check" || typeof check.passed !== "boolean") return null;
-  const allowed = Array.isArray(check.pairs)
-    ? check.pairs.filter(
-        (pair) =>
-          isRecord(pair) && pair.passed === true && pair.decided_by === "auto_fastener_contact",
-      ).length
-    : 0;
-  const { n_undecided: undecided, n_fasteners_skipped: skipped } = check;
+  if (check?.command !== "report" || typeof check.passed !== "boolean") return null;
+  const { undecided_pairs: undecided, auto_fastener_contact_pairs: allowed } = check;
   const parts = [check.passed ? "Clearance check passed" : "Clearance not verified"];
   if (typeof undecided === "number" && undecided > 0) {
     parts.push(`${undecided} undecided ${undecided === 1 ? "pair" : "pairs"}`);
   }
-  if (allowed > 0) {
+  if (typeof allowed === "number" && allowed > 0) {
     parts.push(
       `${allowed} fastener ${allowed === 1 ? "contact" : "contacts"} allowed automatically`,
     );
-  }
-  if (typeof skipped === "number" && skipped > 0) {
-    parts.push(`${skipped} ${skipped === 1 ? "fastener" : "fasteners"} skipped`);
   }
   return parts.join(" · ");
 }
@@ -360,7 +351,7 @@ export interface OverlayBridgeOptions {
   readonly tmpDir?: () => string;
 }
 
-export function verifyCommand(ctx: OverlayContext, env: NodeJS.ProcessEnv) {
+function verifyCommand(ctx: OverlayContext, env: NodeJS.ProcessEnv) {
   const direct = env.INK_VERIFY_BIN?.trim();
   if (direct) return { cli: direct, prefix: [] as string[] };
   return ctx.inkCli ? { cli: ctx.inkCli, prefix: ["verify"] } : null;
@@ -485,9 +476,10 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
         [
           ...command.prefix,
           "report",
-          "check",
           ctx.fileAbs,
           ...(ctx.target ? ["--target", ctx.target] : []),
+          // What it draws, it draws on the parts where they start. The motion has its own check.
+          ...(ctx.timeSpan ? ["--t", String(ctx.timeSpan[0])] : []),
           "--report",
           reportPath,
           "--json",
@@ -513,9 +505,9 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
       if (ctx.sourceFingerprint && cliFingerprint && cliFingerprint !== ctx.sourceFingerprint) {
         return bridgeFailure(409, STALE_REPORT);
       }
-      // Both a pass and an unsuccessful clearance check can produce a valid overlay.
+      // A clash (1) and an answer cut short (3) are drawn as a pass is.
       const report =
-        run.code === 0 || run.code === 1
+        run.code === 0 || run.code === 1 || run.code === 3
           ? await NodeFS.promises.readFile(reportPath, "utf8").catch(() => null)
           : null;
       if (report === null) {

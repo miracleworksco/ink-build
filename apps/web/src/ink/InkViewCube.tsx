@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { HouseIcon } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { observeResize } from "../lib/observeResize";
@@ -25,6 +25,8 @@ import type { InkStageActions } from "./viewer/types";
 /** Cube edge in CSS pixels; the box around it fits the cube's widest silhouette. */
 const CUBE_PX = 48;
 const BOX_PX = 80;
+/** How far a press on the cube travels, in CSS pixels, before it turns the view instead of picking one. */
+const DRAG_THRESHOLD_PX = 4;
 /** Kept from the stage's right edge, and from its top edge when no card sets the line. */
 const EDGE_GAP_PX = 16;
 const TOP_GAP_PX = 12;
@@ -107,19 +109,33 @@ function layoutTargets(doc: Document): Element[] {
 
 /**
  * An Onshape-style view cube in the stage's top-right corner. It turns with the camera, flies to a
- * face, edge or corner when clicked, and offers Home at its top-left corner on hover.
+ * face, edge or corner when clicked, orbits when dragged, and keeps Home at its top-left corner,
+ * dimmed until wanted.
  */
 export function InkViewCube({
   viewportRef,
   onSetView,
+  onOrbit,
   onResetView,
 }: {
   readonly viewportRef: RefObject<ViewportHandle | null>;
   readonly onSetView: InkStageActions["setView"];
+  readonly onOrbit: InkStageActions["noteOrbit"];
   readonly onResetView: () => void;
 }) {
   const gt = useGT();
   const [hovered, setHovered] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  /** The primary press on the cube, the player it turns, and where it was last seen. */
+  const press = useRef<{
+    readonly id: number;
+    readonly player: Player | null;
+    x: number;
+    y: number;
+    dragging: boolean;
+  } | null>(null);
+  /** The last press was a drag, so the click the browser ends it with picks nothing. */
+  const dragged = useRef(false);
   const lastPose = useRef("");
   const labels: Record<ViewCubeFaceName, string> = {
     front: gt({ context: "view cube face, short and uppercase in the UI" })`Front`,
@@ -262,6 +278,70 @@ export function InkViewCube({
     };
   };
 
+  const endPress = () => {
+    const ended = press.current;
+    press.current = null;
+    if (!ended?.dragging) return;
+    setDragging(false);
+    ended.player?.endDrag();
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a drag cut short by the cube leaving the stage still lets go of the player
+  useEffect(
+    () => () => {
+      const held = press.current;
+      press.current = null;
+      if (held?.dragging) held.player?.endDrag();
+    },
+    [],
+  );
+  const startPress = (event: PointerEvent) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    // One pointer at a time: a touch during a mouse's press neither takes it over nor ends it.
+    if (press.current && press.current.id !== event.pointerId) return;
+    endPress();
+    dragged.current = false;
+    press.current = {
+      id: event.pointerId,
+      player: viewportRef.current?.player ?? null,
+      x: event.clientX,
+      y: event.clientY,
+      dragging: false,
+    };
+    // The cube is small enough to leave in one move, so the press is followed from the start. What
+    // was pressed takes the capture, so a click still lands on it.
+    if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId);
+  };
+  const movePress = (event: PointerEvent) => {
+    const held = press.current;
+    if (event.pointerId !== held?.id) return;
+    // A context menu can swallow the release.
+    if (!(event.buttons & 1)) {
+      endPress();
+      return;
+    }
+    const dx = event.clientX - held.x;
+    const dy = event.clientY - held.y;
+    if (!held.dragging && Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return;
+    dragged.current = true;
+    const player = viewportRef.current?.player ?? null;
+    // A viewport that replaced the one grabbed was never this drag's to turn.
+    if (player !== held.player) {
+      endPress();
+      return;
+    }
+    if (!held.dragging) {
+      held.dragging = true;
+      setDragging(true);
+    }
+    held.x = event.clientX;
+    held.y = event.clientY;
+    onOrbit();
+    player?.orbit(dx, dy);
+  };
+  const releasePress = (event: PointerEvent) => {
+    if (event.pointerId === press.current?.id) endPress();
+  };
+
   return (
     <div
       data-ink-view-cube=""
@@ -283,7 +363,7 @@ export function InkViewCube({
             className={cn(
               INK_INSET_FOCUS_RING,
               "surface-glass pointer-events-auto absolute top-0 left-0 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-lg border border-border/60 text-foreground/85 shadow-xs transition-[opacity,color,scale] duration-150 ease-out hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3",
-              "-translate-x-1/4 -translate-y-1/4 scale-90 opacity-0 group-focus-within/view-cube:scale-100 group-focus-within/view-cube:opacity-100 group-hover/view-cube:scale-100 group-hover/view-cube:opacity-100",
+              "-translate-x-1/4 -translate-y-1/4 scale-90 opacity-60 group-focus-within/view-cube:scale-100 group-focus-within/view-cube:opacity-100 group-hover/view-cube:scale-100 group-hover/view-cube:opacity-100",
             )}
           />
         }
@@ -292,7 +372,22 @@ export function InkViewCube({
       >
         <HouseIcon />
       </SharedTooltipTrigger>
-      <div className="pointer-events-auto absolute inset-0 flex items-center justify-center">
+      <div
+        data-dragging={dragging ? "" : undefined}
+        className={cn(
+          "pointer-events-auto absolute inset-0 flex touch-none items-center justify-center select-none",
+          dragging && "cursor-grabbing **:cursor-grabbing",
+        )}
+        onPointerDown={startPress}
+        onPointerMove={movePress}
+        onPointerUp={releasePress}
+        onPointerCancel={releasePress}
+        onLostPointerCapture={releasePress}
+        onClickCapture={(event) => {
+          // Enter and Space click with no press, so no detail, and still pick.
+          if (dragged.current && event.detail > 0) event.stopPropagation();
+        }}
+      >
         <div
           ref={followCamera}
           data-ink-view-cube-body=""
@@ -309,7 +404,7 @@ export function InkViewCube({
               key={face.name}
               face={face}
               label={labels[face.name]}
-              hovered={hovered}
+              hovered={dragging ? null : hovered}
               onHover={setHovered}
               onPick={(hotspot) => onSetView(hotspot.view)}
               viewLabel={viewLabels[face.name]}

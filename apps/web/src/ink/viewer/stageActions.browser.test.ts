@@ -166,7 +166,7 @@ describe("stage actions: focusing a check", () => {
     expect(viewport.focusWitness).toHaveBeenCalledWith("verify:report", "wall-arm", true);
   });
 
-  it.each(["another part", "manual navigation"])(
+  it.each(["another part", "manual navigation", "a view cube drag"])(
     "leaves the camera alone when Verify lands after %s",
     async (move) => {
       useInkViewerStore.setState({
@@ -184,12 +184,17 @@ describe("stage actions: focusing a check", () => {
           ),
         ),
       );
-      const { actions, viewport, pendingOverlayJobs } = stage();
+      const { actions, viewport, pendingOverlayJobs, syncCamera } = stage();
 
       actions.focusCheck(BOLT);
       await vi.waitFor(() => expect(pendingOverlayJobs.has("verify-2")).toBe(true));
       if (move === "manual navigation") actions.cancelPendingFocus();
-      else actions.focusPart("root/arm");
+      else if (move === "a view cube drag") {
+        syncCamera.mockClear();
+        actions.noteOrbit();
+        // The engine hears of the new view, as it does of a drag on the canvas.
+        expect(syncCamera.mock.calls).toEqual([[true]]);
+      } else actions.focusPart("root/arm");
 
       pendingOverlayJobs.get("verify-2")?.onReady?.(VERIFY);
       await Promise.resolve();

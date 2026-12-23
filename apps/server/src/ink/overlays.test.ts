@@ -359,7 +359,7 @@ describe("makeOverlayBridge", () => {
     const answer = await verifyOnce(bridge, ctx, engine);
     expect(answer.overlay).toMatchObject({ id: "verify:report" });
     expect(verify.calls[0]?.cli).toBe("/opt/ink/bin/ink");
-    expect(verify.calls[0]?.args.slice(0, 4)).toEqual(["verify", "report", "check", ctx.fileAbs]);
+    expect(verify.calls[0]?.args.slice(0, 3)).toEqual(["verify", "report", ctx.fileAbs]);
     expect(verify.calls[0]?.args.at(-1)).toBe("--json");
     expect(verify.calls[0]?.cwd).toBe("/work/sink");
     expect(calls).toEqual([
@@ -378,15 +378,10 @@ describe("makeOverlayBridge", () => {
       REPORT,
       1,
       JSON.stringify({
-        command: "check",
+        command: "report",
         passed: false,
-        n_undecided: 1,
-        n_fasteners_skipped: 2,
-        pairs: [
-          { passed: true, decided_by: "auto_fastener_contact" },
-          { passed: false, decided_by: "auto_fastener_contact" },
-          { passed: true, decided_by: "contact_zone" },
-        ],
+        undecided_pairs: 1,
+        auto_fastener_contact_pairs: 1,
       }),
     );
     const bridge = makeOverlayBridge({
@@ -397,10 +392,10 @@ describe("makeOverlayBridge", () => {
     const answer = await verifyOnce(bridge, ctx, fakeEngine().engine);
     expect(answer.overlay).toMatchObject({
       title:
-        "Clearance not verified · 1 undecided pair · 1 fastener contact allowed automatically · 2 fasteners skipped",
+        "Clearance not verified · 1 undecided pair · 1 fastener contact allowed automatically",
     });
     expect(verify.calls[0]?.cli).toBe("/dev/ink-verify");
-    expect(verify.calls[0]?.args.slice(0, 3)).toEqual(["report", "check", ctx.fileAbs]);
+    expect(verify.calls[0]?.args.slice(0, 2)).toEqual(["report", ctx.fileAbs]);
   });
 
   it("re-attaches a report the same engine cleared from the same scene without re-running", async () => {
@@ -408,12 +403,10 @@ describe("makeOverlayBridge", () => {
       REPORT,
       0,
       JSON.stringify({
-        command: "check",
+        command: "report",
         passed: true,
-        pairs: [
-          { passed: true, decided_by: "auto_fastener_contact" },
-          { passed: true, decided_by: "auto_fastener_contact" },
-        ],
+        undecided_pairs: 0,
+        auto_fastener_contact_pairs: 2,
       }),
     );
     const bridge = makeOverlayBridge({ runCli: verify.run, env: {}, tmpDir: () => tmp });

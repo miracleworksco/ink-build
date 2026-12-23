@@ -901,28 +901,49 @@ it("says connecting until a printer reports, and tells people why a request was 
   });
 });
 
-it("holds a printer for a minute after a start that a lost bridge never answered", async () => {
-  const dir = temp();
-  const sends = vi.fn(async () => {
-    throw new BridgeFailure({ message: "lost", code: "unavailable", sent: "command" });
-  });
-  await using app = panel(
-    dir,
-    fakeBridge(() => ({ state: "idle" }), { uploadAndStart: sends }),
-  );
-  await app.post("add", { config: fixture() });
-  const [printer] = await app.heard();
-  const print = () => {
-    claimable(app.hub, printer?.id);
-    return app.post("print", { id: printer?.id, prepared: "token", confirm: true });
-  };
-  expect((await print()).status).toBe(410);
-  // The new bridge would not know of it, and an idle printer may not show it yet.
-  const again = await print();
-  expect(again).toMatchObject({ status: 400 });
-  expect(again.body.message).toContain("may still be landing");
-  expect(sends).toHaveBeenCalledOnce();
-});
+it.each(["unavailable", "unreachable", "refused", "internal"] as const)(
+  "holds a printer's address for a minute after a start it cannot confirm (%s), even added again",
+  async (code) => {
+    const dir = temp();
+    const sends = vi.fn(async () => {
+      throw new BridgeFailure({ message: "lost", code, sent: "command" });
+    });
+    await using app = panel(
+      dir,
+      fakeBridge(() => ({ state: "idle" }), { uploadAndStart: sends }),
+    );
+    const config = { name: "V", model: "Voron 2.4 350", host: "10.0.0.6" };
+    const add = async (extra = {}) => {
+      await app.post("add", { config: { ...config, ...extra } });
+      return (await app.heard()).at(-1)!.id;
+    };
+    const print = (id: unknown) => {
+      claimable(app.hub, id as string);
+      return app.post("print", { id, prepared: "token", confirm: true });
+    };
+    const first = await add();
+    expect((await print(first)).status).toBe(410);
+    // The new bridge would not know of it, and an idle printer may not show it yet.
+    const again = await print(first);
+    expect(again).toMatchObject({ status: 400 });
+    expect(again.body.message).toContain("may still be landing");
+
+    // The same machine under a new id is still the machine the start may land on.
+    await app.post("remove", { id: first });
+    const second = await add();
+    expect(second).not.toBe(first);
+    expect((await print(second)).body.message).toContain("may still be landing");
+    expect(sends).toHaveBeenCalledOnce();
+
+    // Another machine, at another port of that host, is not held.
+    expect((await print(await add({ port: 7126 }))).status).toBe(410);
+    expect(sends).toHaveBeenCalledTimes(2);
+
+    using _later = vi.spyOn(performance, "now").mockReturnValue(1e12);
+    expect((await print(second)).status).toBe(410);
+    expect(sends).toHaveBeenCalledTimes(3);
+  },
+);
 
 const prusaConfig = (extra: Record<string, unknown> = {}) => ({
   name: "Prusa",

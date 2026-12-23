@@ -21596,14 +21596,6 @@
   "cdc5f3a8c021def0": "Movimiento sin verificar",
   "1337b57ad684493c": "Colisión en movimiento",
   "d873e19e30ebcf93": "Sin colisiones en todo el recorrido",
-  "f2e2fac5bd0aac12": "Solo se comprobaron las poses de muestra",
-  "48c177d34b4f15ea": "Falló la comprobación del movimiento",
-  "b875614a88ced2b0": [
-    "Posiciones comprobadas · ",
-    [
-      "count"
-    ]
-  ],
   "4c34950054e6bfaf": "Escala de grises",
   "4616108b82f69568": "Rojo / verde (protanopía)",
   "1d1ad81fc523bcc6": "Verde / rojo (deuteranopía)",
@@ -23683,6 +23675,8 @@
       "label"
     ]
   ],
+  "edb414cf54ca91fd": "Última medición",
+  "8d5d11d5456fe565": "Descartar medición",
   "af036929f69c9eca": [
     "Vinculado: ",
     [
@@ -31319,8 +31313,7 @@
       "axis"
     ]
   ],
-  "7555b6af50e5a89b": "Invertir sección",
-  "cb1be30ee11fac24": "Invertir para ver la otra mitad",
+  "cc8c5e3a366f708b": "Invertir",
   "cbc62c9c0102f237": "Restablecer corte",
   "b784607411696678": "Cerrar vista de sección",
   "067beea7d8f6e2c9": "Mostrar todos los entornos",
@@ -36059,6 +36052,8 @@
   "9bca8740a3f77439": "Oclusión ambiental en vivo y sombras a resolución completa",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Calidad del visor 3D",
+  "1d177d47329f4be6": "Trackpad: desplazar con dos dedos",
+  "a9e014d32c0e01bc": "Dos dedos mueven el modelo y pellizcar hace zoom. Si está desactivado, el desplazamiento hace zoom.",
   "5332a32ffa97cc3b": "No se pudo abrir el proyecto de ejemplo",
   "5c46bffea2df776d": "GPU seleccionada",
   "41672160686ac197": "Descargar modelo de memoria",
@@ -39899,6 +39894,10 @@
   "5bd7f2766e47b982": "Persp",
   "061b56343e043868": "Opciones de captura",
   "5a5c0662cd6f453e": "Guardar PNG…",
+  "026637adddc58146": "Encuadrar",
+  "84603d094cb7a172": "Abrir en Parts",
+  "32b3821e19da749e": "Encuadrar todo",
+  "addc7f3b72bc48c6": "Restablecer vista",
   "8852bcbfcb8c2cf7": "Controles · pose de vista previa, no comprobada con el movimiento escrito",
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Los controles deslizantes previsualizan la geometría en vivo. Esta pose no se comprueba con el movimiento escrito ni con sus requisitos.",
@@ -40000,6 +39999,12 @@
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
   "6a6c69f620b10d51": "Activo en el visor",
+  "df7bf6058e996efb": [
+    "Mostrar controles: ",
+    [
+      "mode"
+    ]
+  ],
   "c3347cdf3c0439a0": [
     "Salir: ",
     [
@@ -40088,6 +40093,12 @@
     " no está en el visor"
   ],
   "b0e43d470e136748": "Está en la lista de piezas, pero este modelo no tiene forma para ella.",
+  "c2dd490745246cc3": "La vista explosionada está desactivada",
+  "18ee679e7877ae50": "Se muestran las piezas ocultas",
+  "8ff49bf9c45bbb4f": "Isolate está desactivado",
+  "cdcab8b6fb5fb71b": "La pieza abierta está cerrada",
+  "0d9be3dca40189ab": "La vista de sección está cerrada",
+  "7744c02152e41614": "Mostrando el lugar que señala la comprobación",
   "e835f740ac6b1f26": "No se pudo ejecutar la superposición",
   "6a9c26e6505e04e3": [
     "No se pudo abrir ",

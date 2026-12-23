@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 
 import { toastManager } from "../components/ui/toast";
@@ -56,7 +56,12 @@ describe("view cube", () => {
     using download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     using url = vi.spyOn(URL, "createObjectURL");
     await using view = await render(
-      <InkViewCube viewportRef={{ current: viewport }} onSetView={vi.fn()} onResetView={vi.fn()} />,
+      <InkViewCube
+        viewportRef={{ current: viewport }}
+        onSetView={vi.fn()}
+        onOrbit={vi.fn()}
+        onResetView={vi.fn()}
+      />,
     );
     await view.getByRole("button", { name: "Copy image" }).click();
     const png = await write.mock.calls[0]![0][0]!.getType("image/png");
@@ -79,6 +84,7 @@ describe("view cube", () => {
       <InkViewCube
         viewportRef={{ current: viewport }}
         onSetView={onSetView}
+        onOrbit={vi.fn()}
         onResetView={onResetView}
       />,
     );
@@ -126,7 +132,7 @@ describe("view cube", () => {
       document.querySelectorAll('[data-ink-view-cube-hotspot="face"][aria-hidden="true"]'),
     ).toHaveLength(5);
 
-    // Hovering the cube shows Home beside it.
+    // Home waits beside the cube, dimmed until the pointer is near.
     const home = view.getByRole("button", { name: "Home view" });
     await expect.poll(() => getComputedStyle(home.element()).opacity).toBe("1");
     await home.click();
@@ -167,6 +173,7 @@ describe("view cube", () => {
         <InkViewCube
           viewportRef={{ current: viewport }}
           onSetView={vi.fn()}
+          onOrbit={vi.fn()}
           onResetView={vi.fn()}
         />
       </>,
@@ -216,6 +223,7 @@ describe("view cube", () => {
         <InkViewCube
           viewportRef={{ current: viewport }}
           onSetView={vi.fn()}
+          onOrbit={vi.fn()}
           onResetView={vi.fn()}
         />
       </>,
@@ -255,6 +263,255 @@ describe("view cube", () => {
   });
 });
 
+describe("dragging the view cube", () => {
+  /** The cube over a full-window stage, worked with the real mouse. */
+  async function openCube() {
+    await page.viewport(1000, 700);
+    const { viewport } = fakeViewport({ yaw: -55, pitch: 30, eye: [170, -245, 150] });
+    const viewportRef = { current: viewport };
+    const orbit = vi.fn();
+    const endDrag = vi.fn();
+    Object.assign(viewport.player, { orbit, endDrag });
+    const onSetView = vi.fn();
+    const onOrbit = vi.fn();
+    const onResetView = vi.fn();
+    const view = await render(
+      <>
+        <div data-testid="stage" style={{ position: "fixed", inset: 0 }} />
+        <InkViewCube
+          viewportRef={viewportRef}
+          onSetView={onSetView}
+          onOrbit={onOrbit}
+          onResetView={onResetView}
+        />
+      </>,
+    );
+    const body = document.querySelector<HTMLElement>("[data-ink-view-cube-body]")!;
+    await expect.poll(() => body.dataset.yaw).toBe("-55.000");
+    const front = view.getByRole("button", { name: "Front view" });
+    const box = front.element().getBoundingClientRect();
+    const at = {
+      x: Math.round(box.left + box.width / 2),
+      // Off the middle: Chrome misses the face on the line where the cube's own plane crosses it.
+      y: Math.round(box.top + box.height / 2) - 4,
+    };
+    /** Moves the mouse to `(dx, dy)` from its start on Front. */
+    const move = (dx: number, dy: number) =>
+      view.getByTestId("stage").hover({ position: { x: at.x + dx, y: at.y + dy }, force: true });
+    const drags = () => document.querySelectorAll("[data-ink-view-cube] [data-dragging]").length;
+    /** Another pointer's event over Front, as a second hand on the screen makes it. */
+    const touch = (type: string, x: number) =>
+      front.element().dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          isPrimary: true,
+          pointerType: "touch",
+          pointerId: 77,
+          button: type === "pointermove" ? -1 : 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY: at.y,
+        }),
+      );
+    return {
+      view,
+      viewportRef,
+      touch,
+      onSetView,
+      onOrbit,
+      onResetView,
+      orbit,
+      endDrag,
+      front,
+      move,
+      drags,
+      [Symbol.asyncDispose]: async () => {
+        await commands.pointerUp();
+        await view[Symbol.asyncDispose]();
+      },
+    };
+  }
+
+  it("orbits by the pointer's whole travel, off the cube too, and its release picks no view", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    expect(document.querySelectorAll("[data-hovered]").length).toBeGreaterThan(0);
+    await commands.pointerDown();
+    await cube.move(6, 2);
+    await expect.poll(cube.drags).toBe(1);
+    expect(document.querySelectorAll("[data-hovered]")).toHaveLength(0);
+    expect(getComputedStyle(cube.front.element()).cursor).toBe("grabbing");
+    await cube.move(-150, 90);
+    await cube.move(3, 1);
+    expect(cube.orbit.mock.calls).toEqual([
+      [6, 2],
+      [-156, 88],
+      [153, -89],
+    ]);
+    expect(cube.onOrbit).toHaveBeenCalledTimes(3);
+    expect(cube.endDrag).not.toHaveBeenCalled();
+    // Let go over the face it began on, where the browser still sends a click.
+    await commands.pointerUp();
+    await expect.poll(cube.drags).toBe(0);
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    expect(cube.onSetView).not.toHaveBeenCalled();
+
+    // The drag spent, moving turns nothing, and the keyboard and the next click pick as ever.
+    await cube.move(20, 20);
+    expect(cube.orbit).toHaveBeenCalledTimes(3);
+    (cube.front.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(cube.onSetView.mock.calls).toEqual([["front"]]);
+    await cube.front.click();
+    expect(cube.onSetView).toHaveBeenCalledTimes(2);
+  });
+
+  it("orbits when its first move already left the cube, and is over once let go out there", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(-100, 75);
+    expect(cube.orbit.mock.calls).toEqual([[-100, 75]]);
+    await commands.pointerUp();
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    // Back over the cube with nothing held.
+    await cube.move(0, 0);
+    await cube.move(8, 8);
+    expect(cube.orbit).toHaveBeenCalledOnce();
+    await expect.poll(cube.drags).toBe(0);
+    expect(cube.onSetView).not.toHaveBeenCalled();
+  });
+
+  it("picks nothing when a fast drag comes straight back to the face it began on", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(-100, 75);
+    await cube.move(0, 0);
+    await commands.pointerUp();
+    expect(cube.orbit.mock.calls).toEqual([
+      [-100, 75],
+      [100, -75],
+    ]);
+    expect(cube.onSetView).not.toHaveBeenCalled();
+  });
+
+  it("keeps a drag with the pointer that began it", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(10, 0);
+    cube.touch("pointerdown", 900);
+    cube.touch("pointermove", 960);
+    cube.touch("pointerup", 960);
+    expect(cube.endDrag).not.toHaveBeenCalled();
+    await cube.move(30, 0);
+    expect(cube.orbit.mock.calls).toEqual([
+      [10, 0],
+      [20, 0],
+    ]);
+    await commands.pointerUp();
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    expect(cube.onSetView).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the player it grabbed when another takes its place, and never turns the new one", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(10, 0);
+    const next = { orbit: vi.fn(), endDrag: vi.fn() };
+    const { viewport } = fakeViewport({ yaw: -55, pitch: 30, eye: [170, -245, 150] });
+    Object.assign(viewport.player, next);
+    cube.viewportRef.current = viewport;
+    await cube.move(30, 0);
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    await expect.poll(cube.drags).toBe(0);
+    await cube.move(0, 0);
+    await commands.pointerUp();
+    expect(cube.orbit).toHaveBeenCalledOnce();
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    expect(next.orbit).not.toHaveBeenCalled();
+    expect(next.endDrag).not.toHaveBeenCalled();
+    expect(cube.onSetView).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the player when the cube leaves the stage mid-drag", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(10, 0);
+    await cube.view.rerender(<div data-testid="stage" style={{ position: "fixed", inset: 0 }} />);
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    await cube.move(40, 0);
+    await commands.pointerUp();
+    expect(cube.orbit).toHaveBeenCalledOnce();
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+  });
+
+  it("still picks a view when a click jitters, and never orbits from Home or a missed release", async () => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(2, 2);
+    await commands.pointerUp();
+    expect(cube.onSetView.mock.calls).toEqual([["front"]]);
+    expect(cube.orbit).not.toHaveBeenCalled();
+    expect(cube.endDrag).not.toHaveBeenCalled();
+
+    // A right-button drag is not the cube's.
+    await commands.pointerDown("right");
+    await cube.move(12, 12);
+    await commands.pointerUp("right");
+    // A press whose release a context menu swallowed does not orbit on the pointer's return.
+    const target = cube.front.element();
+    const send = (type: string, buttons: number, x: number) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          isPrimary: true,
+          pointerId: 1,
+          button: type === "pointerdown" ? 0 : -1,
+          buttons,
+          clientX: x,
+          clientY: 100,
+        }),
+      );
+    send("pointerdown", 1, 900);
+    send("pointermove", 0, 930);
+    send("pointermove", 1, 960);
+    expect(cube.orbit).not.toHaveBeenCalled();
+
+    await page.getByRole("button", { name: "Home view" }).hover();
+    await commands.pointerDown();
+    await cube.move(0, 0);
+    await commands.pointerUp();
+    expect(cube.orbit).not.toHaveBeenCalled();
+  });
+
+  it.each(["pointercancel", "lostpointercapture"])("ends the drag on %s", async (ending) => {
+    await using cube = await openCube();
+    await cube.move(0, 0);
+    await commands.pointerDown();
+    await cube.move(10, 0);
+    await expect.poll(cube.drags).toBe(1);
+    const dragged = document.querySelector("[data-ink-view-cube] [data-dragging]")!;
+    const end = (target: Element, pointerId: number) =>
+      target.dispatchEvent(new PointerEvent(ending, { bubbles: true, pointerId }));
+    // Another finger's end is not this drag's.
+    end(dragged, 99);
+    expect(cube.endDrag).not.toHaveBeenCalled();
+    end(dragged, 1);
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    await expect.poll(cube.drags).toBe(0);
+    await cube.move(40, 0);
+    await commands.pointerUp();
+    expect(cube.orbit.mock.calls).toEqual([[10, 0]]);
+    expect(cube.endDrag).toHaveBeenCalledOnce();
+    expect(cube.onSetView).not.toHaveBeenCalled();
+  });
+});
+
 describe("section cut", () => {
   it("cuts on the mid-plane, slides, flips, and clears on close or a model switch", async () => {
     await page.viewport(1000, 700);
@@ -281,7 +538,7 @@ describe("section cut", () => {
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, 1, 0] });
     await expect.element(view.getByText("162 mm")).toBeVisible();
 
-    await view.getByRole("button", { name: "Flip section" }).click();
+    await view.getByRole("button", { name: "Flip", exact: true }).click();
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, -1, 0] });
 
     await view.getByRole("button", { name: "Reset section cut" }).click();

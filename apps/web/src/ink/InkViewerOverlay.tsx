@@ -31,19 +31,16 @@ import { useActiveInkProject } from "./useActiveInkProject";
 import { stageBackdropColor } from "./workshopBotArt";
 import { InkPartPointer, useStageBot, type StageBot } from "./viewer/InkPartPointer";
 import { resolvePart } from "./inkStageFocus";
-import {
-  engineBundleKey,
-  readViewportCameraPose,
-  type CameraPosePayload,
-  type InkStageRefs,
-} from "./viewer/types";
+import { engineBundleKey, readViewportCameraPose, type InkStageRefs } from "./viewer/types";
 import { playerFrame } from "./viewer/viewportPlayer";
 import { cameraPoseMoved } from "./inkMarkup.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkStageRecoveryBanner } from "./viewer/InkStageRecoveryBanner";
 import { engineModelName } from "./viewer/stageActions";
 import { INK_STAGE_X, useInkStageFraming } from "./viewer/stageFrame";
+import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkModeHud } from "./viewer/InkModeHud";
+import { partTrips, type PartTrip } from "./viewer/partTrips";
 import {
   syncPartOverrides,
   useInkAvailableStudiesSync,
@@ -140,20 +137,6 @@ export function InkStageWorldSession({
 
 /** How often a part's flight is checked for having come to rest. */
 const CAMERA_SETTLE_MS = 120;
-
-/**
- * The view a part's detail flew away from, kept while the detail steps through placements or the
- * model rebuilds under it, and where that flight came to rest. Closing the detail flies back,
- * unless the person moved the camera since: the close-up only reads with the rest ghosted.
- */
-interface PartTrip {
-  readonly home: CameraPosePayload;
-  /** The model the home view belongs to; a rebuild keeps it, another model drops the trip. */
-  readonly model: string | null;
-  landed: CameraPosePayload | null;
-  timer: number;
-}
-const partTrips = new WeakMap<InkStageRefs, PartTrip>();
 
 function openModelFile(): string | null {
   const state = useInkViewerStore.getState().engineState;
@@ -522,10 +505,19 @@ function InkStageWorldActive({
           threadId={threadId}
         />
       ) : null}
+      {markupOnStage && !markupActive ? (
+        <InkCanvasMenu
+          viewportRef={refs.viewportRef}
+          canvasRef={canvasRef}
+          environmentId={session.environmentId}
+          threadId={threadId}
+        />
+      ) : null}
       {markupOnStage && !markupActive && !errorShown ? (
         <InkViewCube
           viewportRef={refs.viewportRef}
           onSetView={stageActions.setView}
+          onOrbit={stageActions.noteOrbit}
           onResetView={stageActions.resetView}
         />
       ) : null}

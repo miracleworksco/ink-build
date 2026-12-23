@@ -84,6 +84,11 @@ export declare class SceneState {
      * Cached per scene and restores the state's transforms cleanly after sampling.
      */
     sweptBounds(): [V3, V3];
+    /** `sweptBounds`, and wherever the overrides (an explosion, a posed joint) draw a part past them. */
+    drawnBounds(): [V3, V3];
+    private growByInstances;
+    /** `growByInstances` at nine moments of the playback, the state's transforms put back after. */
+    private growBySweep;
     /**
      * Per instance, 1 where its body's shape changes with time (`deforming_bodies`, the windows of
      * `moving_parts`); null where the bundle cannot say (an older one with moment words), so no

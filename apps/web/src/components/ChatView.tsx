@@ -3365,19 +3365,13 @@ export default function ChatView(props: ChatViewProps) {
   useLayoutEffect(() => {
     if (!hasInkStage) return;
     const viewer = useInkViewerStore.getState();
-    if (!inkStageMinimized && viewer.waitingForDesign === null) return;
-    if (
-      requestId ||
-      isThreadFindActive ||
-      (viewer.waitingForDesign !== null && viewer.waitingForDesign !== routeThreadKey)
-    ) {
+    const waitingElsewhere =
+      viewer.waitingForDesign !== null && viewer.waitingForDesign !== routeThreadKey;
+    // Answering or searching in chat still leads to the first model, so only an open stage closes.
+    if (waitingElsewhere || (inkStageMinimized && (requestId || isThreadFindActive))) {
       viewer.setOpen(false);
     }
   }, [hasInkStage, requestId, isThreadFindActive, routeThreadKey, inkStageMinimized]);
-  const keepReadingChat = () => {
-    const viewer = useInkViewerStore.getState();
-    if (hasInkStage && viewer.waitingForDesign !== null) viewer.setOpen(false);
-  };
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4206,7 +4200,6 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      onInputCapture={keepReadingChat}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
         INK_UI_FEATURES.stageBackdrop ? "bg-transparent" : "bg-background",
@@ -4328,9 +4321,6 @@ export default function ChatView(props: ChatViewProps) {
             />
             <div
               {...conversationArea}
-              onPointerDownCapture={keepReadingChat}
-              onWheelCapture={keepReadingChat}
-              onFocusCapture={keepReadingChat}
               inert={inkStageMinimized}
               data-ink-chat-shade={inkStageMinimized ? "closed" : "open"}
               className="relative flex min-h-0 flex-1 flex-col bg-background"

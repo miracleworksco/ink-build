@@ -185,6 +185,17 @@ describe("parseRequirementsReport", () => {
 const { makeTempDir, cleanup } = createTempDirTracker("ink-require-");
 afterEach(cleanup);
 
+/** `ink interfere` over a motion with one clash, as it prints it. */
+const MOTION_CLASH = {
+  verdict: "failed",
+  verification_scope: { instances: 2, target: null, t_span: [0, 1] },
+  sources: "fp-4",
+  pairs: [
+    { status: "holds", pair: ["shuttle", "rail"] },
+    { status: "fails", depth: 0.31, t: 0.5, pair: ["shuttle", "obstacle"] },
+  ],
+};
+
 function setup(
   stdout = fixture("build-order.json"),
   code = 3,
@@ -280,23 +291,10 @@ describe("makeRequirementsBridge", () => {
   });
 
   it("runs no file check on a preview of other values, and drops one a preview began during", async () => {
-    const sweep = {
-      command: "poses",
-      sweep: { mode: "assembly_motion", t_span: [0, 1], steps: 36 },
-      problems: [],
-      status: "clash",
-      passed: false,
-      n_poses: 36,
-      n_clashes: 1,
-      uncertified_intervals: 0,
-      worst_pair: ["shuttle", "obstacle"],
-      worst_param: 0.5,
-      samples: [{ n_clashes: 1, param: 0.5, worst_pair: ["shuttle", "obstacle"] }],
-    };
-    const { ctx, calls, runCli } = setup(JSON.stringify(sweep), 1);
+    const { ctx, calls, runCli } = setup(JSON.stringify(MOTION_CLASH), 3);
     const scene = { ...ctx, target: "root", timeSpan: [0, 1] as const, previewing: null };
     const bridge = makeRequirementsBridge({ runCli });
-    // The wall previewed at 6: `ink verify` would clear the file's wall of 4 instead.
+    // The wall previewed at 6: `ink interfere` would clear the file's wall of 4 instead.
     const previewed = { ...scene, previewing: JSON.stringify([{ wall: 6 }, null, null]) };
     for (const kind of ["motion", "require"] as const) {
       const refused = await bridge.run(previewed, async () => previewed, kind);
@@ -310,20 +308,7 @@ describe("makeRequirementsBridge", () => {
   });
 
   it("checks the displayed target's motion separately from requirements and rejects a superseded sweep", async () => {
-    const sweep = {
-      command: "poses",
-      sweep: { mode: "assembly_motion", t_span: [0, 1], steps: 36 },
-      problems: [],
-      status: "clash",
-      passed: false,
-      n_poses: 36,
-      n_clashes: 1,
-      uncertified_intervals: 0,
-      worst_pair: ["shuttle", "obstacle"],
-      worst_param: 0.5,
-      samples: [{ n_clashes: 1, param: 0.5, worst_pair: ["shuttle", "obstacle"] }],
-    };
-    const { ctx, calls, runCli } = setup(JSON.stringify(sweep), 1);
+    const { ctx, calls, runCli } = setup(JSON.stringify(MOTION_CLASH), 3);
     const scene = { ...ctx, target: "root", timeSpan: [0, 1] as const };
     const bridge = makeRequirementsBridge({ runCli });
     const motion = bridge.run(scene, async () => scene, "motion");
@@ -333,82 +318,44 @@ describe("makeRequirementsBridge", () => {
       body: {
         scene: { target: "root" },
         report: {
-          status: "clash",
+          verdict: "failed",
           span: [0, 1],
-          poses: 36,
-          clashes: 1,
           pair: ["shuttle", "obstacle"],
+          time: 0.5,
         },
       },
     });
     expect((await requirements).status).toBe(422);
     expect(calls.map((c) => c.args)).toContainEqual([
-      "verify",
-      "poses",
-      ctx.fileAbs,
+      "interfere",
+      "--timeout",
+      "150",
       "--target",
       "root",
       "--t-span",
       "0:1",
-      "--json",
+      "--",
+      ctx.fileAbs,
     ]);
-    // A between-pose collision can be unrelated to the closest pair at a sampled pose.
-    const between = setup(
-      JSON.stringify({
-        ...sweep,
-        samples: [{ n_clashes: 0, param: 0.5, worst_pair: sweep.worst_pair }],
-      }),
-      1,
-    );
-    const answer = await makeRequirementsBridge({ runCli: between.runCli }).run(
-      scene,
-      async () => scene,
-      "motion",
-    );
-    expect(answer.body).toMatchObject({ report: { status: "clash", pair: null, time: null } });
     const stale = await bridge.run(scene, async () => ({ ...scene, bundleRevision: 5 }), "motion");
     expect(stale.status).toBe(409);
   });
 
-  it("never certifies a sampled, incomplete, or contradictory motion answer", async () => {
-    const sweep = {
-      command: "poses",
-      sweep: { mode: "assembly_motion", t_span: [0, 1], steps: 36 },
-      problems: [],
-      status: "certified",
-      passed: true,
-      n_poses: 36,
-      n_clashes: 0,
-      samples: Array.from({ length: 36 }, (_, i) => ({
-        pose_index: i,
-        param: i / 35,
-        n_clashes: 0,
-        between_pose_certified: i === 0 ? null : true,
-      })),
-      uncertified_intervals: 0,
-    };
-    for (const [change, status] of [
-      [{}, "certified"],
-      [{ status: "sampled" }, "sampled"],
-      [{ status: "failed" }, "failed"],
-      [{ status: "uncertified" }, "uncertified"],
-      [{ n_poses: 20 }, "unverified"],
-      [{ samples: sweep.samples.slice(1) }, "unverified"],
-      [
-        { samples: sweep.samples.map((s) => ({ ...s, between_pose_certified: false })) },
-        "unverified",
-      ],
-      [{ uncertified_intervals: 1 }, "unverified"],
-      [{ n_clashes: 1 }, "clash"],
+  it("passes on interfere's verdict as it is, and takes nothing else for one", async () => {
+    const passed = { ...MOTION_CLASH, verdict: "passed", pairs: [] };
+    const cut = { ...MOTION_CLASH, verdict: "incomplete" };
+    for (const [answered, expected] of [
+      [passed, { status: 200, body: { report: { verdict: "passed", pair: null, time: null } } }],
+      [cut, { status: 200, body: { report: { verdict: "incomplete", pair: null } } }],
+      [{ ...passed, verdict: "error" }, { status: 422 }],
+      [{ ...passed, verification_scope: { at_time: 0 } }, { status: 422 }],
+      [{ ...passed, sources: "fp-5" }, { status: 409 }],
+      [{ ...passed, verification_scope: { t_span: [0, 2] } }, { status: 409 }],
     ] as const) {
-      const { ctx, runCli } = setup(JSON.stringify({ ...sweep, ...change }), 0);
+      const { ctx, runCli } = setup(JSON.stringify(answered), 0);
       const scene = { ...ctx, timeSpan: [0, 1] as const };
-      const answer = await makeRequirementsBridge({ runCli }).run(
-        scene,
-        async () => scene,
-        "motion",
-      );
-      expect(answer.body).toMatchObject({ report: { status } });
+      const bridge = makeRequirementsBridge({ runCli });
+      expect(await bridge.run(scene, async () => scene, "motion")).toMatchObject(expected);
     }
   });
 

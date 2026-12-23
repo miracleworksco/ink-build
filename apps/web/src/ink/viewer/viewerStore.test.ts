@@ -153,6 +153,26 @@ describe("viewer store scene clearing", () => {
   });
 });
 
+it("puts posed joints back for the next bot, as it does the rest of an inspection", () => {
+  useInkViewerStore.setState({
+    jointValues: { lift: 5 },
+    jointSpins: { wheel: true },
+    measured: {
+      points: [
+        [0, 0, 0],
+        [1, 0, 0],
+      ],
+      anchors: [null, null],
+    },
+  });
+  useInkViewerStore.getState().clearInspection();
+  expect(useInkViewerStore.getState()).toMatchObject({
+    jointValues: {},
+    jointSpins: {},
+    measured: null,
+  });
+});
+
 describe("viewer store requirements", () => {
   it("forgets an answer once the model, revision, source or instance changes", () => {
     const store = useInkViewerStore.getState();
@@ -308,7 +328,11 @@ describe("viewer store geometry drags", () => {
     // A stale reading would be the file's wall on the preview's shape.
     store().setEngineState({ ...LIMESTONE_BUILT, mass, params: { wall: 6 }, showsFile: false });
     expect(store().displayMass).toBeNull();
-    store().setEngineState({ ...LIMESTONE_BUILT, mass, shownSweep: { name: "wall", lo: 2, hi: 8, t: 0 } });
+    store().setEngineState({
+      ...LIMESTONE_BUILT,
+      mass,
+      shownSweep: { name: "wall", lo: 2, hi: 8, t: 0 },
+    });
     expect(store().displayMass).toBeNull();
     store().clearScene();
   });

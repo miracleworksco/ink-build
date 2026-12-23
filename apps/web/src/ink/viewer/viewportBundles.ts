@@ -142,7 +142,7 @@ function instancePlacement(manifest: SceneManifest, index: number): string | nul
 
 type CarriedInspection = Pick<
   ReturnType<typeof useInkViewerStore.getState>,
-  "hidden" | "selectedParts" | "measurePoints" | "measureAnchors"
+  "hidden" | "selectedParts" | "measurePoints" | "measureAnchors" | "measured"
 >;
 
 /**
@@ -180,21 +180,29 @@ function remapInspection(
           return [sel.point ? { ...sel, point: null } : sel];
         })
       : state.selectedParts;
-  const anchorsNext = state.measureAnchors.map((anchor) => (anchor == null ? null : remap(anchor)));
-  const anchorLost = state.measureAnchors.some((anchor, i) => {
-    if (anchor == null) return false;
-    const next = anchorsNext[i];
-    return next == null || moved(anchor, next);
-  });
+  /** The anchors' instances now, or null where a measured part is gone or moved. */
+  const follow = (anchors: readonly (number | null)[]) => {
+    const next = anchors.map((anchor) => (anchor == null ? null : remap(anchor)));
+    const lost = anchors.some((anchor, i) => {
+      if (anchor == null) return false;
+      const to = next[i];
+      return to == null || moved(anchor, to);
+    });
+    return lost ? null : same(next, anchors) ? anchors : next;
+  };
+  const anchors = follow(state.measureAnchors);
+  const measured = state.measured && follow(state.measured.anchors);
   return {
     hidden: same(hiddenNext, state.hidden) ? state.hidden : hiddenNext,
     selectedParts: same(selectedNext, state.selectedParts) ? state.selectedParts : selectedNext,
-    measurePoints: anchorLost ? CLEARED_MEASURE.measurePoints : state.measurePoints,
-    measureAnchors: anchorLost
-      ? CLEARED_MEASURE.measureAnchors
-      : same(anchorsNext, state.measureAnchors)
-        ? state.measureAnchors
-        : anchorsNext,
+    measurePoints: anchors ? state.measurePoints : CLEARED_MEASURE.measurePoints,
+    measureAnchors: anchors ?? CLEARED_MEASURE.measureAnchors,
+    measured:
+      state.measured && measured
+        ? measured === state.measured.anchors
+          ? state.measured
+          : { ...state.measured, anchors: measured }
+        : null,
   };
 }
 
@@ -359,7 +367,8 @@ export function createBundleLoader({
         next.hidden !== prior.hidden ||
         next.selectedParts !== prior.selectedParts ||
         next.measurePoints !== prior.measurePoints ||
-        next.measureAnchors !== prior.measureAnchors
+        next.measureAnchors !== prior.measureAnchors ||
+        next.measured !== prior.measured
       ) {
         useInkViewerStore.setState(next);
       }

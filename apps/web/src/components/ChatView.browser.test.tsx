@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   NodeId,
   ProviderSessionId,
@@ -304,6 +304,28 @@ it("reveals an approval over the design so the user can respond in the conversat
   } finally {
     viewer.setOpen(viewer.open);
   }
+});
+
+it("opens the first model even after the user clicked, scrolled and typed in chat", async () => {
+  const thread = threadWithHistory("first-model", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _viewer = restoreViewer();
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  useInkViewerStore.setState({ open: false, sceneVisible: false, waitingForDesign: threadKey });
+
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await answer.click();
+  answer.element().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("about an inch long");
+  expect(useInkViewerStore.getState().waitingForDesign).toBe(threadKey);
+
+  useInkViewerStore.getState().setSceneVisible(true);
+  await expect
+    .poll(() => document.querySelector("[data-ink-chat-shade]")?.getAttribute("data-ink-chat-shade"))
+    .toBe("closed");
 });
 
 it("New bot opens chat and focuses both a fresh draft and the same empty draft", async () => {

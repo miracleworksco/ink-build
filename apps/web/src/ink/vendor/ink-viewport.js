@@ -1,5 +1,5 @@
 /* oxlint-disable */
-/* Synced from ink/viewport/web (INKB v3, INKD v2, src 5215582962db) via scripts/sync-ink-viewport.mjs */
+/* Synced from ink/viewport/web (INKB v3, INKD v2, src f79aba6b7cb8) via scripts/sync-ink-viewport.mjs */
 // ../viewport/web/src/bundle.ts
 function magicOf(buffer) {
 	const b = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
@@ -1339,24 +1339,38 @@ var SceneState = class {
 			m.hi[1],
 			m.hi[2]
 		];
-		const span = this.motionSpan;
-		if (span) {
-			const savedBaseXf = this.baseXf.slice();
-			const savedShown = this.shown.slice();
-			const savedTime = this.placedAt;
-			const samples = 9;
-			for (let s = 0; s < samples; s++) {
-				const t = span[0] + (span[1] - span[0]) * s / 8;
-				this.setTime(t);
-				for (let i = 0; i < m.instances.length; i++) growByCorners(this.baseXf, i * 12, m.bodies[this.shown[m.instances[i].body]], lo, hi);
-			}
-			this.baseXf.set(savedBaseXf);
-			this.shown.set(savedShown);
-			this.placedAt = savedTime;
-			this.rebuildInstances();
-		}
+		if (this.motionSpan) this.growBySweep(this.baseXf, lo, hi);
 		this.sweptBoundsCache = [lo, hi];
 		return this.sweptBoundsCache;
+	}
+	/** `sweptBounds`, and wherever the overrides (an explosion, a posed joint) draw a part past them. */
+	drawnBounds() {
+		const [lo, hi] = this.sweptBounds().map((v) => [...v]);
+		if (this.hasTransformOverrides()) {
+			if (this.motionSpan) this.growBySweep(this.xf, lo, hi);
+			else this.growByInstances(this.xf, lo, hi);
+		}
+		return [lo, hi];
+	}
+	growByInstances(xf, lo, hi) {
+		const m = this.bundle.manifest;
+		for (let i = 0; i < m.instances.length; i++) growByCorners(xf, i * 12, m.bodies[this.shown[m.instances[i].body]], lo, hi);
+	}
+	/** `growByInstances` at nine moments of the playback, the state's transforms put back after. */
+	growBySweep(xf, lo, hi) {
+		const [t0, t1] = this.motionSpan;
+		const savedBaseXf = this.baseXf.slice();
+		const savedShown = this.shown.slice();
+		const savedTime = this.placedAt;
+		const samples = 9;
+		for (let s = 0; s < samples; s++) {
+			this.setTime(t0 + (t1 - t0) * s / 8);
+			this.growByInstances(xf, lo, hi);
+		}
+		this.baseXf.set(savedBaseXf);
+		this.shown.set(savedShown);
+		this.placedAt = savedTime;
+		this.rebuildInstances();
 	}
 	/**
 	* Per instance, 1 where its body's shape changes with time (`deforming_bodies`, the windows of
@@ -9203,7 +9217,7 @@ var PlayerCamera = class extends Renderer {
 	fitView(home = false, animate = true, view) {
 		if (!this.state) return;
 		const [yaw, pitch] = view ? this.presetAngles(view) : home ? VIEW_PRESETS.iso : [this.pose.yaw, this.pose.pitch];
-		const [lo, hi] = this.state.sweptBounds();
+		const [lo, hi] = this.state.drawnBounds();
 		const fitted = fitPose(lo, hi, this.aspect(), yaw, pitch, this.fitInsets);
 		this.flyTo({
 			...fitted.pose,
@@ -10594,6 +10608,16 @@ var WebGpuPlayer = class WebGpuPlayer extends PlayerScene {
 		return !this.stale(gen) && this.pickEpoch === epoch;
 	}
 	/**
+	* Waits for the frame being drawn, for a click on what it shows: false where the view or the scene
+	* changed meanwhile. A model playing under a still camera is clicked as any other.
+	*/
+	async finishClickedFrame() {
+		if (this.fly || this.zoomLeft) return false;
+		const { pose, generation } = this;
+		await this.notInFlight();
+		return !this.stale(generation) && this.pose === pose;
+	}
+	/**
 	* Which pixels would pick this occurrence, without changing selection. Sample up to 64
 	* canvas-relative CSS rows in the resting view. A tile or proxy needs an exact row trace.
 	* Null for a busy or stale picture. Only known hits contribute to the intervals.
@@ -10770,14 +10794,18 @@ var WebGpuPlayer = class WebGpuPlayer extends PlayerScene {
 			rowBackup?.destroy();
 		}
 	}
+	/**
+	* The part shown at a point of the page, selected: null over empty space, 'busy' where the picture
+	* could not be read (it is moving, unfinished, or another pick has it), which says nothing of either.
+	*/
 	async pick(clientX, clientY) {
-		if (this.inFlight && !await this.finishRestFrame()) return null;
-		if (!this.state || !this.gbuf || !this.veilBuf || this.renderW === 0 || this.pickPending || this.inFlight || this.destroyed) return null;
+		if (this.inFlight && !await this.finishClickedFrame()) return "busy";
+		if (!this.state || !this.gbuf || !this.veilBuf || this.renderW === 0 || this.pickPending || this.inFlight || this.destroyed) return "busy";
 		this.pickPending = true;
 		try {
 			const rect = this.canvas.getBoundingClientRect();
 			const hit = await this.readPicture((clientX - rect.left) / Math.max(rect.width, 1), (clientY - rect.top) / Math.max(rect.height, 1), true);
-			if (!hit || !this.state) return null;
+			if (!hit || !this.state) return "busy";
 			if (hit.inst < 0) {
 				this.selectInstances([]);
 				return null;
@@ -10786,7 +10814,7 @@ var WebGpuPlayer = class WebGpuPlayer extends PlayerScene {
 			const hitInstMeta = hit.state.bundle.manifest.instances[hit.inst];
 			if (this.state !== hit.state) {
 				const hitPath = hitInstMeta?.path;
-				if (!hitPath) return null;
+				if (!hitPath) return "busy";
 				const remapped = this.state.bundle.manifest.instances.findIndex((i) => i.path === hitPath);
 				if (remapped < 0) {
 					this.selectInstances([]);
@@ -11099,17 +11127,18 @@ async function createViewport(canvas, options = {}) {
 	const onPointerUp = async (e) => {
 		if (endDrag(e) && !moved && e.button === 0) {
 			const hit = await player.pick(e.clientX, e.clientY);
-			if (alive) options.onPick?.(hit);
+			if (alive && hit !== "busy") options.onPick?.(hit);
 		}
 	};
 	const onPointerCancel = (e) => {
 		endDrag(e);
 	};
 	const onContextMenu = (e) => e.preventDefault();
+	let scrollPans = false;
 	const onWheel = (e) => {
 		e.preventDefault();
 		if (e.ctrlKey && pinchScale !== null) return;
-		if (e.shiftKey && !e.ctrlKey) player.pan(...wheelPan(e));
+		if ((e.shiftKey || scrollPans && e.deltaMode === 0) && !e.ctrlKey) player.pan(...wheelPan(e));
 		else player.zoom(wheelNotches(e), e.clientX, e.clientY);
 	};
 	let pinchScale = null;
@@ -11324,6 +11353,9 @@ async function createViewport(canvas, options = {}) {
 		},
 		pick(clientX, clientY) {
 			return player.pick(clientX, clientY);
+		},
+		setScrollPans(enabled) {
+			scrollPans = enabled;
 		},
 		async captureSnapshot(snapshotOptions) {
 			const onlyList = (snapshotOptions?.only ?? []).map((s) => s.trim()).filter(Boolean);

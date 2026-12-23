@@ -17,7 +17,6 @@ import {
 } from "./inkUtil.ts";
 import {
   PREVIEWING_ANSWER,
-  verifyCommand,
   VERIFY_TIMEOUT_MS,
   type EngineRequest,
   type OverlayContext,
@@ -34,6 +33,8 @@ const REQUIRE_TIMEOUT_MS = 120_000;
 const SOURCE_CHECK_TIMEOUT_MS = 15_000;
 /** `ink require --timeout`: searches stop here and answer `stopped`, well before the kill above. */
 const REQUIRE_SEARCH_TIMEOUT_S = 100;
+/** Under `VERIFY_TIMEOUT_MS`, so a long motion answers what it found rather than nothing. */
+const MOTION_SEARCH_TIMEOUT_S = 150;
 /**
  * Older engines omit `sourceFingerprint` and poll watched files every 100 ms. Waiting past two
  * poll ticks when a reached file was touched right before Run lets the engine notice the edit.
@@ -207,66 +208,21 @@ export function parseRequirementsReport(json: unknown): InkRequirementsReport | 
   };
 }
 
-function parseMotionReport(json: Record<string, unknown> | null, code: number | null) {
-  if (
-    json?.command !== "poses" ||
-    (code !== 0 && code !== 1) ||
-    !isRecord(json.sweep) ||
-    json.sweep.mode !== "assembly_motion"
-  )
-    return null;
-  const range = span(json.sweep.t_span);
-  const poses = finite(json.n_poses);
-  const clashes = finite(json.n_clashes);
-  const uncertain = finite(json.uncertified_intervals);
-  if (
-    !range ||
-    range[0] >= range[1] ||
-    poses === null ||
-    poses < 2 ||
-    !Number.isSafeInteger(poses) ||
-    clashes === null ||
-    clashes < 0 ||
-    !Number.isSafeInteger(clashes)
-  )
-    return null;
-  // A clash between poses need not involve the closest pair at any sampled pose.
-  const samples: unknown[] = Array.isArray(json.samples) ? json.samples : [];
-  const hit = samples.find(
-    (sample): sample is Record<string, unknown> =>
-      isRecord(sample) && (finite(sample.n_clashes) ?? 0) > 0,
-  );
-  const certified =
-    samples.length === poses &&
-    samples.every(
-      (sample, i) =>
-        isRecord(sample) &&
-        sample.pose_index === i &&
-        sample.n_clashes === 0 &&
-        (i === 0 || sample.between_pose_certified === true),
-    ) &&
-    code === 0 &&
-    json.passed === true &&
-    json.status === "certified" &&
-    uncertain === 0 &&
-    poses === json.sweep.steps &&
-    Array.isArray(json.problems) &&
-    json.problems.length === 0;
-  const pair = strings(hit?.worst_pair);
+/** What `ink interfere` answered over the motion, in its own words, and the first pair it did not pass. */
+function parseMotionReport(json: Record<string, unknown> | null) {
+  const verdict = json?.verdict;
+  if (verdict !== "passed" && verdict !== "failed" && verdict !== "incomplete") return null;
+  const range = isRecord(json?.verification_scope) ? span(json.verification_scope.t_span) : null;
+  if (!range || range[0] >= range[1]) return null;
+  const rows = Array.isArray(json?.pairs) ? json.pairs.filter(isRecord) : [];
+  const wanted = verdict === "failed" ? "fails" : verdict === "incomplete" ? "unknown" : null;
+  const row = rows.find((entry) => entry.status === wanted);
+  const pair = strings(row?.pair);
   return {
-    status:
-      hit || clashes > 0 || json.status === "clash"
-        ? "clash"
-        : certified
-          ? "certified"
-          : json.status === "sampled" || json.status === "failed" || json.status === "uncertified"
-            ? json.status
-            : "unverified",
+    verdict,
     span: range,
-    poses,
-    clashes,
     pair: pair.length === 2 ? pair : null,
-    time: finite(hit?.param),
+    time: finite(row?.t),
   };
 }
 
@@ -432,7 +388,6 @@ export function makeRequirementsBridge(
     };
 
     const motion = kind === "motion";
-    const verifier = motion ? verifyCommand(ctx, effectiveEnv) : null;
     // A case can read additional files. Ask the engine to run it on the
     // open scene so those inputs stay watched after the report arrives.
     const { instanceId, bundleRevision, caseRevision } = ctx;
@@ -449,17 +404,18 @@ export function makeRequirementsBridge(
       if (answer.status !== 200)
         return bridgeFailure(answer.status, cleanCliFailure(stdout, "", null));
       run = { stdout, stderr: "", code: null, timedOut: false };
-    } else if (verifier && ctx.timeSpan) {
+    } else if (motion && ctx.timeSpan) {
       run = await runCli(
-        verifier.cli,
+        ctx.inkCli,
         [
-          ...verifier.prefix,
-          "poses",
-          ctx.fileAbs,
+          "interfere",
+          "--timeout",
+          String(MOTION_SEARCH_TIMEOUT_S),
           ...(ctx.target ? ["--target", ctx.target] : []),
           "--t-span",
           ctx.timeSpan.join(":"),
-          "--json",
+          "--",
+          ctx.fileAbs,
         ],
         { ...cliOptions, timeoutMs: VERIFY_TIMEOUT_MS },
       );
@@ -509,9 +465,7 @@ export function makeRequirementsBridge(
     ) {
       return bridgeFailure(409, STALE_ANSWER);
     }
-    const report = motion
-      ? parseMotionReport(envelope, run.code)
-      : parseRequirementsReport(envelope);
+    const report = motion ? parseMotionReport(envelope) : parseRequirementsReport(envelope);
     if (!report) {
       return bridgeFailure(422, cleanCliFailure(run.stdout, run.stderr, run.code));
     }

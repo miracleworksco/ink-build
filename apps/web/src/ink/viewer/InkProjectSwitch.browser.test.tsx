@@ -3,7 +3,7 @@ import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
@@ -195,6 +195,7 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
         destroy: vi.fn(),
         setStudio: vi.fn(),
         setQuality: vi.fn(),
+        setScrollPans: vi.fn(),
         getResolvedQuality: () => "performance",
         captureSnapshot: vi.fn(),
         clearSimOverlays: vi.fn(),
@@ -1228,6 +1229,9 @@ describe("Ink Build viewer project sessions", () => {
     viewer.setOpen(true);
     viewer.showBuildProgress("arbor");
     expect(useInkViewerStore.getState().open).toBe(false);
+    // Choosing chat cancels the reveal until the next message to the empty project.
+    viewer.setOpen(false);
+    viewer.showBuildProgress("arbor");
     emitState(stream, ARBOR_BUILT);
     await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
     expect(useInkViewerStore.getState().open).toBe(false);
@@ -2110,6 +2114,36 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     }
   });
 
+  it("closes a right-click menu when a rebuild lands under it, before it can act on another part", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    // Revision 5 puts a part ahead of the rest, so index 1 is no longer root/b.
+    await openLimestoneScene((viewport) =>
+      fakeScenes(viewport, { 4: ["root/arm", "root/b"], 5: ["root/new", "root/arm", "root/b"] }),
+    );
+    const viewport = engine.viewports[0]!;
+    Object.assign(viewport, {
+      pick: async () => ({ path: "root/b", instance: 1, point: [0, 0, 0] }),
+    });
+    await act(() => useInkViewerStore.getState().setOpen(true));
+    const canvas = document.querySelector<HTMLCanvasElement>("[data-ink-model-canvas]")!;
+    // (Without the app's styles the canvas is its bare 300 by 150.)
+    await userEvent.click(canvas, { button: "right", position: { x: 150, y: 75 }, force: true });
+    await expect.element(page.getByRole("menuitem", { name: "Hide" })).toBeVisible();
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    await act(async () => {
+      engine.bundles[1]!.resolve(5);
+      await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    });
+    await vi.waitFor(() => expect(page.getByRole("menuitem", { name: "Hide" }).query()).toBeNull());
+    expect(useInkViewerStore.getState()).toMatchObject({
+      canvasMenu: null,
+      hidden: [],
+      isolated: false,
+    });
+  });
+
   it("drops a measurement whose part an edit moved, keeping the rest of the inspection", async () => {
     using _engine = freshEngine();
     await using _screen = await render(stage(LIMESTONE));
@@ -2447,6 +2481,98 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     expect(useInkMarkupStore.getState().strokes).toEqual([]);
     useInkMarkupStore.getState().reset();
   });
+
+  // Escape leaves Drawing but keeps the marks. Commands that wait are held when they run.
+  it.each(["now", "after a rebuild", "after a picture"])(
+    "declines a bot's camera command over unsent marks after Escape, and takes it once they go (%s)",
+    async (when) => {
+      using _engine = freshEngine();
+      await using _screen = await render(
+        <InkStageWorldSession
+          session={LIMESTONE}
+          threadId={ThreadId.make("here")}
+          covered={false}
+          resolvedTheme="light"
+        />,
+      );
+      await openLimestoneScene();
+      const viewport = engine.viewports[0]!;
+      const stream = lastStream();
+      const markup = useInkMarkupStore.getState;
+      const opening = { eye: [100, -100, 80], target: [0, 0, 0] } as const;
+      const revision = when === "after a rebuild" ? 5 : 4;
+      const focus = (id: string) =>
+        emitCamera(stream, {
+          request_id: id,
+          origin: "here",
+          bundle_revision: revision,
+          focus: "root/arm",
+        });
+      const replies = () => posted("/api/ink/command-reply").map((request) => request.body);
+      const picture = Promise.withResolvers<{ pngBase64: string; width: number; height: number }>();
+      vi.mocked(viewport.captureSnapshot).mockReturnValue(picture.promise);
+      using note = vi.spyOn(toastManager, "add");
+
+      if (when === "after a rebuild") {
+        emitState(stream, { ...LIMESTONE_BUILT, bundleRevision: 5 });
+        await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+      } else if (when === "after a picture") {
+        stream.handlers.onMessage({
+          event: "ink",
+          data: JSON.stringify({ type: "snapshot_request", request_id: "picture" }),
+        });
+        await vi.waitFor(() => expect(viewport.captureSnapshot).toHaveBeenCalled());
+      }
+      // A command that waits was sent before there was anything to protect.
+      if (when !== "now") focus("held");
+      expect(replies()).toEqual([]);
+      await act(() => markup().setActive(true));
+      await act(() =>
+        markup().addStroke(
+          {
+            tool: "draw",
+            points: [
+              [0.2, 0.2],
+              [0.4, 0.4],
+            ],
+          },
+          opening,
+        ),
+      );
+      await userEvent.keyboard("{Escape}");
+      expect(markup().active).toBe(false);
+      if (when === "now") focus("held");
+      engine.bundles[1]?.resolve(5);
+      picture.resolve({ pngBase64: "YQ==", width: 1, height: 1 });
+      await vi.waitFor(() =>
+        expect(replies()).toEqual([
+          { kind: "declined", request_id: "held", bundle_revision: revision },
+        ]),
+      );
+      // An unlabelled pose, as another client's look at a check sends, is held the same way.
+      emitCamera(stream, { pose: { eye: [9, 9, 9], target: [1, 2, 3] } });
+
+      using _timers = fakeTimers();
+      vi.advanceTimersByTime(1000);
+      expect(viewport.focusPart).not.toHaveBeenCalled();
+      expect(viewport.setCameraPose).not.toHaveBeenCalled();
+      expect(engine.camera).toEqual({ eye: [100, -100, 80], center: [0, 0, 0] });
+      expect(markup().strokes).toHaveLength(1);
+      expect(markup().history).toHaveLength(1);
+      expect(note).toHaveBeenCalledOnce();
+
+      markup().clearStrokes();
+      focus("free");
+      vi.advanceTimersByTime(1000);
+      expect(viewport.focusPart).toHaveBeenCalledExactlyOnceWith("root/arm", true);
+      expect(replies().at(-1)).toMatchObject({
+        kind: "camera",
+        request_id: "free",
+        focus: "root/arm",
+      });
+      markup().reset();
+    },
+  );
 
   it("focuses and points only after the revised geometry is on screen", async () => {
     using _engine = freshEngine();

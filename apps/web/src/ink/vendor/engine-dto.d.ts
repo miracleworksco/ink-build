@@ -550,9 +550,3 @@ export interface SubsystemDto {
   id: string;
   name: string;
 }
-
-/**
- * Motion verification verdict status.
- * This is a verify result, separate from the checks and build status in /state.
- */
-export type MotionVerdict = "certified" | "sampled" | "clash" | "failed" | "uncertified";

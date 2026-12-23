@@ -10,6 +10,7 @@ import {
 import { checksCoverage, isInkBuildReady } from "../inkEvidence.logic";
 import { animateCamera } from "../inkStageFocus";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
+import { holdViewForMarks } from "../inkMarkupCapture";
 import { summarizeChecks } from "../inkChecks.logic";
 import { motionSpan } from "../inkMotion.logic";
 import {
@@ -277,6 +278,7 @@ export function useInkViewportLifecycle({
       const viewer = useInkViewerStore.getState();
       viewer.actions.selectOverlay({ kind: "none" });
       if (viewer.selectedPart) viewer.actions.clearSelection();
+      viewer.actions.dismissSceneNotes();
       viewer.clearInspection();
       // Unsent marks and their undo were for the bot they were drawn for.
       useInkMarkupStore.getState().reset();
@@ -443,7 +445,10 @@ export function useInkViewportLifecycle({
           camera.cancel();
           camera.syncWhenSettled(true);
           framedBounds = pendingFocus.current ? null : readSceneBounds(viewport);
-        } else if (framedBounds && useInkMarkupStore.getState().strokes.length === 0) {
+        } else {
+          stageActions.dismissUndo();
+        }
+        if (!freshModel && framedBounds && useInkMarkupStore.getState().strokes.length === 0) {
           const bounds = readSceneBounds(viewport);
           if (sceneOutgrows(bounds, framedBounds)) {
             if (viewport?.focusPart("", animateCamera())) {
@@ -938,30 +943,36 @@ export function useInkViewportLifecycle({
                 payload.bundle_revision !== state?.bundleRevision
               )
                 return decline();
-              if (payload.request_id != null) {
-                const viewer = useInkViewerStore.getState();
-                if (
-                  !state ||
+              const viewer = useInkViewerStore.getState();
+              const reveal = payload.request_id != null && !viewer.open && !viewer.waitingForDesign;
+              if (
+                payload.request_id != null &&
+                (!state ||
                   !showsOwnScene(state) ||
                   document.hidden ||
                   shown.current.covered ||
                   useInkMarkupStore.getState().active ||
-                  (payload.origin && payload.origin !== shown.current.threadId)
-                )
-                  return decline();
-                if (!viewer.open && !viewer.waitingForDesign) {
-                  if (!payload.origin) return decline();
-                  viewer.setOpen(true);
-                }
-              }
+                  (payload.origin && payload.origin !== shown.current.threadId) ||
+                  (reveal && !payload.origin))
+              )
+                return decline();
               if (payload.request_id == null && stageActions.consumeWitnessEcho(payload)) return;
+              const key = state && engineBundleKey(state);
+              const waits =
+                key &&
+                (inspections ||
+                  ((payload.focus || payload.request_id != null) &&
+                    (key !== loadedBundleKeyRef.current || key !== shown.current.key)));
+              // Unsent marks outlast Drawing. A refused command changes nothing else here; one
+              // that waits asks again when it runs, since its scene may retire the marks.
+              if (!waits && holdViewForMarks()) return decline();
+              if (reveal) viewer.setOpen(true);
               // Another bot command can replace the final gesture, but an already
               // queued picture still needs its camera. User input cancels both.
               const batch = pendingFocus.current?.batch ?? Symbol();
               stopFollowing();
               stageActions.cancelPendingFocus();
               if (payload.focus && (!state || !showsOwnScene(state))) return;
-              const key = state && engineBundleKey(state);
               const reply = key ? commandReply(payload, key, streamTarget) : undefined;
               let applied = false;
               let pointedPart: string | null | undefined;
@@ -969,7 +980,7 @@ export function useInkViewportLifecycle({
                 if (!beforeCapture && inspections) return;
                 if (!beforeCapture) pendingFocus.current = null;
                 if (!applied) {
-                  if (reply && !reply.canStart()) {
+                  if ((reply && !reply.canStart()) || holdViewForMarks()) {
                     if (!beforeCapture) decline();
                     return;
                   }
@@ -1001,12 +1012,7 @@ export function useInkViewportLifecycle({
               };
               // A picture reads the camera. Apply preceding focus before the
               // picture and start the gesture once the live view is back.
-              if (
-                key &&
-                (inspections ||
-                  ((payload.focus || payload.request_id != null) &&
-                    (key !== loadedBundleKeyRef.current || key !== shown.current.key)))
-              ) {
+              if (waits) {
                 pendingFocus.current = {
                   key,
                   batch,

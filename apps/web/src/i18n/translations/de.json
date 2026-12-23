@@ -21585,14 +21585,6 @@
   "cdc5f3a8c021def0": "Bewegungsprüfung ohne eindeutiges Ergebnis",
   "1337b57ad684493c": "Kollision bei Bewegung",
   "d873e19e30ebcf93": "Keine Kollisionen im gesamten Bewegungsablauf",
-  "f2e2fac5bd0aac12": "Nur Stichproben der Posen geprüft",
-  "48c177d34b4f15ea": "Bewegungsprüfung fehlgeschlagen",
-  "b875614a88ced2b0": [
-    "Geprüfte Positionen · ",
-    [
-      "count"
-    ]
-  ],
   "4c34950054e6bfaf": "Graustufen",
   "4616108b82f69568": "Rot / Grün (Protanopie)",
   "1d1ad81fc523bcc6": "Grün / Rot (Deuteranopie)",
@@ -23678,6 +23670,8 @@
     ],
     " kopieren"
   ],
+  "edb414cf54ca91fd": "Letzte Messung",
+  "8d5d11d5456fe565": "Messung ausblenden",
   "af036929f69c9eca": [
     "Verknüpft: ",
     [
@@ -31309,8 +31303,7 @@
       "axis"
     ]
   ],
-  "7555b6af50e5a89b": "Schnitt umkehren",
-  "cb1be30ee11fac24": "Umkehren, um die andere Hälfte zu sehen",
+  "cc8c5e3a366f708b": "Umkehren",
   "cbc62c9c0102f237": "Schnitt zurücksetzen",
   "b784607411696678": "Schnittansicht schließen",
   "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
@@ -36033,6 +36026,8 @@
   "9bca8740a3f77439": "Echtzeit-Umgebungsverdeckung und hochauflösende Schatten",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Qualität des 3D-Viewers",
+  "1d177d47329f4be6": "Trackpad: mit zwei Fingern verschieben",
+  "a9e014d32c0e01bc": "Zwei Finger verschieben das Modell, Zusammenziehen zoomt. Ausgeschaltet zoomt das Scrollen.",
   "5332a32ffa97cc3b": "Startprojekt konnte nicht geöffnet werden",
   "5c46bffea2df776d": "Ausgewählte GPU",
   "41672160686ac197": "Modell entladen",
@@ -39864,6 +39859,10 @@
   "5bd7f2766e47b982": "Persp",
   "061b56343e043868": "Aufnahmeoptionen",
   "5a5c0662cd6f453e": "PNG speichern…",
+  "026637adddc58146": "Einpassen",
+  "84603d094cb7a172": "In Parts öffnen",
+  "32b3821e19da749e": "Alles einpassen",
+  "addc7f3b72bc48c6": "Ansicht zurücksetzen",
   "8852bcbfcb8c2cf7": "Steuerung · Vorschaupose, nicht gegen die geschriebene Bewegung geprüft",
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Schieberegler zeigen die Geometrie live als Vorschau. Diese Pose wird nicht gegen die geschriebene Bewegung oder ihre Anforderungen geprüft.",
@@ -39965,6 +39964,12 @@
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
   "6a6c69f620b10d51": "Im 3D-Viewer aktiv",
+  "df7bf6058e996efb": [
+    "Bedienelemente anzeigen: ",
+    [
+      "mode"
+    ]
+  ],
   "c3347cdf3c0439a0": [
     "Beenden: ",
     [
@@ -40053,6 +40058,12 @@
     " ist nicht im Viewer"
   ],
   "b0e43d470e136748": "Es steht in der Teileliste, hat in diesem Modell aber keine Form.",
+  "c2dd490745246cc3": "Die Explosionsansicht ist aus",
+  "18ee679e7877ae50": "Ausgeblendete Teile sind sichtbar",
+  "8ff49bf9c45bbb4f": "Isolate ist aus",
+  "cdcab8b6fb5fb71b": "Das geöffnete Teil ist geschlossen",
+  "0d9be3dca40189ab": "Die Schnittansicht ist geschlossen",
+  "7744c02152e41614": "Die Stelle der Prüfung wird gezeigt",
   "e835f740ac6b1f26": "Overlay konnte nicht ausgeführt werden",
   "6a9c26e6505e04e3": [
     [

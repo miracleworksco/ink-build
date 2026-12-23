@@ -5,6 +5,7 @@ import type { SVGProps } from "react";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
+import { useToolCollapsed } from "./viewer/viewerTools";
 import { mm } from "./inkMeasure.logic";
 import {
   clampToBox,
@@ -28,7 +29,8 @@ export function InkSectionCutBar() {
   const bounds = useInkSectionCutStore((state) => state.bounds);
   const flipped = useInkSectionCutStore((state) => state.flipped);
   const store = useInkSectionCutStore.getState;
-  if (!active) return null;
+  const collapsed = useToolCollapsed();
+  if (!active || collapsed("cut")) return null;
   const lo = bounds?.[0][axis];
   const hi = bounds?.[1][axis];
   const ready = bounds !== null && position !== null && lo !== undefined && hi !== undefined;
@@ -110,12 +112,11 @@ export function InkSectionCutBar() {
         </SharedTooltipTrigger>
         <div className="flex items-center gap-1 @max-[14rem]/hud:gap-0">
           <ViewerToolButton
-            aria-label={gt`Flip section`}
+            aria-label={gt`Flip`}
             aria-pressed={flipped}
             data-ink-section-flip=""
             disabled={!ready}
             onClick={() => store().flip()}
-            tooltip={gt`Flip to see the other half`}
           >
             <FlipHorizontal2Icon />
           </ViewerToolButton>

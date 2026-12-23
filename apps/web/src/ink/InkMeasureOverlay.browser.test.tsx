@@ -102,7 +102,12 @@ function Stage({ refs, ready = true }: { refs: InkStageRefs; ready?: boolean }) 
         <InkSectionCutBar />
         <InkExplodeBar />
       </InkStageTopLane>
-      <InkViewCube viewportRef={refs.viewportRef} onSetView={vi.fn()} onResetView={vi.fn()} />
+      <InkViewCube
+        viewportRef={refs.viewportRef}
+        onSetView={vi.fn()}
+        onOrbit={vi.fn()}
+        onResetView={vi.fn()}
+      />
       {measuring ? <InkMeasureOverlay points={points} viewportRef={refs.viewportRef} /> : null}
       <InkModeHud
         environmentId={EnvironmentId.make("test")}
@@ -162,6 +167,14 @@ it("works the tools from single keys, even from a just-clicked button, and Escap
   expect(store.getState().explodeOpen).toBe(true);
   await userEvent.keyboard("x");
   expect(useInkSectionCutStore.getState().active).toBe(true);
+  await userEvent.keyboard("{Shift>}X{/Shift}");
+  expect(useInkSectionCutStore.getState().active).toBe(false);
+  // Caps Lock turns Shift+X into a lowercase x.
+  const capsX = { key: "x", shiftKey: true, bubbles: true };
+  document.body.dispatchEvent(new KeyboardEvent("keydown", capsX));
+  expect(useInkSectionCutStore.getState().active).toBe(true);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { ...capsX, repeat: true }));
+  expect(useInkSectionCutStore.getState().active).toBe(true);
   await userEvent.keyboard("m");
   expect(store.getState().measuring).toBe(true);
   expect(connectSpaceMouse).not.toHaveBeenCalled();
@@ -201,12 +214,12 @@ it("works the tools from single keys, even from a just-clicked button, and Escap
 it("yields viewer keys to editing, panels, and open popups even before focus moves", async () => {
   using stage = setup();
   await using _view = await render(<Stage refs={stage.refs} />);
-  const letters = ["e", "x", "m", "r", "f", "M"];
+  const letters = ["e", "x", "m", "r", "f", "M", "X"];
   const checkKeys = (target: Element, keys = [...letters, "Escape"]) => {
     for (const key of keys) {
       const event = new KeyboardEvent("keydown", {
         key,
-        shiftKey: key === "M",
+        shiftKey: key === "M" || key === "X",
         bubbles: true,
         cancelable: true,
       });
@@ -354,7 +367,8 @@ it("opens the matching Parts detail and references both paths in chat", async ()
   await click(300, true);
   await button("Ask bot").click();
   expect(store.getState().pendingChatPrompt?.text).toBe("`root/Base` `root/Arm` ");
-  expect(store.getState().open).toBe(false);
+  // The message box is beside the model already, so the model stays to talk about.
+  expect(store.getState().open).toBe(true);
 });
 
 it("keeps both readouts in the available lane above a tall composer and beside the model card", async () => {
@@ -385,12 +399,18 @@ it("keeps both readouts in the available lane above a tall composer and beside t
   await button("Measure").click();
   await click(100);
   await click(300);
-  await vi.waitFor(() => {
-    const readout = box("[data-ink-measure-readout]");
+  const clearOfTheRest = (bar: string) => {
+    const open = box(bar);
     const cube = box("[data-ink-view-cube]");
-    expect(readout.right).toBeLessThan(card.left);
-    expect(readout.right <= cube.left || readout.bottom <= cube.top).toBe(true);
-    expect(readout.bottom).toBeLessThan(box("[data-ink-section-cut-bar]").top);
+    expect(open.right).toBeLessThan(card.left);
+    expect(open.right <= cube.left || open.bottom <= cube.top).toBe(true);
+    expect(open.bottom).toBeLessThan(box("[data-ink-mode-hud]").top);
+  };
+  // The lane is narrow, so the tool in hand has it, and the cut's controls wait in its chip.
+  await vi.waitFor(() => clearOfTheRest("[data-ink-measure-readout]"));
+  await button("Show controls: Section cut").click();
+  await vi.waitFor(() => {
+    clearOfTheRest("[data-ink-section-cut-bar]");
     expect(box("[data-ink-section-close]").right).toBeLessThan(card.left);
     expect(box("[data-ink-section-offset]").width).toBeGreaterThan(50);
   });
@@ -425,7 +445,7 @@ it("keeps the cut controls clear when Details floats over the stage at 700 × 74
   await vi.waitFor(() => expect(bar.getBoundingClientRect().right).toBe(initial));
 });
 
-it("keeps both sliders usable together in a narrow stage before and during measurement", async () => {
+it("keeps each tool usable in a narrow stage, one at a time, with the others a click away", async () => {
   using stage = setup();
   await using _view = await render(
     <>
@@ -438,29 +458,28 @@ it("keeps both sliders usable together in a narrow stage before and during measu
   await button("Section cut").click();
   await button("Explode").click();
   const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-  const check = () => {
-    const cut = box("[data-ink-section-cut-bar]");
-    const spread = box("[data-ink-explode-bar]");
-    expect(cut.right).toBeLessThanOrEqual(288);
-    expect(spread.right).toBeLessThanOrEqual(288);
-    expect(cut.bottom).toBeLessThan(spread.top);
+  const lane = document.querySelector("[data-ink-stage-top-lane]")!;
+  const check = (bar: string, slider?: string) => {
+    expect(lane.querySelectorAll(":scope > :not([data-ink-markup-controls])")).toHaveLength(1);
+    const open = box(bar);
+    expect(open.left).toBeGreaterThanOrEqual(0);
+    expect(open.right).toBeLessThanOrEqual(288);
     const cube = box("[data-ink-view-cube]");
-    expect(spread.right <= cube.left || spread.bottom <= cube.top).toBe(true);
-    expect(box("[data-ink-section-offset]").width).toBeGreaterThan(50);
-    expect(box("[data-ink-explode-amount]").width).toBeGreaterThan(50);
+    expect(open.right <= cube.left || open.bottom <= cube.top).toBe(true);
+    if (slider) expect(box(slider).width).toBeGreaterThan(50);
   };
-  await vi.waitFor(check);
+  const spread = () => check("[data-ink-explode-bar]", "[data-ink-explode-amount]");
+  await vi.waitFor(spread);
+  await button("Show controls: Section cut").click();
+  await vi.waitFor(() => check("[data-ink-section-cut-bar]", "[data-ink-section-offset]"));
+  await button("Show controls: Exploded view").click();
+  await vi.waitFor(spread);
   await button("Measure").click();
   const canvas = page.getByLabelText("Model", { exact: true });
   await canvas.click({ position: { x: 100, y: 340 } });
   await canvas.click({ position: { x: 250, y: 340 } });
   await expect.element(page.getByText("5 mm", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
-    check();
-    expect(box("[data-ink-measure-readout]").bottom).toBeLessThan(
-      box("[data-ink-section-cut-bar]").top,
-    );
-  });
+  await vi.waitFor(() => check("[data-ink-measure-readout]"));
 });
 
 it("keeps the full precision readout and both sliders inside the lane beside mobile Details", async () => {

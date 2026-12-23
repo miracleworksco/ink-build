@@ -29,15 +29,9 @@ async function checkMotion(range: InkMotionSpan, stale: string) {
       !isRecord(report) ||
       !Array.isArray(report.span) ||
       report.span.length !== 2 ||
-      typeof report.poses !== "number" ||
-      report.poses < 2 ||
-      !Number.isSafeInteger(report.poses) ||
-      (report.status !== "certified" &&
-        report.status !== "clash" &&
-        report.status !== "unverified" &&
-        report.status !== "sampled" &&
-        report.status !== "failed" &&
-        report.status !== "uncertified")
+      (report.verdict !== "passed" &&
+        report.verdict !== "failed" &&
+        report.verdict !== "incomplete")
     ) {
       finish({ status: "error", message: answer.status === 409 ? stale : inkAnswerError(answer) });
       return;
@@ -55,8 +49,7 @@ async function checkMotion(range: InkMotionSpan, stale: string) {
       return;
     }
     finish({
-      status: report.status,
-      poses: report.poses,
+      status: report.verdict,
       pair:
         Array.isArray(report.pair) &&
         report.pair.length === 2 &&
@@ -75,8 +68,7 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
   const check = useInkViewerStore((state) => state.motionCheck);
   const opening = useInkViewerStore((state) => !!state.openingModelPath);
   const busy = check?.status === "running";
-  const result = check && "poses" in check ? check : null;
-  const warning = result?.status === "clash" || result?.status === "failed";
+  const result = check && "pair" in check ? check : null;
   return (
     <div className="min-w-0 text-xs text-muted-foreground">
       <SharedTooltipTrigger
@@ -105,23 +97,19 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
         ) : result ? (
           <>
             <span className="font-medium text-foreground">
-              {warning ? (
+              {result.status === "failed" ? (
                 <TriangleAlertIcon
                   aria-hidden="true"
                   className="mr-1 inline size-3.5 text-destructive"
                 />
               ) : null}
-              {result.status === "clash"
+              {result.status === "failed"
                 ? gt`Motion clash`
-                : result.status === "certified"
+                : result.status === "passed"
                   ? gt`No clashes across motion`
-                  : result.status === "sampled"
-                    ? gt`Only sampled poses checked`
-                    : result.status === "failed"
-                      ? gt`Motion check failed`
-                      : gt`Motion inconclusive`}
+                  : gt`Motion inconclusive`}
             </span>
-            {result.status !== "certified" && (result.pair || result.time !== null) ? (
+            {result.status !== "passed" && (result.pair || result.time !== null) ? (
               <p className="text-balance">
                 {result.pair}
                 {result.time !== null ? (
@@ -131,7 +119,6 @@ export function InkMotionCheck({ range }: { readonly range: InkMotionSpan }) {
                 ) : null}
               </p>
             ) : null}
-            <p>{gt`Poses checked · ${{ count: result.poses }}`}</p>
           </>
         ) : null}
       </div>

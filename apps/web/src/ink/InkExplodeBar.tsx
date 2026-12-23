@@ -5,13 +5,15 @@ import { useRef, type SVGProps } from "react";
 import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
 import { clampExplode, formatExplode } from "./inkExplode.logic";
 import { useInkViewerStore } from "./viewer/viewerStore";
+import { useToolCollapsed } from "./viewer/viewerTools";
 
 export function InkExplodeBar() {
   const gt = useGT();
   const slider = useRef<HTMLInputElement>(null);
   const open = useInkViewerStore((state) => state.explodeOpen);
   const factor = useInkViewerStore((state) => state.explode);
-  if (!open) return null;
+  const collapsed = useToolCollapsed();
+  if (!open || collapsed("explode")) return null;
   const value = clampExplode(factor);
   const readout = formatExplode(value);
   const store = useInkViewerStore.getState;

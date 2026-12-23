@@ -122,7 +122,10 @@ export interface ViewportHandle {
     resetHome(animate?: boolean): void;
     setTime(seconds: number): void;
     setPlaying(playing: boolean): void;
-    pick(clientX: number, clientY: number): Promise<PickResult | null>;
+    /** Selects the part at a point of the page: null over empty space, 'busy' where the picture could not be read. */
+    pick(clientX: number, clientY: number): Promise<PickResult | 'busy' | null>;
+    /** Scrolling pans, as two fingers on a trackpad ask, and a pinch (or Ctrl and the wheel) zooms. Off until asked. */
+    setScrollPans(enabled: boolean): void;
     captureSnapshot(options?: SnapshotCaptureOptions): Promise<SnapshotCaptureResult>;
     /** Prompt browser WebHID picker to pair a 3Dconnexion SpaceMouse (macOS & Linux). */
     connectSpaceMouse(): Promise<boolean>;

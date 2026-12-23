@@ -103,6 +103,7 @@ export declare function resolveDesktopInkTarget(
 export declare function copyCatalogLightweight(
   miracleworksOrCatalogDir: string,
   destCatalogDir: string,
+  options?: { readonly onDemand?: boolean },
 ): string;
 
 export declare function catalogProvenance(

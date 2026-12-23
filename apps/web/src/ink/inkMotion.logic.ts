@@ -1,4 +1,3 @@
-import type { MotionVerdict } from "./vendor/engine-dto";
 import { engineStateBelongsToProject, hasRenderableScene } from "./inkProjectsHome.logic";
 import type { InkEngineSceneIdentity } from "./inkProjectsHome.logic";
 import type { InkEngineStateSummary } from "./viewer/types";
@@ -12,8 +11,8 @@ export type MotionCheck =
   | { readonly status: "running" }
   | { readonly status: "error"; readonly message: string }
   | {
-      readonly status: MotionVerdict | "unverified";
-      readonly poses: number;
+      /** `ink interfere`'s own verdict over the motion. */
+      readonly status: "passed" | "failed" | "incomplete";
       readonly pair: string | null;
       readonly time: number | null;
     };

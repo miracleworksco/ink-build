@@ -17,11 +17,12 @@ import { selectedIndices } from "../inkMeasure.logic";
 import { clampExplode } from "../inkExplode.logic";
 import { useInkMarkupStore } from "../inkMarkupStore";
 import { useInkSectionCutStore, type SceneBox, type SectionAxis } from "../inkSectionCut";
+import { holdViewForMarks } from "../inkMarkupCapture";
 import { resolveParts } from "../inkStageFocus";
 import type { ViewportHandle } from "../vendor/ink-viewport.js";
 import { engineBundleKey, type InkStageRefs } from "./types";
 import { readExplodeInstances } from "./useInkExplodeController";
-import { hideInstances, setInkMeasuring } from "./viewerModes";
+import { hideInstances, setInkMeasuring, setMeasurement } from "./viewerModes";
 import { useInkViewerStore } from "./viewerStore";
 import { readSectionBounds } from "./viewportCamera";
 
@@ -301,14 +302,14 @@ function measure(
       "Between the centers of the parts' bounding boxes as assembled at the current pose, not their closest surfaces.";
   }
   useInkMarkupStore.getState().setActive(false);
-  useInkViewerStore.setState({
-    measuring: true,
-    // Unrounded, so the readout and the returned distance round the same number.
-    measurePoints: [
+  useInkViewerStore.setState({ measuring: true });
+  // Unrounded, so the readout and the returned distance round the same number.
+  setMeasurement({
+    points: [
       [a[0], a[1], a[2]],
       [b[0], b[1], b[2]],
     ],
-    measureAnchors: [from.anchor, to.anchor],
+    anchors: [from.anchor, to.anchor],
   });
   const delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   return {
@@ -407,6 +408,8 @@ function applyViewerControl(command: InkViewerControlCommand, refs: InkStageRefs
       break;
     }
     case "view":
+      if (holdViewForMarks())
+        return invalid("The view is holding still for marks the user has not sent yet.");
       if (command.view === "home") viewer.actions.resetView();
       else if (command.view === "selection") viewer.actions.frameSelection();
       else viewer.actions.setView(command.view);

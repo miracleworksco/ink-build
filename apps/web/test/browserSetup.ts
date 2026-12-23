@@ -5,10 +5,10 @@ declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
     resetPointer: () => Promise<void>;
-    /** Defined in vite.config.ts. Presses the primary button where the mouse is, without releasing. */
-    pointerDown: () => Promise<void>;
-    /** Defined in vite.config.ts. Releases the primary button. */
-    pointerUp: () => Promise<void>;
+    /** Defined in vite.config.ts. Presses a button (the primary one) where the mouse is, without releasing. */
+    pointerDown: (button?: "left" | "right") => Promise<void>;
+    /** Defined in vite.config.ts. Releases it. */
+    pointerUp: (button?: "left" | "right") => Promise<void>;
   }
 }
 

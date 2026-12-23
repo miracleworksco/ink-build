@@ -58,7 +58,7 @@ it("shows a clash time even without a named pair and disables checks while openi
   try {
     useInkViewerStore.setState({
       openingModelPath: "next.ink",
-      motionCheck: { status: "clash", poses: 64, pair: null, time: 0 },
+      motionCheck: { status: "failed", pair: null, time: 0 },
     });
     await using _view = await render(<InkMotionCheck range={[0, 8]} />);
     await expect.element(page.getByRole("button", { name: "Check motion" })).toBeDisabled();

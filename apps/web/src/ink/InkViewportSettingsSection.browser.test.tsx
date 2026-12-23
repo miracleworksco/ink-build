@@ -1,10 +1,15 @@
 import { expect, it, vi } from "vite-plus/test";
 
+import "../index.css";
 import { render } from "../../test/render";
 import { InkViewportSettingsSection } from "./InkViewportSettingsSection";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { inkViewportQualityOptions, useInkViewportQualitySync } from "./viewer/inkViewportQuality";
-import { INK_VIEWPORT_QUALITY_STORAGE_KEY, useInkViewerStore } from "./viewer/viewerStore";
+import {
+  INK_VIEWPORT_QUALITY_STORAGE_KEY,
+  TRACKPAD_PAN_KEY,
+  useInkViewerStore,
+} from "./viewer/viewerStore";
 
 function LiveViewport({ viewportRef }: { readonly viewportRef: { current: ViewportHandle } }) {
   useInkViewportQualitySync(viewportRef);
@@ -61,4 +66,30 @@ it("picks a quality, saves it on this device, and applies it to the live viewpor
   expect(setQuality).toHaveBeenLastCalledWith("auto");
   expect(setQuality).toHaveBeenCalledTimes(2);
   expect(localStorage.getItem(INK_VIEWPORT_QUALITY_STORAGE_KEY)).toBe("auto");
+});
+
+it("pans with two fingers only once asked to, on this device and the live viewport", async () => {
+  using _setting = {
+    [Symbol.dispose]: () => {
+      localStorage.removeItem(TRACKPAD_PAN_KEY);
+      useInkViewerStore.setState({ trackpadPan: false });
+    },
+  };
+  const setScrollPans = vi.fn();
+  const viewportRef = { current: { setScrollPans } as unknown as ViewportHandle };
+  await using screen = await render(
+    <>
+      <InkViewportSettingsSection />
+      <LiveViewport viewportRef={viewportRef} />
+    </>,
+  );
+  const pan = screen.getByRole("switch", { name: "Trackpad: two-finger pan" });
+  await expect.element(pan).not.toBeChecked();
+  await pan.click();
+  await expect.element(pan).toBeChecked();
+  expect(setScrollPans).toHaveBeenLastCalledWith(true);
+  expect(localStorage.getItem(TRACKPAD_PAN_KEY)).toBe("true");
+  await pan.click();
+  expect(setScrollPans).toHaveBeenLastCalledWith(false);
+  expect(localStorage.getItem(TRACKPAD_PAN_KEY)).toBe("false");
 });

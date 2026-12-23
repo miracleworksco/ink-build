@@ -33,12 +33,15 @@ const nextFrame = () =>
     window.requestAnimationFrame(() => resolve());
   });
 
-/** The viewport answers null while a frame is in flight, so a miss gets one retry a frame later. */
+/** A picture the viewport is still drawing gets one more look a frame later. */
 async function pickOnce(viewport: ViewportHandle, x: number, y: number) {
-  const first = await viewport.pick(x, y).catch(() => null);
-  if (first) return first;
-  await nextFrame();
-  return (await viewport.pick(x, y).catch(() => null)) ?? null;
+  const pick = () => viewport.pick(x, y).catch(() => "busy" as const);
+  let hit = await pick();
+  if (hit === "busy") {
+    await nextFrame();
+    hit = await pick();
+  }
+  return hit === "busy" ? null : hit;
 }
 
 /** The parts under each stroke, picked one at a time (the viewport serves one pick at once). */

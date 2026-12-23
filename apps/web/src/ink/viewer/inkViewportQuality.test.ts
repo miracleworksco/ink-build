@@ -138,15 +138,19 @@ describe("viewport quality wiring", () => {
 
   it("catches a booted viewport up with a pick made while it started", () => {
     useInkViewerStore.setState({ quality: "auto", resolvedQuality: "studio" });
+    useInkViewerStore.setState({ trackpadPan: true });
     const setQuality = vi.fn();
+    const setScrollPans = vi.fn();
     const viewport = {
       setQuality,
+      setScrollPans,
       getResolvedQuality: () => "standard",
     } as unknown as ViewportHandle;
 
     adoptInkViewportQuality(viewport);
 
     expect(setQuality).toHaveBeenCalledWith("auto");
+    expect(setScrollPans).toHaveBeenCalledWith(true);
     expect(useInkViewerStore.getState().resolvedQuality).toBe("standard");
   });
 });

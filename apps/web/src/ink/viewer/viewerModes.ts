@@ -4,18 +4,20 @@ import { useSyncExternalStore } from "react";
 import type { MessageResolver } from "../../i18n/messages";
 import { inkJsonRequest } from "../inkApi";
 import { shortPartName } from "../inkMarkup.logic";
+import { selectedIndices } from "../inkMeasure.logic";
 import { useInkMarkupStore } from "../inkMarkupStore";
 import { activeOverlayIds } from "../inkOverlays.logic";
 import { useInkSectionCutStore } from "../inkSectionCut";
 import { useInkProcurementStore } from "../useInkProcurement";
 import type { ViewportHandle } from "../vendor/ink-viewport.js";
 import { agentHighlights, type OverrideLayers } from "./partOverrides";
-import { NO_OVERLAYS } from "./types";
+import { NO_OVERLAYS, type InkSelectionSummary } from "./types";
 import {
   CLEARED_MEASURE,
   selectManualJointsActive,
   selectParamsPreviewing,
   useInkViewerStore,
+  type InkMeasurement,
 } from "./viewerStore";
 
 /** Every way the parts can be drawn differently is a mode, and so is every tool over the model. */
@@ -49,6 +51,15 @@ export function setInkMeasuring(measuring: boolean): void {
   useInkViewerStore.setState({ measuring, ...CLEARED_MEASURE });
 }
 
+/** The points picked so far. Two are a measurement, which outlives the next one's first point. */
+export function setMeasurement(picked: InkMeasurement): void {
+  useInkViewerStore.setState({
+    measurePoints: picked.points,
+    measureAnchors: picked.anchors,
+    ...(picked.points.length === 2 ? { measured: picked } : {}),
+  });
+}
+
 /** Closes the part open in Parts. Its detail unmounts, which puts the model and camera back. */
 export function closePartDetail(): void {
   useInkProcurementStore.getState().setPartKey(null);
@@ -64,6 +75,31 @@ export function hideInstances(player: ViewportHandle["player"], instances: reado
     .some((path, index) => inspected?.paths.includes(path) && !next.includes(index));
   if (inspected && !left) closePartDetail();
   return next;
+}
+
+/** Hides these parts. A selection that would be left naming one of them goes too. */
+export function hideParts(
+  player: ViewportHandle["player"] | undefined,
+  parts: readonly InkSelectionSummary[],
+): void {
+  if (!player || parts.length === 0) return;
+  const hidden = hideInstances(player, selectedIndices(player, parts));
+  const { actions, selectedParts } = viewer();
+  if (selectedIndices(player, selectedParts).some((index) => hidden.includes(index)))
+    actions.clearSelection();
+}
+
+/** Fades everything but these parts, which become the selection. */
+export function isolateParts(parts: readonly InkSelectionSummary[]): void {
+  if (parts.length === 0) return;
+  if (parts !== viewer().selectedParts) viewer().actions.selectParts(parts);
+  useInkViewerStore.setState({ isolated: true });
+}
+
+/** Isolates the selection, or ends its isolation. */
+export function toggleIsolation(): void {
+  if (viewer().isolated) VIEWER_MODES.isolate.exit();
+  else isolateParts(viewer().selectedParts);
 }
 
 /** The engine holds the agent's highlight, so the engine drops it; the view need not wait for that. */
@@ -186,6 +222,11 @@ export function activeViewerModes(): readonly (readonly [ViewerModeId, string])[
     const detail = mode.active();
     return detail === null ? [] : [[id, detail] as const];
   });
+}
+
+/** Leaves every mode that hides, fades or cuts away part of the model. */
+export function showAllParts(): void {
+  for (const [, mode] of MODES) if (mode.restoresAll && mode.active() !== null) mode.exit();
 }
 
 /** Leaves the top mode Escape may leave, and says whether there was one. */

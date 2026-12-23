@@ -29,6 +29,8 @@ interface InkSectionCutStore {
   readonly refit: (bounds: SceneBox) => void;
 }
 
+export type InkSectionCutState = InkSectionCutStore;
+
 const CLOSED = { active: false, position: null, flipped: false, bounds: null } as const;
 
 export const useInkSectionCutStore = create<InkSectionCutStore>((set, get) => ({

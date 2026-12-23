@@ -163,7 +163,7 @@ const STATES: Record<string, PrinterStatus> = {
 };
 const BUSY: ReadonlyArray<PrinterStatus> = ["printing", "paused", "preparing"];
 const PREPARED_TTL_MS = 15 * 60_000;
-/** As the bridge's own: how long a start that went unanswered may still be landing. */
+/** As the bridge's own: how long a start that was not confirmed may still be landing. */
 const LANDING_MS = 60_000;
 const IDLE_DISCONNECT_MS = 60_000;
 /** How long a new connection that has neither reported nor failed counts as connecting. */
@@ -477,8 +477,12 @@ export function makePrinterRoutes(
   const previews = new Map<string, { name: string; preview: string }>();
   /** Printers a pause, resume or stop is on its way to, and how many. */
   const controlling = new Map<string, number>();
-  /** Printers whose start went unanswered: a new bridge has forgotten that it may still land. */
+  /**
+   * Until when a start nobody confirmed may still be landing, by the printer's address: removing a
+   * printer and adding it again gives it a new id, and a new bridge has forgotten the start.
+   */
   const landing = new Map<string, number>();
+  const address = (p: Printer) => `${p.host}:${p.port ?? ""}`;
   /**
    * Whether a print may name its AMS slot. Not yet on multi-nozzle machines, where each AMS feeds
    * one nozzle and the print command must match them.
@@ -585,7 +589,7 @@ export function makePrinterRoutes(
         if (error.sent === "nothing") return unsent(sentence(error.message));
         if (error.sent === "file")
           return consumed(`${sentence(error.message)} The print didn’t start.`);
-        if (error.code === "unavailable") landing.set(p.id, performance.now() + LANDING_MS);
+        landing.set(address(p), performance.now() + LANDING_MS);
         return consumed(
           "Ink Build can’t confirm whether the print started. Check the printer before trying again.",
         );
@@ -731,7 +735,7 @@ export function makePrinterRoutes(
     if (sending.has(p.id))
       throw refusal("A print is already being sent to this printer. Nothing was sent.");
     if (!ready()) throw refusal("The printer isn’t ready for a new print. Nothing was sent.");
-    if (performance.now() < (landing.get(p.id) ?? 0))
+    if (performance.now() < (landing.get(address(p)) ?? 0))
       throw refusal(
         "The last start may still be landing. Check the printer, then try again in a minute. Nothing was sent.",
       );

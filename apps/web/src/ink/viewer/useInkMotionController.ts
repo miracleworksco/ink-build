@@ -15,7 +15,7 @@ import {
   type InkMotionSpan,
 } from "../inkMotion.logic";
 import { useInkSectionCutStore } from "../inkSectionCut";
-import { setInkMeasuring } from "./viewerModes";
+import { hideParts, setInkMeasuring, showAllParts, toggleIsolation } from "./viewerModes";
 import { useViewerEscape } from "./useViewerEscape";
 import { engineBundleKey, isChoiceControl, type InkStageRefs } from "./types";
 import { isCapturingSnapshot } from "./stageFrame";
@@ -244,7 +244,7 @@ export function useInkMotionController({
       }
       // A held key acts once.
       if (event.repeat) return;
-      if ((event.key === "a" || event.key === "A") && isCanvasVisible) {
+      if ((event.key === "a" || event.key === "A") && !event.shiftKey && isCanvasVisible) {
         event.preventDefault();
         event.stopPropagation();
         markup.toggleActive();
@@ -252,15 +252,6 @@ export function useInkMotionController({
       }
       const viewport = viewportRef.current;
       if (!viewport) return;
-      if (event.shiftKey) {
-        // Pairing a SpaceMouse is rare, so it sits on Shift+M and leaves M to Measure.
-        if (event.key === "M" || event.key === "m") {
-          event.preventDefault();
-          event.stopPropagation();
-          void viewport.connectSpaceMouse();
-        }
-        return;
-      }
       const key = event.key.toLowerCase();
       // The tools act only while their buttons are on screen, with the model drawn under them.
       const toolsShown = isCanvasVisible && useInkViewerStore.getState().sceneVisible;
@@ -269,9 +260,21 @@ export function useInkMotionController({
         event.stopPropagation();
         run();
       };
+      // Shift+X is Section cut's key in other CAD tools, and does just what X does here.
+      if (event.shiftKey && key !== "x") {
+        // Pairing a SpaceMouse is rare, so it sits on Shift+M and leaves M to Measure.
+        if (key === "m") act(() => void viewport.connectSpaceMouse());
+        else if (key === "h" || key === "a")
+          act(() => {
+            if (markup.active || !toolsShown) return;
+            if (key === "a") showAllParts();
+            else hideParts(viewport.player, useInkViewerStore.getState().selectedParts);
+          });
+        return;
+      }
       // Marks belong to the view they were drawn on. These keys would move it or change the model
       // under them, and drop the marks for good, so they wait until drawing ends.
-      if (markup.active && isCanvasVisible && "hrfpex".includes(key)) act(() => undefined);
+      if (markup.active && isCanvasVisible && "hrfpexi".includes(key)) act(() => undefined);
       // H and R go home; F frames the selected part, or the whole model, the way CAD tools do.
       else if (key === "h" || key === "r")
         act(() => useInkViewerStore.getState().actions.resetView());
@@ -280,6 +283,7 @@ export function useInkMotionController({
         act(() => useInkViewerStore.getState().toggleProjection());
       else if (key === "s") act(() => viewport.cycleStudio());
       else if (key === "e" && toolsShown) act(() => useInkViewerStore.getState().toggleExplode());
+      else if (key === "i" && toolsShown) act(toggleIsolation);
       else if (key === "x" && toolsShown) act(() => useInkSectionCutStore.getState().toggle());
       else if (key === "m" && toolsShown)
         act(() => setInkMeasuring(!useInkViewerStore.getState().measuring));

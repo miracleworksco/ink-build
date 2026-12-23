@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { useRef } from "react";
+import { StrictMode, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
@@ -18,6 +18,9 @@ import { InkStageTopLane, usePartInspection } from "../InkViewerOverlay";
 import { makeBomReport, seedProcurementStore } from "../testHelpers";
 import { useInkProcurementStore } from "../useInkProcurement";
 import type { PartOverride, PickResult, SlicePlane } from "../vendor/ink-viewport.js";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { InkViewCube } from "../InkViewCube";
+import { InkCanvasMenu } from "./InkCanvasMenu";
 import { InkModeHud } from "./InkModeHud";
 import { mergeOverlaySummary, useInkOverlayPush } from "./overlayController";
 import type { OverrideLayers } from "./partOverrides";
@@ -70,6 +73,10 @@ function fakeViewport() {
     overrides: new Map<string | number, PartOverride>(),
     slice: null as SlicePlane | null,
     pick: null as PickResult | null,
+    /** How many more looks find the picture still moving. */
+    busy: 0,
+    looks: 0,
+    lit: [] as readonly number[],
     moves: [] as string[],
     poses: [] as (readonly number[])[],
   };
@@ -97,13 +104,18 @@ function fakeViewport() {
         },
       },
     },
-    pick: async () => drawn.pick,
+    pick: async () => {
+      drawn.looks += 1;
+      if (drawn.busy === 0) return drawn.pick;
+      drawn.busy -= 1;
+      return "busy" as const;
+    },
     setPartOverrides: (next: Map<string | number, PartOverride>) => (drawn.overrides = next),
     clearPartOverrides: () => (drawn.overrides = new Map()),
     setSlicePlane: (plane: SlicePlane | null) => (drawn.slice = plane),
     setSimOverlays: () => undefined,
     clearSimOverlays: () => undefined,
-    selectInstances: () => undefined,
+    selectInstances: (instances: readonly number[]) => void (drawn.lit = instances),
     selectPart: (query: string | null) => (query ? matchParts(query) : []),
     focusPart: (query: string) => {
       drawn.moves.push(query);
@@ -120,7 +132,7 @@ function fakeViewport() {
 }
 
 /** The stage's own controllers, HUD and Parts panel over that viewport. */
-function Stage({ refs }: { readonly refs: InkStageRefs }) {
+function Stage({ refs, cube }: { readonly refs: InkStageRefs; readonly cube: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const bounds = useInkStageFraming(refs.viewportRef);
   const drawing = useInkMarkupStore((state) => state.active);
@@ -165,6 +177,22 @@ function Stage({ refs }: { readonly refs: InkStageRefs }) {
         environmentId={EnvironmentId.make("local")}
         threadId="thread"
       />
+      {drawing ? null : (
+        <InkCanvasMenu
+          viewportRef={refs.viewportRef}
+          canvasRef={canvas}
+          environmentId={EnvironmentId.make("local")}
+          threadId="thread"
+        />
+      )}
+      {cube ? (
+        <InkViewCube
+          viewportRef={refs.viewportRef}
+          onSetView={() => undefined}
+          onOrbit={() => undefined}
+          onResetView={() => undefined}
+        />
+      ) : null}
       {/* A MacBook Air's chat column beside the sidebar and Parts at its default width. */}
       <div className="pointer-events-none fixed top-12 right-[540px] bottom-0 left-64">
         <InkStageFrameProbe bottomOffsetPx={148} />
@@ -281,7 +309,7 @@ async function escapeFromCanvas() {
   await userEvent.keyboard("{Escape}");
 }
 
-async function openStage() {
+async function openStage({ cube = false, strict = false } = {}) {
   await page.viewport(1280, 800);
   const { drawn, viewport } = fakeViewport();
   const { refs, actions } = makeTestStage(viewport, "rig:1");
@@ -323,7 +351,8 @@ async function openStage() {
       polylines: [],
     });
   });
-  const screen = await render(<Stage refs={refs} />);
+  const ui = <Stage refs={refs} cube={cube} />;
+  const screen = await render(strict ? <StrictMode>{ui}</StrictMode> : ui);
   // The chat's "stop the agent" acts on the window, on an Escape nothing has claimed.
   const stopAgent = vi.fn();
   const onKey = (event: KeyboardEvent) => {
@@ -333,6 +362,7 @@ async function openStage() {
   return {
     screen,
     stopAgent,
+    viewport,
     drawn,
     cleared,
     engine,
@@ -387,9 +417,10 @@ it("shows every mode, and leaves each by its × and by Escape for the plain mode
   expect(stage.cleared).toEqual([clear, clear]);
 });
 
-it("keeps every pair of modes legible, with every one of them a way back to the plain model", async () => {
-  await using stage = await openStage();
-  for (const first of IDS)
+it.each(IDS)(
+  "keeps %s legible with every other mode, and every one of them a way back to the plain model",
+  async (first) => {
+    await using stage = await openStage();
     for (const second of IDS) {
       if (first === second) continue;
       const pair = `${first} + ${second}`;
@@ -421,8 +452,9 @@ it("keeps every pair of modes legible, with every one of them a way back to the 
       await settle(() => expect(stage.plain(), `plain after ${pair}`).toBe(true));
       expect(store().open, pair).toBe(true);
     }
-  expect(stage.stopAgent).not.toHaveBeenCalled();
-});
+    expect(stage.stopAgent).not.toHaveBeenCalled();
+  },
+);
 
 it("fits every mode at once beside Parts at 1280 × 800, and Show all brings the model back", async () => {
   await using _stage = await openStage();
@@ -728,3 +760,450 @@ it.each(["in order", "in reverse"])(
     expect(isOn("agent")).toBe(true);
   },
 );
+
+const AT = { x: 500, y: 400 };
+const hit = (index: number, point: PickResult["point"] = [0, 0, 0]): PickResult => ({
+  path: PATHS[index]!,
+  instance: index,
+  point,
+});
+const menuItems = () =>
+  [...document.querySelectorAll("[data-ink-canvas-menu] [role=menuitem]")].map(
+    // Without its key.
+    (item) => [...item.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)?.textContent,
+  );
+async function rightClick(items: readonly string[]) {
+  await userEvent.click(canvas(), { button: "right", position: AT });
+  await settle(() => expect(menuItems()).toEqual(items));
+}
+const choose = (name: string) => page.getByRole("menuitem", { name }).click();
+const menuGone = () => settle(() => expect(menuItems()).toEqual([]));
+const PART_MENU = ["Hide", "Isolate", "Frame", "Open in Parts"];
+
+it("right-clicks a part for what it can do, and closing the menu changes nothing", async () => {
+  await using stage = await openStage();
+  await act(() => select(0));
+  await act(() => useInkViewerStore.setState({ isolated: true }));
+  stage.drawn.pick = hit(1);
+  await rightClick([...PART_MENU, "Show all"]);
+  expect(document.querySelector("[data-ink-canvas-menu]")!.textContent).toContain("motor");
+  // The part it is about is lit. What was selected and isolated waits.
+  expect(stage.drawn.lit).toEqual([1]);
+  const untouched = () => {
+    expect(stage.drawn.lit).toEqual([0]);
+    expect(store()).toMatchObject({ isolated: true, hidden: [], open: true });
+    expect(store().selectedParts).toMatchObject([{ instance: 0 }]);
+  };
+  await userEvent.keyboard("{Escape}");
+  await menuGone();
+  untouched();
+  await rightClick([...PART_MENU, "Show all"]);
+  const { looks } = stage.drawn;
+  await userEvent.click(canvas(), { position: { x: 300, y: 500 }, force: true });
+  await menuGone();
+  untouched();
+  expect(stage.drawn.looks).toBe(looks);
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+  // The keys are the model's again.
+  await userEvent.keyboard("i");
+  expect(store().isolated).toBe(false);
+});
+
+it("hides, isolates, frames and opens the part right-clicked, and shows all again", async () => {
+  await using stage = await openStage();
+  using open = vi.spyOn(useRightPanelStore.getState(), "open").mockImplementation(() => undefined);
+  stage.drawn.pick = hit(1);
+  await rightClick(PART_MENU);
+  await choose("Hide");
+  expect(store().hidden).toEqual([1]);
+  stage.drawn.pick = hit(2);
+  await rightClick([...PART_MENU, "Show all"]);
+  await choose("Show all");
+  await settle(() => expect(stage.plain()).toBe(true));
+  await rightClick(PART_MENU);
+  await choose("Isolate");
+  await settle(() => expect(stage.ghosted()).toBe(2));
+  expect(activeViewerModes()).toEqual([
+    ["isolate", "screw"],
+    ["selection", "screw"],
+  ]);
+  await rightClick([...PART_MENU, "Show all"]);
+  await choose("Frame");
+  expect(stage.drawn.moves).toEqual([PATHS[2]]);
+  await menuGone();
+  stage.drawn.pick = hit(1);
+  await rightClick([...PART_MENU, "Show all"]);
+  await choose("Open in Parts");
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  expect(open).toHaveBeenCalledWith({ environmentId: "local", threadId: "thread" }, "parts");
+
+  // A part of a wider selection speaks for all of it.
+  await act(() =>
+    store().actions.selectParts([0, 1].map((instance) => ({ part: PATHS[instance]!, instance }))),
+  );
+  await rightClick(["Hide", "Isolate", "Frame", "Show all"]);
+  expect(stage.drawn.lit).toEqual([0, 1]);
+  await choose("Hide");
+  expect(store()).toMatchObject({ hidden: [0, 1], selectedParts: [] });
+});
+
+it("right-clicks empty space for the view, and a right-drag still pans", async () => {
+  await using stage = await openStage();
+  await rightClick(["Frame all", "Reset view"]);
+  await choose("Frame all");
+  await rightClick(["Frame all", "Reset view"]);
+  await choose("Reset view");
+  expect(stage.drawn.moves).toEqual(["", "home"]);
+  await act(ENTER.cut);
+  await rightClick(["Frame all", "Reset view", "Show all"]);
+  await choose("Show all");
+  expect(isOn("cut")).toBe(false);
+  await menuGone();
+
+  // The viewer behind the canvas hears a right-drag from its start, and never a right-click.
+  const heard: string[] = [];
+  for (const type of ["pointerdown", "pointermove"] as const)
+    canvas().addEventListener(type, (event) => {
+      if (event.buttons === 2) heard.push(`${type} ${event.clientX}`);
+    });
+  await rightClick(["Frame all", "Reset view"]);
+  await userEvent.keyboard("{Escape}");
+  await menuGone();
+  expect(heard).toEqual([]);
+  const { looks } = stage.drawn;
+  await userEvent.hover(canvas(), { position: AT });
+  await commands.pointerDown("right");
+  await userEvent.hover(canvas(), { position: { x: 600, y: 420 } });
+  await commands.pointerUp("right");
+  expect(heard[0]).toBe("pointerdown 500");
+  expect(heard.at(-1)).toBe("pointermove 600");
+  await act(async () => undefined);
+  expect([menuItems(), stage.drawn.looks]).toEqual([[], looks]);
+});
+
+it("isolates with I, hides with Shift+H and shows all with Shift+A, but never while drawing", async () => {
+  await using stage = await openStage();
+  await act(() => select(1));
+  canvas().focus();
+  await userEvent.keyboard("i");
+  await settle(() => expect(stage.ghosted()).toBe(2));
+  await userEvent.keyboard("i");
+  await settle(() => expect(stage.plain()).toBe(true));
+  await userEvent.keyboard("{Shift>}H{/Shift}");
+  expect(store()).toMatchObject({ hidden: [1], selectedParts: [] });
+  expect(stage.drawn.moves).toEqual([]);
+  await act(ENTER.cut);
+  await userEvent.keyboard("{Shift>}A{/Shift}");
+  await settle(() => expect(stage.plain()).toBe(true));
+  // Annotate keeps its own A.
+  expect(isOn("draw")).toBe(false);
+  await act(() => select(0));
+  await userEvent.keyboard("a");
+  expect(isOn("draw")).toBe(true);
+  const cut = useInkSectionCutStore.getState().active;
+  await userEvent.keyboard("ix{Shift>}HAX{/Shift}");
+  expect(store()).toMatchObject({ hidden: [], isolated: false });
+  expect(useInkSectionCutStore.getState().active).toBe(cut);
+  expect(isOn("draw")).toBe(true);
+});
+
+it("keeps the selection and isolation when a click finds the picture still moving", async () => {
+  await using stage = await openStage();
+  await act(ENTER.isolate);
+  const before = store().selectedParts;
+  stage.drawn.busy = Number.POSITIVE_INFINITY;
+  await userEvent.click(canvas(), { position: AT });
+  await settle(() => expect(stage.drawn.looks).toBeGreaterThan(8));
+  await userEvent.click(canvas(), { button: "right", position: AT });
+  await settle(() => expect(stage.drawn.looks).toBe(26));
+  await act(async () => undefined);
+  expect(store()).toMatchObject({ isolated: true, canvasMenu: null });
+  expect(store().selectedParts).toBe(before);
+  // Once a frame can be read, the click lands on what it shows.
+  stage.drawn.busy = 3;
+  stage.drawn.pick = hit(2);
+  await userEvent.click(canvas(), { position: AT });
+  await settle(() => expect(store().selectedParts).toMatchObject([{ instance: 2 }]));
+});
+
+it("keeps the last measurement once Measure is left, until it is dismissed or replaced", async () => {
+  await using stage = await openStage();
+  const measured = () => document.querySelector("[data-ink-measured]")?.textContent ?? null;
+  const measure = async (to: PickResult["point"]) => {
+    for (const [i, point] of ([[0, 0, 0], to] as const).entries()) {
+      stage.drawn.pick = hit(0, [...point]);
+      await userEvent.click(canvas(), { position: AT });
+      await settle(() => expect(store().measurePoints).toHaveLength(i + 1));
+    }
+  };
+  await act(ENTER.measure);
+  await measure([0, 3, 4]);
+  expect(measured()).toBeNull();
+  await stage.screen.getByRole("button", { name: "Stop measuring (M)" }).click();
+  expect(isOn("measure")).toBe(false);
+  expect(measured()).toContain("5 mmΔX 0 mmΔY 3 mmΔZ 4 mm");
+  // It is a note, not a mode: Escape has nothing to leave, and the model is plain.
+  await escapeFromCanvas();
+  expect(activeViewerModes()).toEqual([]);
+  expect(measured()).toContain("5 mm");
+  // Another look at Measure that measures nothing leaves it as it was.
+  await act(ENTER.measure);
+  expect(measured()).toBeNull();
+  await escapeFromCanvas();
+  expect(measured()).toContain("5 mm");
+  await act(ENTER.measure);
+  await measure([0, 6, 8]);
+  await escapeFromCanvas();
+  expect(measured()).toContain("10 mm");
+  await stage.screen.getByRole("button", { name: "Dismiss measurement" }).click();
+  expect(measured()).toBeNull();
+});
+
+it("shows a failed check where its parts belong, and Undo puts back what that put away", async () => {
+  await using stage = await openStage();
+  using note = vi.spyOn(toastManager, "add");
+  using close = vi.spyOn(toastManager, "close");
+  const check = { name: "Thin wall", status: "fail", part: PATHS[2]!, detail: "" } as const;
+  const show = () => act(() => store().actions.focusCheck(check));
+  await act(() => store().setEngineState({ ...BUILT, overlays: [CHECKS] }));
+  await act(() => {
+    store().setExplode(0.6);
+    useInkViewerStore.setState({ hidden: [1, 2] });
+    // Keeps the half with y over 5. The spot is at y = 0.
+    useInkSectionCutStore.getState().toggle();
+  });
+  await settle(() => expect(stage.drawn.slice?.normal).toEqual([0, 1, 0]));
+  await settle(() => expect(stage.drawn.overrides.get(0)?.offset).toBeDefined());
+  await show();
+  await settle(() => expect(stage.drawn.moves).toEqual(["witness thin"]));
+  // Only what stood in the way: the other hidden part stays hidden.
+  expect(store()).toMatchObject({ explodeOpen: false, hidden: [1] });
+  expect(stage.drawn.slice).toBeNull();
+  expect(stage.drawn.overrides.get(2)).toBeUndefined();
+  expect(note).toHaveBeenCalledOnce();
+  const said = note.mock.lastCall![0];
+  expect(said.description).toBe(
+    "Explode is off · Hidden parts are shown · The section cut is closed",
+  );
+  await act(() => said.actionProps!.onClick!({} as never));
+  await settle(() => expect(stage.drawn.overrides.get(0)?.offset).toBeDefined());
+  expect(store().explode).toBe(0.6);
+  expect(store().hidden.toSorted()).toEqual([1, 2]);
+  expect(useInkSectionCutStore.getState()).toMatchObject({ active: true, axis: 1, position: 5 });
+  expect(close).toHaveBeenCalledOnce();
+
+  // A cut that leaves the spot in view stays, and with nothing to put away nothing is said.
+  await act(() => {
+    store().closeExplode();
+    useInkViewerStore.setState({ hidden: [] });
+    useInkSectionCutStore.getState().flip();
+  });
+  await show();
+  await settle(() => expect(stage.drawn.moves).toHaveLength(2));
+  expect(isOn("cut")).toBe(true);
+  expect(note).toHaveBeenCalledOnce();
+});
+
+it("opens one tool's controls at a time beside Parts on a 1280 × 800 screen", async () => {
+  await using stage = await openStage({ cube: true });
+  const bars = () =>
+    [...document.querySelectorAll("[data-ink-stage-top-lane] > *")].map((bar) =>
+      bar.getAttributeNames().find((name) => name.startsWith("data-ink-"))!,
+    );
+  const [MEASURE, CUT, EXPLODE] = [
+    "data-ink-measure-readout",
+    "data-ink-section-cut-bar",
+    "data-ink-explode-bar",
+  ];
+  await act(ENTER.measure);
+  await act(ENTER.cut);
+  await act(ENTER.explode);
+  await settle(() => expect(bars()).toEqual([EXPLODE]));
+  const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+  // The controls took y = 64 to 218 here, and pushed the view cube down to 230.
+  await settle(() => {
+    expect(box("[data-ink-stage-top-lane]").bottom).toBeLessThan(110);
+    expect(box("[data-ink-view-cube]").top).toBeLessThan(120);
+  });
+  const expand = (mode: ViewerModeId) =>
+    act(() => chip(mode)!.querySelector<HTMLElement>("[data-ink-tool-expand]")!.click());
+  await expand("cut");
+  expect(bars()).toEqual([CUT]);
+  expect(chip("cut")!.querySelector("[data-ink-tool-expand]")).toBeNull();
+  await settle(() => expect(box("[data-ink-stage-top-lane]").bottom).toBeLessThan(110));
+  // Every tool is still on, and picking a point is measuring again.
+  expect(activeViewerModes().map(([id]) => id)).toEqual(["measure", "cut", "explode"]);
+  stage.drawn.pick = hit(0);
+  await userEvent.click(canvas(), { position: AT });
+  await settle(() => expect(bars()).toEqual([MEASURE]));
+  await exitByChip("measure");
+  expect(bars()).toEqual([CUT]);
+  await act(() => select(1));
+  // The words fit beside the selected part's icons.
+  await expect.element(stage.screen.getByText("Isolate")).toBeVisible();
+  await expect.element(stage.screen.getByText("Hide")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/viewer-1280x800.png" });
+
+  // A wider screen has room for them all.
+  await page.viewport(1600, 900);
+  await act(ENTER.measure);
+  await settle(() => expect(bars()).toEqual([MEASURE, CUT, EXPLODE]));
+});
+
+it("offers Hide with two parts selected", async () => {
+  await using stage = await openStage();
+  await act(() =>
+    store().actions.selectParts([0, 1].map((instance) => ({ part: PATHS[instance]!, instance }))),
+  );
+  await stage.screen.getByRole("button", { name: "Hide" }).click();
+  expect(store()).toMatchObject({ hidden: [0, 1], selectedParts: [] });
+});
+
+it("works the right-click menu under React's Strict Mode", async () => {
+  await using stage = await openStage({ strict: true });
+  stage.drawn.pick = hit(1);
+  await rightClick(PART_MENU);
+  expect(stage.drawn.lit).toEqual([1]);
+  await choose("Hide");
+  expect(store().hidden).toEqual([1]);
+  await menuGone();
+});
+
+it("does nothing from a menu whose scene was just replaced under it", async () => {
+  await using stage = await openStage();
+  stage.drawn.pick = hit(1);
+  for (const item of ["Hide", "Isolate", "Frame"]) {
+    stage.viewport.bundleRevision = 1;
+    await rightClick(PART_MENU);
+    stage.viewport.bundleRevision = 2;
+    await choose(item);
+    await menuGone();
+    expect(store()).toMatchObject({ hidden: [], isolated: false, selectedParts: [] });
+    expect(stage.drawn.moves).toEqual([]);
+  }
+});
+
+it("holds the view for unsent marks, whichever control would move it", async () => {
+  await using stage = await openStage();
+  using note = vi.spyOn(toastManager, "add");
+  const markup = useInkMarkupStore.getState;
+  await act(ENTER.draw);
+  await act(() =>
+    markup().addStroke(
+      {
+        tool: "draw",
+        points: [
+          [0.2, 0.2],
+          [0.4, 0.4],
+        ],
+      },
+      { eye: [100, -100, 80], target: [0, 0, 0] },
+    ),
+  );
+  await escapeFromCanvas();
+  expect(isOn("draw")).toBe(false);
+  stage.drawn.pick = hit(1);
+  await rightClick(PART_MENU);
+  await choose("Frame");
+  await menuGone();
+  stage.drawn.pick = null;
+  for (const item of ["Frame all", "Reset view"]) {
+    await rightClick(["Frame all", "Reset view"]);
+    await choose(item);
+    await menuGone();
+  }
+  await userEvent.keyboard("fh");
+  await act(() => store().actions.setView("top"));
+  expect(stage.drawn.moves).toEqual([]);
+  expect(markup()).toMatchObject({ strokes: [{ tool: "draw" }], history: [[]] });
+  expect(note).toHaveBeenCalledOnce();
+
+  // With the marks gone, the same menu moves it again.
+  await act(() => markup().reset());
+  await rightClick(["Frame all", "Reset view"]);
+  await choose("Frame all");
+  expect(stage.drawn.moves).toEqual([""]);
+});
+
+it("brings back every isolated part, and the one open in Parts, when a check is undone", async () => {
+  await using stage = await openStage();
+  using note = vi.spyOn(toastManager, "add");
+  await act(() => store().setEngineState({ ...BUILT, overlays: [CHECKS] }));
+  await act(ENTER.inspect);
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  const both = [0, 1].map((instance) => ({ part: PATHS[instance]!, instance }));
+  await act(() => {
+    store().actions.selectParts(both);
+    useInkViewerStore.setState({ isolated: true });
+  });
+  const isolatedBoth = () => {
+    expect(store()).toMatchObject({ isolated: true, selectedParts: both });
+    expect(store().inspected?.name).toBe("Motor");
+    expect([0, 1, 2].map((i) => stage.drawn.overrides.get(i)?.ghost)).toEqual([false, false, true]);
+  };
+  await settle(isolatedBoth);
+  await act(() =>
+    store().actions.focusCheck({
+      name: "Thin wall",
+      status: "fail",
+      part: PATHS[2]!,
+      detail: "",
+    }),
+  );
+  await settle(() => expect(store()).toMatchObject({ isolated: false, inspected: null }));
+  const said = note.mock.lastCall![0];
+  await act(() => said.actionProps!.onClick!({} as never));
+  await settle(isolatedBoth);
+
+  // A spot on one of the isolated parts is already in plain view.
+  await act(() =>
+    store().actions.focusRequirement({
+      name: "frame clears",
+      witness: [0, 0, 0],
+      atWitnessParts: [PATHS[0]!],
+    } as never),
+  );
+  expect(store()).toMatchObject({ isolated: true, selectedParts: both });
+});
+
+it("keeps a finished measurement when the next one is left half picked", async () => {
+  await using stage = await openStage();
+  await act(ENTER.measure);
+  for (const x of [0, 5, 8]) {
+    const { measurePoints } = store();
+    stage.drawn.pick = hit(0, [x, 0, 0]);
+    await userEvent.click(canvas(), { position: AT });
+    await settle(() => expect(store().measurePoints).not.toBe(measurePoints));
+  }
+  expect(store().measurePoints).toEqual([[8, 0, 0]]);
+  await escapeFromCanvas();
+  await settle(() =>
+    expect(document.querySelector("[data-ink-measured]")?.textContent).toContain("5 mm"),
+  );
+});
+
+it("flies to a check whose overlay is still on its way, not back to before the open part", async () => {
+  await using stage = await openStage();
+  await act(() => store().setEngineState({ ...BUILT, overlays: [CHECKS] }));
+  await act(ENTER.inspect);
+  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[1]]));
+  const download = Promise.withResolvers<void>();
+  stage.engine.download = download.promise;
+  {
+    using _timers = fakeTimers();
+    await act(() =>
+      store().actions.focusCheck({
+        name: "Thin wall",
+        status: "fail",
+        part: PATHS[2]!,
+        detail: "",
+      }),
+    );
+    expect(store().inspected).toBeNull();
+    // Long enough for the closed detail to have gone home.
+    await act(() => vi.advanceTimersByTime(1000));
+  }
+  await act(() => download.resolve());
+  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[1], "witness thin"]));
+  expect(stage.drawn.poses).toEqual([]);
+});

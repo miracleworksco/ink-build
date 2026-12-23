@@ -155,10 +155,8 @@ describe("Ink Build viewer chrome", () => {
       Response.json({
         scene,
         report: {
-          status: "clash",
+          verdict: "failed",
           span: [0, 1],
-          poses: 36,
-          clashes: 1,
           time: 0.5,
           pair: ["shuttle", "obstacle"],
         },
@@ -989,6 +987,9 @@ describe("Ink Build viewer chrome", () => {
     // Home lives on the view cube now, not beside Annotate.
     expect(view.container.ownerDocument.querySelector("[data-ink-reset-view]")).toBeNull();
     const section = view.getByRole("button", { name: "Section cut" });
+    await expect.element(section).toHaveAttribute("aria-keyshortcuts", "Shift+X X");
+    await section.hover();
+    await expect.element(page.getByText("Section cut (Shift+X)")).toBeVisible();
     await section.click();
     expect(useInkSectionCutStore.getState().active).toBe(true);
     await expect.element(section).toHaveAttribute("aria-pressed", "true");

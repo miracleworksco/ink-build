@@ -1,6 +1,7 @@
 import { useGT } from "gt-react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+import { Switch } from "../components/ui/switch";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import {
   INK_VIEWPORT_QUALITIES,
@@ -9,12 +10,14 @@ import {
   type InkViewportQuality,
 } from "./viewer/viewerStore";
 
-/** The 3D viewer's quality tier, saved on this device and applied live. */
+/** The 3D viewer's quality and scrolling, saved on this device and applied live. */
 export function InkViewportSettingsSection() {
   const gt = useGT();
   const quality = useInkViewerStore((state) => state.quality);
   const resolved = useInkViewerStore((state) => state.resolvedQuality);
   const setQuality = useInkViewerStore((state) => state.setQuality);
+  const trackpadPan = useInkViewerStore((state) => state.trackpadPan);
+  const setTrackpadPan = useInkViewerStore((state) => state.setTrackpadPan);
 
   const labels: Record<InkViewportQuality, string> = {
     auto: gt`Auto`,
@@ -57,6 +60,18 @@ export function InkViewportSettingsSection() {
               </Toggle>
             ))}
           </ToggleGroup>
+        }
+      />
+      <SettingsRow
+        title={gt`Trackpad: two-finger pan`}
+        description={gt`Two fingers move the model and a pinch zooms. Off, scrolling zooms.`}
+        devicePreference
+        control={
+          <Switch
+            checked={trackpadPan}
+            onCheckedChange={setTrackpadPan}
+            aria-label={gt`Trackpad: two-finger pan`}
+          />
         }
       />
     </SettingsSection>

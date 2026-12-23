@@ -156,8 +156,14 @@ export interface InkStageActions {
   readonly setView: (
     view: ViewPresetName | { readonly yaw: number; readonly pitch: number },
   ) => void;
+  /** The user is turning the camera by hand off the canvas (the view cube), which owns it now. */
+  readonly noteOrbit: () => void;
   /** Frame the selected part, else the whole model, from the angle the camera already has. */
   readonly frameSelection: () => void;
+  /** Closes notes about the scene that was on screen (a Show in 3D miss, a check's Undo). */
+  readonly dismissSceneNotes: () => void;
+  /** Frame these parts, or with none the whole model, without selecting them. */
+  readonly frameParts: (parts: readonly InkSelectionSummary[]) => void;
   /** Fly back to a view the stage showed earlier (where Parts found the camera before a part). */
   readonly showCameraPose: (pose: CameraPosePayload) => void;
 }
@@ -175,7 +181,10 @@ export const NOOP_ACTIONS: InkStageActions = {
   clearSelection: () => undefined,
   resetView: () => undefined,
   setView: () => undefined,
+  noteOrbit: () => undefined,
   frameSelection: () => undefined,
+  frameParts: () => undefined,
+  dismissSceneNotes: () => undefined,
   showCameraPose: () => undefined,
 };
 

@@ -21577,14 +21577,6 @@
   "cdc5f3a8c021def0": "Motion inconclusive",
   "1337b57ad684493c": "Motion clash",
   "d873e19e30ebcf93": "No clashes across motion",
-  "f2e2fac5bd0aac12": "Only sampled poses checked",
-  "48c177d34b4f15ea": "Motion check failed",
-  "b875614a88ced2b0": [
-    "Poses checked · ",
-    [
-      "count"
-    ]
-  ],
   "4c34950054e6bfaf": "Grayscale",
   "4616108b82f69568": "Red / green (protanopia)",
   "1d1ad81fc523bcc6": "Green / red (deuteranopia)",
@@ -23657,6 +23649,8 @@
       "label"
     ]
   ],
+  "edb414cf54ca91fd": "Last measurement",
+  "8d5d11d5456fe565": "Dismiss measurement",
   "af036929f69c9eca": [
     "Linked: ",
     [
@@ -31299,8 +31293,7 @@
       "axis"
     ]
   ],
-  "7555b6af50e5a89b": "Flip section",
-  "cb1be30ee11fac24": "Flip to see the other half",
+  "cc8c5e3a366f708b": "Flip",
   "cbc62c9c0102f237": "Reset section cut",
   "b784607411696678": "Close section cut",
   "067beea7d8f6e2c9": "Show all environments",
@@ -36052,6 +36045,8 @@
   "9bca8740a3f77439": "Live ambient occlusion and full-resolution shadows",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "3D viewer quality",
+  "1d177d47329f4be6": "Trackpad: two-finger pan",
+  "a9e014d32c0e01bc": "Two fingers move the model and a pinch zooms. Off, scrolling zooms.",
   "5332a32ffa97cc3b": "Couldn’t open the starter",
   "5c46bffea2df776d": "Selected GPU",
   "41672160686ac197": "Unload model",
@@ -39895,6 +39890,10 @@
   "5bd7f2766e47b982": "Persp",
   "061b56343e043868": "Snapshot options",
   "5a5c0662cd6f453e": "Save PNG…",
+  "026637adddc58146": "Frame",
+  "84603d094cb7a172": "Open in Parts",
+  "32b3821e19da749e": "Frame all",
+  "addc7f3b72bc48c6": "Reset view",
   "8852bcbfcb8c2cf7": "Controls · preview pose, not checked against the written motion",
   "460ba0c7b1f41c76": "Controls",
   "38cb0fda41cbfc95": "Sliders preview geometry live. This pose is not checked against the written motion or its requirements.",
@@ -39996,6 +39995,12 @@
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
   "6a6c69f620b10d51": "Active in the viewer",
+  "df7bf6058e996efb": [
+    "Show controls: ",
+    [
+      "mode"
+    ]
+  ],
   "c3347cdf3c0439a0": [
     "Exit: ",
     [
@@ -40084,6 +40089,12 @@
     " isn't in the viewer"
   ],
   "b0e43d470e136748": "It's on the parts list, but this model has no shape for it.",
+  "c2dd490745246cc3": "Explode is off",
+  "18ee679e7877ae50": "Hidden parts are shown",
+  "8ff49bf9c45bbb4f": "Isolate is off",
+  "cdcab8b6fb5fb71b": "The open part is closed",
+  "0d9be3dca40189ab": "The section cut is closed",
+  "7744c02152e41614": "Showing where the check points",
   "e835f740ac6b1f26": "Couldn't run overlay",
   "6a9c26e6505e04e3": [
     "Couldn't open ",

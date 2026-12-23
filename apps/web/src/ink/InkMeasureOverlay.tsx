@@ -1,17 +1,18 @@
 import { useGT } from "gt-react";
-import { CheckIcon, CopyIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, RulerIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { isMacPlatform } from "../lib/utils";
 import { ViewerToolButton } from "./viewer/ViewerToolbar";
 import { distance, mm, projectPoint, selectedIndices, type Point } from "./inkMeasure.logic";
 import { subscribePartLayers, syncPartOverrides } from "./viewer/overlayController";
-import { setInkMeasuring } from "./viewer/viewerModes";
+import { setInkMeasuring, setMeasurement } from "./viewer/viewerModes";
+import { useToolCollapsed } from "./viewer/viewerTools";
 import type { InkStageRefs } from "./viewer/types";
 import { CLEARED_MEASURE, useInkViewerStore } from "./viewer/viewerStore";
 import { explodeOffsetOf, shownExplodeFactor } from "./viewer/explodeState";
 import { assembledPoint, displayedPoint } from "./inkExplode.logic";
-import { playerFrame } from "./viewer/viewportPlayer";
-import { sceneCarriesInspection, shownSceneCount } from "./viewer/viewportBundles";
+import { parseBundleKey, sceneCarriesInspection, shownSceneCount } from "./viewer/viewportBundles";
 
 function CopyDistance({ label }: { label: string }) {
   const gt = useGT();
@@ -30,11 +31,50 @@ function CopyDistance({ label }: { label: string }) {
   );
 }
 
+const Deltas = ({ delta }: { delta: Point }) =>
+  delta.map((value, i) => (
+    <span key={"XYZ"[i]} className="whitespace-nowrap">
+      Δ{"XYZ"[i]} {mm(value)}
+    </span>
+  ));
+
+/** The last measurement, kept beside the model once Measure is left. */
+export function InkMeasuredChip({ points: [a, b] }: { points: readonly Point[] }) {
+  const gt = useGT();
+  if (!a || !b) return null;
+  const { total, delta } = distance(a, b);
+  return (
+    <div
+      data-ink-measured=""
+      role="group"
+      aria-label={gt`Last measurement`}
+      className="surface-glass pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl border border-border/60 py-0.5 pr-0.5 pl-2.5 text-xs tabular-nums shadow-sm"
+    >
+      <RulerIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
+        <strong className="font-semibold whitespace-nowrap">{mm(total)}</strong>
+        <Deltas delta={delta} />
+      </div>
+      <div className="flex items-center">
+        <CopyDistance label={mm(total)} />
+        <ViewerToolButton
+          aria-label={gt`Dismiss measurement`}
+          side="top"
+          onClick={() => useInkViewerStore.setState({ measured: null })}
+        >
+          <XIcon />
+        </ViewerToolButton>
+      </div>
+    </div>
+  );
+}
+
 export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
   const gt = useGT();
   const [a, b] = points;
   const measuring = useInkViewerStore((state) => state.measuring);
-  if (!a && !measuring) return null;
+  const collapsed = useToolCollapsed();
+  if ((!a && !measuring) || collapsed("measure")) return null;
   const result = a && b ? distance(a, b) : null;
   return (
     <div
@@ -47,11 +87,7 @@ export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
             {mm(result.total)}
           </span>
           <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-foreground/85 @max-[33rem]/hud:order-last @max-[33rem]/hud:w-full @max-[33rem]/hud:pr-2 @max-[33rem]/hud:pb-1">
-            {result.delta.map((value, i) => (
-              <span key={"XYZ"[i]} className="whitespace-nowrap">
-                Δ{"XYZ"[i]} {mm(value)}
-              </span>
-            ))}
+            <Deltas delta={result.delta} />
           </div>
         </>
       ) : (
@@ -151,9 +187,13 @@ export function InkMeasureOverlay({
   );
 }
 
+/** How many frames a click waits for a picture the viewer can read, such as the end of a flight. */
+const BUSY_FRAMES = 12;
+
 // The embedded viewer selects on pointerup, before its callback, and drops modifier
 // keys. Give it the original down only once a drag starts, leaving clicks to our
-// serialized pick queue. Orbit, Shift-pan, wheel and camera sync stay with the viewer.
+// serialized pick queue. Orbit, Shift-pan, wheel and camera sync stay with the viewer. A right-click
+// is held the same way: dragged it pans, else it opens the menu.
 function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
   const get = useInkViewerStore.getState;
   const viewport = refs.viewportRef.current;
@@ -168,11 +208,23 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
       parts === current ? previous : selectedIndices(viewport.player, current),
     );
   };
+  /** What is under the pointer, or undefined where the picture never held still long enough to say. */
+  const look = async ({ clientX, clientY }: PointerEvent) => {
+    for (let frame = 0; !disposed && frame <= BUSY_FRAMES; frame++) {
+      const hit = await viewport.pick(clientX, clientY).catch(() => undefined);
+      if (hit !== "busy") return hit;
+      await new Promise(requestAnimationFrame);
+    }
+    return undefined;
+  };
+  const opensMenu = (event: PointerEvent) =>
+    event.button === 2 ||
+    (event.button === 0 && event.ctrlKey && isMacPlatform(navigator.platform));
   const start = (event: PointerEvent) => {
     if (replaying) return;
     // Keys pressed next are for the model, not for whatever had focus before.
     canvas.focus({ preventScroll: true });
-    if (event.button !== 0 || !event.isPrimary) return;
+    if ((event.button !== 0 && event.button !== 2) || !event.isPrimary) return;
     event.stopImmediatePropagation();
     down = event;
     canvas.setPointerCapture(event.pointerId);
@@ -190,10 +242,43 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
       }
     }
   };
+  const openMenu = (event: PointerEvent) => {
+    const key = refs.loadedBundleKeyRef.current;
+    queue = queue.then(async () => {
+      if (disposed) return;
+      const selected = viewport.player.getSelectedInstances();
+      const current = get().selectedParts;
+      const hit = await look(event);
+      if (refs.viewportRef.current !== viewport || key !== refs.loadedBundleKeyRef.current) return;
+      // Looking lights what it finds. The menu lights its own parts, and leaves the selection be.
+      restore(selected, current);
+      // The stored instances are the loaded bundle's. A scene landing now would make them others.
+      const revision = parseBundleKey(key)?.revision ?? null;
+      if (disposed || hit === undefined || viewport.bundleRevision !== revision) return;
+      const parts = get().selectedParts;
+      const inSelection =
+        hit && selectedIndices(viewport.player, parts).includes(hit.instance) ? parts : null;
+      useInkViewerStore.setState({
+        canvasMenu: {
+          revision,
+          x: event.clientX,
+          y: event.clientY,
+          parts: hit
+            ? (inSelection ?? [{ part: hit.path, instance: hit.instance, point: null }])
+            : [],
+        },
+      });
+    });
+  };
   const end = (event: PointerEvent) => {
     if (down?.pointerId !== event.pointerId) return;
+    const asksMenu = opensMenu(down);
     down = null;
-    if (event.type !== "pointerup" || event.button !== 0) return;
+    if (event.type !== "pointerup") return;
+    if (asksMenu) {
+      openMenu(event);
+      return;
+    }
     const measuring = get().measuring;
     const key = refs.loadedBundleKeyRef.current;
     queue = queue.then(async () => {
@@ -202,12 +287,7 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
       const current = get().selectedParts;
       const points = get().measurePoints;
       const anchors = get().measureAnchors;
-      const read = () => viewport.pick(event.clientX, event.clientY).catch(() => undefined);
-      let hit = await read();
-      if (hit === null && !disposed && playerFrame(viewport.player).inFlight) {
-        await new Promise(requestAnimationFrame);
-        if (!disposed) hit = await read();
-      }
+      const hit = await look(event);
       if (refs.viewportRef.current !== viewport || key !== refs.loadedBundleKeyRef.current) return;
       if (
         measuring ||
@@ -228,10 +308,10 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
           // Distances are between parts as assembled: undo the explosion at the picked part.
           const point = assembledPoint(hit.point, explodeOffsetOf(viewport, hit.instance));
           const anchor = hit.instance ?? null;
-          useInkViewerStore.setState(
+          setMeasurement(
             points.length === 1
-              ? { measurePoints: [...points, point], measureAnchors: [anchors[0] ?? null, anchor] }
-              : { measurePoints: [point], measureAnchors: [anchor] },
+              ? { points: [...points, point], anchors: [anchors[0] ?? null, anchor] }
+              : { points: [point], anchors: [anchor] },
           );
         }
       } else get().actions.pickPart(hit, event.shiftKey);
@@ -283,6 +363,7 @@ export function useInkPicking(
       useInkViewerStore.setState({
         measuring: false,
         ...CLEARED_MEASURE,
+        measured: null,
         hidden: [],
         isolated: false,
         selectedPart,
@@ -302,7 +383,12 @@ export function useInkPicking(
     }
     const canvas = canvasRef.current;
     if (!canvas) return;
-    return bindInkPicking(canvas, refs);
+    const unbind = bindInkPicking(canvas, refs);
+    return () => {
+      unbind?.();
+      // The menu is about the scene and the stage it was opened on.
+      useInkViewerStore.setState({ canvasMenu: null });
+    };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- discard pending picks on each scene replacement
   }, [canvasRef, refs, enabled, revision, markup, threadId]);
 }

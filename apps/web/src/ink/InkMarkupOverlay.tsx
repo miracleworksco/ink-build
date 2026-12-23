@@ -450,15 +450,15 @@ export function InkMarkupControls({
           className="shrink-0"
           pressed={sectionCut}
           aria-label={gt`Section cut`}
-          aria-keyshortcuts="X"
+          aria-keyshortcuts="Shift+X X"
           data-ink-section-cut-toggle=""
           onPressedChange={() => useInkSectionCutStore.getState().toggle()}
         />
       }
       label={
         sectionCut
-          ? gt`Close section cut (${{ shortcut: "X" }})`
-          : gt`Section cut (${{ shortcut: "X" }})`
+          ? gt`Close section cut (${{ shortcut: "Shift+X" }})`
+          : gt`Section cut (${{ shortcut: "Shift+X" }})`
       }
       side="bottom"
     >

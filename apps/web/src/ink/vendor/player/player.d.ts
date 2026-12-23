@@ -82,6 +82,11 @@ export declare class WebGpuPlayer extends PlayerScene {
     /** Never mistake a refining picture for empty space, or wait across a move or reload. */
     private finishRestFrame;
     /**
+     * Waits for the frame being drawn, for a click on what it shows: false where the view or the scene
+     * changed meanwhile. A model playing under a still camera is clicked as any other.
+     */
+    private finishClickedFrame;
+    /**
      * Which pixels would pick this occurrence, without changing selection. Sample up to 64
      * canvas-relative CSS rows in the resting view. A tile or proxy needs an exact row trace.
      * Null for a busy or stale picture. Only known hits contribute to the intervals.
@@ -110,7 +115,11 @@ export declare class WebGpuPlayer extends PlayerScene {
      * is. All it encodes is submitted before it first waits, so frames may be drawn meanwhile.
      */
     private readPicture;
-    pick(clientX: number, clientY: number): Promise<PickResult | null>;
+    /**
+     * The part shown at a point of the page, selected: null over empty space, 'busy' where the picture
+     * could not be read (it is moving, unfinished, or another pick has it), which says nothing of either.
+     */
+    pick(clientX: number, clientY: number): Promise<PickResult | 'busy' | null>;
     /**
      * Reads how far the surface under a zoom's pointer is, for the zoom to be about it. The glide does
      * not wait, nor is a frame held. (Called where no frame is being encoded: at an event, or as `step` begins.)

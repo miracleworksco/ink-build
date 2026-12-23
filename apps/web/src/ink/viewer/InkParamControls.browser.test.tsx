@@ -246,6 +246,183 @@ describe("geometry parameter controls", () => {
     expect(screen.container.querySelector("[data-ink-params-preview]")).toBeNull();
   });
 
+  it("never moves a slider as a drag starts, returns home or poses the only joint", async () => {
+    using _fetch = engineFetch();
+    // Lift poses the only joint, a turn, whose heading and note stand above the sliders.
+    using _scene = loadScene([{ ...ARM, kind: "turn" }], [WALL, LIFT]);
+    await using screen = await render(<Controls />);
+    await openControls(screen);
+    const note = () => screen.container.querySelector("[data-ink-params-preview]");
+    const tops = () => ["Wall", "Lift"].map((name) => slider(name).getBoundingClientRect().top);
+    const before = tops();
+    for (const [name, away, home] of [
+      ["Wall", 3, 2],
+      ["Lift", 60, 40],
+    ] as const) {
+      const drag = grab(slider(name));
+      drag.to(away);
+      await expect.poll(note).not.toBeNull();
+      expect(tops()).toEqual(before);
+      const last = slider("Lift").getBoundingClientRect();
+      expect(note()!.getBoundingClientRect().top).toBeGreaterThanOrEqual(last.bottom);
+      drag.to(home);
+      await expect.poll(note).toBeNull();
+      expect(tops()).toEqual(before);
+      drag.release();
+    }
+  });
+
+  it("keeps the preview note in sight and the sliders still in a list scrolled to its end", async () => {
+    using _fetch = engineFetch();
+    const many = Array.from({ length: 16 }, (_, i) => ({
+      ...WALL,
+      name: `wall${i}`,
+      label: `Wall ${i}`,
+    }));
+    using _scene = loadScene([], many);
+    await using screen = await render(<Controls />);
+    await openControls(screen);
+    const last = slider("Wall 15");
+    last.scrollIntoView({ block: "end" });
+    const before = last.getBoundingClientRect().top;
+    const drag = grab(last);
+    drag.to(3);
+    const note = page.getByText("Previewing 1 changed value, not yet checked");
+    await expect.element(note).toBeInViewport({ ratio: 1 });
+    expect(last.getBoundingClientRect().top).toBe(before);
+    drag.to(2);
+    await expect.element(note).not.toBeVisible();
+    expect(last.getBoundingClientRect().top).toBe(before);
+    drag.release();
+    await expect.element(note).not.toBeInTheDocument();
+  });
+
+  it.each([1, 2])(
+    "holds a dimension still at the end of a scrolled list while it hides the first of %i joints",
+    async (count) => {
+      using _fetch = engineFetch();
+      const many = Array.from({ length: 16 }, (_, i) => ({
+        ...WALL,
+        name: `wall${i}`,
+        label: `Wall ${i}`,
+      }));
+      const wrist = { ...ARM, id: "root/wrist", name: "wrist", label: "Wrist" };
+      using _scene = loadScene([ARM, wrist].slice(0, count), [...many, LIFT]);
+      // The details card around the drawer scrolls too, and could also shrink under the slider.
+      await using screen = await render(
+        <div data-testid="card" style={{ height: 240, overflow: "auto" }}>
+          <Controls />
+        </div>,
+      );
+      await openControls(screen);
+      const labels = count === 2 ? ["Lift", "Wrist"] : ["Lift"];
+      slider(count === 2 ? "Wrist" : "Arm").scrollIntoView({ block: "end" });
+      const card = screen.getByTestId("card").element();
+      card.scrollTop = card.scrollHeight;
+      const tops = () => labels.map((name) => slider(name).getBoundingClientRect().top);
+      const before = tops();
+      const arm = page.getByRole("slider", { name: "Arm" });
+      const drag = grab(slider("Lift"));
+      await expect.element(arm).not.toBeInTheDocument();
+      expect(tops()).toEqual(before);
+      for (const value of [60, 40, 50]) {
+        drag.to(value);
+        await expect.poll(() => slider("Lift").value).toBe(String(value));
+        expect(tops()).toEqual(before);
+      }
+      drag.release();
+      await expect.element(arm).not.toBeInTheDocument();
+      expect(tops()).toEqual(before);
+    },
+  );
+
+  it.each([175, 312])(
+    "holds a dimension still in a %i px drawer as its return home shortens the preview note",
+    async (width) => {
+      using _fetch = engineFetch();
+      using _scene = loadScene([], [WALL, LIFT]);
+      await using screen = await render(
+        <div data-testid="card" style={{ height: 120, overflow: "auto" }}>
+          <div style={{ width }}>
+            <Controls />
+          </div>
+        </div>,
+      );
+      await openControls(screen);
+      const store = useInkViewerStore.getState;
+      store().commitParamValue("wall", 3);
+      store().commitParamValue("lift", 60);
+      const note = (text: string) => page.getByText(`Previewing ${text}, not yet checked`);
+      await expect.element(note("2 changed values")).toBeInTheDocument();
+      const card = screen.getByTestId("card").element();
+      card.scrollTop = card.scrollHeight;
+      const top = () => slider("Lift").getBoundingClientRect().top;
+      const before = top();
+      const drag = grab(slider("Lift"));
+      for (const [value, text] of [
+        [40, "1 changed value"],
+        [50, "2 changed values"],
+        [40, "1 changed value"],
+      ] as const) {
+        drag.to(value);
+        await expect.element(note(text)).toBeInTheDocument();
+        expect(top()).toBe(before);
+      }
+      drag.release();
+    },
+  );
+
+  // Widths where the counts and "Preview values" wrap to different line counts.
+  it.each([
+    [200, 0, "12 dimensions"],
+    [212, 1, "1 joint · 12 dimensions"],
+    [242, 1, "1 joint · 12 dimensions"],
+  ] as const)(
+    "keeps every slider still in a %i px drawer with %i joints as the header's summary changes",
+    async (width, joints, counts) => {
+      using _fetch = engineFetch();
+      const many = Array.from({ length: 11 }, (_, i) => ({
+        ...COUNT,
+        name: `n${i}`,
+        label: `N ${i}`,
+      }));
+      using _scene = loadScene([ARM].slice(0, joints), [WALL, ...many]);
+      await using screen = await render(
+        <div style={{ width }}>
+          <Controls />
+        </div>,
+      );
+      await openControls(screen);
+      const tops = () => ["Wall", "N 0"].map((name) => slider(name).getBoundingClientRect().top);
+      const before = tops();
+      const drag = grab(slider("Wall"));
+      drag.to(3);
+      await expect.element(page.getByText("Preview values")).toBeVisible();
+      expect(tops()).toEqual(before);
+      drag.release();
+      await page.getByRole("button", { name: "Reset all" }).click();
+      await expect.element(page.getByText(counts)).toBeVisible();
+      expect(tops()).toEqual(before);
+    },
+  );
+
+  it("keeps a refusal under another slider until the drag ends, so the one in hand stays put", async () => {
+    using _fetch = engineFetch();
+    using _scene = loadScene([], [WALL, LIFT]);
+    await using screen = await render(<Controls />);
+    await openControls(screen);
+    const refusal = page.getByText("Not applied: too thin");
+    useInkViewerStore.getState().adoptEngineParams({}, [{ name: "wall", reason: "too thin" }]);
+    await expect.element(refusal).toBeVisible();
+    const before = slider("Lift").getBoundingClientRect().top;
+    const drag = grab(slider("Lift"));
+    drag.to(60);
+    await expect.element(page.getByText("Preview values")).toBeVisible();
+    expect(slider("Lift").getBoundingClientRect().top).toBe(before);
+    drag.release();
+    await expect.element(refusal).not.toBeInTheDocument();
+  });
+
   it("arms a grabbed sweep, asks nothing while it is held, and builds once on release", async () => {
     using _fetch = engineFetch();
     using _scene = loadScene([], [WALL]);

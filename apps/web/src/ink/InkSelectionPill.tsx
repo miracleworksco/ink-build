@@ -11,23 +11,30 @@ import {
 import { useLayoutEffect, useRef } from "react";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
 import { shortPartName } from "./inkMarkup.logic";
-import { distance, mm, selectedIndices } from "./inkMeasure.logic";
+import { distance, mm } from "./inkMeasure.logic";
 import { lineAtPath, partKeyOf, useInkOrder } from "./InkOrderControls";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { currentStageFrame, stageDetailsRect } from "./viewer/stageFrame";
-import { hideInstances } from "./viewer/viewerModes";
+import { hideParts, toggleIsolation } from "./viewer/viewerModes";
 import { useInkViewerStore } from "./viewer/viewerStore";
 import type { InkStageRefs } from "./viewer/types";
 
 function Action({
   label,
   icon: Icon,
+  textFrom,
+  keys,
   ...button
 }: {
   label: string;
   icon: LucideIcon;
+  /** Classes that show the label beside the icon once the stage has room for it. */
+  textFrom?: string;
+  /** The key that does the same, for the tooltip. */
+  keys?: string;
   onClick: () => void;
   "aria-pressed"?: boolean;
   "data-ink-mode-exit"?: string;
@@ -37,43 +44,33 @@ function Action({
       render={
         <Button
           variant={button["aria-pressed"] ? "default" : "ghost"}
-          size="icon-sm-pill"
+          size={textFrom ? "sm-pill" : "icon-sm-pill"}
           aria-label={label}
+          aria-keyshortcuts={keys}
           {...button}
         />
       }
-      label={label}
+      label={keys ? `${label} (${keys})` : label}
     >
       <Icon />
+      {textFrom ? <span className={cn("hidden text-xs", textFrom)}>{label}</span> : null}
     </SharedTooltipTrigger>
   );
 }
 
-function Inspect({
-  environmentId,
-  threadId,
-  path,
-}: {
-  environmentId: EnvironmentId;
-  threadId: string;
-  path: string;
-}) {
-  const gt = useGT();
+/** `useOpenInParts(…)(path)`: opens that part's detail in Parts, or null where Parts has no such line. */
+export function useOpenInParts(environmentId: EnvironmentId, threadId: string | null) {
   const { everyLine, view } = useInkOrder();
-  const match = lineAtPath([...everyLine, ...view.bench], path);
-  if (!match) return null;
-  return (
-    <Action
-      label={gt`Inspect`}
-      icon={ScanSearchIcon}
-      onClick={() => {
-        useInkProcurementStore.getState().setPartKey(partKeyOf(match));
-        useRightPanelStore
-          .getState()
-          .open({ environmentId, threadId: ThreadId.make(threadId) }, "parts");
-      }}
-    />
-  );
+  return (path: string) => {
+    const match = threadId && lineAtPath([...everyLine, ...view.bench], path);
+    if (!match) return null;
+    return () => {
+      useInkProcurementStore.getState().setPartKey(partKeyOf(match));
+      useRightPanelStore
+        .getState()
+        .open({ environmentId, threadId: ThreadId.make(threadId) }, "parts");
+    };
+  };
 }
 
 /** Compact tools can wrap inside a narrower lane than the stage's full-width banners. */
@@ -125,15 +122,13 @@ export function InkSelectionPill({
   const parts = useInkViewerStore((s) => s.selectedParts);
   const isolated = useInkViewerStore((s) => s.isolated);
   const actions = useInkViewerStore((s) => s.actions);
+  const openInParts = useOpenInParts(environmentId, threadId);
   const count = parts.length;
   const [a, b] = parts;
   if (!a) return null;
-  const hide = () => {
-    const player = viewportRef.current?.player;
-    if (!player) return;
-    hideInstances(player, selectedIndices(player, parts));
-    actions.clearSelection();
-  };
+  const inspect = count === 1 ? openInParts(a.part) : null;
+  // Two names and their distance need more of the row before the words fit beside them.
+  const textFrom = count === 2 ? "@min-[44rem]/hud:inline" : "@min-[28rem]/hud:inline";
   return (
     <div
       data-ink-selection=""
@@ -172,13 +167,19 @@ export function InkSelectionPill({
         <Action
           label={gt`Isolate`}
           icon={BoxSelectIcon}
+          textFrom={textFrom}
           aria-pressed={isolated}
-          onClick={() => useInkViewerStore.setState({ isolated: !isolated })}
+          keys="I"
+          onClick={toggleIsolation}
         />
-        {count !== 2 ? <Action label={gt`Hide`} icon={EyeOffIcon} onClick={hide} /> : null}
-        {count === 1 && threadId ? (
-          <Inspect environmentId={environmentId} threadId={threadId} path={a.part} />
-        ) : null}
+        <Action
+          label={gt`Hide`}
+          icon={EyeOffIcon}
+          textFrom={textFrom}
+          keys="Shift+H"
+          onClick={() => hideParts(viewportRef.current?.player, parts)}
+        />
+        {inspect ? <Action label={gt`Inspect`} icon={ScanSearchIcon} onClick={inspect} /> : null}
         <Action
           label={gt`Ask bot`}
           icon={MessageCircleIcon}

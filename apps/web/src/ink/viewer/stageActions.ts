@@ -1,6 +1,7 @@
 import { playerFrame } from "./viewportPlayer";
 import { msg } from "gt-react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
 
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
@@ -34,8 +35,9 @@ import {
 import { cameraPoseMoved, shortPartName } from "../inkMarkup.logic";
 import { holdViewForMarks } from "../inkMarkupCapture";
 import { isSamePath, modelNameFromFile } from "../inkProjectsHome.logic";
-import { sectionCutPlane, useInkSectionCutStore } from "../inkSectionCut";
+import { sectionCutPlane, useInkSectionCutStore, type InkSectionCutState } from "../inkSectionCut";
 import { animateCamera, resolveParts, showPartInStage } from "../inkStageFocus";
+import { useInkProcurementStore } from "../useInkProcurement";
 import type { WitnessOverlay } from "../vendor/ink-viewport.js";
 import {
   mergeOverlaySummary,
@@ -50,6 +52,7 @@ import {
   NO_OVERLAYS,
   type CameraPosePayload,
   type InkEngineStateSummary,
+  type InkSelectionSummary,
   type InkSseEventPayload,
   type InkStageActions,
   type InkStageRefs,
@@ -59,9 +62,10 @@ import {
 import { exactParts, selectHit, selectedIndices } from "../inkMeasure.logic";
 import { assembledPoint } from "../inkExplode.logic";
 import { explodeOffsetOf } from "./explodeState";
+import { partTrips } from "./partTrips";
 import { parseBundleKey, type BundleLoader } from "./viewportBundles";
 import { assembleNow } from "./useInkExplodeController";
-import { closePartDetail } from "./viewerModes";
+import { closePartDetail, isolateParts } from "./viewerModes";
 import { modelCheckKey, useInkViewerStore, selectManualJointsActive } from "./viewerStore";
 
 /** How long after flying to a witness the engine's echo of that camera move is ignored. */
@@ -95,8 +99,8 @@ interface StageActionsContext {
 
 /** The actions, plus what the stage session calls when its scene goes or it unmounts. */
 interface InkStageActionsHandle extends InkStageActions {
-  /** Closes notes about the scene that was on screen (a Show in 3D miss). */
-  readonly dismissSceneNotes: () => void;
+  /** Takes back the offer to undo what a check put away: its parts are another revision's now. */
+  readonly dismissUndo: () => void;
   /** Manual navigation cancels any focus still waiting for a check or overlay. */
   readonly cancelPendingFocus: () => void;
   readonly consumeWitnessEcho: (command: InkSseEventPayload) => boolean;
@@ -119,6 +123,74 @@ function createMissingPartNote() {
       title: m(msg`${{ part: shortPartName(part) }} isn't in the viewer`),
       description: m(msg("It's on the parts list, but this model has no shape for it.")),
     });
+  };
+  return { show, dismiss };
+}
+
+/** What showing a check put away, each as it was before, so Undo can bring it back. */
+interface PutAway {
+  explode?: number;
+  /** Instances shown again. */
+  hidden?: readonly number[];
+  /** The selection that was isolated. */
+  isolated?: readonly InkSelectionSummary[];
+  /** The part open in Parts. */
+  inspected?: string;
+  cut?: Pick<InkSectionCutState, "axis" | "position" | "flipped" | "bounds">;
+}
+
+/** One note at a time about what showing a check put away, with the way to undo it. */
+function createPutAwayNote() {
+  let open: { readonly id: string; readonly scene: string | null; readonly away: PutAway } | null =
+    null;
+  const dismiss = () => {
+    const closing = open;
+    open = null;
+    if (closing) toastManager.close(closing.id);
+  };
+  const undo = ({ explode, hidden, isolated, inspected, cut }: PutAway) => {
+    // Opening the part selects it and shows it, so it opens before the rest is put back over it.
+    if (inspected) flushSync(() => useInkProcurementStore.getState().setPartKey(inspected));
+    const store = useInkViewerStore.getState();
+    if (explode) store.setExplode(explode);
+    if (hidden) useInkViewerStore.setState({ hidden: [...new Set([...store.hidden, ...hidden])] });
+    if (isolated) isolateParts(isolated);
+    if (cut) useInkSectionCutStore.setState({ ...cut, active: true });
+  };
+  /** Tells what `more` put away, with whatever the note still open for this scene did. */
+  const show = (more: PutAway, scene: string | null) => {
+    const before = open?.scene === scene ? open.away : {};
+    const away = {
+      ...before,
+      ...more,
+      ...(before.hidden && more.hidden ? { hidden: [...before.hidden, ...more.hidden] } : {}),
+    };
+    dismiss();
+    const said = [
+      away.explode ? m(msg("Explode is off")) : null,
+      away.hidden ? m(msg("Hidden parts are shown")) : null,
+      away.isolated ? m(msg("Isolate is off")) : null,
+      away.inspected ? m(msg("The open part is closed")) : null,
+      away.cut ? m(msg("The section cut is closed")) : null,
+    ].filter((line) => line !== null);
+    const id = toastManager.add({
+      type: "info",
+      title: m(msg("Showing where the check points")),
+      description: said.join(" · "),
+      // Read and gone, so the next check starts a note of its own.
+      onClose: () => {
+        if (open?.id === id) open = null;
+      },
+      actionProps: {
+        children: m(msg("Undo")),
+        onClick: () => {
+          const current = open?.id === id;
+          dismiss();
+          if (current) undo(away);
+        },
+      },
+    });
+    open = { id, scene, away };
   };
   return { show, dismiss };
 }
@@ -151,6 +223,7 @@ export function engineModelName(
 export function createInkStageActions(ctx: StageActionsContext): InkStageActionsHandle {
   const { refs } = ctx;
   const missingPartNote = createMissingPartNote();
+  const putAwayNote = createPutAwayNote();
   const target = () => refs.activeTargetRef.current;
   // Every camera request takes a number; async work that finishes after a newer one moves nothing.
   let cameraRequest = 0;
@@ -192,20 +265,38 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     if (!player) return;
     const { found } = resolveParts(player, parts);
     const store = useInkViewerStore.getState();
+    const { explode, hidden, inspected, isolated, selectedParts } = store;
+    const away: PutAway = {};
+    if (explode > 0) away.explode = explode;
     assembleNow(refs);
-    store.reveal(found.map((part) => part.instance));
-    const { inspected, isolated, selectedParts } = store;
+    const instances = found.map((part) => part.instance);
+    const revealed = instances.filter((index) => hidden.includes(index));
+    if (revealed.length) away.hidden = revealed;
+    store.reveal(instances);
     if (isolated) {
       const shown = selectedIndices(player, selectedParts);
-      if (found.some((part) => !shown.includes(part.instance)))
+      if (instances.some((index) => !shown.includes(index))) {
+        away.isolated = selectedParts;
         useInkViewerStore.setState({ isolated: false });
+      }
     }
-    if (inspected && found.some((part) => !inspected.paths.includes(part.part))) closePartDetail();
+    if (inspected && found.some((part) => !inspected.paths.includes(part.part))) {
+      const { partKey } = useInkProcurementStore.getState();
+      if (partKey) away.inspected = partKey;
+      // The view goes to the check, not back to where it was before the part was opened.
+      partTrips.delete(refs);
+      closePartDetail();
+    }
     const cut = spot && sectionCutPlane();
     if (cut) {
       const side = cut.normal.reduce((sum, n, i) => sum + n * (spot[i]! - cut.origin[i]!), 0);
-      if (side < 0) useInkSectionCutStore.getState().close();
+      if (side < 0) {
+        const { axis, position, flipped, bounds, close } = useInkSectionCutStore.getState();
+        away.cut = { axis, position, flipped, bounds };
+        close();
+      }
     }
+    if (Object.keys(away).length) putAwayNote.show(away, refs.loadedBundleKeyRef.current);
   };
 
   // When a check has no precise witness, Show in 3D falls back to the first part with geometry.
@@ -287,12 +378,15 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
 
   /** Selects the first part at a requirement's witness, so the spot reads in its part's context. */
   const selectWitnessPart = (requirement: InkRequirementItem) => {
+    const store = useInkViewerStore.getState();
+    // Parts still isolated already show the spot, and selecting one of them would end that.
+    if (store.isolated) return;
     const viewport = refs.viewportRef.current;
     const part = requirement.atWitnessParts.find(
       (candidate) => (viewport?.selectPart(candidate).length ?? 0) > 0,
     );
     if (!part) return;
-    useInkViewerStore.getState().setSelectedPart({ part, instance: null });
+    store.setSelectedPart({ part, instance: null });
     ctx.postSelection(part);
   };
 
@@ -323,6 +417,20 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
         useInkViewerStore.getState().setOverlaySelection(result.overlay.id);
       })
       .catch(finish);
+  };
+
+  const frameParts = (parts: readonly InkSelectionSummary[]) => {
+    const viewport = refs.viewportRef.current;
+    if (!viewport || holdViewForMarks()) return;
+    cancelPendingFocus();
+    const part = parts.at(-1)?.part;
+    const animate = animateCamera();
+    const framedGroup =
+      parts.length > 1 &&
+      viewport.player.focusInstances(selectedIndices(viewport.player, parts), animate);
+    if (!framedGroup && (!part || !viewport.focusPart(part, animate)))
+      viewport.focusPart("", animate);
+    ctx.syncCamera(true);
   };
 
   return {
@@ -696,32 +804,31 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     },
     resetView: () => {
       const viewport = refs.viewportRef.current;
-      if (!viewport) return;
+      if (!viewport || holdViewForMarks()) return;
       cancelPendingFocus();
       viewport.resetHome(animateCamera());
       ctx.syncCamera(true);
     },
     setView: (view) => {
       const viewport = refs.viewportRef.current;
-      if (!viewport) return;
+      if (!viewport || holdViewForMarks()) return;
       cancelPendingFocus();
       viewport.setView(typeof view === "string" ? view : { ...view }, animateCamera());
       ctx.syncCamera(true);
     },
-    frameSelection: () => {
-      const viewport = refs.viewportRef.current;
-      if (!viewport) return;
+    noteOrbit: () => {
       cancelPendingFocus();
-      const { selectedPart, selectedParts } = useInkViewerStore.getState();
-      const part = selectedPart?.part;
-      const animate = animateCamera();
-      const framedGroup =
-        selectedParts.length > 1 &&
-        viewport.player.focusInstances(selectedIndices(viewport.player, selectedParts), animate);
-      if (!framedGroup && (!part || !viewport.focusPart(part, animate)))
-        viewport.focusPart("", animate);
       ctx.syncCamera(true);
     },
-    dismissSceneNotes: missingPartNote.dismiss,
+    frameSelection: () => {
+      const { selectedPart, selectedParts } = useInkViewerStore.getState();
+      frameParts(selectedParts.length > 1 ? selectedParts : selectedPart ? [selectedPart] : []);
+    },
+    frameParts,
+    dismissUndo: putAwayNote.dismiss,
+    dismissSceneNotes: () => {
+      missingPartNote.dismiss();
+      putAwayNote.dismiss();
+    },
   };
 }

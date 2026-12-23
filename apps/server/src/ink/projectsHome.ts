@@ -51,7 +51,6 @@ const FLAGSHIP_EXAMPLES = [
   "planetary-gearhead",
   "linear-axis",
   "strandbeest",
-  "rc-car-v1",
 ] as const;
 
 const MAX_DESCRIPTION_CHARS = 110;
