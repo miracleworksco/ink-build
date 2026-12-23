@@ -101,6 +101,7 @@ function makeHost() {
     homeDir: base,
     resolveProjectRoot: (id) => Effect.succeed(id === "proj" ? project : null),
     share: { resolveCloud: () => null },
+    publish: { resolveCloud: () => null },
     cloud: { resolveCloud: () => null, localCapabilities: null },
   }).pipe(
     Layer.provide(
@@ -176,6 +177,8 @@ function protectedRoutes(base: string, project: string): Route[] {
     "/buy/plan",
     "/buy/export",
     "/share",
+    "/publish",
+    "/publish/git",
   ];
   return [
     ...engineChanges.map((path): Route => ["POST", `/api/ink${path}`, {}]),
@@ -188,6 +191,10 @@ function protectedRoutes(base: string, project: string): Route[] {
     ["DELETE", "/api/ink/p/proj/overlay"],
     ["DELETE", "/api/ink/p/proj/overlay/witness-1"],
     ["DELETE", "/api/ink/p/proj/share/abc123"],
+    ["GET", "/api/ink/publish"],
+    ["GET", "/api/ink/p/proj/publish"],
+    ["POST", "/api/ink/cloud/username", { username: "pwned" }],
+    ["POST", "/api/ink/home/open-published", { owner: "pwned", project: "x", release: 1 }],
     ["POST", "/api/ink/home/create-project", { name: "Pwned", parentDir: base }],
     ["POST", "/api/ink/home/copy-example", { exampleId: "x", parentDir: base }],
     ["POST", "/api/ink/home/reveal", { path: project }],
@@ -256,7 +263,12 @@ describe("Ink HTTP authorization", () => {
     const routes = protectedRoutes(host.base, host.project);
     const refused = (answers: Record<string, number>) =>
       Object.entries(answers).filter(([, status]) => status === 401 || status === 403);
-    expect(refused(await statuses((route) => host.send(route, OWNER), routes))).toEqual([]);
+    const owned = await statuses((route) => host.send(route, OWNER), routes);
+    expect(refused(owned)).toEqual([]);
+    // Wired up, and stopped only by this host having no Ink Cloud.
+    for (const route of ["GET /api/ink/publish", "POST /api/ink/p/proj/publish"])
+      expect(owned[route]).toBe(503);
+    expect(owned["POST /api/ink/home/open-published"]).toBe(503);
     expect(refused(await statuses((route) => host.send(route, OWNER), READS))).toEqual([]);
     expect(refused(await statuses((route) => host.send(route, READ_ONLY), READS))).toEqual([]);
   });

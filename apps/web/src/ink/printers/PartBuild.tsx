@@ -10,9 +10,18 @@ import type { InkPartDetailPart } from "../InkPartDetail";
 import type { OrderLine } from "../inkProcurement.logic";
 import { useInkProcurementStore } from "../useInkProcurement";
 import { downloadBlob } from "../../components/media/mediaContent";
+import { useStartHold } from "./InkPrinterCard";
 import { spoolCheck, SpoolPicker, useSpoolChoice } from "./InkPrinterSpools";
 import { SELECT } from "./printerStyles";
-import { ask, request, type Host, type RequestError, useInkPrinters } from "./useInkPrinters";
+import {
+  ask,
+  isKlipper,
+  isPrusa,
+  request,
+  type Host,
+  type RequestError,
+  useInkPrinters,
+} from "./useInkPrinters";
 
 /**
  * Tells the server which parts this project has, so bots can find checklist parts by name and
@@ -178,6 +187,8 @@ interface Job {
   filename: string;
   preview?: string;
   printable: boolean;
+  /** The command the file levels the gantry with before it moves. */
+  levels?: string;
 }
 function Slice({ host, projectId }: Omit<Context, "part">) {
   const gt = useGT();
@@ -194,6 +205,7 @@ function Slice({ host, projectId }: Omit<Context, "part">) {
   // Only Ink Slicer slices for a material; Bambu Studio and OrcaSlicer use their own profile.
   const sliced = ink ? material : undefined;
   const { spool, missing, pick, request: picked } = useSpoolChoice(printer, sliced);
+  const hold = useStartHold(printer, job?.levels);
   const reset = () => {
     ready(undefined);
     say("");
@@ -340,7 +352,11 @@ function Slice({ host, projectId }: Omit<Context, "part">) {
             ? gt`X2D · Left 0.4 mm · Textured`
             : printer?.model === "A1"
               ? gt`A1 profile`
-              : gt`X1C profile`}
+              : printer && printer.model === "Klipper"
+                ? gt`Ink Build doesn’t slice for this printer.`
+                : printer && (isPrusa(printer.model) || isKlipper(printer.model))
+                  ? gt`${{ model: printer.model }} · 0.4 mm nozzle`
+                  : gt`X1C profile`}
         </p>
       )}
       <div className="flex items-center justify-end gap-2">
@@ -373,7 +389,7 @@ function Slice({ host, projectId }: Omit<Context, "part">) {
             {printer && job.printable && (
               <Button
                 size="compact"
-                disabled={failed || !idle || missing}
+                disabled={failed || !idle || missing || Boolean(hold)}
                 onClick={() => void run("print")}
               >
                 <PrinterIcon />
@@ -383,6 +399,11 @@ function Slice({ host, projectId }: Omit<Context, "part">) {
           </>
         )}
       </div>
+      {hold && (
+        <p role="status" className="text-warning-foreground">
+          {hold}
+        </p>
+      )}
       {failed && <p role="status">{gt`Couldn’t load printers. Retrying…`}</p>}
       {message &&
         (detail ? (

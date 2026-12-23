@@ -146,27 +146,42 @@ export function formatMotionReadout(t: number, span: InkMotionSpan): string {
   return `${elapsedText.padStart(totalText.length, FIGURE_SPACE)} / ${totalText} s`;
 }
 
-/** Both capture listeners must yield to the same controls before either handles Escape. */
+/** Ink's own panels beside or over the model. They leave the viewer's keys alive. */
+const VIEWER_PANEL = "[data-ink-viewer-panel], [data-thread-details-panel]";
+/** Layers over the whole app. They own the keyboard outright, even before focus moves into them. */
+export const MODAL_LAYER =
+  '[aria-modal="true"], dialog[open], [role="alertdialog"], [role="menu"], [data-popup-open]:is([aria-haspopup="menu"], [aria-haspopup="listbox"], [aria-haspopup="true"])';
+/** Those, and any popup or dialog that is not the viewer's own. */
+const KEY_LAYER = [
+  MODAL_LAYER,
+  `[role="dialog"]:not(${VIEWER_PANEL}, :has(${VIEWER_PANEL}), [data-closed])`,
+  `:is([data-slot="popover-popup"], [data-slot="select-popup"], [data-slot="combobox-popup"], [data-slot="autocomplete-popup"])[data-open]:not(:has(${VIEWER_PANEL}))`,
+].join(",");
+
+/** True when focus is in a control that reads every key itself, such as a shortcut recorder. */
+export function readsOwnKeys(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('[data-keybinding-capture], [role="listbox"]') !== null
+  );
+}
+
+/** True when a viewer shortcut key belongs to something else. Escape is `useViewerEscape`'s. */
 export function viewerKeyBlocked(event: KeyboardEvent, toggleStage = false): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return true;
-  if (event.key === "Escape" && event.repeat) return true;
   const target = event.target;
-  // A dragged slider keeps focus but never reads Escape, so Escape still steps the stage back.
-  const sliderEscape =
-    event.key === "Escape" && target instanceof HTMLInputElement && target.type === "range";
-  if (!toggleStage && !sliderEscape && isEditableKeyTarget(target)) return true;
-  if (target instanceof Element) {
-    if (!toggleStage && target.closest("[data-preview-panel-mode]")) return true;
-    if (target.closest('[data-keybinding-capture], [role="listbox"]')) return true;
-    // The Inspector can itself be a popover. Its timeline still owns Space.
-    if (event.key === " " && target.matches('[role="dialog"] input[data-ink-motion-scrubber]'))
-      return false;
+  if (readsOwnKeys(target)) return true;
+  if (!toggleStage) {
+    if (isEditableKeyTarget(target)) return true;
+    // The right panel's other surfaces (a browser, a terminal, a file) read keys themselves.
+    if (
+      target instanceof Element &&
+      target.closest("[data-preview-panel-mode]") &&
+      !target.closest(VIEWER_PANEL)
+    )
+      return true;
   }
-  return (
-    document.querySelector(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-popup-open][aria-haspopup], [data-slot="popover-popup"][data-open], [data-slot="select-popup"][data-open], [data-slot="combobox-popup"][data-open], [data-slot="autocomplete-popup"][data-open]',
-    ) !== null
-  );
+  return document.querySelector(KEY_LAYER) !== null;
 }
 
 /** True when a keypress belongs to text entry, so Space must type rather than play. */

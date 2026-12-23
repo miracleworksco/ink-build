@@ -3,6 +3,7 @@ import {
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
+  GlobeIcon,
   Share2Icon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -21,6 +22,7 @@ import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { openExternalUrl } from "../inkBuyHelpers";
 import { engineModelName } from "../viewer/stageActions";
 import { useInkViewerStore } from "../viewer/viewerStore";
+import { InkPublishDialog } from "./InkPublishDialog";
 import { updateInkShare, type InkShareResult, type ShareAction } from "./inkShareApi";
 
 const COPIED_RESET_MS = 1800;
@@ -41,15 +43,36 @@ export function InkShareControl() {
       state.resolvedTarget,
     ].join("\0"),
   );
-  return <ModelShareControl key={modelKey} open={open} onOpenChange={setOpen} />;
+  const activeTarget = useInkViewerStore((state) => state.activeTarget);
+  const [publishing, setPublishing] = useState(false);
+  return (
+    <>
+      <ModelShareControl
+        key={modelKey}
+        open={open}
+        onOpenChange={setOpen}
+        onPublish={() => {
+          setOpen(false);
+          setPublishing(true);
+        }}
+      />
+      <InkPublishDialog
+        target={activeTarget}
+        open={publishing}
+        onClose={() => setPublishing(false)}
+      />
+    </>
+  );
 }
 
 function ModelShareControl({
   open,
   onOpenChange,
+  onPublish,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly onPublish: () => void;
 }) {
   const gt = useGT();
   const { isLoaded, isSignedIn } = useInkAccount();
@@ -79,7 +102,8 @@ function ModelShareControl({
   );
 
   const needsSignIn =
-    (isLoaded && !isSignedIn) ||
+    // With no sign-in in this build, the host may still hold an API key: the server says if not.
+    (canSignIn && isLoaded && !isSignedIn) ||
     currentError?.code === "signed-out" ||
     currentError?.code === "unauthorized";
   const signInExpired = currentError?.code === "unauthorized";
@@ -161,7 +185,7 @@ function ModelShareControl({
             }
           />
         }
-        label={gt`Share 3D link`}
+        label={gt`Publish or share`}
         side="bottom"
       >
         {pending !== null ? (
@@ -179,11 +203,34 @@ function ModelShareControl({
         width="md"
         dynamicHeight
         data-ink-solid-surface=""
-        aria-label={gt`Share 3D link`}
+        aria-label={gt`Publish or share`}
       >
         <div className="space-y-3" data-ink-share-popover="">
+          {needsSignIn ? null : (
+            <div className="space-y-3 border-b border-border/60 pb-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-medium text-foreground">{gt`Publish project`}</h3>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {gt`Give the project its own page, with the 3D model, its files and every release. Others can open it in Ink Build.`}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="w-full"
+                disabled={pending !== null}
+                data-ink-publish=""
+                onClick={onPublish}
+              >
+                <GlobeIcon className="size-3.5" aria-hidden />
+                {gt`Publish…`}
+              </Button>
+            </div>
+          )}
           <div className="space-y-0.5">
-            <h3 className="text-sm font-medium text-foreground">{gt`Share 3D link`}</h3>
+            <h3 className="text-sm font-medium text-foreground">
+              {needsSignIn ? gt`Publish or share` : gt`Unlisted 3D link`}
+            </h3>
             {modelName ? (
               <p className="truncate text-xs text-muted-foreground">{modelName}</p>
             ) : null}
@@ -194,7 +241,7 @@ function ModelShareControl({
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {signInExpired
                   ? gt`Your Ink Account sign-in expired. Sign in again to share.`
-                  : gt`Sign in to your Ink Account to create a shareable 3D link`}
+                  : gt`Sign in to your Ink Account to publish this project or create a 3D link`}
               </p>
               {canSignIn ? (
                 <Button
@@ -289,12 +336,13 @@ function ModelShareControl({
           ) : (
             <div className="space-y-3" data-ink-share-idle="">
               <p className="text-xs leading-relaxed text-muted-foreground">
-                {gt`Publish an interactive WebGPU 3D view and preview card to inkbuild.com. Anyone with the link can orbit, section cut, and inspect parts.`}
+                {gt`A quick 3D view of this one model, without its files. Anyone with the link can orbit, section cut and inspect parts.`}
               </p>
               {errorAlert}
               <Button
                 type="button"
                 size="sm"
+                variant="outline"
                 className="w-full"
                 disabled={creating}
                 data-ink-share-create=""

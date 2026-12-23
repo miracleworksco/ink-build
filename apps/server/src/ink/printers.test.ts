@@ -2,9 +2,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { HttpRouter } from "effect/http";
-import { makePrinterHub, makePrinterRoutes, type Monitor } from "./printersRoutes.ts";
+import { makePrinterHub, makePrinterRoutes } from "./printersRoutes.ts";
 import type { InkHttpDeps } from "./http/shared.ts";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
@@ -12,18 +11,15 @@ import * as NodeTls from "node:tls";
 import { it, expect, afterEach, vi } from "vite-plus/test";
 import { FFMPEG_MISSING, camera, findFfmpeg, jpegReader, rtspManifest } from "./printersCamera.ts";
 import {
-  chosenSpool,
-  connectionProblem,
-  ftpOptions,
-  projectCommand,
-  report,
+  bridgePrinter,
+  BridgeFailure,
   type ConnectionProblem,
+  type PrintBridge,
   type Report,
-} from "./printersLan.ts";
+} from "./printBridge.ts";
 import { models, parsePrinter, makeStore, rtspCameraModels } from "./printersStore.ts";
 import { checklist } from "./checklist.ts";
-import { createTempDirTracker } from "./testHelpers.ts";
-import { ErrorWithReasonCode } from "mqtt";
+import { createTempDirTracker, FAKE_PEM, fakeBridge, selfSigned } from "./testHelpers.ts";
 import { projectInput, detectSlicers } from "./slicerBridge.ts";
 
 const { makeTempDir: temp, cleanup } = createTempDirTracker("printers-test-");
@@ -37,254 +33,6 @@ function fixture() {
     model: "X1C",
   };
 }
-it("merges incremental reports and discards unrelated data", () => {
-  const first = report(
-    { state: "offline" },
-    {
-      print: {
-        gcode_state: "RUNNING",
-        mc_percent: 31,
-        subtask_name: "Spool",
-        nozzle_temper: 201,
-        layer_num: 3,
-        total_layer_num: 50,
-        bed_target_temper: 60,
-      },
-    },
-  );
-  expect(
-    report(first, {
-      print: { mc_percent: "bad", bed_temper: 53, gcode_state: "PAUSE", unknown: 1 },
-    }),
-  ).toEqual({
-    state: "pause",
-    job: "Spool",
-    mc_percent: 31,
-    nozzle_temper: 201,
-    bed_temper: 53,
-    layer_num: 3,
-    total_layer_num: 50,
-    bed_target_temper: 60,
-  });
-  expect(report(first, null)).toBe(first);
-});
-const TAG = "A1B2C3D4E5F60718";
-const UUID = "9F3E2D1C0B0A09080706050403020100";
-/** A full AMS report as an X1C with two AMS units sends it, with identifiers that must not leak. */
-const amsPushall = {
-  print: {
-    gcode_state: "IDLE",
-    chamber_temper: 31,
-    ams: {
-      tray_now: "1",
-      ams: [
-        {
-          id: "0",
-          humidity: "4",
-          tray: [
-            {
-              id: "0",
-              tray_type: "PLA",
-              tray_sub_brands: "PLA Matte",
-              tray_color: "000000FF",
-              remain: 80,
-              tag_uid: TAG,
-              tray_uuid: UUID,
-            },
-            {
-              id: "1",
-              tray_type: "PETG",
-              tray_sub_brands: "",
-              tray_color: "FF6A13FF",
-              remain: -1,
-            },
-            { id: "2" },
-            {
-              id: "3",
-              tray_type: "PLA",
-              tray_sub_brands: "PLA Silk+",
-              tray_color: "FFFFFFFF",
-              cols: ["EC008CFF", "00AEEFFF"],
-              remain: 55,
-            },
-          ],
-        },
-        { id: "1", tray: [{ id: "0", tray_type: "<script>", tray_color: "bad" }] },
-        { id: "128", tray: [{ id: "0", tray_type: "PA-CF", tray_color: "2B2B2BFF" }] },
-      ],
-    },
-    vt_tray: { id: "254", tray_type: "TPU", tray_color: "00FF00FF", remain: 0 },
-  },
-};
-it("reads loaded AMS spools, the external holder and the feeding slot", () => {
-  const first = report({ state: "offline" }, amsPushall);
-  expect(first.tray_now).toBe(1);
-  expect(first.chamber_temper).toBe(31);
-  expect(first.spools).toEqual([
-    {
-      slot: "A1",
-      ams: 0,
-      tray: 0,
-      material: "PLA",
-      name: "PLA Matte",
-      colors: ["#000000ff"],
-      remain: 80,
-    },
-    { slot: "A2", ams: 0, tray: 1, material: "PETG", colors: ["#ff6a13ff"] },
-    {
-      slot: "A4",
-      ams: 0,
-      tray: 3,
-      material: "PLA",
-      name: "PLA Silk+",
-      colors: ["#ec008cff", "#00aeefff"],
-      remain: 55,
-    },
-    { slot: "HT-A", ams: 128, tray: 0, material: "PA-CF", colors: ["#2b2b2bff"] },
-    { slot: "Ext", ams: 254, tray: 0, material: "TPU", colors: ["#00ff00ff"], remain: 0 },
-  ]);
-  // RFID tags and spool UUIDs identify a person's spools; they stay inside the connection.
-  expect(JSON.stringify(first)).not.toMatch(new RegExp(TAG + "|" + UUID + "|script", "i"));
-
-  // P1 machines send only what changed: a remaining-filament tick on one slot, a unit without its
-  // trays and a feed change keep every spool the printer reported before.
-  const tick = report(first, {
-    print: {
-      ams: { tray_now: "254", ams: [{ id: "0", tray: [{ id: "0", remain: 79 }] }, { id: "128" }] },
-    },
-  });
-  expect(tick.tray_now).toBe(254);
-  expect(tick.spools?.map((s) => [s.slot, s.remain, s.colors[0]])).toEqual([
-    ["A1", 79, "#000000ff"],
-    ["A2", undefined, "#ff6a13ff"],
-    ["A4", 55, "#ec008cff"],
-    ["HT-A", undefined, "#2b2b2bff"],
-    ["Ext", 0, "#00ff00ff"],
-  ]);
-  // A new color replaces the old ones; a slot reported as its id and state alone is now empty.
-  const swapped = report(tick, {
-    print: {
-      ams: {
-        ams: [
-          {
-            id: "0",
-            tray: [
-              { id: "3", tray_color: "FFFFFFFF", remain: 99, state: 11 },
-              { id: "1", state: 0 },
-            ],
-          },
-        ],
-      },
-    },
-  });
-  expect(swapped.spools?.map((s) => [s.slot, s.colors])).toEqual([
-    ["A1", ["#000000ff"]],
-    ["A4", ["#ffffffff"]],
-    ["HT-A", ["#2b2b2bff"]],
-    ["Ext", ["#00ff00ff"]],
-  ]);
-  // A detached AMS drops out when the printer lists which of units A–D are attached.
-  expect(
-    report(swapped, { print: { ams: { ams_exist_bits: "0", ams: [] } } }).spools?.map(
-      (s) => s.slot,
-    ),
-  ).toEqual(["HT-A", "Ext"]);
-  // An external holder report replaces only the holder; emptying it removes it.
-  const unloaded = report(first, { print: { vt_tray: { id: "254", tray_type: "" } } });
-  expect(unloaded.spools?.map((s) => s.slot)).toEqual(["A1", "A2", "A4", "HT-A"]);
-  expect(report(first, { print: { mc_percent: 4 } }).spools).toBe(first.spools);
-});
-it("reads both nozzles, the heated chamber and both holders of dual-nozzle machines", () => {
-  // Current in the low 16 bits, target in the high: right nozzle (0) 220/220, left (1) 31/0.
-  const status = report(
-    { state: "offline" },
-    {
-      print: {
-        gcode_state: "RUNNING",
-        layer_num: 42,
-        total_layer_num: 180,
-        nozzle_temper: 220,
-        nozzle_target_temper: 220,
-        device: {
-          extruder: {
-            info: [
-              { id: 0, temp: (220 << 16) | 220 },
-              { id: 1, temp: 31 },
-            ],
-          },
-          ctc: { info: { temp: (45 << 16) | 38 } },
-        },
-        vir_slot: [
-          { id: "254", tray_type: "PLA", tray_color: "FFFFFFFF" },
-          { id: "255", tray_type: "PETG", tray_color: "000000FF" },
-        ],
-      },
-    },
-  );
-  expect(status).toMatchObject({
-    state: "running",
-    layer_num: 42,
-    total_layer_num: 180,
-    chamber_temper: 38,
-    nozzles: [
-      { id: 1, temp: 31, target: 0 },
-      { id: 0, temp: 220, target: 220 },
-    ],
-  });
-  expect(status.spools?.map((s) => s.slot)).toEqual(["Ext L", "Ext R"]);
-  // One holder's change keeps the other, and its side.
-  const left = report(status, { print: { vir_slot: [{ id: "254", remain: 40, state: 11 }] } });
-  expect(left.spools?.map((s) => [s.slot, s.material])).toEqual([
-    ["Ext L", "PLA"],
-    ["Ext R", "PETG"],
-  ]);
-  // Nonsense readings are dropped rather than shown.
-  expect(
-    report(status, {
-      print: {
-        chamber_temper: 9999,
-        bed_temper: -300,
-        device: { extruder: { info: [{ id: 0, temp: -1 }, {}] } },
-      },
-    }),
-  ).toMatchObject({ chamber_temper: 38, nozzles: status.nozzles });
-  expect(report({ state: "idle", bed_temper: 60 }, { print: { bed_temper: 1e9 } }).bed_temper).toBe(
-    60,
-  );
-});
-it("maps the picked AMS slot into the print command and checks it still holds that spool", () => {
-  const status: Report = report({ state: "idle" }, amsPushall);
-  const plain = projectCommand("X1C", "part.3mf", "sum", "Bracket");
-  expect(plain).toMatchObject({ use_ams: false, ams_mapping: [] });
-  expect(plain).not.toHaveProperty("ams_mapping2");
-  const pick = (ams: number, tray: number, material: string, color: string) =>
-    chosenSpool(status, { ams, tray, material, color });
-  const a2 = pick(0, 1, "PETG", "#ff6a13ff");
-  expect(projectCommand("X1C", "part.3mf", "sum", "Bracket", a2?.spool)).toMatchObject({
-    use_ams: true,
-    ams_mapping: [1],
-    ams_mapping2: [{ ams_id: 0, slot_id: 1 }],
-  });
-  const ht = pick(128, 0, "PA-CF", "#2b2b2bff");
-  expect(projectCommand("P1S", "part.3mf", "sum", "Bracket", ht?.spool)).toMatchObject({
-    use_ams: true,
-    ams_mapping: [128],
-    url: "file:///sdcard/part.3mf",
-  });
-  // The external holder feeds without the AMS, exactly as before spools could be picked.
-  expect(pick(254, 0, "TPU", "#00ff00ff")).toEqual({});
-  expect(chosenSpool(status, undefined)).toEqual({});
-  // An empty slot, a spool swapped since the panel looked, or a malformed pick is refused
-  // before anything is sent.
-  for (const stale of [
-    { ams: 0, tray: 2, material: "PLA", color: "#000000ff" },
-    { ams: 0, tray: 1, material: "PLA", color: "#ff6a13ff" },
-    { ams: 0, tray: 1, material: "PETG", color: "#000000ff" },
-    { ams: 0, tray: 1 },
-    "A2",
-  ])
-    expect(chosenSpool(status, stale)).toBeNull();
-});
 it("reads split headers and coalesced frames from both camera families", () => {
   const jpg = Buffer.from([255, 216, 42, 255, 217]);
   const header = Buffer.alloc(16);
@@ -298,56 +46,32 @@ it("reads split headers and coalesced frames from both camera families", () => {
   header.writeUInt32LE(0xffffffff);
   expect(() => jpegReader(true)(header)).toThrow();
   expect(() => jpegReader(false)(Buffer.alloc(4 * 1024 * 1024 + 1))).toThrow();
-  const manifest = rtspManifest(parsePrinter({ ...fixture(), model: "X2D" }));
+  const manifest = rtspManifest(parsePrinter({ ...fixture(), model: "X2D" }), 5000);
   expect(manifest).toContain("option rtsp_transport tcp");
-  expect(manifest).toContain("option tls_verify 0");
+  // ffmpeg speaks only to the near end of the connection Ink Build verified.
+  expect(manifest).toContain("@127.0.0.1:5000/streaming/live/1'");
+  expect(manifest).not.toContain("tls");
 });
 it("streams camera frames and closes the printer socket when the viewer cancels", async () => {
-  const fixtures = temp();
-  NodeChildProcess.execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:prime256v1",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=localhost",
-      "-keyout",
-      "localhost-key.pem",
-      "-out",
-      "localhost-cert.pem",
-    ],
-    { cwd: fixtures, stdio: "ignore" },
-  );
+  const own = selfSigned("01S00C3B0900417");
   const jpg = Buffer.from([255, 216, 42, 255, 217]);
   const header = Buffer.alloc(16);
   header.writeUInt32LE(jpg.length);
   let hello = Buffer.alloc(0);
   let closed!: () => void;
   const socketClosed = new Promise<void>((resolve) => (closed = resolve));
-  const printer = NodeTls.createServer(
-    {
-      key: NodeFS.readFileSync(NodePath.join(fixtures, "localhost-key.pem")),
-      cert: NodeFS.readFileSync(NodePath.join(fixtures, "localhost-cert.pem")),
-    },
-    (socket) => {
-      socket.on("data", (chunk: Buffer) => {
-        hello = Buffer.concat([hello, chunk]);
-        if (hello.length >= 80) socket.write(Buffer.concat([header, jpg]));
-      });
-      socket.on("close", closed);
-    },
-  );
+  const printer = NodeTls.createServer(own, (socket) => {
+    socket.on("data", (chunk: Buffer) => {
+      hello = Buffer.concat([hello, chunk]);
+      if (hello.length >= 80) socket.write(Buffer.concat([header, jpg]));
+    });
+    socket.on("close", closed);
+  });
   await new Promise<void>((resolve) => printer.listen(0, "127.0.0.1", resolve));
   try {
     const { port } = printer.address() as { port: number };
-    const p = { ...parsePrinter({ ...fixture(), model: "P1S" }), host: "127.0.0.1" };
+    const saved = parsePrinter({ ...fixture(), model: "P1S", certificate: own.cert });
+    const p = { ...saved, host: "127.0.0.1" };
     const reader = camera(p, { port }).getReader();
     const { value } = await reader.read();
     expect(Buffer.from(value!).includes(jpg)).toBe(true);
@@ -357,19 +81,6 @@ it("streams camera frames and closes the printer socket when the viewer cancels"
     await socketClosed;
   } finally {
     printer.close();
-  }
-});
-it("uses implicit FTPS and the model's storage URI", () => {
-  expect(ftpOptions(parsePrinter(fixture()))).toMatchObject({
-    port: 990,
-    secure: "implicit",
-    user: "bblp",
-  });
-  const root = ["H2D", "H2C", "H2S", "H3C", "X2D"];
-  for (const model of models) {
-    const cmd = projectCommand(model, "part.3mf", "checksum", "Bracket");
-    expect(cmd.param).toBe("Metadata/plate_1.gcode");
-    expect(cmd.url).toBe((root.includes(model) ? "ftp:///" : "file:///sdcard/") + "part.3mf");
   }
 });
 it("accepts every Bambu model under its slicer and marketing names", () => {
@@ -613,8 +324,11 @@ it("refuses an RTSP camera without ffmpeg in plain words, before any stream star
           }),
       },
     } as unknown as InkHttpDeps,
-    undefined,
-    undefined,
+    makePrinterHub(
+      dir,
+      dir,
+      fakeBridge(() => ({ state: "idle" })),
+    ),
     (p, options) => {
       opened.push({ model: p.model, ffmpeg: options?.ffmpeg });
       return new ReadableStream({ start: (controller) => controller.close() });
@@ -685,15 +399,22 @@ it.runIf(Boolean(process.env.INK_SLICER_BIN && process.env.INK_SOURCE))(
 it("requires an operating session, settings rights and registered projects", async () => {
   const dir = temp();
   const permissions: string[] = [];
-  const routes = makePrinterRoutes({
-    config: { baseDir: dir },
-    homeDir: dir,
-    resolveProjectRoot: (id: string) => Effect.succeed(id === "known" ? dir : null),
-    auth: {
-      getSessionState: () =>
-        Effect.succeed({ authenticated: true, permissions, sessionId: "session" }),
-    },
-  } as unknown as InkHttpDeps);
+  const routes = makePrinterRoutes(
+    {
+      config: { baseDir: dir },
+      homeDir: dir,
+      resolveProjectRoot: (id: string) => Effect.succeed(id === "known" ? dir : null),
+      auth: {
+        getSessionState: () =>
+          Effect.succeed({ authenticated: true, permissions, sessionId: "session" }),
+      },
+    } as unknown as InkHttpDeps,
+    makePrinterHub(
+      dir,
+      dir,
+      fakeBridge(() => ({ state: "idle" })),
+    ),
+  );
   const { handler, dispose } = HttpRouter.toWebHandler(routes.layer, { disableLogger: true });
   const post = (action: string, data: Record<string, unknown> = {}) =>
     handler(
@@ -727,166 +448,9 @@ it("requires an operating session, settings rights and registered projects", asy
   }
 });
 
-it("shows the panel spools and temperatures but never the printer's address, serial or code", async () => {
-  const dir = temp();
-  const sent: unknown[] = [];
-  let status: Report = report({ state: "offline" }, amsPushall);
-  const fake: Monitor = {
-    current: () => status,
-    heard: () => true,
-    token: () => "0-0-0-0-0",
-    close: () => ({}) as ReturnType<Monitor["close"]>,
-    send: async (command) => void sent.push(command),
-  };
-  const hub = makePrinterHub(dir, dir, () => fake);
-  const routes = makePrinterRoutes(
-    {
-      config: { baseDir: dir },
-      homeDir: dir,
-      resolveProjectRoot: () => Effect.succeed(null),
-      auth: {
-        getSessionState: () =>
-          Effect.succeed({
-            authenticated: true,
-            permissions: ["orchestration:operate", "settings:write"],
-            sessionId: "session",
-          }),
-      },
-    } as unknown as InkHttpDeps,
-    hub,
-    async () => {
-      // The selected AMS is detached while the file is transferring.
-      status = report(status, { print: { ams: { ams_exist_bits: "0" } } });
-    },
-  );
-  const { handler, dispose } = HttpRouter.toWebHandler(routes.layer, { disableLogger: true });
-  const post = (action: string, data: Record<string, unknown> = {}) =>
-    handler(
-      new Request("http://localhost/api/ink/printers", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, ...data }),
-      }),
-    );
-  try {
-    const shop = [
-      { ...fixture(), host: "10.0.0.11" },
-      { ...fixture(), host: "10.0.0.12", model: "P1S", name: "Open frame" },
-      { ...fixture(), host: "10.0.0.13", model: "H2D", name: "Dual" },
-    ];
-    await post("add", { config: { connections: shop } });
-    const body = await (await post("list")).text();
-    for (const secret of shop.flatMap((p) => [p.host, p.serial, p.accessCode]))
-      expect(body).not.toContain(secret);
-    expect(body).not.toContain(TAG);
-    const [x1c, p1s, h2d] = (JSON.parse(body) as { printers: Array<Record<string, unknown>> })
-      .printers;
-    expect(x1c).toMatchObject({ chamber_temper: 31, tray_now: 1, spoolPick: true });
-    expect(x1c?.spools).toHaveLength(5);
-    // A P1S reports a placeholder chamber reading; it has no chamber sensor.
-    expect(p1s).not.toHaveProperty("chamber_temper");
-    // Each AMS on a dual-nozzle machine feeds one nozzle; picking a slot waits for hardware checks.
-    expect(h2d).toMatchObject({ spoolPick: false });
-
-    // A pick that no longer matches is refused before a prepared print is claimed or uploaded.
-    status = report(status, { print: { ams: { ams: [{ id: "0", tray: [{ id: "1" }] }] } } });
-    const stale = await post("print", {
-      id: x1c?.id,
-      confirm: true,
-      prepared: "token",
-      spool: { ams: 0, tray: 1, material: "PETG", color: "#ff6a13ff" },
-    });
-    expect(stale.status).toBe(422);
-    const dual = await post("print", {
-      id: h2d?.id,
-      confirm: true,
-      prepared: "token",
-      spool: { ams: 0, tray: 0, material: "PLA", color: "#000000ff" },
-    });
-    expect(dual.status).toBe(400);
-    expect((await post("print", { id: x1c?.id, confirm: true, prepared: "token" })).status).toBe(
-      409,
-    );
-    expect(sent).toEqual([]);
-
-    hub.claim = () => ({
-      id: NodeCrypto.randomUUID(),
-      printer: String(x1c?.id),
-      filename: "test.3mf",
-      output: "test.3mf",
-      dispose: () => {},
-      md5: "test",
-      name: "Bracket",
-      matches: true,
-      stats: {
-        slicer: "ink-slicer",
-        minutes: 10,
-        grams: 5,
-        layers: 20,
-        verified: true,
-        warnings: [],
-      },
-    });
-    const changed = await post("print", {
-      id: x1c?.id,
-      confirm: true,
-      prepared: "token",
-      spool: { ams: 0, tray: 0, material: "PLA", color: "#000000ff" },
-    });
-    expect(status.spools?.some((s) => s.ams === 0)).toBe(false);
-    expect(sent).toEqual([]);
-    expect(changed.status).toBe(410);
-  } finally {
-    routes.dispose();
-    await dispose();
-  }
-});
-
-it("retires a detached AMS even when the update omits the tray list", () => {
-  const first = report({ state: "idle" }, amsPushall);
-  const detached = report(first, { print: { ams: { ams_exist_bits: "0" } } });
-  expect(detached.spools?.map((s) => s.slot)).toEqual(["HT-A", "Ext"]);
-});
-
-it("updates one nozzle without duplicating sides or losing the other reading", () => {
-  const update = (info: unknown[]) => ({ print: { device: { extruder: { info } } } });
-  const right = { id: 0, temp: 200 };
-  const left = { id: 1, temp: 40 };
-  const both = report({ state: "running" }, update([right, left]));
-  const next = report(both, update([{ id: "1", temp: 52 }]));
-  expect(next.nozzles?.map((n) => n.temp)).toEqual([52, 200]);
-  expect(report(both, update([right, right])).nozzles).toEqual(both.nozzles);
-  expect(report({ state: "idle" }, update([right, right])).nozzles).toBeUndefined();
-});
-
-it("tells a refused access code from a printer it cannot reach", () => {
-  expect(connectionProblem(new ErrorWithReasonCode("Connection refused: Not authorized", 5))).toBe(
-    "access",
-  );
-  expect(connectionProblem(new ErrorWithReasonCode("Bad User Name or Password", 134))).toBe(
-    "access",
-  );
-  expect(connectionProblem(Object.assign(Error("connect"), { code: "EHOSTUNREACH" }))).toBe(
-    "unreachable",
-  );
-  expect(connectionProblem(Error("connack timeout"))).toBe("unreachable");
-});
-
-it("says connecting until a printer reports, and tells people why a request was refused", async () => {
-  const dir = temp();
-  let state = "offline";
-  let heard = false;
-  let problem: ConnectionProblem | undefined;
-  const sent: unknown[] = [];
-  const fake: Monitor = {
-    current: () => ({ state }),
-    heard: () => heard,
-    problem: () => problem,
-    token: () => "0-0-0-0-0",
-    close: () => ({}) as ReturnType<Monitor["close"]>,
-    send: async (command) => void sent.push(command),
-  };
-  const hub = makePrinterHub(dir, dir, () => fake);
+/** The panel's requests over `bridge`, as someone allowed to do everything. */
+function panel(dir: string, bridge: PrintBridge, idleMs?: number) {
+  const hub = makePrinterHub(dir, dir, bridge, idleMs);
   const routes = makePrinterRoutes(
     {
       config: { baseDir: dir },
@@ -902,9 +466,6 @@ it("says connecting until a printer reports, and tells people why a request was 
       },
     } as unknown as InkHttpDeps,
     hub,
-    async () => {
-      throw Error("FTPS refused");
-    },
   );
   const { handler, dispose } = HttpRouter.toWebHandler(routes.layer, { disableLogger: true });
   const post = async (action: string, data: Record<string, unknown> = {}) => {
@@ -917,49 +478,54 @@ it("says connecting until a printer reports, and tells people why a request was 
     );
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   };
-  const listed = async () =>
-    ((await post("list")).body.printers as Array<Record<string, unknown>>)[0];
-  try {
-    await post("add", { config: fixture() });
-    // Before its first report the printer is connecting, not offline.
-    expect(await listed()).toMatchObject({ state: "connecting" });
-    expect(await listed()).not.toHaveProperty("problem");
-    problem = "access";
-    expect(await listed()).toMatchObject({ state: "offline", problem: "access" });
-    problem = undefined;
-    heard = true;
-    state = "idle";
-    const printer = await listed();
-    expect(printer).toMatchObject({ state: "idle" });
-    expect(printer).not.toHaveProperty("problem");
-    const id = printer?.id;
-
-    // A refusal reads as the same plain words a bot gets.
-    expect(await post("slice", { file: "missing.stl" })).toEqual({
-      status: 400,
-      body: {
-        error: "Printer request failed",
-        message: 'No file at "missing.stl" in this project.',
-      },
+  const cards = async () => (await post("list")).body.printers as Array<Record<string, unknown>>;
+  /** The cards once every printer has answered its first poll. */
+  const heard = () =>
+    vi.waitFor(async () => {
+      const shown = await cards();
+      expect(shown.map((card) => card.state)).not.toContain("connecting");
+      return shown;
     });
-    // A slice the server let go of sent nothing, and says so.
-    expect(await post("download", { job: "gone" })).toMatchObject({
-      status: 410,
-      body: { message: "Slice expired. Slice again." },
-    });
-    expect(await post("print", { id, job: "gone", confirm: true })).toMatchObject({
-      status: 410,
-      body: { message: "Slice expired. Slice again to print." },
-    });
-
-    hub.claim = () => ({
+  return {
+    hub,
+    post,
+    cards,
+    heard,
+    [Symbol.asyncDispose]: async () => {
+      routes.dispose();
+      await dispose();
+    },
+  };
+}
+/** A prepared print the next confirmed start claims, as if a bot had sliced it. */
+function claimable(hub: ReturnType<typeof panel>["hub"], printer: unknown) {
+  const disposed = vi.fn();
+  const restore = vi.fn();
+  hub.claim = () => ({
+    token: "token",
+    printer: { id: String(printer), name: "Workshop", model: "X1C" },
+    file: "Bracket.ink",
+    material: "pla",
+    stats: {
+      slicer: "ink-slicer",
+      minutes: 10,
+      grams: 5,
+      layers: 20,
+      verified: true,
+      warnings: [],
+    },
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    projectId: "project",
+    deadline: 0,
+    timer: undefined as never,
+    job: {
       id: NodeCrypto.randomUUID(),
-      printer: String(id),
-      filename: "test.3mf",
-      output: "test.3mf",
-      dispose: () => {},
-      md5: "test",
-      name: "Bracket",
+      printer: String(printer),
+      filename: "ink-test.gcode.3mf",
+      output: "/tmp/ink-test.gcode.3mf",
+      dispose: disposed,
+      md5: "TEST",
+      name: "Bracket.ink",
       matches: true,
       stats: {
         slicer: "ink-slicer",
@@ -969,27 +535,534 @@ it("says connecting until a printer reports, and tells people why a request was 
         verified: true,
         warnings: [],
       },
-    });
-    expect(await post("print", { id, prepared: "token", confirm: true })).toMatchObject({
-      status: 410,
-      body: {
-        error: "Slice consumed",
-        message: "Couldn’t send the file to the printer. The print didn’t start.",
-      },
-    });
-    state = "running";
-    expect(await post("print", { id, prepared: "token", confirm: true })).toMatchObject({
-      status: 400,
-      body: { message: "The printer isn’t ready for a new print. Nothing was sent." },
-    });
-    expect(sent).toEqual([]);
-    // Anything else claims nothing it cannot know.
-    expect(await post("print", { id, confirm: false })).toEqual({
-      status: 400,
-      body: { error: "Printer request failed" },
-    });
-  } finally {
-    routes.dispose();
-    await dispose();
+    },
+  });
+  hub.restore = restore;
+  return { disposed, restore };
+}
+const spools = [
+  { slot: "A1", ams: 0, tray: 0, material: "PLA", name: "PLA Matte", colors: ["#000000ff"] },
+  { slot: "A2", ams: 0, tray: 1, material: "PETG", colors: ["#ff6a13ff"], remain: 40 },
+  { slot: "Ext", ams: 254, tray: 0, material: "TPU", colors: ["#00ff00ff"] },
+];
+const pick = (spool: (typeof spools)[number]) => ({
+  ams: spool.ams,
+  tray: spool.tray,
+  material: spool.material,
+  color: spool.colors[0],
+});
+
+it("shows the panel spools and temperatures but never the printer's address, serial or code", async () => {
+  const dir = temp();
+  let report: Report = { state: "idle", spools, tray_now: 1, chamber_temper: 31 };
+  const bridge = fakeBridge(() => report);
+  await using app = panel(dir, bridge);
+  const shop = [
+    { ...fixture(), host: "10.0.0.11" },
+    { ...fixture(), host: "10.0.0.12", model: "H2D", name: "Dual" },
+  ];
+  await app.post("add", { config: { connections: shop } });
+  const [x1c, h2d] = await app.heard();
+  const body = JSON.stringify(await app.post("list"));
+  for (const secret of [...shop.flatMap((p) => [p.host, p.serial, p.accessCode]), "CERTIFICATE"])
+    expect(body).not.toContain(secret);
+  expect(x1c).toMatchObject({ chamber_temper: 31, tray_now: 1, spoolPick: true, spools });
+  // Each AMS on a dual-nozzle machine feeds one nozzle; picking a slot waits for hardware checks.
+  expect(h2d).toMatchObject({ spoolPick: false });
+
+  // A pick that no longer matches is refused before a prepared print is claimed or sent.
+  const claim = claimable(app.hub, x1c?.id);
+  const stale = await app.post("print", {
+    id: x1c?.id,
+    confirm: true,
+    prepared: "token",
+    spool: { ...pick(spools[1]!), material: "PLA" },
+  });
+  expect(stale.status).toBe(422);
+  const dual = await app.post("print", {
+    id: h2d?.id,
+    confirm: true,
+    prepared: "token",
+    spool: pick(spools[0]!),
+  });
+  expect(dual).toMatchObject({ status: 400 });
+  expect(dual.body.message).toContain("can’t print from a picked spool");
+  expect(bridge.acted()).toEqual([]);
+  expect(claim.disposed).not.toHaveBeenCalled();
+
+  // The picked slot goes to the bridge, which checks it is still loaded after the upload.
+  await app.post("print", {
+    id: x1c?.id,
+    confirm: true,
+    prepared: "token",
+    spool: pick(spools[1]!),
+  });
+  // A dual-nozzle machine is never told a spool, not even the external holder's.
+  report = { state: "idle", spools };
+  await app.post("print", {
+    id: h2d?.id,
+    confirm: true,
+    prepared: "token",
+    spool: pick(spools[2]!),
+  });
+  expect(bridge.acted()).toMatchObject([
+    {
+      op: "upload_and_start",
+      file: "/tmp/ink-test.gcode.3mf",
+      name: "ink-test.gcode.3mf",
+      title: "Bracket.ink",
+      spool: pick(spools[1]!),
+      printer: { kind: "bambu", model: "X1C", certificate: FAKE_PEM },
+    },
+    { op: "upload_and_start", printer: { model: "H2D" } },
+  ]);
+  expect(bridge.acted()[1]).not.toHaveProperty("spool");
+});
+
+it("pins a Bambu's certificate once, sends it from then on and never replaces it", async () => {
+  const dir = temp();
+  const shop = fixture();
+  const seen: Array<string | undefined> = [];
+  const bridge = fakeBridge((printer) => {
+    seen.push(printer.certificate);
+    return { state: "idle" };
+  });
+  await using app = panel(dir, bridge);
+  await app.post("add", { config: shop });
+  await app.heard();
+  expect(bridge.calls).toEqual([{ op: "certificate", host: shop.host, serial: shop.serial }]);
+  expect(seen).toEqual([FAKE_PEM]);
+  const [saved] = makeStore(dir, dir).list();
+  expect(saved?.certificate).toBe(FAKE_PEM);
+  // Renaming keeps it, and a later certificate is ignored.
+  await app.post("rename", { id: saved?.id, name: "Bench" });
+  expect(app.hub.store.pin(saved!.id, FAKE_PEM.replace("ZmFrZQ", "b3RoZXI"))).toBe(FAKE_PEM);
+  expect(makeStore(dir, dir).list()[0]).toMatchObject({ name: "Bench", certificate: FAKE_PEM });
+});
+
+it("maps printers to the bridge's kinds, and pins no certificate for one that is not a Bambu", () => {
+  const prusa = parsePrinter({
+    name: "MK",
+    model: "Prusa MK4S",
+    host: "10.0.0.5",
+    password: "secret-password",
+    username: "maker2",
+  });
+  expect(bridgePrinter(prusa)).toEqual({
+    kind: "prusalink",
+    model: "Prusa MK4S",
+    host: "10.0.0.5",
+    secret: "secret-password",
+    username: "maker2",
+  });
+  const klipper = parsePrinter({ name: "V", model: "Voron 2.4 350", host: "10.0.0.6" });
+  expect(bridgePrinter(klipper)).toEqual({
+    kind: "moonraker",
+    model: "Voron 2.4 350",
+    host: "10.0.0.6",
+    port: 7125,
+  });
+  expect(() => parsePrinter({ ...fixture(), certificate: "not a certificate" })).toThrow();
+});
+
+it("says why a start failed by what the bridge had sent, and never sends it again", async () => {
+  const dir = temp();
+  let failure = new BridgeFailure({ message: "x", code: "refused", sent: "nothing" });
+  const sends = vi.fn(async () => Promise.reject(failure));
+  const bridge = fakeBridge(() => ({ state: "idle" }), { uploadAndStart: sends });
+  await using app = panel(dir, bridge);
+  await app.post("add", { config: fixture() });
+  const [printer] = await app.heard();
+  const print = async () => {
+    const claim = claimable(app.hub, printer?.id);
+    const answer = await app.post("print", { id: printer?.id, prepared: "token", confirm: true });
+    return { ...answer, claim };
+  };
+  failure = new BridgeFailure({
+    message: "this file does not level the printer before it prints",
+    code: "refused",
+    sent: "nothing",
+  });
+  const nothing = await print();
+  expect(nothing).toMatchObject({
+    status: 400,
+    body: {
+      message: "This file does not level the printer before it prints. Nothing was sent.",
+    },
+  });
+  // Nothing was sent, so the same prepared print is offered again.
+  expect(nothing.claim.restore).toHaveBeenCalledOnce();
+  expect(nothing.claim.disposed).not.toHaveBeenCalled();
+
+  failure = new BridgeFailure({
+    message: "printer FTPS connection failed",
+    code: "unreachable",
+    sent: "file",
+  });
+  const file = await print();
+  expect(file).toMatchObject({
+    status: 410,
+    body: { message: "Printer FTPS connection failed. The print didn’t start." },
+  });
+  expect(file.claim.restore).not.toHaveBeenCalled();
+  expect(file.claim.disposed).toHaveBeenCalledOnce();
+
+  failure = new BridgeFailure({ message: "lost", code: "unavailable", sent: "command" });
+  const command = await print();
+  expect(command).toMatchObject({
+    status: 410,
+    body: {
+      message:
+        "Ink Build can’t confirm whether the print started. Check the printer before trying again.",
+    },
+  });
+  expect(command.claim.restore).not.toHaveBeenCalled();
+  expect(command.claim.disposed).toHaveBeenCalledOnce();
+  expect(sends).toHaveBeenCalledTimes(3);
+});
+
+it("watches a print it cannot identify, and refuses to pause, resume or stop it", async () => {
+  const dir = temp();
+  const bridge = fakeBridge(() => ({ state: "running", mc_percent: 5 }), {
+    status: async () => ({ report: { state: "running" }, runToken: null, generation: 1 }),
+  });
+  await using app = panel(dir, bridge);
+  await app.post("add", {
+    config: { name: "V", model: "Voron 2.4 350", host: "10.0.0.6" },
+  });
+  const [printer] = await app.heard();
+  expect(printer).toMatchObject({ state: "running" });
+  expect(printer).not.toHaveProperty("jobToken");
+  for (const action of ["pause", "resume", "stop"])
+    for (const jobToken of [undefined, null, "", 7]) {
+      const answer = await app.post(action, { id: printer?.id, confirm: true, jobToken });
+      expect(answer.status).toBe(400);
+      expect(answer.body.message).toContain("can’t confirm which print is running");
+    }
+  expect(bridge.acted()).toEqual([]);
+});
+
+it("passes the token someone was looking at to the bridge, and says what a failed control did", async () => {
+  const dir = temp();
+  let failure: BridgeFailure | undefined;
+  const control = vi.fn(async () => {
+    if (failure) throw failure;
+  });
+  const bridge = fakeBridge(() => ({ state: "running" }), { control });
+  await using app = panel(dir, bridge);
+  await app.post("add", { config: fixture() });
+  const [printer] = await app.heard();
+  expect(printer).toMatchObject({ jobToken: "run-1" });
+  const stop = (confirm: unknown = true) =>
+    app.post("stop", { id: printer?.id, confirm, jobToken: "run-1" });
+  expect((await stop("yes")).status).toBe(400);
+  // Only a Klipper printer resumes from here.
+  expect(
+    (await app.post("resume", { id: printer?.id, confirm: true, jobToken: "run-1" })).status,
+  ).toBe(400);
+  expect(control).not.toHaveBeenCalled();
+  expect((await stop()).body).toEqual({ ok: true });
+  expect(control).toHaveBeenLastCalledWith(
+    expect.objectContaining({ certificate: FAKE_PEM }),
+    "stop",
+    "run-1",
+  );
+  failure = new BridgeFailure({
+    message: "a different print may be running now; check the printer's status again",
+    code: "refused",
+    sent: "nothing",
+  });
+  expect((await stop()).body.message).toBe(
+    "A different print may be running now; check the printer's status again. Nothing was sent.",
+  );
+  failure = new BridgeFailure({
+    message: "printer MQTT timeout",
+    code: "unreachable",
+    sent: "command",
+  });
+  expect((await stop()).body.message).toContain("can’t tell whether that took effect");
+});
+
+it("lists only what it can connect to from what the bridge finds", async () => {
+  const found = (kind: string, host: string, extra = {}) => ({
+    kind,
+    host,
+    port: 80,
+    name: "n",
+    model: "",
+    serial: "",
+    ...extra,
+  });
+  const bridge = fakeBridge(() => ({ state: "idle" }), {
+    discover: async () => [
+      found("bambu", "10.0.0.2", { port: 8883, serial: "01S00C3B0900417", model: "X1C" }),
+      found("prusalink", "10.0.0.3", { model: "Prusa MK4S" }),
+      found("moonraker", "127.0.0.1", { port: 7126, model: "Voron 2.4 350" }),
+      found("octoprint", "10.0.0.4"),
+      found("bambu", "8.8.8.8", { serial: "01S00C3B0900418" }),
+      found("prusalink", "169.254.1.1"),
+    ],
+  });
+  await using app = panel(temp(), bridge);
+  expect((await app.post("discover")).body.devices).toEqual([
+    { kind: "bambu", host: "10.0.0.2", serial: "01S00C3B0900417", model: "X1C", name: "n" },
+    { kind: "prusa", host: "10.0.0.3", name: "n", model: "Prusa MK4S" },
+    { kind: "moonraker", host: "127.0.0.1", port: 7126, name: "n", model: "Voron 2.4 350" },
+  ]);
+});
+
+it("says once why this machine can reach no printer", async () => {
+  const gone = async () => {
+    throw new BridgeFailure({ message: "Not on this machine.", code: "unavailable" });
+  };
+  const bridge = fakeBridge(() => ({ state: "idle" }), {
+    unavailable: () => "Not on this machine.",
+    status: gone,
+    discover: gone,
+  });
+  await using app = panel(temp(), bridge);
+  expect((await app.post("list")).body).not.toHaveProperty("notice");
+  await app.post("add", { config: fixture() });
+  expect((await app.post("list")).body).toMatchObject({ notice: "Not on this machine." });
+  expect(await app.post("discover")).toMatchObject({
+    status: 400,
+    body: { message: "Not on this machine." },
+  });
+});
+
+it("says connecting until a printer reports, and tells people why a request was refused", async () => {
+  const dir = temp();
+  let report: Report = { state: "idle" };
+  let problem: ConnectionProblem | undefined = "unreachable";
+  let answers = false;
+  const bridge = fakeBridge(() => report, {
+    status: async () => {
+      if (problem) throw new BridgeFailure({ message: "no", code: problem });
+      if (!answers) return new Promise(() => {});
+      return { report, runToken: null, generation: 1 };
+    },
+  });
+  await using app = panel(dir, bridge);
+  const card = async () => (await app.cards())[0]!;
+  const ask = () => [...app.hub.connections.values()][0]!.monitor.refresh!();
+  problem = undefined;
+  await app.post("add", { config: fixture() });
+  // Before its first report the printer is connecting, not offline.
+  expect(await card()).toMatchObject({ state: "connecting" });
+  expect(await card()).not.toHaveProperty("problem");
+  app.hub.connections.clear();
+  for (const refused of ["access", "certificate"] as const) {
+    problem = refused;
+    await card();
+    await ask();
+    expect(await card()).toMatchObject({ state: "offline", problem: refused });
+    app.hub.connections.clear();
   }
+  problem = undefined;
+  answers = true;
+  const [printer] = await app.heard();
+  expect(printer).toMatchObject({ state: "idle" });
+  expect(printer).not.toHaveProperty("problem");
+  const id = printer?.id;
+
+  // A refusal reads as the same plain words a bot gets.
+  expect(await app.post("slice", { file: "missing.stl" })).toEqual({
+    status: 400,
+    body: {
+      error: "Printer request failed",
+      message: 'No file at "missing.stl" in this project.',
+    },
+  });
+  // A slice the server let go of sent nothing, and says so.
+  expect(await app.post("download", { job: "gone" })).toMatchObject({
+    status: 410,
+    body: { message: "Slice expired. Slice again." },
+  });
+  expect(await app.post("print", { id, job: "gone", confirm: true })).toMatchObject({
+    status: 410,
+    body: { message: "Slice expired. Slice again to print." },
+  });
+  claimable(app.hub, id);
+  report = { state: "idle", hold: "a print was just started here" };
+  expect(await app.post("print", { id, prepared: "token", confirm: true })).toMatchObject({
+    status: 400,
+    body: { message: "A print was just started here. Nothing was sent." },
+  });
+  report = { state: "running" };
+  expect(await app.post("print", { id, prepared: "token", confirm: true })).toMatchObject({
+    status: 400,
+    body: { message: "The printer isn’t ready for a new print. Nothing was sent." },
+  });
+  expect(bridge.acted()).toEqual([]);
+  // Anything else claims nothing it cannot know.
+  expect(await app.post("print", { id, confirm: false })).toEqual({
+    status: 400,
+    body: { error: "Printer request failed" },
+  });
+});
+
+it("holds a printer for a minute after a start that a lost bridge never answered", async () => {
+  const dir = temp();
+  const sends = vi.fn(async () => {
+    throw new BridgeFailure({ message: "lost", code: "unavailable", sent: "command" });
+  });
+  await using app = panel(
+    dir,
+    fakeBridge(() => ({ state: "idle" }), { uploadAndStart: sends }),
+  );
+  await app.post("add", { config: fixture() });
+  const [printer] = await app.heard();
+  const print = () => {
+    claimable(app.hub, printer?.id);
+    return app.post("print", { id: printer?.id, prepared: "token", confirm: true });
+  };
+  expect((await print()).status).toBe(410);
+  // The new bridge would not know of it, and an idle printer may not show it yet.
+  const again = await print();
+  expect(again).toMatchObject({ status: 400 });
+  expect(again.body.message).toContain("may still be landing");
+  expect(sends).toHaveBeenCalledOnce();
+});
+
+const prusaConfig = (extra: Record<string, unknown> = {}) => ({
+  name: "Prusa",
+  model: "Prusa MINI",
+  host: "192.168.1.50",
+  password: "aB3!x",
+  ...extra,
+});
+
+it("saves a Prusa beside Bambu printers and accepts PrusaSlicer's names for it", () => {
+  const dir = temp();
+  const store = makeStore(dir, dir);
+  const prusa = { ...prusaConfig(), kind: "prusalink" };
+  const bambu = { ...fixture(), host: "192.168.1.51" };
+  store.add({ printers: [prusa, bambu, { ...prusa, name: "Second", host: "192.168.1.52" }] });
+  expect(store.list().map((p) => [p.model, p.accessCode])).toEqual([
+    ["Prusa MINI", "aB3!x"],
+    ["X1C", bambu.accessCode],
+    ["Prusa MINI", "aB3!x"],
+  ]);
+  expect(() => store.add(prusa)).toThrow();
+  const names = {
+    "Original Prusa MINI & MINI+": "Prusa MINI",
+    "Prusa MINI+": "Prusa MINI",
+    MINIIS: "Prusa MINI",
+    MK4S: "Prusa MK4S",
+    COREONE: "Prusa CORE One",
+  };
+  for (const [model, known] of Object.entries(names))
+    expect(parsePrinter({ ...prusa, model }).model).toBe(known);
+  for (const bad of [
+    { host: "8.8.8.8" },
+    { host: "192.168.1.50:8080" },
+    { host: "169.254.169.254" },
+    { password: "a\r\nX: 1" },
+    { password: "" },
+    { username: 'a"b' },
+  ])
+    expect(() => parsePrinter({ ...prusa, ...bad })).toThrow();
+});
+
+it("imports a PrusaLink connection with its password inline, as adding it by hand does", () => {
+  const imported = (row: Record<string, unknown>, code?: string) => {
+    const home = temp();
+    const dir = NodePath.join(home, ".config/PancakeSlicer/printers");
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(dir, "connections.json"), JSON.stringify([row]));
+    if (code !== undefined) NodeFS.writeFileSync(NodePath.join(dir, "bench.code"), code + "\n");
+    const store = makeStore(temp(), home, {});
+    store.add(undefined, true);
+    return store.list()[0]?.accessCode;
+  };
+  const { password, ...rest } = prusaConfig();
+  const row = { ...rest, id: "bench", kind: "prusalink" };
+  for (const field of ["accessCode", "access_code", "password"]) {
+    expect(parsePrinter({ ...row, [field]: password }).accessCode).toBe(password);
+    expect(imported({ ...row, [field]: password })).toBe(password);
+    expect(imported({ ...row, [field]: password }, "from-the-file")).toBe(password);
+  }
+  expect(imported(row, "from-the-file")).toBe("from-the-file");
+  expect(imported({ ...row, access_code: "" }, "from-the-file")).toBe("from-the-file");
+  expect(() => imported(row)).toThrow();
+});
+
+it("saves Klipper printers, several to a host, and only on the LAN or this machine", () => {
+  const dir = temp();
+  const store = makeStore(dir, dir);
+  const base = { host: "192.168.1.30", kind: "moonraker" };
+  store.add([
+    { ...base, name: "Left", model: "Voron 2.4 350" },
+    { ...base, name: "Right", driver: "moonraker", port: "7126", api_key: "abc" },
+    { ...base, name: "Again", model: "Klipper", port: 7125 },
+  ]);
+  expect(store.list()).toMatchObject([
+    { name: "Left", model: "Voron 2.4 350", port: 7125, accessCode: "" },
+    { name: "Right", model: "Klipper", port: 7126, accessCode: "abc" },
+  ]);
+  // A driver that names another maker's machine is a mistake, not a guess.
+  expect(() => parsePrinter({ ...base, name: "x", model: "Prusa MINI" })).toThrow();
+  for (const host of [
+    "8.8.8.8",
+    "169.254.169.254",
+    "0.0.0.0",
+    "voron.local",
+    "http://10.0.0.2",
+    "10.0.0.2/x",
+    "::1",
+  ])
+    expect(() => parsePrinter({ name: "v", model: "Klipper", host })).toThrow();
+  for (const port of [0, 65536, 1.5, "http", -1, null])
+    expect(() => parsePrinter({ name: "v", model: "Klipper", host: "10.0.0.2", port })).toThrow();
+  for (const apiKey of ["a b", "a\r\nX: 1", "x".repeat(129), 7])
+    expect(() => parsePrinter({ name: "v", model: "Klipper", host: "10.0.0.2", apiKey })).toThrow();
+});
+
+it("sends nothing for a printer removed while it is asked before the print", async () => {
+  const dir = temp();
+  let asked: (() => void) | undefined;
+  let hold = false;
+  const bridge = fakeBridge(() => ({ state: "idle" }), {
+    status: async () => {
+      if (hold) await new Promise<void>((resolve) => (asked = resolve));
+      return { report: { state: "idle" }, runToken: null, generation: 1 };
+    },
+  });
+  await using app = panel(dir, bridge);
+  await app.post("add", { config: fixture() });
+  const [printer] = await app.heard();
+  claimable(app.hub, printer?.id);
+  hold = true;
+  const print = app.post("print", { id: printer?.id, prepared: "token", confirm: true });
+  await vi.waitFor(() => expect(asked).toBeDefined());
+  await app.post("remove", { id: printer?.id });
+  asked!();
+  expect((await print).body.message).toBe(
+    "This printer was removed or disconnected. Nothing was sent.",
+  );
+  expect(bridge.acted()).toEqual([]);
+});
+
+it("keeps a printer connected and in place while its print is being sent", async () => {
+  const dir = temp();
+  let sent: (() => void) | undefined;
+  const bridge = fakeBridge(() => ({ state: "idle" }), {
+    uploadAndStart: () => new Promise<void>((resolve) => (sent = resolve)),
+  });
+  await using app = panel(dir, bridge, 50);
+  // A second printer, with nothing being sent to it, shows when the idle sweep has run.
+  await app.post("add", { config: [fixture(), { ...fixture(), host: "10.0.0.211" }] });
+  const [printer, spare] = await app.heard();
+  claimable(app.hub, printer?.id);
+  const print = app.post("print", { id: printer?.id, prepared: "token", confirm: true });
+  await vi.waitFor(() => expect(sent).toBeDefined());
+  // It cannot be removed, sent to twice, or dropped by the idle sweep.
+  expect((await app.post("remove", { id: printer?.id })).status).toBe(400);
+  expect(
+    (await app.post("print", { id: printer?.id, prepared: "token", confirm: true })).body.message,
+  ).toBe("A print is already being sent to this printer. Nothing was sent.");
+  await vi.waitFor(() => expect(app.hub.connections.has(String(spare?.id))).toBe(false));
+  expect(app.hub.connections.has(String(printer?.id))).toBe(true);
+  sent!();
+  expect((await print).body).toEqual({ ok: true });
 });

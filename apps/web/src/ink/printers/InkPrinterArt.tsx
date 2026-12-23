@@ -17,7 +17,7 @@ import x1e from "./assets/x1e.png";
 import x2d from "./assets/x2d.png";
 
 /** Bambu Lab's own transparent product renders, from its slicer printer profiles (180 px). */
-const photos: Record<Printer["model"], string> = {
+const photos: Partial<Record<Printer["model"], string>> = {
   X1C: x1c,
   X1: x1,
   X1E: x1e,
@@ -325,6 +325,26 @@ function OpenFrame({ id, active }: { id: string; active: boolean }) {
   );
 }
 
+/** Voron: a black extrusion cube joined by red printed corners, our own drawing of the style. */
+function Voron({ id, active }: { id: string; active: boolean }) {
+  const { x, y, w, h, dx, dy } = standard;
+  const right = x + w;
+  const bottom = y + h;
+  return (
+    <g>
+      <Enclosed id={id} finish="carbon" shape={standard} active={active} screen="small" />
+      <path
+        d={`M${x + 1.4} ${y + 9}V${y + 1.4}H${x + 9}M${right - 9} ${y + 1.4}H${right - 1.4}V${y + 9}M${x + 1.4} ${bottom - 9}V${bottom - 1.4}H${x + 9}M${right - 9} ${bottom - 1.4}H${right - 1.4}V${bottom - 9}M${right + dx - 7} ${y + dy + 1}H${right + dx - 1}V${y + dy + 7}`}
+        fill="none"
+        stroke="#e03c31"
+        strokeWidth="2.8"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    </g>
+  );
+}
+
 /** A1 and A1 mini: bed slingers with an arch (A1) or a single column (mini). */
 function BedSlinger({ id, mini, active }: { id: string; mini: boolean; active: boolean }) {
   const head = mini ? 42 : 46;
@@ -372,9 +392,40 @@ function BedSlinger({ id, mini, active }: { id: string; mini: boolean; active: b
   );
 }
 
+/** Prusa MINI: one Z tower on the left, an arm out over the bed, and Prusa's orange plastics. */
+function PrusaMini({ id, active }: { id: string; active: boolean }) {
+  const orange = "#fa6831";
+  return (
+    <g strokeLinejoin="round">
+      <path
+        d="M24 22C30 4 52 8 55 36"
+        fill="none"
+        stroke="#d6dade"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <rect x="18" y="14" width="9" height="66" rx="1.5" fill={`url(#${id}face)`} />
+      <path d="M27 14L31 11.5V77L27 80Z" fill={`url(#${id}side)`} />
+      <rect x="16.5" y="10" width="13" height="7" rx="1.8" fill={orange} />
+      <path d="M28 40.5H90M28 45H90" stroke="#b9c1c7" strokeWidth="1.5" />
+      <rect x="15.5" y="36" width="15" height="13" rx="2" fill={orange} />
+      <rect x="87" y="37.5" width="7" height="10" rx="1.8" fill={orange} />
+      <path d="M32 70L42 61H92L86 70Z" fill="#c9a24b" />
+      <path d="M32 70H86L92 61" fill="none" stroke="#14171a" strokeWidth="1.6" />
+      <path d="M12 80H34V74H88V86L83 91H12Z" fill={`url(#${id}face)`} />
+      <rect x="60" y="77" width="26" height="12" rx="2" fill={orange} />
+      <rect x="63" y="79" width="14" height="8" rx="1" fill="#10181d" />
+      <path d="M65 81.5h8m-8 2.6h5" stroke="#9fd8ff" strokeWidth=".9" />
+      <circle cx="81.5" cy="83" r="2.2" fill="#2a2e33" />
+      {active && <path d="M50 66V60q5 -4 10 0V66Z" fill="#4f9df7" opacity=".9" />}
+      <Toolhead x={55} y={42} active={active} light={false} />
+    </g>
+  );
+}
+
 /**
- * A Bambu Lab printer's product photo, with a warm chamber glow while printing. Falls back to the
- * drawn illustration if the photo cannot load.
+ * A printer's product photo where Ink Build has one, with a warm chamber glow while printing. Falls
+ * back to the drawn illustration.
  */
 export function InkPrinterArt({
   model,
@@ -407,7 +458,7 @@ export function InkPrinterArt({
 }
 
 /**
- * Bambu Lab printers as three-quarter product illustrations: carbon, graphite or silver bodies,
+ * Printers as three-quarter product illustrations: carbon, graphite or silver bodies,
  * glass doors and lids, a lit chamber with a part on the bed while printing.
  */
 function Illustration({
@@ -421,11 +472,13 @@ function Illustration({
 }) {
   const id = "ink-printer" + useId().replace(/[^\w-]/g, "");
   const broad = model.startsWith("H") || model === "X2D";
-  const finish: Finish = model.startsWith("X")
-    ? "carbon"
-    : model.startsWith("P")
-      ? "graphite"
-      : "silver";
+  // Voron's frames are black extrusion.
+  const finish: Finish =
+    model.startsWith("X") || model.startsWith("Voron")
+      ? "carbon"
+      : model.startsWith("P") || model === "Klipper"
+        ? "graphite"
+        : "silver";
   const { face, side } = finishes[finish];
   return (
     <svg viewBox="0 0 108 100" className={className} aria-hidden>
@@ -478,8 +531,14 @@ function Illustration({
       <ellipse cx="54" cy="91" rx="50" ry="6" fill={`url(#${id}shadow)`} />
       {model === "A1" || model === "A1 Mini" ? (
         <BedSlinger id={id} mini={model === "A1 Mini"} active={active} />
-      ) : model === "P1P" ? (
+      ) : model === "Prusa MINI" ? (
+        <PrusaMini id={id} active={active} />
+      ) : model === "Prusa MK4S" ? (
+        <BedSlinger id={id} mini={false} active={active} />
+      ) : model === "P1P" || model === "Klipper" ? (
         <OpenFrame id={id} active={active} />
+      ) : model.startsWith("Voron") ? (
+        <Voron id={id} active={active} />
       ) : broad ? (
         <Enclosed id={id} finish={finish} shape={wide} active={active} dual screen="right" />
       ) : (

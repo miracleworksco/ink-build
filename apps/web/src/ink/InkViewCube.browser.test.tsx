@@ -40,7 +40,7 @@ function Stage({ refs, sceneKey }: { refs: InkStageRefs; sceneKey: string }) {
 function stageRefs(viewport: ViewportHandle) {
   return {
     viewportRef: { current: viewport },
-    flowVisualActiveRef: { current: false },
+    flowLayerRef: { current: null },
     pushedOverlayKeyRef: { current: null },
   } as unknown as InkStageRefs;
 }

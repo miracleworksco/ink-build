@@ -818,3 +818,309 @@ it("requires a fresh report before starting a prepared print after a missed poll
   await screen.getByText("Printers unavailable · Retry").click();
   await expect.element(start).toBeEnabled();
 });
+
+it("connects a Prusa MINI with only its address and PrusaLink password", async () => {
+  const added: unknown[] = [];
+  const password = "not-a-real-password";
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.action === "add") added.push(body.config);
+    return Response.json({ printers: [] });
+  });
+  await using screen = await render(panel());
+  await screen.getByText("Connect printer").click();
+  // Bambu's fields until a Prusa is picked.
+  await expect.element(screen.getByPlaceholder("Serial number")).toBeVisible();
+  await screen.getByRole("combobox", { name: "Model" }).selectOptions("Prusa MINI");
+  await expect.element(screen.getByText(/Settings, Network, PrusaLink/)).toBeVisible();
+  expect(screen.getByPlaceholder("Serial number").query()).toBeNull();
+  await screen.getByPlaceholder("Printer name").fill("Home MINI");
+  await screen.getByPlaceholder("LAN IP address").fill("192.168.1.50");
+  await screen.getByPlaceholder("PrusaLink password").fill(password);
+  await screen.getByRole("button", { name: "Connect" }).click();
+  await vi.waitFor(() =>
+    expect(added).toEqual([
+      {
+        name: "Home MINI",
+        model: "Prusa MINI",
+        host: "192.168.1.50",
+        accessCode: password,
+      },
+    ]),
+  );
+});
+it("fills in a discovered Prusa, and leaves its model blank unless it says", async () => {
+  const added: unknown[] = [];
+  const password = "not-a-real-password";
+  const devices = [
+    { kind: "prusa", host: "192.168.1.50", name: "prusa-mini", model: "Prusa MINI" },
+    // A renamed printer says nothing about its model; an XL says one Ink Build doesn't drive.
+    { kind: "prusa", host: "192.168.1.51", name: "Shelf", model: "" },
+    { kind: "prusa", host: "192.168.1.52", name: "prusa-xl", model: "Prusa XL" },
+  ];
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.action === "discover") return Response.json({ devices });
+    if (body.action === "add") added.push(body.config);
+    return Response.json({ printers: [] });
+  });
+  await using screen = await render(panel());
+  await screen.getByText("Connect printer").click();
+  await screen.getByText("Discover").click();
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const field = screen.getByPlaceholder("PrusaLink password");
+  await screen.getByRole("button", { name: /prusa-xl/ }).click();
+  await expect.element(model).toHaveValue("");
+  await expect.element(model).toHaveFocus();
+  expect(screen.getByPlaceholder("Serial number").query()).toBeNull();
+  await screen.getByRole("button", { name: /Shelf PrusaLink/ }).click();
+  await expect.element(model).toHaveValue("");
+  await expect.element(model).toHaveFocus();
+  await expect.element(screen.getByPlaceholder("LAN IP address")).toHaveValue("192.168.1.51");
+  expect(screen.getByPlaceholder("Serial number").query()).toBeNull();
+  // Nothing is saved until the person says which machine it is.
+  await field.fill(password);
+  await screen.getByRole("button", { name: "Connect", exact: true }).click();
+  expect((model.element() as HTMLSelectElement).validity.valueMissing).toBe(true);
+  expect(added).toEqual([]);
+  await screen.getByRole("button", { name: /prusa-mini/ }).click();
+  await expect.element(model).toHaveValue("Prusa MINI");
+  await expect.element(screen.getByPlaceholder("Printer name")).toHaveValue("prusa-mini");
+  await expect.element(screen.getByPlaceholder("LAN IP address")).toHaveValue("192.168.1.50");
+  await expect.element(field).toHaveFocus();
+  expect(screen.getByPlaceholder("Serial number").query()).toBeNull();
+  await field.fill(password);
+  await screen.getByRole("button", { name: "Connect", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(added).toEqual([
+      { name: "prusa-mini", model: "Prusa MINI", host: "192.168.1.50", accessCode: password },
+    ]),
+  );
+});
+it("shows a Prusa MINI at work without a camera, and stops one waiting at its screen", async () => {
+  const mini = { ...cards[0], id: "mini", model: "Prusa MINI", name: "Home MINI", jobToken: "now" };
+  let state = "running";
+  const actions: Array<Record<string, unknown>> = [];
+  using _confirm = stubGlobal("confirm", () => true);
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    actions.push(JSON.parse(String(init.body)));
+    return Response.json({ printers: [{ ...mini, state }] });
+  });
+  await using screen = await render(panel());
+  await expect.element(screen.getByText("Printing · 65%")).toBeVisible();
+  await screen.getByText("Home MINI").click();
+  await expect.element(screen.getByRole("button", { name: "Pause" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start camera" }).query()).toBeNull();
+  state = "attention";
+  await expect
+    .element(screen.getByText(/waiting for an answer on its own screen/), { timeout: 8000 })
+    .toBeVisible();
+  await expect.element(screen.getByText("Needs attention")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Pause" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Stop" }).click();
+  await vi.waitFor(() =>
+    expect(actions).toContainEqual(
+      expect.objectContaining({ action: "stop", id: "mini", confirm: true, jobToken: "now" }),
+    ),
+  );
+});
+
+it("fills in a discovered Klipper printer, with its port and an optional API key", async () => {
+  const added: unknown[] = [];
+  const devices = [
+    { kind: "moonraker", host: "192.168.1.40", port: 7126, name: "shed", model: "" },
+    {
+      kind: "moonraker",
+      host: "192.168.1.40",
+      port: 7125,
+      name: "voron-2.4-350",
+      model: "Voron 2.4 350",
+    },
+  ];
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.action === "discover") return Response.json({ devices });
+    if (body.action === "add") added.push(body.config);
+    return Response.json({ printers: [] });
+  });
+  await using screen = await render(panel());
+  await screen.getByText("Connect printer").click();
+  await screen.getByText("Discover").click();
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const port = screen.getByRole("spinbutton", { name: "Moonraker port" });
+  // Two Moonrakers on one host, told apart by their ports. An unnamed machine is left to pick.
+  await screen.getByRole("button", { name: /shed Klipper · 192.168.1.40:7126/ }).click();
+  await expect.element(model).toHaveValue("");
+  await expect.element(model).toHaveFocus();
+  await expect.element(port).toHaveValue(7126);
+  expect(screen.getByPlaceholder("Serial number").query()).toBeNull();
+  expect(screen.getByPlaceholder("LAN access code").query()).toBeNull();
+  await screen.getByRole("button", { name: /voron-2.4-350/ }).click();
+  await expect.element(model).toHaveValue("Voron 2.4 350");
+  await expect.element(port).toHaveValue(7125);
+  await expect.element(screen.getByPlaceholder("LAN IP address")).toHaveValue("192.168.1.40");
+  // No key: Moonraker trusts its LAN by default.
+  await screen.getByRole("button", { name: "Connect", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(added).toEqual([
+      {
+        name: "voron-2.4-350",
+        model: "Voron 2.4 350",
+        host: "192.168.1.40",
+        port: "7125",
+        apiKey: "",
+      },
+    ]),
+  );
+});
+
+it("resumes a paused Klipper print without a camera, and shows why a stop was refused", async () => {
+  const voron = {
+    ...cards[0],
+    id: "voron",
+    model: "Voron 2.4 350",
+    name: "Home Voron",
+    state: "pause",
+    jobToken: "now",
+    elapsed_time: 75,
+  };
+  const actions: Array<Record<string, unknown>> = [];
+  using _confirm = stubGlobal("confirm", () => true);
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    actions.push(body);
+    return body.action === "stop"
+      ? Response.json(
+          { message: "A different print is running now. Nothing was sent." },
+          { status: 400 },
+        )
+      : Response.json({ printers: [voron] });
+  });
+  await using screen = await render(panel());
+  await screen.getByText("Home Voron").click();
+  await expect.element(screen.getByText(/1h 15m elapsed/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start camera" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Resume" }).click();
+  await vi.waitFor(() =>
+    expect(actions).toContainEqual(
+      expect.objectContaining({ action: "resume", id: "voron", confirm: true, jobToken: "now" }),
+    ),
+  );
+  await screen.getByRole("button", { name: "Stop" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("A different print is running now. Nothing was sent.");
+});
+
+it("keeps Start print off, and says what to do, while a Klipper printer must not start", async () => {
+  const prepared = { token: "t", file: "duct.ink", material: "abs", minutes: 30, grams: 12 };
+  const voron = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    model: "Voron 2.4 350",
+    name: id,
+    state: "idle",
+    prepared,
+    ...extra,
+  });
+  const printers = [
+    voron("Sagged", { needsLevel: "QUAD_GANTRY_LEVEL" }),
+    voron("Rested", {
+      needsLevel: "QUAD_GANTRY_LEVEL",
+      prepared: { ...prepared, levels: "QUAD_GANTRY_LEVEL" },
+    }),
+    voron("Silent", { model: "Voron Trident 300", levelUnknown: "z_tilt" }),
+    voron("Paused", { stillPaused: true }),
+    voron("Level", {}),
+  ];
+  using _mock = stubGlobal("fetch", async () => Response.json({ printers }));
+  await using screen = await render(panel());
+  for (const [name, guidance] of [
+    ["Sagged", /run G28, then QUAD_GANTRY_LEVEL/],
+    ["Silent", /Check \[z_tilt\] is set up/],
+    ["Paused", /Run CLEAR_PAUSE/],
+    ["Rested", undefined],
+    ["Level", undefined],
+  ] as const) {
+    await screen.getByText(name, { exact: true }).click();
+    const start = screen.getByRole("button", { name: "Start print" });
+    if (guidance) {
+      await expect.element(screen.getByText(guidance)).toBeVisible();
+      await expect.element(start).toBeDisabled();
+    } else await expect.element(start).toBeEnabled();
+    await screen.getByRole("button", { name: "Back to printers" }).click();
+  }
+});
+
+it("does not offer to start a sliced part on a gantry that needs leveling", async () => {
+  const printers = [
+    {
+      id: "v",
+      model: "Voron Trident 300",
+      name: "Trident",
+      state: "idle",
+      needsLevel: "Z_TILT_ADJUST",
+    },
+  ];
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) =>
+    JSON.parse(String(init.body)).action === "slice"
+      ? Response.json({ job: "one", printable: true, filename: "duct.gcode" })
+      : Response.json({ printers, ink: true }),
+  );
+  await using screen = await render(
+    <Checklist host={null} projectId="test" part="duct" printable />,
+  );
+  await screen.getByRole("button", { name: "Print Beta" }).click();
+  await screen.getByPlaceholder("Project path (.ink or .stl)").fill("duct.ink");
+  await screen.getByRole("combobox", { name: "Printer" }).selectOptions("v");
+  await expect.element(screen.getByText(/run G28, then Z_TILT_ADJUST/)).toBeVisible();
+  await screen.getByText("Slice", { exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Start print" })).toBeDisabled();
+});
+
+it("offers to start a slice that levels its own gantry after the motors switched off", async () => {
+  const printers = [
+    {
+      id: "v",
+      model: "Voron Trident 300",
+      name: "Trident",
+      state: "idle",
+      needsLevel: "Z_TILT_ADJUST",
+    },
+  ];
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) =>
+    JSON.parse(String(init.body)).action === "slice"
+      ? Response.json({
+          job: "one",
+          printable: true,
+          filename: "duct.gcode",
+          levels: "Z_TILT_ADJUST",
+        })
+      : Response.json({ printers, ink: true }),
+  );
+  await using screen = await render(
+    <Checklist host={null} projectId="test" part="duct" printable />,
+  );
+  await screen.getByRole("button", { name: "Print Beta" }).click();
+  await screen.getByPlaceholder("Project path (.ink or .stl)").fill("duct.ink");
+  await screen.getByRole("combobox", { name: "Printer" }).selectOptions("v");
+  await screen.getByText("Slice", { exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Start print" })).toBeEnabled();
+  expect(screen.getByText(/run G28, then Z_TILT_ADJUST/).query()).toBeNull();
+});
+
+it("says nothing of a lost level on a Voron with no print waiting", async () => {
+  const printers = [
+    {
+      id: "v",
+      model: "Voron Trident 300",
+      name: "Trident",
+      state: "idle",
+      needsLevel: "Z_TILT_ADJUST",
+    },
+  ];
+  using _mock = stubGlobal("fetch", async () => Response.json({ printers }));
+  await using screen = await render(panel());
+  await screen.getByText("Trident", { exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Back to printers" })).toBeVisible();
+  expect(screen.getByText(/run G28/).query()).toBeNull();
+});

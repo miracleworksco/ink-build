@@ -191,12 +191,12 @@ export declare function baseShaders(fused: boolean): {
 export declare function shaderPlan(m: SceneManifest, { useGeoHi, opsReg64, hasClear }: PlanFlags, fused: boolean, lodSet: boolean, sharedPaint?: boolean): {
     jobs: PassJob[];
     moving: {
-        sheetsFast: PassJob | null;
-        sheetsFastPaint: PassJob | null;
         eyeFast: PassJob;
         lampFast: PassJob;
         eyeAgainFast: PassJob | null;
         lampAgainFast: PassJob | null;
+        sheetsFast: PassJob | null;
+        sheetsFastPaint: PassJob | null;
     };
     aoJobs: {
         ao: PassJob;

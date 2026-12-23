@@ -6,6 +6,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ENGINE_JSON_POST_ROUTES, type EngineHandlers } from "./engineRoutes.ts";
 import type { makePrintRoutes } from "./printRoutes.ts";
 import type { OverlayExportHandlers } from "./overlaysAndExport.ts";
+import type { InkPublishHandlers } from "./publishRoutes.ts";
 import type { InkShareHandlers } from "./shareRoutes.ts";
 import {
   decodeSingleSegment,
@@ -33,6 +34,7 @@ export function makeProjectScopedDispatcher(
   h: OverlayExportHandlers,
   print: ReturnType<typeof makePrintRoutes>["handle"],
   shareHandlers: InkShareHandlers,
+  publishHandlers: InkPublishHandlers,
 ) {
   const { auth, engine, resolveProjectRoot } = deps;
   const e = engineHandlers;
@@ -50,6 +52,7 @@ export function makeProjectScopedDispatcher(
     "/export/file": (handle, id, r) => h.exportFile(handle, id, r),
     "/bom": (handle, id, r) => h.bom(handle, id, r),
     "/part-thumbnail": (handle, id, r) => h.partThumbnail(handle, id, r),
+    "/publish": (handle, _id, r) => publishHandlers.preview(handle, r),
   };
 
   const exactPost: Record<string, ScopedRoute> = {
@@ -65,6 +68,8 @@ export function makeProjectScopedDispatcher(
     "/buy/plan": (handle, id, r) => h.buyPlan(handle, id, r),
     "/buy/export": (handle, id, r) => h.buyExport(handle, id, r),
     "/share": (handle, _id, r) => shareHandlers.createShare(handle, r),
+    "/publish": (handle, _id, r) => publishHandlers.publish(handle, r),
+    "/publish/git": (handle, _id, r) => publishHandlers.setUpGit(handle, r),
   };
 
   return Effect.gen(function* () {

@@ -5,6 +5,7 @@ import "../../index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { InkTopbarToolsSlot } from "../viewer/inkTopbarSlot";
 import { InkStageFrameProbe, useInkStageFraming } from "../viewer/stageFrame";
+import { useViewerEscape } from "../viewer/useViewerEscape";
 import { useInkViewerStore } from "../viewer/viewerStore";
 import { InkPrintPanel } from "./InkPrintPanel";
 
@@ -39,7 +40,7 @@ function setup(initial: "empty" | "idle" | "printing" | "offline") {
   function sample(state: string, id = job) {
     const reading = {
       state,
-      ...(["printing", "paused"].includes(state)
+      ...(["printing", "paused", "attention"].includes(state)
         ? { job: id, progress_pct: 64, nozzle_c: 237.5, bed_c: 80 }
         : {}),
     };
@@ -125,6 +126,7 @@ function setup(initial: "empty" | "idle" | "printing" | "offline") {
 }
 
 function Stage() {
+  useViewerEscape(true);
   const bounds = useInkStageFraming(useRef(null));
   return (
     <div ref={bounds} className="fixed inset-0 bg-background text-foreground">
@@ -290,4 +292,22 @@ it("shows live progress only for the selected printer and gates physical control
   await expect.element(view.getByText("unavailable")).toBeVisible();
   expect(view.getByText("237.5 °C").query()).toBeNull();
   expect(view.getByRole("progressbar").query()).toBeNull();
+});
+
+it("slices for a Prusa MINI and cancels, but never resumes, one waiting at its screen", async () => {
+  using device = setup("printing");
+  await using view = await render(<Stage />);
+  await open();
+  await picker("Machine").selectOptions("mini");
+  await expect.element(view.getByText("Fits bed")).toBeVisible();
+  await button("Slice").click();
+  await vi.waitFor(() =>
+    expect(device.calls.find((c) => c.action === "slice")?.body).toMatchObject({ machine: "mini" }),
+  );
+  await picker("Printer").selectOptions(printer.id);
+  await expect.element(button("Pause")).toBeVisible();
+  device.sample("attention");
+  await expect.element(view.getByText("Needs attention")).toBeVisible();
+  await expect.element(button("Cancel")).toBeVisible();
+  expect(button("Pause").query()).toBeNull();
 });

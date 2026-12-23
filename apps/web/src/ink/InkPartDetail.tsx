@@ -73,23 +73,27 @@ export function InkPartDetail({
   const buyActionHint = gt`Open vendor product page`;
   const specActionHint = gt`Open manufacturer specifications`;
   const inModel = part.usedIn.length;
+  const displayName = partDisplayName(part);
   const inspectPart = useInkViewerStore((state) => state.inspectPart);
-  const [place, setPlace] = useState(() => {
-    const selected = useInkViewerStore.getState().selectedPart?.part;
-    return (
-      part.usedIn.find((path) => selected && matchesPartPath(path, selected)) ??
-      part.usedIn[0] ??
-      null
-    );
-  });
+  const selected = useInkViewerStore((state) => state.selectedPart?.part ?? null);
+  const placeOf = (path: string | null) =>
+    path === null ? undefined : part.usedIn.find((query) => matchesPartPath(query, path));
+  const [place, setPlace] = useState(() => placeOf(selected) ?? part.usedIn[0] ?? null);
+  // Picking another of this part's places in 3D moves the detail there too.
+  const [followed, setFollowed] = useState(selected);
+  if (selected !== followed) {
+    setFollowed(selected);
+    const picked = placeOf(selected);
+    if (picked !== undefined && picked !== place) setPlace(picked);
+  }
   const current = place && part.usedIn.includes(place) ? place : part.usedIn[0];
   const { shown, next } = stepInstances(part.usedIn, current ?? null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the mounted detail owns temporary viewport overrides, including across live scene replacements
   useLayoutEffect(() => {
     if (!onFocusPart) return;
-    if (inspectPart) return inspectPart(current ?? part.name, onFocusPart);
+    if (inspectPart) return inspectPart(current ?? part.name, displayName, onFocusPart);
     if (current) onFocusPart(current);
-  }, [current, part.name, onFocusPart, inspectPart]);
+  }, [current, part.name, displayName, onFocusPart, inspectPart]);
 
   const nextInstance =
     onFocusPart && inModel > 1 && shown !== null && next ? (
@@ -162,14 +166,14 @@ export function InkPartDetail({
               />
             }
           >
-            <span>{partDisplayName(part)}</span>
+            <span>{displayName}</span>
             <ArrowUpRightIcon
               aria-hidden
               className="size-3.5 shrink-0 self-center text-muted-foreground transition-colors group-hover:text-foreground"
             />
           </SharedTooltipTrigger>
         ) : (
-          partDisplayName(part)
+          displayName
         )}
       </h2>
       {part.partNumber ? (

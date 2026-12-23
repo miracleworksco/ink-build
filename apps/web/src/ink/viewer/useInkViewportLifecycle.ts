@@ -20,20 +20,22 @@ import {
   scopeCatalogToProject,
   type LoadedViewportScene,
 } from "../inkProjectsHome.logic";
-import { sectionCutPlane, useInkSectionCutStore } from "../inkSectionCut";
+import { useInkSectionCutStore } from "../inkSectionCut";
 import { useInkExportStore } from "../useInkExport";
 import { useInkProcurementStore } from "../useInkProcurement";
 import type { PartOverride, PickResult } from "../vendor/ink-viewport.js";
-import { inspectionKeep, viewportSupportsTransformOverrides } from "./inkJoints.logic";
+import { viewportSupportsTransformOverrides } from "./inkJoints.logic";
 import { adoptInkViewportQuality, useInkViewportQualitySync } from "./inkViewportQuality";
 import type { PointAt } from "./InkPartPointer";
 import { adoptInkStageFraming, stopStageReframe } from "./stageFrame";
 import {
-  clearFlowVisuals,
+  adoptAgentHighlight,
   mergeOverlaySummary,
   pruneDecodedOverlays,
   pushActiveOverlays,
+  setFlowLayer,
   syncPartOverrides,
+  syncSlicePlane,
 } from "./overlayController";
 import { answerViewerControl, isViewerControlEvent } from "./viewerControls";
 import { createInkStageActions, engineModelName, type PendingOverlayJob } from "./stageActions";
@@ -45,7 +47,6 @@ import {
   type InkEngineStateSummary,
   type InkSseEventPayload,
   type InkStageRefs,
-  type PartOverrideRecord,
   type StageError,
   type ViewportRecoveryNotice,
 } from "./types";
@@ -88,10 +89,9 @@ function createInkStageRefs(activeTarget: InkApiTarget | null): InkStageRefs {
     activeTargetRef: { current: activeTarget },
     loadedBundleKeyRef: { current: null },
     pushedOverlayKeyRef: { current: null },
-    flowVisualActiveRef: { current: false },
+    flowLayerRef: { current: null },
     decodedOverlaysRef: { current: new Map() },
     overlayPushGenerationRef: { current: 0 },
-    visualOverridesRef: { current: null as PartOverrideRecord | null },
     jointOverridesRef: { current: NO_JOINT_OVERRIDES },
     playbackReplyRef: { current: null },
     motionStopsRef: { current: null },
@@ -231,13 +231,7 @@ export function useInkViewportLifecycle({
   resolvedTheme,
   engineState,
 }: ViewportLifecycleInput): ViewportLifecycle {
-  const {
-    viewportRef,
-    activeTargetRef,
-    loadedBundleKeyRef,
-    pushedOverlayKeyRef,
-    flowVisualActiveRef,
-  } = refs;
+  const { viewportRef, activeTargetRef, loadedBundleKeyRef, pushedOverlayKeyRef } = refs;
   const copy = useViewportCopy();
   const pointAtRef = useRef<PointAt | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -284,7 +278,8 @@ export function useInkViewportLifecycle({
       viewer.actions.selectOverlay({ kind: "none" });
       if (viewer.selectedPart) viewer.actions.clearSelection();
       viewer.clearInspection();
-      useInkMarkupStore.getState().setActive(false);
+      // Unsent marks and their undo were for the bot they were drawn for.
+      useInkMarkupStore.getState().reset();
       useInkSectionCutStore.getState().close();
       useInkProcurementStore.getState().setPartKey(null);
     }
@@ -470,6 +465,7 @@ export function useInkViewportLifecycle({
       bundles.forgetFile();
       bundles.distrustDelta();
       loadedBundleKeyRef.current = null;
+      adoptAgentHighlight(refs);
       pushedOverlayKeyRef.current = null;
       setLoadedScene(EMPTY_LOADED_VIEWPORT_SCENE);
       setLoadingBundle(false);
@@ -495,11 +491,9 @@ export function useInkViewportLifecycle({
         if (payload.bundle_url != null || payload.only?.length || payload.hide?.length) {
           syncPartOverrides(refs);
         }
-        // The player restores the old section even if flow was switched off mid-capture; the
-        // user's own section cut, if open, is the one to keep.
-        if ((payload.bundle_url != null || payload.slice) && !flowVisualActiveRef.current)
-          viewport.setSlicePlane(sectionCutPlane());
-        if (payload.bundle_url != null || (payload.slice && flowVisualActiveRef.current)) {
+        // The player restores the section it saved, even if that one closed mid-capture.
+        if (payload.bundle_url != null || payload.slice) syncSlicePlane(refs);
+        if (payload.bundle_url != null) {
           // Reloading the original clears simulation layers without changing its revision.
           pushedOverlayKeyRef.current = null;
           await pushActiveOverlays(refs);
@@ -549,7 +543,7 @@ export function useInkViewportLifecycle({
       stageActions.dismissSceneNotes();
       viewportRef.current?.clearSimOverlays();
       viewportRef.current?.selectPart(null);
-      if (viewportRef.current) clearFlowVisuals(refs, viewportRef.current);
+      setFlowLayer(refs, null);
       setStageError(keepModelError);
       useInkMarkupStore.getState().reset();
     };
@@ -645,18 +639,6 @@ export function useInkViewportLifecycle({
       if (pendingPlayback.current && pendingPlayback.current.key !== engineBundleKey(state))
         discardCommand(pendingPlayback);
       store.setEngineState(state);
-      // The engine sends full state frames. Repaint only a changed map for the scene on screen.
-      const previous = store.engineState;
-      if (
-        loadedBundleKeyRef.current === engineBundleKey(state) &&
-        (state.partColors || previous?.partColors || state.ghosting || previous?.ghosting) &&
-        (!previous ||
-          engineBundleKey(previous) !== loadedBundleKeyRef.current ||
-          JSON.stringify(previous.partColors ?? {}) !== JSON.stringify(state.partColors ?? {}) ||
-          JSON.stringify(inspectionKeep(previous)) !== JSON.stringify(inspectionKeep(state)))
-      ) {
-        syncPartOverrides(refs);
-      }
       if (overlaysPruned) {
         queueMicrotask(() => {
           if (!disposed) void pushActiveOverlays(refs);
@@ -1096,12 +1078,12 @@ export function useInkViewportLifecycle({
       viewportRef.current?.destroy();
       viewportRef.current = null;
       loadedBundleKeyRef.current = null;
+      adoptAgentHighlight(refs);
       bundles.distrustDelta();
       setLoadedScene(EMPTY_LOADED_VIEWPORT_SCENE);
       setLoadingBundle(false);
       pushedOverlayKeyRef.current = null;
-      flowVisualActiveRef.current = false;
-      refs.visualOverridesRef.current = null;
+      refs.flowLayerRef.current = null;
       bundles.cancel();
       rebootTimer = clearTimer(rebootTimer);
     };
@@ -1260,15 +1242,7 @@ export function useInkViewportLifecycle({
       forgetSceneRef.current = null;
       resetStageStores();
     };
-  }, [
-    activeTargetRef,
-    flowVisualActiveRef,
-    loadedBundleKeyRef,
-    projectRoot,
-    pushedOverlayKeyRef,
-    refs,
-    viewportRef,
-  ]);
+  }, [activeTargetRef, loadedBundleKeyRef, projectRoot, pushedOverlayKeyRef, refs, viewportRef]);
 
   useInkViewportQualitySync(viewportRef);
 

@@ -80,7 +80,9 @@ describe("InkShareControl in 3D viewer chrome", () => {
     await trigger.click();
 
     await expect
-      .element(page.getByText("Sign in to your Ink Account to create a shareable 3D link"))
+      .element(
+        page.getByText("Sign in to your Ink Account to publish this project or create a 3D link"),
+      )
       .toBeVisible();
     const signInBtn = page.getByRole("button", { name: "Sign in" });
     await expect.element(signInBtn).toBeVisible();

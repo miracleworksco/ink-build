@@ -1,6 +1,6 @@
 import { type FitInsets, type V3 } from '../nav';
 import { type SpaceMouseAction, type ViewPresetName } from '../spacemouse';
-import { Renderer } from '../renderer';
+import { Renderer, type ZoomAnchor } from '../renderer';
 /** The camera the user drives (`Renderer` glides it each frame: `glide`). */
 export declare abstract class PlayerCamera extends Renderer {
     private capRotate;
@@ -42,7 +42,19 @@ export declare abstract class PlayerCamera extends Renderer {
     focusInstances(indices: readonly number[], animate?: boolean, view?: ViewPresetName): boolean;
     orbit(dx: number, dy: number, pivot?: V3): void;
     pan(dx: number, dy: number): void;
-    zoom(notches: number): void;
+    /**
+     * Zooms in by `notches` of a wheel (out, negative), gliding there, about what the picture shows
+     * at the pointer (`clientX`, `clientY`), which stays under it; with no pointer, about the target.
+     */
+    zoom(notches: number, clientX?: number, clientY?: number): void;
+    /**
+     * `zoomAt` for a zoom at the pointer: the gesture's own while it lasts, so zooming never jumps
+     * between parts; else a point of the target's depth, till the surface there is read back
+     * (`findZoomSurface`). Any depth holds the pixel still, so neither the wait nor the change shows.
+     */
+    private aimZoom;
+    /** The zoom under way kept about the surface `depth` ahead of the eye under its pointer. */
+    protected zoomOnto(at: ZoomAnchor, depth: number): void;
     /** Whether the SpaceMouse cap is currently deflecting the camera. */
     get isSpaceMouseMoving(): boolean;
     /** Apply 3Dconnexion SpaceMouse 6-DOF axes & button actions (mirrors nav.rs `cap_step`). */

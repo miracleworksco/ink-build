@@ -17,6 +17,7 @@ import {
   type MarkupStroke,
 } from "./inkMarkup.logic";
 import {
+  marksHoldView,
   useInkMarkupStore,
   type InkMarkupAttachment,
   type InkMarkupStageSource,
@@ -155,8 +156,7 @@ export async function captureInkMarkupAttachment(
       type: "error",
       title: m(msg("Couldn't capture the 3D markup.")),
       description: m(msg("Your marks are still in the viewer.")),
-      actionLabel: m(msg("Try again")),
-      onAction: () => void attachInkMarkup(selectedPart),
+      action: { label: m(msg("Try again")), run: () => void attachInkMarkup(selectedPart) },
     });
     return null;
   }
@@ -185,9 +185,8 @@ function addMarksToast(toast: {
   readonly type: "error" | "info";
   readonly title: string;
   readonly description?: string;
-  readonly actionLabel: string;
-  readonly onAction: () => void;
-}): void {
+  readonly action?: { readonly label: string; readonly run: () => void };
+}): () => boolean {
   const { marksRevision, composerClaim } = useInkMarkupStore.getState();
   const current = () => {
     const latest = useInkMarkupStore.getState();
@@ -213,16 +212,38 @@ function addMarksToast(toast: {
     ...(toast.description ? { description: toast.description } : {}),
     onClose: cleanup,
     data: { onClose: cleanup },
-    actionProps: {
-      children: toast.actionLabel,
-      onClick: () => {
-        const valid = current();
-        cleanup();
-        if (id !== null) toastManager.close(id);
-        if (valid) toast.onAction();
-      },
-    },
+    ...(toast.action
+      ? {
+          actionProps: {
+            children: toast.action.label,
+            onClick: () => {
+              const valid = current();
+              cleanup();
+              if (id !== null) toastManager.close(id);
+              if (valid) toast.action?.run();
+            },
+          },
+        }
+      : {}),
   });
+  return () => !cleaned;
+}
+
+let holdNoteOpen: () => boolean = () => false;
+
+/**
+ * Whether something the person asked to see must wait for their marks, and says so once: flying
+ * there would drop the marks and their undo.
+ */
+export function holdViewForMarks(): boolean {
+  if (!marksHoldView()) return false;
+  if (!holdNoteOpen())
+    holdNoteOpen = addMarksToast({
+      type: "info",
+      title: m(msg("The view is holding still for your marks")),
+      description: m(msg("Attach or clear them to look at something else.")),
+    });
+  return true;
 }
 
 /** Clears the marks from the idle pill, which has no Undo beside it, so a toast carries one. */
@@ -239,8 +260,7 @@ export function clearMarksWithUndoToast(): void {
         { one: gtPart`${{ count }} mark`, other: gtPart`${{ count }} marks` },
       )}`,
     ),
-    actionLabel: m(msg("Undo")),
-    onAction: () => useInkMarkupStore.getState().undo(),
+    action: { label: m(msg("Undo")), run: () => useInkMarkupStore.getState().undo() },
   });
 }
 

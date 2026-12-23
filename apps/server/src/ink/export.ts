@@ -100,8 +100,10 @@ export function parseExportKind(body: unknown): ExportKind | null {
 }
 
 const PRINTER_MODEL =
-  /\b(X2D|H3C|H2D|H2C|H2S|X1C|X1E|X1|P2S|P1S|P1P|A1\s*Mini|A1|MK4S|MK4|XL|Core\s*One)\b/i;
+  /\b(X2D|H3C|H2D|H2C|H2S|X1C|X1E|X1|P2S|P1S|P1P|A1\s*Mini|A1|Prusa\s+MINI|MK4S|MK4|XL|Core\s*One)\b/i;
 const PRINTER_LINE = new RegExp(`\\b(printer|bambu|prusa)\\b|${PRINTER_MODEL.source}`, "i");
+
+const isPrusaMachine = (machine: string) => ["prusa", "mini", "mk4s", "coreone"].includes(machine);
 
 /** The Shop Profile's 3D printer, read from its Markdown bullets when it lists one. */
 export function detectBenchPrinter(benchPath: string): InkExportPrinter | null {
@@ -119,9 +121,15 @@ export function detectBenchPrinter(benchPath: string): InkExportPrinter | null {
     const model = PRINTER_MODEL.exec(name)?.[1] ?? PRINTER_MODEL.exec(text)?.[1] ?? null;
     const machine = /bambu|x2d|h[23][cds]\b|\bx1[ce]?\b|p[12][sp]\b|\ba1\b/.test(lower)
       ? "bambu"
-      : /prusa|mk4|core one|\bxl\b/.test(lower)
-        ? "prusa"
-        : "generic";
+      : /prusa\s+mini\b/.test(lower)
+        ? "mini"
+        : /mk4/.test(lower)
+          ? "mk4s"
+          : /core\s*one/.test(lower)
+            ? "coreone"
+            : /prusa|\bxl\b/.test(lower)
+              ? "prusa"
+              : "generic";
     return {
       id:
         name
@@ -408,7 +416,7 @@ export function makeExportBridge(
       list.push({
         id: "gcode-3mf",
         label: printLabel,
-        format: ".gcode.3mf",
+        format: printer && isPrusaMachine(printer.machine) ? ".gcode" : ".gcode.3mf",
         detail: printer ? printer.name : "Verified print package",
         available: hasModel,
         recommended: Boolean(printer),
@@ -512,7 +520,9 @@ export function makeExportBridge(
         const printer = detectBenchPrinter(ctx.benchPath);
         const machine =
           printer?.machine && printer.machine !== "generic" ? printer.machine : "bambu";
-        const name = `${slug}.gcode.3mf`;
+        // Only Bambu printers take the package; a Prusa reads plain G-code.
+        const plain = isPrusaMachine(machine);
+        const name = slug + (plain ? ".gcode" : ".gcode.3mf");
         return {
           label: printer?.model ? `${printer.model} print file` : "3D print file",
           outputs: [name],
@@ -523,7 +533,7 @@ export function makeExportBridge(
             ...target,
             "--machine",
             machine,
-            "--gcode-3mf",
+            plain ? "--gcode" : "--gcode-3mf",
             NodePath.join(dir, name),
             "--verify",
           ],

@@ -373,7 +373,8 @@ function transformViewport() {
   };
   const refs = {
     viewportRef: { current: viewport },
-    visualOverridesRef: { current: null },
+    flowLayerRef: { current: null },
+    loadedBundleKeyRef: { current: null },
     jointOverridesRef: { current: new Map() },
   } as unknown as InkStageRefs;
   return { refs, latest: (part: string) => pushed.at(-1)?.get(part) };
@@ -629,7 +630,9 @@ describe("stage keys with joint controls", () => {
           <StageKeys />
           {location === "popover" ? (
             <div role="dialog">
-              <InkMotionSection />
+              <div data-thread-details-panel="popover">
+                <InkMotionSection />
+              </div>
             </div>
           ) : null}
         </>,
@@ -752,7 +755,7 @@ describe("stage keys with joint controls", () => {
     store.setControlsOpen(true);
 
     await expect.element(screen.getByRole("region", { name: "Joint controls" })).toBeVisible();
-    // Drawing mode hides the drawer, so Escape leaves drawing mode instead.
+    // A drawer changes nothing on the model, so it takes Escape only from inside itself.
     useInkMarkupStore.getState().setActive(true);
     await userEvent.keyboard("{Escape}");
     expect(useInkMarkupStore.getState().active).toBe(false);
@@ -760,17 +763,19 @@ describe("stage keys with joint controls", () => {
     await expect.element(screen.getByRole("region", { name: "Joint controls" })).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
-    expect(useInkViewerStore.getState().controlsOpen).toBe(false);
+    expect(useInkViewerStore.getState().controlsOpen).toBe(true);
     expect(useInkViewerStore.getState().open).toBe(true);
 
-    await screen.getByRole("button", { name: "Controls" }).click();
-    (screen.getByRole("button", { name: "Run Flywheel" }).element() as HTMLElement).focus();
+    // A running drive renames the disclosure "Controls · preview pose…".
+    const controls = screen.getByRole("button", { name: /^Controls/ });
+    await screen.getByRole("button", { name: "Run Flywheel" }).click();
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByRole("button", { name: "Controls" })).toHaveFocus();
+    await expect.element(controls).toHaveFocus();
     expect(useInkViewerStore.getState().open).toBe(true);
-    await screen.getByRole("button", { name: "Controls" }).click();
+    await controls.click();
     await screen.rerender(<StageKeys />);
     await userEvent.keyboard("{Escape}");
-    expect(useInkViewerStore.getState().open).toBe(false);
+    // Escape never closes the viewer: that step left a confused user lost in the chat.
+    expect(useInkViewerStore.getState().open).toBe(true);
   });
 });

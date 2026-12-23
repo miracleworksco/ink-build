@@ -150,6 +150,7 @@ export function InkMarkupCanvas({ interactive }: { readonly interactive: boolean
       ref={canvasRef}
       aria-hidden={interactive ? undefined : "true"}
       data-ink-markup-canvas={interactive ? "" : undefined}
+      data-ink-model-canvas={interactive ? "" : undefined}
       className={cn(
         "absolute inset-0 h-full w-full",
         interactive ? "cursor-crosshair touch-none" : "pointer-events-none",

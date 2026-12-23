@@ -1,12 +1,11 @@
 import { useGT } from "gt-react";
 import { CheckIcon, CopyIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { ViewerToolButton } from "./viewer/ViewerToolbar";
 import { distance, mm, projectPoint, selectedIndices, type Point } from "./inkMeasure.logic";
-import { viewerKeyBlocked } from "./inkMotion.logic";
-import { useInkSectionCutStore } from "./inkSectionCut";
-import { syncPartOverrides } from "./viewer/overlayController";
+import { subscribePartLayers, syncPartOverrides } from "./viewer/overlayController";
+import { setInkMeasuring } from "./viewer/viewerModes";
 import type { InkStageRefs } from "./viewer/types";
 import { CLEARED_MEASURE, useInkViewerStore } from "./viewer/viewerStore";
 import { explodeOffsetOf, shownExplodeFactor } from "./viewer/explodeState";
@@ -37,7 +36,6 @@ export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
   const measuring = useInkViewerStore((state) => state.measuring);
   if (!a && !measuring) return null;
   const result = a && b ? distance(a, b) : null;
-  const clearLabel = a ? gt`Clear measurement` : gt`Stop measuring (${{ shortcut: "M" }})`;
   return (
     <div
       data-ink-measure-readout=""
@@ -62,12 +60,8 @@ export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
       <div className="flex items-center">
         {result ? <CopyDistance key={result.total} label={mm(result.total)} /> : null}
         <ViewerToolButton
-          aria-label={clearLabel}
-          onClick={() =>
-            useInkViewerStore.setState(
-              a ? CLEARED_MEASURE : { measuring: false, ...CLEARED_MEASURE },
-            )
-          }
+          aria-label={gt`Stop measuring (${{ shortcut: "M" }})`}
+          onClick={() => setInkMeasuring(false)}
         >
           <XIcon />
         </ViewerToolButton>
@@ -176,6 +170,8 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
   };
   const start = (event: PointerEvent) => {
     if (replaying) return;
+    // Keys pressed next are for the model, not for whatever had focus before.
+    canvas.focus({ preventScroll: true });
     if (event.button !== 0 || !event.isPrimary) return;
     event.stopImmediatePropagation();
     down = event;
@@ -241,12 +237,21 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
       } else get().actions.pickPart(hit, event.shiftKey);
     });
   };
+  // The clicks before it already picked the part.
+  const frame = (event: MouseEvent) => {
+    if (event.shiftKey || get().measuring) return;
+    queue = queue.then(() => {
+      if (!disposed && get().selectedPart) get().actions.frameSelection();
+    });
+  };
+  canvas.addEventListener("dblclick", frame);
   canvas.addEventListener("pointerdown", start, true);
   canvas.addEventListener("pointermove", move, true);
   canvas.addEventListener("pointerup", end, true);
   canvas.addEventListener("pointercancel", end, true);
   return () => {
     disposed = true;
+    canvas.removeEventListener("dblclick", frame);
     canvas.removeEventListener("pointerdown", start, true);
     canvas.removeEventListener("pointermove", move, true);
     canvas.removeEventListener("pointerup", end, true);
@@ -264,14 +269,7 @@ export function useInkPicking(
 ) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- index-based overrides belong to one loaded scene, or follow it by path to the same model's next revision
   useLayoutEffect(() => {
-    const stop = useInkViewerStore.subscribe((state, prev) => {
-      if (
-        (state.hidden !== prev.hidden && (state.hidden.length > 0 || prev.hidden.length > 0)) ||
-        state.isolated !== prev.isolated ||
-        (state.isolated && state.selectedParts !== prev.selectedParts)
-      )
-        syncPartOverrides(refs);
-    });
+    const stop = subscribePartLayers(refs);
     const viewport = refs.viewportRef.current;
     const shownAtMount = shownSceneCount(viewport);
     return () => {
@@ -299,8 +297,7 @@ export function useInkPicking(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register canvas gestures only while the stage owns pointer input
   useLayoutEffect(() => {
     if (!enabled || markup) {
-      if (useInkViewerStore.getState().measuring)
-        useInkViewerStore.setState({ measuring: false, ...CLEARED_MEASURE });
+      if (useInkViewerStore.getState().measuring) setInkMeasuring(false);
       return;
     }
     const canvas = canvasRef.current;
@@ -308,32 +305,4 @@ export function useInkPicking(
     return bindInkPicking(canvas, refs);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- discard pending picks on each scene replacement
   }, [canvasRef, refs, enabled, revision, markup, threadId]);
-  const onEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (!enabled || markup) return;
-    if (
-      event.key !== "Escape" ||
-      viewerKeyBlocked(event) ||
-      document.querySelector("[data-ink-joint-list]")
-    )
-      return;
-    // Escape steps back one layer at a time, the most transient first: the active tool, then
-    // isolation and the selection, then the exploded view. Only after that does the stage close.
-    const state = useInkViewerStore.getState();
-    const cut = useInkSectionCutStore.getState();
-    if (state.measuring) useInkViewerStore.setState({ measuring: false, ...CLEARED_MEASURE });
-    else if (cut.active) cut.close();
-    else if (state.isolated) useInkViewerStore.setState({ isolated: false });
-    else if (state.selectedPart) state.actions.clearSelection();
-    else if (state.explodeOpen) state.closeExplode();
-    else return;
-    event.preventDefault();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- claim Escape before the motion controller can close the stage
-  useLayoutEffect(() => {
-    const escape = (event: KeyboardEvent) => onEscape(event);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, []);
 }

@@ -22451,7 +22451,6 @@
   ],
   "b7309efa2fa71d2a": "Välj första punkten",
   "5cad0fc4836d7a79": "Pick second point",
-  "84aac33cfca615ef": "Clear measurement",
   "ab55ccd558b789f0": "Arkivets innehåll",
   "1f1e6490165e046e": "Tabell",
   "34c43b7f8aa5b66c": "Föregående rader",
@@ -23146,6 +23145,8 @@
   ],
   "4e9bb503c21cbe5a": "Couldn't capture the 3D markup.",
   "b613066b56b6d7af": "Dina markeringar finns kvar i visaren.",
+  "e3e297315e5dd0b1": "Vyn står stilla för dina markeringar",
+  "cfce6805c7432363": "Bifoga eller rensa dem för att titta på något annat.",
   "e7bebabc75efa4a3": [
     "Rensade ",
     [
@@ -24117,13 +24118,6 @@
   ],
   "c58ba8b3cb30b7ea": "Importera projekt och deras trådar",
   "acb2dde56f6e0bf1": "Dölj",
-  "7dcb19e73a81d474": [
-    "Show hidden (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "cd12ee95288b3b73": [
     [
       "count",
@@ -31256,6 +31250,7 @@
   "bd831a78e138f40e": "Hitta ett projekt",
   "3a16e63273d7d383": "Projects",
   "f145b5be0845ec22": "Open folder…",
+  "6c6bc546c7684a4f": "Öppna länk…",
   "3f876f416fe6fb8a": "Dra ett projekt hit",
   "5d60921a7a11ef3c": "Snittaxel",
   "092aa24410a4c403": [
@@ -39358,9 +39353,18 @@
     ],
     "?"
   ],
+  "b73a7bd82ed2fb99": "Ink Build glömmer dess adress och API-nyckel.",
+  "ba1f771848d41a21": "Ink Build glömmer dess adress och lösenord.",
   "24a1374674fbe5a4": "Ink Build glömmer dess adress och åtkomstkod.",
   "f0417a3c85358cd5": [
     "Stoppa utskriften på ",
+    [
+      "printer"
+    ],
+    "?"
+  ],
+  "f370086c18bceb33": [
+    "Återuppta utskriften på ",
     [
       "printer"
     ],
@@ -39382,8 +39386,28 @@
   "ce1f6f23a8bce388": "Skrivare inte tillgängliga · Försök igen",
   "ebbf7c7b4c727e1c": "Skrivarnamn",
   "ee93b0bcfccbae85": "Ta bort skrivare",
+  "4f85512e42a58de1": "Ta bort skrivaren och anslut den igen med API-nyckeln från Mainsail eller Fluidd.",
+  "27b88b640e269055": "Ta bort skrivaren och anslut den igen med lösenordet från dess PrusaLink-skärm.",
   "2bf01fd77d19eb3d": "Remove this printer and connect it again with the access code from its network settings.",
+  "c07ec2d2460b5db7": "Skrivarens certifikat stämmer inte. Ta bort den och anslut den igen.",
   "c7acb81eb6666890": "Can’t reach the printer. Check it’s on and on the same network as Ink Build.",
+  "7eb54428347b606b": "Skrivaren väntar på ett svar på sin egen skärm.",
+  "0d7435881494c931": "Klipper är inte redo. Kontrollera att skrivaren har ström och starta sedan om dess firmware i Mainsail eller Fluidd.",
+  "e643845df13fb155": "Klipper stoppade utskriften på grund av ett fel. Kontrollera i Mainsail eller Fluidd.",
+  "d44e0ad73b63b209": [
+    "Nivellera portalen före utskrift: kör G28 och sedan ",
+    [
+      "command"
+    ],
+    " i Mainsail eller Fluidd."
+  ],
+  "c4d532401f972b78": [
+    "Klipper rapporterar inte om portalen är nivellerad. Kontrollera att ",
+    [
+      "section"
+    ],
+    " är konfigurerad i printer.cfg."
+  ],
   "b8aa6c0529eb61c7": "Utskriftsjobb",
   "70afb9ffb9bb6944": [
     "Lager ",
@@ -39394,6 +39418,22 @@
     [
       "total"
     ]
+  ],
+  "1207ef8ef2e6f2ff": [
+    [
+      "hours"
+    ],
+    " h ",
+    [
+      "minutes"
+    ],
+    " min har gått"
+  ],
+  "91b36ac87da1744c": [
+    [
+      "minutes"
+    ],
+    " min har gått"
   ],
   "fc8cb0d7d79f9502": "Kontrollera plattan, munstycket och filamentet först.",
   "d199cd00e4963469": [
@@ -39426,8 +39466,14 @@
   "6020eee942ef7e7b": "Sök",
   "cba8169ea6edbf21": "Inga skrivare hittades i det här nätverket.",
   "98512097523c5224": "LAN-IP-adress",
+  "7af89ea0e564f87a": "Port",
+  "94169699d20a2b34": "Moonraker-port",
+  "9e1bdf11133877d8": "PrusaLink-lösenord",
   "602f42becf0c7b34": "Serienummer",
   "7e095a26845777a1": "LAN-åtkomstkod",
+  "7800ee346946ac73": "Ink Build övervakar och styr alla Klipper-skrivare, och slicar bara för de två Voron-modellerna.",
+  "2ff127b947bbb313": "Lämna API-nyckeln tom om inte Moonraker ber om en. Mainsail och Fluidd visar den.",
+  "0699e3d6cb8c9c24": "Adressen och lösenordet finns på skrivaren under Inställningar, Nätverk, PrusaLink.",
   "38a9568c532abec5": "Åtkomstkoden finns i skrivarens nätverksinställningar.",
   "0ab7ce4cf5c1a90f": "Importera JSON",
   "aa2d8a497ec30414": "That file isn’t a printer JSON export.",
@@ -39454,18 +39500,293 @@
   "36f314b9f4938e2b": "Inga skrivare hittades på nätverket",
   "a7678731116a89c4": "Lägg till skrivare",
   "5b9a76f37d014446": "Kontrollera adressen, lägg till skrivaren i den lokala tjänstens printers.json och starta om tjänsten. Bambu LAN kräver manuell parkoppling. Sök igen för att uppdatera.",
+  "476ebbcaf94279c9": "Eller anslut en Bambu-, Prusa- eller Klipper-skrivare i panelen Skrivare för att skriva ut utan den här tjänsten.",
   "82f6a1896a73011f": "Öppna hela modellen för att lägga till den i kön.",
   "5fd3e9d8430ef53c": "I kö",
   "479dba7802ffae95": "Lägg i kö",
   "33ce108043b150dd": "Använd skrivarinställningar",
   "aae8cb2668d0cb74": "Skriv ut",
   "6856c4b238c0f46b": "Stäng utskriftspanelen",
+  "4b8abcb94df80e9e": "Klipper är fortfarande pausad efter en tidigare utskrift. Kör CLEAR_PAUSE i Mainsail eller Fluidd.",
+  "dd57c13dae423d67": "API-nyckeln avvisades",
+  "7bc3688b57596a4d": "Lösenordet avvisades",
   "371611e4773a2065": "Endast nedladdning",
   "291a1786a7544f4c": "X2D · Vänster 0,4 mm · Texturerad",
   "c1d1d49f5abe0718": "A1-profil",
+  "42d86162598bfacb": "Ink Build slicar inte för den här skrivaren.",
+  "e963c74c06859a67": [
+    [
+      "model"
+    ],
+    " · 0,4 mm munstycke"
+  ],
   "35b4b97b04ffdd40": "X1C-profil",
   "e54947506331c464": "Förhandsvisning",
   "3aa0a8d17dda5425": "Endast nedladdning. Ingen matchande utskriftsprofil.",
+  "3745b49f98594c6a": "Projektet finns inte i Git ännu",
+  "e8422b8532b20a0e": "Git saknas eller misslyckades här. Designen fungerar utan det, och när du publicerar erbjuds du att konfigurera Git.",
+  "9d5b0f58e994dfe4": "Projektet är inte online eller så är det privat. Om det är ditt loggar du in och försöker igen.",
+  "412d3f1070314895": "Adressen finns inte på det Ink Cloud som appen använder.",
+  "0da0fecfe3169298": [
+    "Öppna ",
+    [
+      "project"
+    ],
+    "?"
+  ],
+  "1dd195af8882fea8": "Öppna ett publicerat projekt",
+  "e497f46b2d1889db": [
+    "Version ",
+    [
+      "release"
+    ]
+  ],
+  "7c461b706a20f6ea": [
+    [
+      "project"
+    ],
+    ", version ",
+    [
+      "release"
+    ]
+  ],
+  "b61f7dcb12f3319d": [
+    [
+      "project"
+    ],
+    ", den senaste versionen"
+  ],
+  "a79633e41324b7bc": "Klistra in adressen till en projektsida.",
+  "3953106e709e230e": "Ladda ner och öppna",
+  "efb7b1d6be65625b": "Projektsidans adress",
+  "5c9c4e255d612a37": "Öppen hårdvara. Vem som helst får använda, ändra och sälja den om dina meddelanden behålls.",
+  "5063433376f5718b": "Öppen hårdvara. Vem som helst får använda den och måste dela sina ändringar på samma sätt.",
+  "794a6aec14dcc65b": "Vem som helst får använda och ändra det om du anges som upphovsperson.",
+  "65d9de42dc04159a": "En kort, tillåtande licens skriven för programvara.",
+  "9167526ed5352e54": "Du avstår från dina rättigheter. Vem som helst får göra vad som helst med det.",
+  "9e78f81f7f7ed16e": "Andra kan titta på det men har inte tillåtelse att använda det.",
+  "35310c03b81c9192": "Ignoreras av Git",
+  "6c1c0e948073f5f8": "Dolda filer stannar på den här datorn",
+  "6fe8d24b59ed2fe7": "Instruktioner för agenter",
+  "d726e3c4749195d6": "Inte en filtyp som designer består av",
+  "b9b5f4420c52d48f": "Länkar utanför de publicerade filerna",
+  "6380872dc42738e0": "Ett annat Git-arkiv",
+  "e278388f035a4596": "Inte en textfil",
+  "86bc96016713759a": "För stor",
+  "e179ac40e612de41": "Skiljer sig från en annan fil bara i versaler och gemener",
+  "2fd063ed347e05cc": "Ett namn som vissa datorer inte kan använda",
+  "cb69189856162426": "Privat nyckel",
+  "b86138f727e2da3d": "AWS-nyckel",
+  "613ae4d89c5c78fe": "GitHub-token",
+  "a2c27b67cd0cf84d": "Anthropic-nyckel",
+  "ed01a7419e695ff5": "OpenAI-nyckel",
+  "059af58b0b69b54e": "Slack-token",
+  "89c118e5e2910001": "Stripe-livenyckel",
+  "7a08ababaec2db46": "Google API-nyckel",
+  "b82348c51ee39594": "Google-tjänstkonto",
+  "14fd91e7213c2486": "npm-token",
+  "340c3b236b23b8a9": "Ink API-nyckel",
+  "99d317f2a5e6e7a9": "Lösenord i en webbadress",
+  "4b866dd619449cdb": "Värde från en miljöfil",
+  "5d1f4cf032087640": "Tittar på projektets filer…",
+  "b80a35e319c17038": "Logga in på ditt Ink Account för att publicera.",
+  "97032c3054d6fc8b": "Din inloggning till Ink Account har gått ut. Logga in igen för att publicera.",
+  "48862db4523a3b6a": "Publicering är än så länge öppen för inbjudna konton. Du kan fortfarande skapa en olistad länk från Dela.",
+  "eab9242225aed074": "Det här Ink Cloud tar inte emot projekt ännu. Du kan fortfarande skapa en olistad länk från Dela.",
+  "0f30553ea397775b": "Ink Build publicerar filerna som Git ser, och den här mappen finns inte i Git ännu. Konfigureringen lägger till en .gitignore och sparar filerna som en första commit.",
+  "57f84374c216fe0f": "Det finns ingen .ink-modell att publicera här. Spara en i projektet och försök sedan igen.",
+  "fe4c7f16bd592525": "Git kunde inte lista mappens filer, så det finns inget att visa eller publicera. Kontrollera att Git är installerat och fungerar här och försök sedan igen.",
+  "5fd4d8faae83e2f6": "Projektet ändrades efter att listan skapades. Den är uppdaterad nu: kontrollera den och publicera sedan.",
+  "72c963acced74d72": "Välj ett användarnamn först. Det är en del av projektets adress.",
+  "2c25b8fa10a4ef36": "Användarnamnet är upptaget. Prova ett annat.",
+  "0c82a63df53d64ad": "Det här ser ut som hemligheter. Ta bort dem ur filerna och kontrollera igen, eller publicera om de är ofarliga.",
+  "2c607401569daa0f": "Det här ser ut som hemligheter, i de här filerna eller i en tidigare version som blir offentlig igen. Publicera bara om de är ofarliga eller inte längre fungerar.",
+  "97179bb122b9150f": "Ditt abonnemang har inte plats för ett privat projekt till. Publicera det offentligt eller byt abonnemang i Inställningar.",
+  "beff2d2023d6e323": "Ditt konto har publicerat allt det kan i dag. Försök igen i morgon.",
+  "18bfe87d0c967114": "Kontots lagring är full. Ta bort ett projekt du inte längre behöver på Ink Cloud eller byt abonnemang i Inställningar.",
+  "fe518454489c4ff6": [
+    "Du har redan ett projekt på ",
+    [
+      "project"
+    ],
+    ". Ändra adressen eller publicera det här som nästa version."
+  ],
+  "6bd9d0386bc80741": [
+    [
+      "project"
+    ],
+    " har en nyare version än den här mappen: version ",
+    [
+      "release"
+    ],
+    ". Öppna den för att jämföra eller publicera din efter den."
+  ],
+  "822ec35c121b14ed": "Projektet som ditt kommer från går inte längre att läsa. Publicera igen för att lägga ut ditt utan att ange det.",
+  "c285dfa31db8ffb1": [
+    "Ink Cloud kunde inte ta emot det här: ",
+    [
+      "reason"
+    ]
+  ],
+  "58ad24b3046b79ea": "Projektets inställningar har ändrats på Ink Cloud sedan mappen senast såg det. Fortsätt om du fortfarande vill publicera.",
+  "b1c04a9922b5808f": [
+    [
+      "path"
+    ],
+    ", rad ",
+    [
+      "line"
+    ],
+    ": ",
+    [
+      "kind"
+    ]
+  ],
+  "5aed78b07287cd59": "Första versionen",
+  "08c4bb29e0b4539a": "Konfigurera Git här",
+  "118537d59e464a65": "Kontrollera filerna igen",
+  "60a343d32cd25c30": "De är ofarliga, publicera",
+  "c57f2b76d525aee3": "Publicera en ny version",
+  "9b9dc389e94d6ed9": "Publicera en fork",
+  "b7ccb57e8e1fda9e": "Publicera projekt",
+  "0f8687935f111bfe": [
+    "Det här lägger till version ",
+    [
+      "release"
+    ],
+    " i ",
+    [
+      "project"
+    ],
+    "."
+  ],
+  "8ea2baabf87030d1": [
+    "Det här skapar ditt eget projekt, en fork av ",
+    [
+      "project"
+    ],
+    " version ",
+    [
+      "release"
+    ],
+    "."
+  ],
+  "9803683ebda840a8": [
+    "Mappen kommer från ",
+    [
+      "project"
+    ],
+    ", som inte längre är tillgängligt för dig. Det här skapar ett nytt projekt som inte länkar tillbaka dit."
+  ],
+  "8546df8d7af97009": "Det här skapar en sida med 3D-modellen, filerna och versionerna.",
+  "d58414ad6398046f": "Designen går inte att bygga någon annanstans",
+  "767cc2f920588dd2": "Ditt användarnamn",
+  "41fbf069f622d73d": "Det står i adressen till allt du publicerar och kan inte ändras senare.",
+  "e059ccf554361232": "Använd det här namnet",
+  "da31eb3306ed0420": "Vad har ändrats?",
+  "b8280dcc9dac7ca8": "Titel",
+  "85a52700c61c0ced": "Adress",
+  "94d036b19d95b3d2": "Använd bokstäver, siffror, punkter, bindestreck och understreck, och börja med en bokstav eller siffra.",
+  "df881fa7016bc429": "Licens",
+  "55cb300036bd1c10": "Alla rättigheter förbehållna",
+  "ca1bc8c70af4ccc8": "Vem som kan se det",
+  "20ece4d61028a55d": "Vem som helst kan se det, öppna det och publicera en fork. Det gäller även tidigare versioner.",
+  "90a1c9579e62a663": "Vem som helst kan se det, öppna det och publicera en fork.",
+  "3a868f8b99e2aa11": "Bara du kan se det.",
+  "327ccd3211493005": "Ditt abonnemang har inga privata projekt.",
+  "a1287576ee012109": [
+    "Abonnemangets privata projekt är alla använda (",
+    [
+      "used"
+    ],
+    " av ",
+    [
+      "limit"
+    ],
+    ")."
+  ],
+  "ba9330fa1871cc78": "Huvudmodell",
+  "2cdc78a3c7b2780c": [
+    [
+      "path"
+    ],
+    " använder ",
+    [
+      "spec"
+    ],
+    ", som inte publiceras tillsammans med den."
+  ],
+  "1f86be03b5a93afe": "Kopiera varje fil till projektet och importera den därifrån. Importera en katalogdel via dess ”parts/”-sökväg.",
+  "470e0d3ba77a529d": [
+    "Öppna version ",
+    [
+      "release"
+    ]
+  ],
+  "7bc7c9039dca3a6d": [
+    "Gör min till version ",
+    [
+      "release"
+    ]
+  ],
+  "398532790d463eba": [
+    "Publicera version ",
+    [
+      "release"
+    ]
+  ],
+  "32804d2f2fe017d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " fil läggs ut"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " filer läggs ut"
+        ]
+      }
+    ],
+    " (",
+    [
+      "size"
+    ],
+    ")"
+  ],
+  "3bfea0c3f1bd4548": [
+    "Version ",
+    [
+      "release"
+    ],
+    " är online"
+  ],
+  "16045319a18293cb": [
+    "Version ",
+    [
+      "release"
+    ],
+    " är online igen"
+  ],
+  "b18ddcedfab76465": [
+    "Inget har ändrats sedan version ",
+    [
+      "release"
+    ]
+  ],
+  "fa7ba1d87462ee2c": "Filerna är redan den senaste versionen, så ingen ny skapades.",
+  "f1d87eddb38c54e9": "Bara du kan se sidan. 3D-vyn visas där när den har byggts.",
+  "5c66738cbb0d3272": "Vem som helst kan se projektet igen, med dess tidigare versioner.",
+  "02d6076f358ea6b8": "3D-vyn visas på sidan när den har byggts.",
+  "6a3db9df30703fc2": "Ink Build kunde inte spara adressen i projektets mapp. Publicera till samma adress nästa gång, så får du lägga till en version.",
+  "d00b2eac6b5a2c56": "Utelämnade",
+  "822715dd6e08d18a": "Öppna sidan",
   "9b29457ed794b533": "Slicar…",
   "b8bf2f9df7f7e443": "Slica",
   "c9b5e9fae2505e54": "Hämta 3MF",
@@ -39587,6 +39908,13 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "6a6c69f620b10d51": "Aktivt i 3D-visaren",
+  "c3347cdf3c0439a0": [
+    "Avsluta: ",
+    [
+      "mode"
+    ]
+  ],
   "d5d20f3642ac1414": "Förhandsvisas live medan du drar",
   "0e2d6e73aad9aaee": [
     "Bygger om modellen för varje värde (",
@@ -39676,6 +40004,33 @@
       "model"
     ],
     ". Försök öppna den igen."
+  ],
+  "316483da8e50bd0c": "Ritar",
+  "95f4761691997720": "Mäter",
+  "d4dd4b7738297101": [
+    "Isolerat: ",
+    [
+      "part"
+    ]
+  ],
+  "eb3d20e42b7f07b2": [
+    "Visar ",
+    [
+      "part"
+    ]
+  ],
+  "44efeb491caddf2f": [
+    "Markerat: ",
+    [
+      "part"
+    ]
+  ],
+  "4c1a6fc787f10d81": "Agentens markering",
+  "e8f157086d2c344c": [
+    [
+      "count"
+    ],
+    " dolda"
   ],
   "56a25cb01c9f9a75": "Använd HTTPS eller localhost.",
   "5dd0bedc4f9efa0f": "3D-visaren kräver WebGPU",
@@ -41200,14 +41555,17 @@
   "52b51907a193d565": "Kunde inte kopiera länken. Tillåt åtkomst till urklipp och försök igen.",
   "919d86abe3011b15": "Delningslänk borttagen",
   "6a46665bf291e113": "Dela",
-  "010ef744e7239cd5": "Dela 3D-länk",
+  "d772a44225313097": "Publicera eller dela",
+  "73a53af08a83be5e": "Ge projektet en egen sida med 3D-modellen, filerna och varje version. Andra kan öppna det i Ink Build.",
+  "09a661e5e46a5c2b": "Publicera…",
+  "3e2a5af7afe7e939": "Olistad 3D-länk",
   "80b1f9a5aca4feca": "Din inloggning till Ink Account har gått ut. Logga in igen för att dela.",
-  "7868d92870568d75": "Logga in på ditt Ink Account för att skapa en delbar 3D-länk",
+  "f1462b149332ece3": "Logga in på ditt Ink Account för att publicera projektet eller skapa en 3D-länk",
   "d2cde869891e61bc": "Inloggning med Ink Account är inte konfigurerad i den här versionen.",
   "8622d4c79d7b2881": "Interaktiv 3D-länk klar",
   "b4ad44e0fd81b5b8": "Ta bort länk",
   "d0d9c69b2d8345d7": "Skapa ny länk",
-  "9754415425d8e454": "Publicerar en interaktiv WebGPU 3D-vy och förhandsvisningskort på inkbuild.com. Alla med länken kan rotera, skära i sektion och inspektera delar.",
+  "a69c82652b0e0362": "En snabb 3D-vy av bara den här modellen, utan dess filer. Alla med länken kan rotera, snitta och granska delar.",
   "db7cdbfb5e112ae5": "Skapar delningslänk…",
   "c1ccc1af2163aa75": "Skapa delningslänk",
   "4ccfe91c57ca0489": "Ink Cloud returnerade en ogiltig delningslänk.",

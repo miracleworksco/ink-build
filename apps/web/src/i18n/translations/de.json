@@ -22487,7 +22487,6 @@
   ],
   "b7309efa2fa71d2a": "Ersten Punkt wählen",
   "5cad0fc4836d7a79": "Pick second point",
-  "84aac33cfca615ef": "Clear measurement",
   "ab55ccd558b789f0": "Archivinhalt",
   "1f1e6490165e046e": "Tabelle",
   "34c43b7f8aa5b66c": "Vorherige Zeilen",
@@ -23183,6 +23182,8 @@
   ],
   "4e9bb503c21cbe5a": "Couldn't capture the 3D markup.",
   "b613066b56b6d7af": "Deine Markierungen sind noch im Viewer.",
+  "e3e297315e5dd0b1": "Die Ansicht bleibt für deine Markierungen stehen",
+  "cfce6805c7432363": "Hänge sie an oder lösche sie, um etwas anderes anzusehen.",
   "e7bebabc75efa4a3": [
     [
       "count",
@@ -24159,13 +24160,6 @@
   ],
   "c58ba8b3cb30b7ea": "Projekte mit ihren Threads importieren",
   "acb2dde56f6e0bf1": "Ausblenden",
-  "7dcb19e73a81d474": [
-    "Show hidden (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "cd12ee95288b3b73": [
     [
       "count",
@@ -31300,6 +31294,7 @@
   "bd831a78e138f40e": "Projekt suchen",
   "3a16e63273d7d383": "Projects",
   "f145b5be0845ec22": "Open folder…",
+  "6c6bc546c7684a4f": "Link öffnen…",
   "3f876f416fe6fb8a": "Projekt hierher ziehen",
   "5d60921a7a11ef3c": "Schnittachse",
   "092aa24410a4c403": [
@@ -39411,6 +39406,8 @@
     ],
     " entfernen?"
   ],
+  "b73a7bd82ed2fb99": "Ink Build vergisst seine Adresse und seinen API-Schlüssel.",
+  "ba1f771848d41a21": "Ink Build vergisst seine Adresse und sein Passwort.",
   "24a1374674fbe5a4": "Ink Build vergisst seine Adresse und seinen Zugangscode.",
   "f0417a3c85358cd5": [
     "Druck auf ",
@@ -39418,6 +39415,13 @@
       "printer"
     ],
     " stoppen?"
+  ],
+  "f370086c18bceb33": [
+    "Druck auf ",
+    [
+      "printer"
+    ],
+    " fortsetzen?"
   ],
   "d0b893396c38178e": [
     "Druck auf ",
@@ -39435,8 +39439,28 @@
   "ce1f6f23a8bce388": "Drucker nicht verfügbar · Erneut versuchen",
   "ebbf7c7b4c727e1c": "Druckername",
   "ee93b0bcfccbae85": "Drucker entfernen",
+  "4f85512e42a58de1": "Entferne diesen Drucker und verbinde ihn erneut mit dem API-Schlüssel aus Mainsail oder Fluidd.",
+  "27b88b640e269055": "Entferne diesen Drucker und verbinde ihn erneut mit dem Passwort von seinem PrusaLink-Bildschirm.",
   "2bf01fd77d19eb3d": "Remove this printer and connect it again with the access code from its network settings.",
+  "c07ec2d2460b5db7": "Das Zertifikat dieses Druckers stimmt nicht überein. Entferne ihn und verbinde ihn erneut.",
   "c7acb81eb6666890": "Can’t reach the printer. Check it’s on and on the same network as Ink Build.",
+  "7eb54428347b606b": "Der Drucker wartet auf eine Antwort an seinem eigenen Bildschirm.",
+  "0d7435881494c931": "Klipper ist nicht bereit. Prüfe, ob der Drucker Strom hat, und starte dann seine Firmware in Mainsail oder Fluidd neu.",
+  "e643845df13fb155": "Klipper hat den Druck mit einem Fehler abgebrochen. Prüfe ihn in Mainsail oder Fluidd.",
+  "d44e0ad73b63b209": [
+    "Gantry vor dem Drucken ausrichten: Führe in Mainsail oder Fluidd erst G28, dann ",
+    [
+      "command"
+    ],
+    " aus."
+  ],
+  "c4d532401f972b78": [
+    "Klipper meldet nicht, ob die Gantry ausgerichtet ist. Prüfe, ob ",
+    [
+      "section"
+    ],
+    " in printer.cfg eingerichtet ist."
+  ],
   "b8aa6c0529eb61c7": "Druckauftrag",
   "70afb9ffb9bb6944": [
     "Schicht ",
@@ -39447,6 +39471,22 @@
     [
       "total"
     ]
+  ],
+  "1207ef8ef2e6f2ff": [
+    [
+      "hours"
+    ],
+    " h ",
+    [
+      "minutes"
+    ],
+    " min vergangen"
+  ],
+  "91b36ac87da1744c": [
+    [
+      "minutes"
+    ],
+    " min vergangen"
   ],
   "fc8cb0d7d79f9502": "Prüfe zuerst Druckplatte, Düse und Filament.",
   "d199cd00e4963469": [
@@ -39479,8 +39519,14 @@
   "6020eee942ef7e7b": "Suchen",
   "cba8169ea6edbf21": "Keine Drucker in diesem Netzwerk gefunden.",
   "98512097523c5224": "LAN-IP-Adresse",
+  "7af89ea0e564f87a": "Port",
+  "94169699d20a2b34": "Moonraker-Port",
+  "9e1bdf11133877d8": "PrusaLink-Passwort",
   "602f42becf0c7b34": "Seriennummer",
   "7e095a26845777a1": "LAN-Zugangscode",
+  "7800ee346946ac73": "Ink Build überwacht und steuert jeden Klipper-Drucker und slict nur für die beiden Voron-Modelle.",
+  "2ff127b947bbb313": "Lass den API-Schlüssel leer, außer Moonraker verlangt einen. Mainsail und Fluidd zeigen ihn an.",
+  "0699e3d6cb8c9c24": "Adresse und Passwort findest du am Drucker unter Einstellungen, Netzwerk, PrusaLink.",
   "38a9568c532abec5": "Den Zugangscode findest du in den Netzwerkeinstellungen des Druckers.",
   "0ab7ce4cf5c1a90f": "JSON importieren",
   "aa2d8a497ec30414": "That file isn’t a printer JSON export.",
@@ -39507,18 +39553,296 @@
   "36f314b9f4938e2b": "Keine Drucker in diesem Netzwerk gefunden",
   "a7678731116a89c4": "Drucker hinzufügen",
   "5b9a76f37d014446": "Prüfe die Adresse, füge den Drucker in printers.json des lokalen Dienstes hinzu und starte den Dienst neu. Bambu LAN erfordert eine manuelle Kopplung. Suche erneut, um die Liste zu aktualisieren.",
+  "476ebbcaf94279c9": "Oder verbinde einen Bambu-, Prusa- oder Klipper-Drucker im Bereich „Drucker“, um ohne diesen Dienst zu drucken.",
   "82f6a1896a73011f": "Öffne das ganze Modell, um es in die Warteschlange zu stellen.",
   "5fd3e9d8430ef53c": "Eingereiht",
   "479dba7802ffae95": "Zur Warteschlange hinzufügen",
   "33ce108043b150dd": "Druckereinstellungen verwenden",
   "aae8cb2668d0cb74": "Drucken",
   "6856c4b238c0f46b": "Druckbereich schließen",
+  "4b8abcb94df80e9e": "Klipper ist von einem früheren Druck noch pausiert. Führe CLEAR_PAUSE in Mainsail oder Fluidd aus.",
+  "dd57c13dae423d67": "API-Schlüssel abgelehnt",
+  "7bc3688b57596a4d": "Passwort abgelehnt",
   "371611e4773a2065": "Nur herunterladen",
   "291a1786a7544f4c": "X2D · Links 0,4 mm · Strukturiert",
   "c1d1d49f5abe0718": "A1-Profil",
+  "42d86162598bfacb": "Ink Build slict nicht für diesen Drucker.",
+  "e963c74c06859a67": [
+    [
+      "model"
+    ],
+    " · 0,4-mm-Düse"
+  ],
   "35b4b97b04ffdd40": "X1C-Profil",
   "e54947506331c464": "Druckvorschau",
   "3aa0a8d17dda5425": "Nur herunterladen. Kein passendes Druckprofil.",
+  "3745b49f98594c6a": "Dieses Projekt wird noch nicht von Git verwaltet",
+  "e8422b8532b20a0e": "Git fehlt oder ist hier fehlgeschlagen. Das Design funktioniert auch ohne, und beim Veröffentlichen wird die Einrichtung von Git angeboten.",
+  "9d5b0f58e994dfe4": "Dieses Projekt ist nicht online oder privat. Wenn es deins ist, melde dich an und versuche es erneut.",
+  "412d3f1070314895": "Diese Adresse gehört nicht zur Ink Cloud, die diese App verwendet.",
+  "0da0fecfe3169298": [
+    [
+      "project"
+    ],
+    " öffnen?"
+  ],
+  "1dd195af8882fea8": "Veröffentlichtes Projekt öffnen",
+  "e497f46b2d1889db": [
+    "Release ",
+    [
+      "release"
+    ]
+  ],
+  "7c461b706a20f6ea": [
+    [
+      "project"
+    ],
+    ", Release ",
+    [
+      "release"
+    ]
+  ],
+  "b61f7dcb12f3319d": [
+    [
+      "project"
+    ],
+    ", das neueste Release"
+  ],
+  "a79633e41324b7bc": "Füge die Adresse einer Projektseite ein.",
+  "3953106e709e230e": "Herunterladen und öffnen",
+  "efb7b1d6be65625b": "Adresse der Projektseite",
+  "5c9c4e255d612a37": "Offene Hardware. Alle dürfen sie nutzen, ändern und verkaufen, wenn sie deine Hinweise beibehalten.",
+  "5063433376f5718b": "Offene Hardware. Alle dürfen sie nutzen und müssen ihre Änderungen genauso teilen.",
+  "794a6aec14dcc65b": "Alle dürfen es nutzen und ändern, wenn sie dich nennen.",
+  "65d9de42dc04159a": "Eine kurze, freizügige Lizenz, die für Software geschrieben wurde.",
+  "9167526ed5352e54": "Du gibst deine Rechte auf. Alle dürfen alles damit machen.",
+  "9e78f81f7f7ed16e": "Andere können es ansehen, dürfen es aber nicht nutzen.",
+  "35310c03b81c9192": "Von Git ignoriert",
+  "6c1c0e948073f5f8": "Versteckte Dateien bleiben auf diesem Computer",
+  "6fe8d24b59ed2fe7": "Anweisungen für Agenten",
+  "d726e3c4749195d6": "Keine Dateiart, aus der Designs bestehen",
+  "b9b5f4420c52d48f": "Verweist auf etwas außerhalb der veröffentlichten Dateien",
+  "6380872dc42738e0": "Ein anderes Git-Repository",
+  "e278388f035a4596": "Keine Textdatei",
+  "86bc96016713759a": "Zu groß",
+  "e179ac40e612de41": "Unterscheidet sich nur in der Groß- und Kleinschreibung von einer anderen Datei",
+  "2fd063ed347e05cc": "Ein Name, den manche Computer nicht verwenden können",
+  "cb69189856162426": "Privater Schlüssel",
+  "b86138f727e2da3d": "AWS-Schlüssel",
+  "613ae4d89c5c78fe": "GitHub-Token",
+  "a2c27b67cd0cf84d": "Anthropic-Schlüssel",
+  "ed01a7419e695ff5": "OpenAI-Schlüssel",
+  "059af58b0b69b54e": "Slack-Token",
+  "89c118e5e2910001": "Stripe-Live-Schlüssel",
+  "7a08ababaec2db46": "Google-API-Schlüssel",
+  "b82348c51ee39594": "Google-Dienstkonto",
+  "14fd91e7213c2486": "npm-Token",
+  "340c3b236b23b8a9": "Ink-API-Schlüssel",
+  "99d317f2a5e6e7a9": "Passwort in einer Webadresse",
+  "4b866dd619449cdb": "Wert aus einer Umgebungsdatei",
+  "5d1f4cf032087640": "Die Projektdateien werden geprüft…",
+  "b80a35e319c17038": "Melde dich bei deinem Ink-Konto an, um zu veröffentlichen.",
+  "97032c3054d6fc8b": "Deine Anmeldung beim Ink-Konto ist abgelaufen. Melde dich zum Veröffentlichen erneut an.",
+  "48862db4523a3b6a": "Veröffentlichen ist vorerst nur für eingeladene Konten möglich. Unter „Teilen“ kannst du weiterhin einen nicht gelisteten Link erstellen.",
+  "eab9242225aed074": "Diese Ink Cloud nimmt noch keine Projekte an. Unter „Teilen“ kannst du weiterhin einen nicht gelisteten Link erstellen.",
+  "0f30553ea397775b": "Ink Build veröffentlicht die Dateien, die Git sieht, und dieser Ordner wird noch nicht von Git verwaltet. Beim Einrichten wird eine .gitignore hinzugefügt und die Dateien werden als erster Commit gespeichert.",
+  "57f84374c216fe0f": "Hier gibt es kein .ink-Modell zum Veröffentlichen. Speichere eins im Projekt und versuche es dann erneut.",
+  "fe4c7f16bd592525": "Git konnte die Dateien dieses Ordners nicht auflisten, daher gibt es nichts anzuzeigen oder zu veröffentlichen. Prüfe, ob Git installiert ist und hier funktioniert, und versuche es dann erneut.",
+  "5fd4d8faae83e2f6": "Dieses Projekt hat sich geändert, nachdem diese Liste erstellt wurde. Sie ist jetzt aktuell: Prüfe sie und veröffentliche dann.",
+  "72c963acced74d72": "Wähle zuerst einen Benutzernamen. Er ist Teil der Adresse deines Projekts.",
+  "2c25b8fa10a4ef36": "Dieser Benutzername ist vergeben. Versuche einen anderen.",
+  "0c82a63df53d64ad": "Das sieht nach Geheimnissen aus. Entferne sie aus den Dateien und prüfe erneut, oder veröffentliche, wenn sie harmlos sind.",
+  "2c607401569daa0f": "Das sieht nach Geheimnissen aus, in diesen Dateien oder in einem früheren Release, das damit wieder öffentlich wird. Veröffentliche nur, wenn sie harmlos sind oder nicht mehr funktionieren.",
+  "97179bb122b9150f": "Dein Tarif hat keinen Platz für ein weiteres privates Projekt. Veröffentliche es öffentlich oder ändere deinen Tarif in den Einstellungen.",
+  "beff2d2023d6e323": "Dein Konto hat heute so viel veröffentlicht, wie möglich ist. Versuche es morgen erneut.",
+  "18bfe87d0c967114": "Der Speicher deines Kontos ist voll. Lösche in der Ink Cloud ein Projekt, das du nicht mehr brauchst, oder ändere deinen Tarif in den Einstellungen.",
+  "fe518454489c4ff6": [
+    "Du hast bereits ein Projekt unter ",
+    [
+      "project"
+    ],
+    ". Ändere die Adresse oder veröffentliche dies als nächstes Release."
+  ],
+  "6bd9d0386bc80741": [
+    [
+      "project"
+    ],
+    " hat ein neueres Release als dieser Ordner: Release ",
+    [
+      "release"
+    ],
+    ". Öffne es zum Vergleichen oder veröffentliche deins danach."
+  ],
+  "822ec35c121b14ed": "Das Projekt, von dem deins stammt, kann nicht mehr gelesen werden. Veröffentliche erneut, um deins ohne Verweis darauf online zu stellen.",
+  "c285dfa31db8ffb1": [
+    "Ink Cloud konnte dies nicht annehmen: ",
+    [
+      "reason"
+    ]
+  ],
+  "58ad24b3046b79ea": "Die Einstellungen dieses Projekts wurden in der Ink Cloud geändert, seit dieser Ordner es zuletzt gesehen hat. Fahre fort, wenn du weiterhin veröffentlichen möchtest.",
+  "b1c04a9922b5808f": [
+    [
+      "path"
+    ],
+    ", Zeile ",
+    [
+      "line"
+    ],
+    ": ",
+    [
+      "kind"
+    ]
+  ],
+  "5aed78b07287cd59": "Erstes Release",
+  "08c4bb29e0b4539a": "Git hier einrichten",
+  "118537d59e464a65": "Dateien erneut prüfen",
+  "60a343d32cd25c30": "Sie sind harmlos, veröffentlichen",
+  "c57f2b76d525aee3": "Neues Release veröffentlichen",
+  "9b9dc389e94d6ed9": "Fork veröffentlichen",
+  "b7ccb57e8e1fda9e": "Projekt veröffentlichen",
+  "0f8687935f111bfe": [
+    "Damit wird Release ",
+    [
+      "release"
+    ],
+    " zu ",
+    [
+      "project"
+    ],
+    " hinzugefügt."
+  ],
+  "8ea2baabf87030d1": [
+    "Damit entsteht dein eigenes Projekt, ein Fork von ",
+    [
+      "project"
+    ],
+    " Release ",
+    [
+      "release"
+    ],
+    "."
+  ],
+  "9803683ebda840a8": [
+    "Dieser Ordner stammt von ",
+    [
+      "project"
+    ],
+    ", das für dich nicht mehr verfügbar ist. Damit entsteht ein neues Projekt ohne Verweis darauf."
+  ],
+  "8546df8d7af97009": "Damit entsteht eine Seite mit dem 3D-Modell, den Dateien und den Releases.",
+  "d58414ad6398046f": "Dieses Design lässt sich nirgendwo sonst bauen",
+  "767cc2f920588dd2": "Dein Benutzername",
+  "41fbf069f622d73d": "Er steht in der Adresse von allem, was du veröffentlichst, und kann später nicht geändert werden.",
+  "e059ccf554361232": "Diesen Namen verwenden",
+  "da31eb3306ed0420": "Was hat sich geändert?",
+  "b8280dcc9dac7ca8": "Titel",
+  "85a52700c61c0ced": "Adresse",
+  "94d036b19d95b3d2": "Verwende Buchstaben, Ziffern, Punkte, Bindestriche und Unterstriche und beginne mit einem Buchstaben oder einer Ziffer.",
+  "df881fa7016bc429": "Lizenz",
+  "55cb300036bd1c10": "Alle Rechte vorbehalten",
+  "ca1bc8c70af4ccc8": "Wer es sehen kann",
+  "20ece4d61028a55d": "Alle können es sehen, öffnen und einen Fork veröffentlichen. Das gilt auch für seine früheren Releases.",
+  "90a1c9579e62a663": "Alle können es sehen, öffnen und einen Fork veröffentlichen.",
+  "3a868f8b99e2aa11": "Nur du kannst es sehen.",
+  "327ccd3211493005": "Dein Tarif enthält keine privaten Projekte.",
+  "a1287576ee012109": [
+    "Die privaten Projekte deines Tarifs sind alle belegt (",
+    [
+      "used"
+    ],
+    " von ",
+    [
+      "limit"
+    ],
+    ")."
+  ],
+  "ba9330fa1871cc78": "Hauptmodell",
+  "2cdc78a3c7b2780c": [
+    [
+      "path"
+    ],
+    " verwendet ",
+    [
+      "spec"
+    ],
+    ", das nicht mitveröffentlicht wird."
+  ],
+  "1f86be03b5a93afe": "Kopiere jede Datei in das Projekt und importiere sie von dort. Importiere ein Katalogteil über seinen „parts/“-Pfad.",
+  "470e0d3ba77a529d": [
+    "Release ",
+    [
+      "release"
+    ],
+    " öffnen"
+  ],
+  "7bc7c9039dca3a6d": [
+    "Meins zu Release ",
+    [
+      "release"
+    ],
+    " machen"
+  ],
+  "398532790d463eba": [
+    "Release ",
+    [
+      "release"
+    ],
+    " veröffentlichen"
+  ],
+  "32804d2f2fe017d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " Datei geht online"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " Dateien gehen online"
+        ]
+      }
+    ],
+    " (",
+    [
+      "size"
+    ],
+    ")"
+  ],
+  "3bfea0c3f1bd4548": [
+    "Release ",
+    [
+      "release"
+    ],
+    " ist online"
+  ],
+  "16045319a18293cb": [
+    "Release ",
+    [
+      "release"
+    ],
+    " ist wieder online"
+  ],
+  "b18ddcedfab76465": [
+    "Seit Release ",
+    [
+      "release"
+    ],
+    " hat sich nichts geändert"
+  ],
+  "fa7ba1d87462ee2c": "Diese Dateien sind bereits das neueste Release, daher wurde kein neues erstellt.",
+  "f1d87eddb38c54e9": "Nur du kannst diese Seite sehen. Die 3D-Ansicht erscheint dort, sobald sie erstellt ist.",
+  "5c66738cbb0d3272": "Alle können dieses Projekt wieder sehen, samt seinen früheren Releases.",
+  "02d6076f358ea6b8": "Die 3D-Ansicht erscheint auf der Seite, sobald sie erstellt ist.",
+  "6a3db9df30703fc2": "Ink Build konnte diese Adresse nicht im Projektordner speichern. Veröffentliche beim nächsten Mal unter derselben Adresse, dann wird dir ein weiteres Release angeboten.",
+  "d00b2eac6b5a2c56": "Ausgelassen",
+  "822715dd6e08d18a": "Seite öffnen",
   "9b29457ed794b533": "Wird gesliced…",
   "b8bf2f9df7f7e443": "Slicen",
   "c9b5e9fae2505e54": "3MF laden",
@@ -39640,6 +39964,13 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "6a6c69f620b10d51": "Im 3D-Viewer aktiv",
+  "c3347cdf3c0439a0": [
+    "Beenden: ",
+    [
+      "mode"
+    ]
+  ],
   "d5d20f3642ac1414": "Live-Vorschau beim Ziehen",
   "0e2d6e73aad9aaee": [
     "Baut das Modell bei jedem Wert neu auf (",
@@ -39728,6 +40059,33 @@
       "model"
     ],
     " konnte nicht geöffnet werden. Versuche es erneut."
+  ],
+  "316483da8e50bd0c": "Zeichnen",
+  "95f4761691997720": "Messen",
+  "d4dd4b7738297101": [
+    "Isoliert: ",
+    [
+      "part"
+    ]
+  ],
+  "eb3d20e42b7f07b2": [
+    "Zeigt ",
+    [
+      "part"
+    ]
+  ],
+  "44efeb491caddf2f": [
+    "Ausgewählt: ",
+    [
+      "part"
+    ]
+  ],
+  "4c1a6fc787f10d81": "Hervorhebung durch den Agenten",
+  "e8f157086d2c344c": [
+    [
+      "count"
+    ],
+    " ausgeblendet"
   ],
   "56a25cb01c9f9a75": "HTTPS oder localhost verwenden.",
   "5dd0bedc4f9efa0f": "Der 3D-Viewer benötigt WebGPU",
@@ -41251,14 +41609,17 @@
   "52b51907a193d565": "Link konnte nicht kopiert werden. Zugriff auf die Zwischenablage erlauben und erneut versuchen.",
   "919d86abe3011b15": "Freigabelink entfernt",
   "6a46665bf291e113": "Teilen",
-  "010ef744e7239cd5": "3D-Link teilen",
+  "d772a44225313097": "Veröffentlichen oder teilen",
+  "73a53af08a83be5e": "Gib dem Projekt eine eigene Seite mit dem 3D-Modell, seinen Dateien und jedem Release. Andere können es in Ink Build öffnen.",
+  "09a661e5e46a5c2b": "Veröffentlichen…",
+  "3e2a5af7afe7e939": "Nicht gelisteter 3D-Link",
   "80b1f9a5aca4feca": "Deine Anmeldung beim Ink-Konto ist abgelaufen. Melde dich zum Teilen erneut an.",
-  "7868d92870568d75": "Melde dich bei deinem Ink-Konto an, um einen teilbaren 3D-Link zu erstellen",
+  "f1462b149332ece3": "Melde dich bei deinem Ink-Konto an, um dieses Projekt zu veröffentlichen oder einen 3D-Link zu erstellen",
   "d2cde869891e61bc": "Die Anmeldung beim Ink-Konto ist in diesem Build nicht konfiguriert.",
   "8622d4c79d7b2881": "Interaktiver 3D-Link bereit",
   "b4ad44e0fd81b5b8": "Link entfernen",
   "d0d9c69b2d8345d7": "Neuen Link erstellen",
-  "9754415425d8e454": "Veröffentlicht eine interaktive WebGPU-3D-Ansicht und Vorschaukarte auf inkbuild.com. Jeder mit dem Link kann drehen, schneiden und Teile prüfen.",
+  "a69c82652b0e0362": "Eine schnelle 3D-Ansicht nur dieses Modells, ohne seine Dateien. Alle mit dem Link können es drehen, im Schnitt ansehen und Teile untersuchen.",
   "db7cdbfb5e112ae5": "Freigabelink wird erstellt…",
   "c1ccc1af2163aa75": "Freigabelink erstellen",
   "4ccfe91c57ca0489": "Ink Cloud hat einen ungültigen Freigabelink zurückgegeben.",

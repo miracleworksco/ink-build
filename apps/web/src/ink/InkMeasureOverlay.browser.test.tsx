@@ -8,13 +8,13 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 import { stubGlobal, render } from "../../test/render";
 import { InkMeasureReadout, InkMeasureOverlay, useInkPicking } from "./InkMeasureOverlay";
-import { InkSelectionPill } from "./InkSelectionPill";
 import { InkStageTopLane } from "./InkViewerOverlay";
 import { InkMarkupControls } from "./InkMarkupOverlay";
 import { InkSectionCutBar } from "./InkSectionCutBar";
 import { InkExplodeBar } from "./InkExplodeBar";
 import { InkViewCube } from "./InkViewCube";
 import { useInkSectionCutStore } from "./inkSectionCut";
+import { InkModeHud } from "./viewer/InkModeHud";
 import { InkStageFrameProbe, useInkStageFraming } from "./viewer/stageFrame";
 import { InkTopbarToolsSlot } from "./viewer/inkTopbarSlot";
 import { useInkViewerStore } from "./viewer/viewerStore";
@@ -103,15 +103,12 @@ function Stage({ refs, ready = true }: { refs: InkStageRefs; ready?: boolean }) 
         <InkExplodeBar />
       </InkStageTopLane>
       <InkViewCube viewportRef={refs.viewportRef} onSetView={vi.fn()} onResetView={vi.fn()} />
-      {measuring ? (
-        <InkMeasureOverlay points={points} viewportRef={refs.viewportRef} />
-      ) : (
-        <InkSelectionPill
-          environmentId={EnvironmentId.make("test")}
-          threadId="test-thread"
-          viewportRef={refs.viewportRef}
-        />
-      )}
+      {measuring ? <InkMeasureOverlay points={points} viewportRef={refs.viewportRef} /> : null}
+      <InkModeHud
+        environmentId={EnvironmentId.make("test")}
+        threadId="test-thread"
+        viewportRef={refs.viewportRef}
+      />
     </div>
   );
 }
@@ -139,7 +136,7 @@ it("composes Shift picks, isolation, hide, and Escape without mutating overrides
   expect(store.getState().isolated).toBe(false);
   await click(100);
   await button("Hide").click();
-  await button("Show hidden (1)").click();
+  await button("Exit: 1 hidden").click();
   expect(store.getState().hidden).toEqual([]);
   await click(100);
   await click(20);
@@ -172,9 +169,9 @@ it("works the tools from single keys, even from a just-clicked button, and Escap
   expect(connectSpaceMouse).toHaveBeenCalledOnce();
   expect(store.getState().measuring).toBe(true);
 
-  // A side panel keeps its own keys: no tool toggles and the stage stays open.
+  // Another surface in the side panel (a browser, a file) keeps its letters: no tool toggles.
   (page.getByRole("button", { name: "Parts row" }).element() as HTMLElement).focus();
-  await userEvent.keyboard("e{Escape}");
+  await userEvent.keyboard("e");
   expect(store.getState().explodeOpen).toBe(true);
   expect(store.getState().measuring).toBe(true);
   expect(store.getState().open).toBe(true);
@@ -196,14 +193,17 @@ it("works the tools from single keys, even from a just-clicked button, and Escap
   await escape();
   expect(store.getState().explodeOpen).toBe(false);
   expect(store.getState().open).toBe(true);
+  // The step that used to close the viewer turned a confused user into a lost one, and one more
+  // press stopped the agent. With nothing left to leave, Escape does nothing.
   await escape();
-  expect(store.getState().open).toBe(false);
+  expect(store.getState().open).toBe(true);
 });
 it("yields viewer keys to editing, panels, and open popups even before focus moves", async () => {
   using stage = setup();
   await using _view = await render(<Stage refs={stage.refs} />);
-  const checkKeys = (target: Element) => {
-    for (const key of ["e", "x", "m", "r", "f", "M", "Escape"]) {
+  const letters = ["e", "x", "m", "r", "f", "M"];
+  const checkKeys = (target: Element, keys = [...letters, "Escape"]) => {
+    for (const key of keys) {
       const event = new KeyboardEvent("keydown", {
         key,
         shiftKey: key === "M",
@@ -225,12 +225,16 @@ it("yields viewer keys to editing, panels, and open popups even before focus mov
       "<div data-preview-panel-mode=sheet><button></button></div>",
     ]) {
       host.innerHTML = markup;
-      checkKeys(host.querySelector("button") ?? host.firstElementChild!);
+      // A field may still use Escape for itself; one that does not lets it reach the viewer.
+      checkKeys(host.querySelector("button") ?? host.firstElementChild!, letters);
     }
-    for (const role of ["dialog", "alertdialog", "menu"]) {
+    for (const role of ["alertdialog", "menu"]) {
       host.innerHTML = `<div role="${role}"></div>`;
       checkKeys(document.body);
     }
+    // A dialog beside the app keeps the letters. It claims Escape itself if it wants it.
+    host.innerHTML = `<div role="dialog"></div>`;
+    checkKeys(document.body, letters);
     for (const popup of ["select", "combobox", "popover", "autocomplete"]) {
       host.innerHTML = `<div data-slot="${popup}-popup" data-open></div>`;
       checkKeys(document.body);
@@ -274,8 +278,7 @@ it("guides both picks and copies only the displayed distance before clearing", a
   await button("Copy 5 mm").click();
   expect(write).toHaveBeenCalledWith("5 mm");
   await expect.element(button("Copied")).toBeVisible();
-  await button("Clear measurement").click();
-  await expect.element(page.getByText("Pick first point")).toBeVisible();
+  // One × leaves Measure; a new click already starts the next measurement over.
   await button("Stop measuring (M)").click();
   expect(store.getState().measuring).toBe(false);
 });

@@ -19,7 +19,8 @@ const models: Record<DeviceModelSource["id"], DeviceModelSource> = {
 
 export function deviceModel(platform: DevicePlatform, name: string): DeviceModelSource | null {
   const id = resolveDeviceModelId(platform, name);
-  return id ? models[id] : null;
+  // The URL is empty in Ink Build, which ships no Apple models (vite/withoutDeviceModels.ts).
+  return id && models[id].url ? models[id] : null;
 }
 
 const keyboard: DeviceAccessorySource = {
@@ -32,5 +33,7 @@ export function deviceKeyboard(
   platform: DevicePlatform,
   name: string,
 ): DeviceAccessorySource | null {
-  return resolveDeviceModelId(platform, name) === keyboard.modelId ? keyboard : null;
+  return keyboard.url && resolveDeviceModelId(platform, name) === keyboard.modelId
+    ? keyboard
+    : null;
 }

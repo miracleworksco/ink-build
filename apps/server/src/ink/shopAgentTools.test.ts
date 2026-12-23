@@ -15,12 +15,12 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import { checklist, readChecklistStates, writeChecklistParts } from "./checklist.ts";
 import type { InkHttpDeps } from "./http/shared.ts";
-import type { Report } from "./printersLan.ts";
-import { makePrinterHub, makePrinterRoutes, type Monitor } from "./printersRoutes.ts";
+import type { Report } from "./printBridge.ts";
+import { makePrinterHub, makePrinterRoutes } from "./printersRoutes.ts";
 import { savePrivate } from "./printersStore.ts";
 import { InkShopToolkit, layer as shopToolsLayer, selectChecklistParts } from "./shopAgentTools.ts";
 import { inkShopAppContext, registerShopRuntime } from "./shopContext.ts";
-import { createTempDirTracker } from "./testHelpers.ts";
+import { createTempDirTracker, fakeBridge } from "./testHelpers.ts";
 import type { VendorSecrets } from "./vendorSecrets.ts";
 
 const threadId = ThreadId.make("thread:shop");
@@ -91,7 +91,8 @@ function zip(entries: Record<string, string>): Buffer {
 interface World {
   readonly base: string;
   readonly root: string;
-  readonly sent: unknown[];
+  /** What the printers were told to do. */
+  readonly sent: () => unknown[];
   readonly connects: string[];
   readonly reports: Record<string, Report>;
   readonly hub: ReturnType<typeof makePrinterHub>;
@@ -142,7 +143,6 @@ beforeEach(() => {
   previousSlicer = process.env.INK_SLICER_BIN;
   process.env.INK_SLICER_BIN = slicer;
 
-  const sent: unknown[] = [];
   const connects: string[] = [];
   const reports: Record<string, Report> = {
     "printer-x1c": {
@@ -155,19 +155,12 @@ beforeEach(() => {
     },
     "printer-x2d": { state: "idle", nozzle_temper: 28, bed_temper: 24 },
   };
-  const fakeMonitor = (p: { id: string }): Monitor => {
-    connects.push(p.id);
-    return {
-      current: () => reports[p.id] ?? { state: "offline" },
-      heard: () => true,
-      token: () => "00000000-0000-4000-8000-000000000000",
-      close: () => ({}) as ReturnType<Monitor["close"]>,
-      send: async (command) => {
-        sent.push(command);
-      },
-    };
-  };
-  const hub = makePrinterHub(base, base, fakeMonitor);
+  const bridge = fakeBridge(({ host }) => {
+    const { id } = PRINTERS.find((p) => p.host === host)!;
+    connects.push(id);
+    return reports[id] ?? { state: "offline" };
+  });
+  const hub = makePrinterHub(base, base, bridge);
   const vendorSecrets: VendorSecrets = {
     status: () => [
       { vendor: "fabworks", configured: true, last4: "WXYZ", fromEnvironment: false },
@@ -186,7 +179,7 @@ beforeEach(() => {
     vendorSecrets,
     resolveProjectRoot: (id) => Effect.succeed(id === projectId ? root : null),
   });
-  world = { base, root, sent, connects, reports, hub, unregister };
+  world = { base, root, sent: bridge.acted, connects, reports, hub, unregister };
 });
 
 afterEach(() => {
@@ -354,7 +347,7 @@ it.effect("slicing reports time, filament, layers and risks without touching a p
     });
     const outside = yield* call("ink_slice_part", { file: "../../etc/passwd" });
     expect(outside.failed).toBe(true);
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
   }).pipe(Effect.provide(layerTools)),
 );
 
@@ -381,7 +374,7 @@ it.effect("a prepared print waits for a confirmed Start print and never starts o
     // The bot never receives the start token; only the panel's list carries it.
     expect(JSON.stringify(prepared.result)).not.toContain("token");
     const token = world.hub.prepared("printer-x2d")!.token;
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
     const listed = yield* call("ink_list_printers", { printerId: "printer-x2d" });
     expect(listed.result).toMatchObject({ printers: [{ preparedPrint: { file: "bracket.ink" } }] });
 
@@ -430,7 +423,7 @@ it.effect("a prepared print waits for a confirmed Start print and never starts o
       (yield* post({ action: "print", id: "printer-x2d", prepared: "forged", confirm: true }))
         .status,
     ).toBe(409);
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
     expect(world.hub.prepared("printer-x2d")?.token).toBe(token);
     // Discarding clears it, so even a later confirmed start has nothing to send.
     expect((yield* post({ action: "discard", id: "printer-x2d", prepared: token })).status).toBe(
@@ -439,7 +432,7 @@ it.effect("a prepared print waits for a confirmed Start print and never starts o
     expect(
       (yield* post({ action: "print", id: "printer-x2d", prepared: token, confirm: true })).status,
     ).toBe(409);
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
     yield* Effect.promise(() => dispose());
   }).pipe(Effect.provide(layerTools)),
 );
@@ -497,7 +490,7 @@ it.effect("slicing refusals say what to fix, without naming real paths", () =>
     );
     const answers = JSON.stringify(yield* Effect.all([message("missing.ink"), message("/etc")]));
     expect(answers).not.toContain(world.root);
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
     expect(world.hub.prepared("printer-x2d")).toBeUndefined();
   }).pipe(Effect.provide(layerTools)),
 );
@@ -518,7 +511,7 @@ it.effect("with no printers set up, printer tools say to add one", () =>
         "No printers are set up. Ask the user to add one in the Printers panel.",
       );
     }
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
   }).pipe(Effect.provide(layerTools)),
 );
 
@@ -537,8 +530,17 @@ it.effect("a print discarded during the status check is no longer awaiting confi
     });
     expect(answer.failed).toBe(true);
     expect(answer.result).toMatchObject({ message: expect.stringContaining("no longer waiting") });
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
   }).pipe(Effect.provide(layerTools)),
+);
+
+/** Asks every connected printer now, instead of waiting for its next poll. */
+const poll = Effect.suspend(() =>
+  Effect.forEach(
+    [...world.hub.connections.values()],
+    ({ monitor }) => Effect.promise(async () => monitor.refresh?.()),
+    { concurrency: "unbounded" },
+  ),
 );
 
 it.effect("a prepared print reports busy, offline and unrecognized printer states", () =>
@@ -553,19 +555,21 @@ it.effect("a prepared print reports busy, offline and unrecognized printer state
       printer: { id: "printer-x2d", status: "printing" },
     });
     world.reports["printer-x2d"] = { state: "offline" };
+    yield* poll;
     const offline = yield* call("ink_prepare_print", {
       file: "bracket.ink",
       printerId: "printer-x2d",
     });
     expect(offline.result).toMatchObject({ printer: { status: "offline" } });
     world.reports["printer-x2d"] = { state: "maintenance" };
+    yield* poll;
     const unavailable = yield* call("ink_prepare_print", {
       file: "bracket.ink",
       printerId: "printer-x2d",
     });
     expect(unavailable.result).toMatchObject({ printer: { status: "unknown" } });
     // Preparing again replaced the first hold; nothing reached either printer.
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
   }).pipe(Effect.provide(layerTools)),
 );
 
@@ -602,7 +606,7 @@ it.effect("no shop tool, however called, sends anything to a printer", () =>
     expect(raced.filter((answer) => !answer.failed).length).toBeGreaterThanOrEqual(1);
     for (const answer of raced.filter((entry) => entry.failed))
       expect((answer.result as { message: string }).message).toMatch(/Another slice is running/);
-    expect(world.sent).toEqual([]);
+    expect(world.sent()).toEqual([]);
     expect(world.hub.prepared("printer-x2d")).toBeDefined();
   }).pipe(Effect.provide(layerTools)),
 );

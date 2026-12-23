@@ -13,9 +13,12 @@ import { NO_STORE, unauthorized, type InkHttpDeps } from "./http/shared.ts";
 import { isRecord } from "./inkUtil.ts";
 import {
   buildVolumes,
+  isKlipper,
+  isPrusa,
+  klipperHost,
+  lanHost,
   makeStore,
   multiNozzleModels,
-  noChamberModels,
   PrinterRefusal,
   refusal,
   rtspCameraModels,
@@ -23,13 +26,19 @@ import {
   type Printer,
 } from "./printersStore.ts";
 import {
-  chosenSpool,
-  discover,
-  monitor,
-  projectCommand,
-  upload,
+  bridgePrinter,
+  findBridge,
+  isBridgeFailure,
+  makePrintBridge,
+  monitorPrinter,
+  pollInterval,
+  type BridgePrinter,
+  type Discovered,
+  type Monitor,
+  type PrintBridge,
   type Report,
-} from "./printersLan.ts";
+  type Spool,
+} from "./printBridge.ts";
 import { camera, type CameraOptions, FFMPEG_MISSING, findFfmpeg } from "./printersCamera.ts";
 import { checklist, writeChecklistParts } from "./checklist.ts";
 import {
@@ -51,11 +60,41 @@ function stream(evaluate: () => ReadableStream<Uint8Array>, contentType: string,
 }
 
 type SliceJob = Awaited<ReturnType<typeof slice>>;
-export type Monitor = Pick<
-  ReturnType<typeof monitor>,
-  "current" | "heard" | "token" | "close" | "send"
-> &
-  Partial<Pick<ReturnType<typeof monitor>, "problem">>;
+export type { Monitor };
+
+/** Bambu takes a print package and a spool; the others start a file by name. */
+const isBambu = (p: Pick<Printer, "model">) => !isPrusa(p.model) && !isKlipper(p.model);
+
+/**
+ * Checks a spool the panel picked against what the printer reports now: the same filament, in the
+ * same slot. Null when it changed; no spool means the printer's own feed.
+ */
+function chosenSpool(current: Report, value: unknown): { spool?: Spool } | null {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) return null;
+  const spool = current.spools?.find(
+    (s) =>
+      s.ams === value.ams &&
+      s.tray === value.tray &&
+      s.material === value.material &&
+      s.colors[0] === value.color,
+  );
+  return spool ? { spool } : null;
+}
+
+/** A bridge's words as a sentence for a person. */
+const sentence = (message: string) =>
+  message.charAt(0).toUpperCase() + message.slice(1).replace(/[.]?$/, ".");
+
+/** What the panel may connect to, in its own words. Ink Build saves only LAN addresses. */
+function discoveries(found: readonly Discovered[]) {
+  return found.flatMap(({ kind, host, port, name, model, serial }): Array<object> => {
+    if (kind === "bambu" && lanHost(host) && serial) return [{ kind, host, serial, model, name }];
+    if (kind === "prusalink" && lanHost(host)) return [{ kind: "prusa", host, name, model }];
+    if (kind === "moonraker" && klipperHost(host)) return [{ kind, host, port, name, model }];
+    return [];
+  });
+}
 
 export type PrinterStatus =
   | "idle"
@@ -102,6 +141,8 @@ export interface PreparedPrint {
 }
 
 interface Prepared extends PreparedPrint {
+  /** When it expires, by `performance.now()`. */
+  readonly deadline: number;
   readonly job: SliceJob;
   readonly projectId: string;
   readonly timer: ReturnType<typeof NodeTimers.setTimeout>;
@@ -112,13 +153,18 @@ const STATES: Record<string, PrinterStatus> = {
   running: "printing",
   pause: "paused",
   prepare: "preparing",
-  slicing: "preparing",
   finish: "finished",
   failed: "failed",
+  // Klipper starting up.
+  connecting: "connecting",
+  // Stopped until someone answers the printer's own screen, such as after a filament runout.
+  attention: "paused",
   offline: "offline",
 };
 const BUSY: ReadonlyArray<PrinterStatus> = ["printing", "paused", "preparing"];
 const PREPARED_TTL_MS = 15 * 60_000;
+/** As the bridge's own: how long a start that went unanswered may still be landing. */
+const LANDING_MS = 60_000;
 const IDLE_DISCONNECT_MS = 60_000;
 /** How long a new connection that has neither reported nor failed counts as connecting. */
 const CONNECTING_MS = 15_000;
@@ -135,12 +181,14 @@ function failure(error: unknown) {
       error: "Printer request failed",
       ...(isRefusal(error)
         ? { message: error.message }
-        : isSliceFailure(error)
-          ? {
-              message: "Slicing failed. Check the project file and slicer settings.",
-              detail: error.message,
-            }
-          : {}),
+        : isBridgeFailure(error)
+          ? { message: sentence(error.message) }
+          : isSliceFailure(error)
+            ? {
+                message: "Slicing failed. Check the project file and slicer settings.",
+                detail: error.message,
+              }
+            : {}),
     },
     400,
   );
@@ -190,34 +238,66 @@ export function printerView(
 }
 
 /**
- * Printer connections, slicing and bot-prepared prints shared by the Printers panel and bots.
- * Nothing here starts a print: only the panel's confirmed Start print does.
+ * Printer connections, slicing and bot-prepared prints shared by the Printers panel and bots. Every
+ * printer is reached through one print bridge. Nothing here starts a print: only the panel's
+ * confirmed Start print does.
  */
 export function makePrinterHub(
   base: string,
   home: string,
-  connectPrinter: (p: Printer) => Monitor = monitor,
+  bridge: PrintBridge = makePrintBridge(() => findBridge(process.cwd())),
+  idleMs = IDLE_DISCONNECT_MS,
 ) {
   const store = makeStore(base, home);
   const connections = new Map<string, { monitor: Monitor; since: number }>();
   const prepared = new Map<string, Prepared>();
+  /** Printers a file is being sent to. */
+  const sending = new Set<string>();
+  /** Certificates being asked for. */
+  const pinning = new Map<string, Promise<string>>();
   let expiry: ReturnType<typeof NodeTimers.setTimeout> | undefined;
   const shutdown = new AbortController();
   let slicing = false;
 
-  function disconnect() {
-    for (const connection of connections.values()) connection.monitor.close();
-    connections.clear();
+  function disconnect(all = false) {
+    for (const [id, connection] of connections) {
+      // A print still being sent needs its connection, watched or not.
+      if (!all && sending.has(id)) continue;
+      connection.monitor.close();
+      connections.delete(id);
+    }
   }
   /** Keeps connections open while someone is looking, and closes them a minute after. */
   function touch() {
     NodeTimers.clearTimeout(expiry);
-    expiry = NodeTimers.setTimeout(disconnect, IDLE_DISCONNECT_MS).unref();
+    expiry = NodeTimers.setTimeout(disconnect, idleMs).unref();
+  }
+  /**
+   * A Bambu's certificate, asked for once and pinned. The access code goes only to a printer that
+   * proves it holds it, so a changed one is never picked up on its own.
+   */
+  function pin(p: Printer): Promise<string> {
+    const saved = store.list().find((item) => item.id === p.id)?.certificate;
+    if (saved) return Promise.resolve(saved);
+    let asking = pinning.get(p.id);
+    if (!asking) {
+      asking = bridge
+        .certificate(p.host, p.serial)
+        .then((certificate) => store.pin(p.id, certificate))
+        .finally(() => pinning.delete(p.id));
+      pinning.set(p.id, asking);
+    }
+    return asking;
+  }
+  /** The printer as the bridge is told of it, its certificate pinned first. */
+  async function reach(p: Printer): Promise<BridgePrinter> {
+    return bridgePrinter(isBambu(p) ? { ...p, certificate: await pin(p) } : p);
   }
   function connect(p: Printer) {
     let connection = connections.get(p.id);
     if (!connection) {
-      connection = { monitor: connectPrinter(p), since: performance.now() };
+      const monitor = monitorPrinter(bridge, () => reach(p), pollInterval(p.model));
+      connection = { monitor, since: performance.now() };
       connections.set(p.id, connection);
     }
     return connection.monitor;
@@ -238,7 +318,7 @@ export function makePrinterHub(
     if (slicing) throw refusal("Another slice is running. Try again when it finishes.");
     slicing = true;
     try {
-      return await slice(root, file, target, material, shutdown.signal);
+      return await slice(root, file, target, material, shutdown.signal, bridge.vetGcode);
     } finally {
       slicing = false;
     }
@@ -252,8 +332,12 @@ export function makePrinterHub(
 
   return {
     store,
+    bridge,
     connections,
+    sending,
     touch,
+    pin,
+    reach,
     connect,
     sliceExclusive,
     slicers: () => {
@@ -314,7 +398,7 @@ export function makePrinterHub(
         throw refusal(
           `The slicer made no print package for a ${p.model}. Download-only slices cannot be sent; ` +
             (file.toLowerCase().endsWith(".ink")
-              ? "Ink Slicer packages prints only for the X2D. Export an STL to slice with Bambu Studio or OrcaSlicer."
+              ? "Ink Slicer makes prints only for the X2D, Prusa and Voron printers. Export an STL to slice with Bambu Studio or OrcaSlicer."
               : "check the slicer's printer profile."),
         );
       }
@@ -335,6 +419,7 @@ export function makePrinterHub(
         ),
         job,
         projectId,
+        deadline: performance.now() + PREPARED_TTL_MS,
         timer: NodeTimers.setTimeout(() => {
           if (prepared.get(p.id)?.token === token) drop(p.id);
         }, PREPARED_TTL_MS).unref(),
@@ -355,13 +440,25 @@ export function makePrinterHub(
       if (!entry || entry.token !== token) return null;
       prepared.delete(id);
       NodeTimers.clearTimeout(entry.timer);
-      return entry.job;
+      return entry;
+    },
+    /** Offers a claimed print again, when nothing of it was sent and nothing has replaced it. */
+    restore(entry: Prepared) {
+      const id = entry.printer.id;
+      if (shutdown.signal.aborted || prepared.has(id)) return entry.job.dispose();
+      prepared.set(id, {
+        ...entry,
+        timer: NodeTimers.setTimeout(() => {
+          if (prepared.get(id)?.token === entry.token) drop(id);
+        }, entry.deadline - performance.now()).unref(),
+      });
     },
     drop,
     dispose() {
       shutdown.abort(refusal("The printer service shut down while slicing."));
       NodeTimers.clearTimeout(expiry);
-      disconnect();
+      disconnect(true);
+      bridge.close();
       for (const id of prepared.keys()) drop(id);
     },
   };
@@ -371,21 +468,23 @@ export type PrinterHub = ReturnType<typeof makePrinterHub>;
 export function makePrinterRoutes(
   deps: InkHttpDeps,
   hub: PrinterHub = makePrinterHub(deps.config.baseDir, deps.homeDir),
-  uploadJob = upload,
   openCamera: (p: Printer, options?: CameraOptions) => ReadableStream<Uint8Array> = camera,
   locateFfmpeg: () => string | null = findFfmpeg,
 ) {
   const base = deps.config.baseDir;
-  const { store, connections } = hub;
+  const { store, bridge, connections, sending } = hub;
   const jobs = new Map<string, SliceJob>();
   const previews = new Map<string, { name: string; preview: string }>();
-  const sending = new Set<string>();
+  /** Printers a pause, resume or stop is on its way to, and how many. */
+  const controlling = new Map<string, number>();
+  /** Printers whose start went unanswered: a new bridge has forgotten that it may still land. */
+  const landing = new Map<string, number>();
   /**
    * Whether a print may name its AMS slot. Not yet on multi-nozzle machines, where each AMS feeds
    * one nozzle and the print command must match them.
    */
   function spoolPick(p: Printer, report: Report) {
-    return !multiNozzleModels.includes(p.model) && !report.nozzles;
+    return isBambu(p) && !multiNozzleModels.includes(p.model) && !report.nozzles;
   }
   function status(p: Printer) {
     const connection = hub.connect(p);
@@ -405,9 +504,8 @@ export function makePrinterRoutes(
       ...report,
       state: connecting ? "connecting" : report.state,
       ...(problem ? { problem } : {}),
-      chamber_temper: noChamberModels.includes(p.model) ? undefined : report.chamber_temper,
       spoolPick: spoolPick(p, report),
-      jobToken: connection.token(),
+      jobToken: connection.token() ?? undefined,
       preview: preview && preview.name === report.job ? preview.preview : undefined,
       ...(ready
         ? {
@@ -418,53 +516,131 @@ export function makePrinterRoutes(
               minutes: ready.stats.minutes,
               grams: ready.stats.grams,
               preview: ready.job.preview,
+              levels: ready.job.levels,
             },
           }
         : {}),
     };
   }
-  /** Uploads a sliced job and starts it. Only reached from a confirmed request. */
-  async function start(p: Printer, connection: Monitor, job: SliceJob, pick: unknown) {
+  /** Whether this is no longer the printer's connection: it was removed, or the service shut it. */
+  const gone = (p: Printer, connection: Monitor) => connections.get(p.id)?.monitor !== connection;
+  /** Holds a sliced job for download or print for ten minutes. */
+  function keep(key: string, job: SliceJob) {
+    jobs.set(key, job);
+    NodeTimers.setTimeout(() => {
+      if (jobs.get(key) === job && jobs.delete(key)) job.dispose();
+    }, 600000).unref();
+  }
+  /**
+   * Has the bridge upload a sliced job and start it. Only reached from a confirmed request. The
+   * bridge checks the printer and the file before the upload and again before the start, and never
+   * sends either twice. `restore` offers the job again when nothing of it was sent.
+   */
+  async function start(
+    p: Printer,
+    connection: Monitor,
+    job: SliceJob,
+    spool: Spool | undefined,
+    restore: () => void,
+  ) {
     sending.add(p.id);
+    let restored = false;
+    const unsent = (why: string) => {
+      restored = true;
+      restore();
+      return json({ error: "Printer request failed", message: `${why} Nothing was sent.` }, 400);
+    };
     try {
+      let printer: BridgePrinter;
       try {
-        await uploadJob(p, job.output, job.filename);
-      } catch {
-        // Only the print command starts a print, and it was never sent.
-        return consumed("Couldn’t send the file to the printer. The print didn’t start.");
+        printer = await hub.reach(p);
+      } catch (error) {
+        if (!isBridgeFailure(error)) throw error;
+        return unsent(sentence(error.message));
       }
-      // A transfer can outlast a spool change. The file has already been sent, so this
-      // cannot use the pre-upload 422 response that promises nothing was transferred.
-      const current = connection.current();
-      const choice = chosenSpool(current, pick);
-      if (
-        !["idle", "finish"].includes(current.state) ||
-        !choice ||
-        (choice.spool && !spoolPick(p, current))
-      )
-        return consumed("The printer or its spools changed while sending. The print didn’t start.");
-      const { spool } = choice;
-      await connection.send(projectCommand(p.model, job.filename, job.md5, job.name, spool));
+      // Checked with nothing awaited before the request goes.
+      if (gone(p, connection))
+        return consumed("This printer was removed or disconnected. The print didn’t start.");
+      try {
+        await bridge.uploadAndStart(printer, {
+          file: job.output,
+          name: job.filename,
+          ...(isBambu(p)
+            ? { title: job.name.replace(/\p{Cc}/gu, "").slice(0, 180) || job.filename }
+            : {}),
+          // Each nozzle of a dual-nozzle machine has units of its own: it feeds as it is set up.
+          ...(spool && !multiNozzleModels.includes(p.model)
+            ? {
+                spool: {
+                  ams: spool.ams,
+                  tray: spool.tray,
+                  material: spool.material,
+                  color: spool.colors[0]!,
+                },
+              }
+            : {}),
+        });
+      } catch (error) {
+        if (!isBridgeFailure(error)) throw error;
+        if (error.sent === "nothing") return unsent(sentence(error.message));
+        if (error.sent === "file")
+          return consumed(`${sentence(error.message)} The print didn’t start.`);
+        if (error.code === "unavailable") landing.set(p.id, performance.now() + LANDING_MS);
+        return consumed(
+          "Ink Build can’t confirm whether the print started. Check the printer before trying again.",
+        );
+      }
       if (job.preview) previews.set(p.id, { name: job.name, preview: job.preview });
+      void connection.refresh?.();
       return json({ ok: true });
     } finally {
       sending.delete(p.id);
-      job.dispose();
+      if (!restored) job.dispose();
+      // The idle countdown passed this connection by while it was sending.
+      hub.touch();
+    }
+  }
+  /** Pauses, resumes or stops the run the person was looking at. */
+  async function control(p: Printer, action: string, runToken: unknown) {
+    if (typeof runToken !== "string" || !runToken)
+      throw refusal(
+        "Ink Build can’t confirm which print is running, so it won’t pause or stop it. Use the printer’s own screen or page. Nothing was sent.",
+      );
+    // Counted before anything is awaited: the printer cannot be removed until this is over.
+    controlling.set(p.id, (controlling.get(p.id) ?? 0) + 1);
+    try {
+      await bridge.control(await hub.reach(p), action, runToken);
+    } catch (error) {
+      if (!isBridgeFailure(error)) throw error;
+      throw refusal(
+        error.sent === "command"
+          ? `${sentence(error.message)} Ink Build can’t tell whether that took effect. Check the printer.`
+          : `${sentence(error.message)} Nothing was sent.`,
+      );
+    } finally {
+      const left = controlling.get(p.id)! - 1;
+      if (left) controlling.set(p.id, left);
+      else controlling.delete(p.id);
     }
   }
   async function handle(body: Record<string, unknown>, root: string | null, session: string) {
     const { action, id, projectId } = body;
     if (action === "list") {
       hub.touch();
+      const printers = store.list().map(status);
+      const notice = printers.length ? bridge.unavailable() : undefined;
       return json({
-        printers: store.list().map(status),
+        printers,
         importable: Boolean(store.detected()),
+        ...(notice ? { notice } : {}),
         ...hub.slicers(),
       });
     }
-    if (action === "discover") return json({ devices: await discover() });
+    if (action === "discover") return json({ devices: discoveries(await bridge.discover()) });
     if (action === "add" || action === "import") {
-      store.add(body.config, action === "import");
+      // A Bambu's certificate is pinned now; an unreachable one is asked again when connected.
+      for (const added of store.add(body.config, action === "import"))
+        if (isBambu(added)) void hub.pin(added).catch(() => undefined);
       return json({ ok: true });
     }
     if (action === "checklist" && root && typeof projectId === "string")
@@ -475,16 +651,13 @@ export function makePrinterRoutes(
     const key = session + "/" + String(projectId) + "/" + String(body.job);
     if (action === "slice" && root && typeof body.file === "string" && jobs.size < 8) {
       const job = await hub.sliceExclusive(root, body.file, p, body.material);
-      const jobKey = session + "/" + String(projectId) + "/" + job.id;
-      jobs.set(jobKey, job);
-      NodeTimers.setTimeout(() => {
-        if (jobs.delete(jobKey)) job.dispose();
-      }, 600000).unref();
+      keep(session + "/" + String(projectId) + "/" + job.id, job);
       return json({
         job: job.id,
         filename: job.filename,
         printable: job.matches,
         preview: job.preview,
+        levels: job.levels,
       });
     }
     const job = jobs.get(key);
@@ -504,7 +677,12 @@ export function makePrinterRoutes(
       store.rename(p.id, body.name);
       return json({ ok: true });
     }
-    if (action === "remove" && !sending.has(p.id)) {
+    if (action === "remove") {
+      // What is on its way to a printer must not arrive after it was removed.
+      if (sending.has(p.id) || controlling.has(p.id))
+        throw refusal(
+          "A command is still on its way to this printer. Remove it once that is done.",
+        );
       store.remove(p.id);
       connection?.close();
       connections.delete(p.id);
@@ -517,10 +695,16 @@ export function makePrinterRoutes(
       return json({ ok: true });
     }
     if (action === "camera") {
+      if (!isBambu(p)) throw refusal("This printer has no camera Ink Build can show.");
       // Refuse before the stream starts: once it has, an error reaches the panel only as a drop.
       const ffmpeg = rtspCameraModels.includes(p.model) ? locateFfmpeg() : null;
       if (rtspCameraModels.includes(p.model) && !ffmpeg) throw refusal(FFMPEG_MISSING);
-      return stream(() => openCamera(p, { ffmpeg }), "multipart/x-mixed-replace; boundary=ink");
+      // The camera is given the access code only by a printer with its pinned certificate.
+      const pinned = { ...p, certificate: await hub.pin(p) };
+      return stream(
+        () => openCamera(pinned, { ffmpeg }),
+        "multipart/x-mixed-replace; boundary=ink",
+      );
     }
     if (!connection)
       throw refusal(
@@ -528,38 +712,50 @@ export function makePrinterRoutes(
           ? "The printer isn’t connected. Nothing was sent."
           : "The printer isn’t connected.",
       );
-    const report = connection.current();
     if (
-      (action === "pause" || action === "stop") &&
-      body.confirm === true &&
-      body.jobToken === connection.token() &&
-      (report.state === "running" || (action === "stop" && report.state === "pause"))
+      (action === "pause" || action === "stop" || (action === "resume" && isKlipper(p.model))) &&
+      body.confirm === true
     ) {
-      await connection.send({ command: action });
+      await control(p, action, body.jobToken);
+      void connection.refresh?.();
       return json({ ok: true });
     }
     const ready = () => ["idle", "finish"].includes(connection.current().state);
     if (action !== "print" || body.confirm !== true) throw Error();
+    // Asked now, so that an obvious refusal keeps the slice. The bridge checks all of it again.
+    const answered = !connection.refresh || (await connection.refresh());
+    // It may have been removed while being asked. Nothing is awaited from here to the upload.
+    if (gone(p, connection))
+      throw refusal("This printer was removed or disconnected. Nothing was sent.");
+    if (!answered) throw refusal("The printer stopped answering. Nothing was sent.");
     if (sending.has(p.id))
       throw refusal("A print is already being sent to this printer. Nothing was sent.");
     if (!ready()) throw refusal("The printer isn’t ready for a new print. Nothing was sent.");
+    if (performance.now() < (landing.get(p.id) ?? 0))
+      throw refusal(
+        "The last start may still be landing. Check the printer, then try again in a minute. Nothing was sent.",
+      );
+    const hold = connection.current().hold;
+    if (hold) throw refusal(`${sentence(hold)} Nothing was sent.`);
     // Checked before anything is claimed or uploaded, so a stale pick sends nothing.
     const choice = chosenSpool(connection.current(), body.spool);
     if (!choice) return json({ error: "Spool changed" }, 422);
     const { spool } = choice;
-    if (spool && !spoolPick(p, connection.current()))
+    // An external holder is the printer's own feed, so picking it asks for no AMS slot.
+    if (spool && spool.ams < 254 && !spoolPick(p, connection.current()))
       throw refusal("This printer can’t print from a picked spool. Nothing was sent.");
     // A print a bot prepared starts only from the panel's own confirmed request.
     if (typeof body.prepared === "string") {
       const claimed = hub.claim(p.id, body.prepared);
       // Replaced, discarded or expired: nothing reached the printer, and the panel says so.
       if (!claimed) return json({ error: "Prepared print changed" }, 409);
-      return start(p, connection, claimed, body.spool);
+      return start(p, connection, claimed.job, spool, () => hub.restore(claimed));
     }
-    if (!job) return expired("Slice expired. Slice again to print.");
+    // Another request may have taken the slice while the printer was being asked.
+    if (!job || jobs.get(key) !== job) return expired("Slice expired. Slice again to print.");
     if (root && job.matches && job.printer === p.id) {
       jobs.delete(key);
-      return start(p, connection, job, body.spool);
+      return start(p, connection, job, spool, () => keep(key, job));
     }
     throw refusal("This slice can’t print on this printer. Slice again for it. Nothing was sent.");
   }

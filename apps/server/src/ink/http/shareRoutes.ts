@@ -11,7 +11,14 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
-import { INK_CLOUD_API_KEY_ENV, type InkCloudAuth, type InkCloudConfig } from "../inkCloud.ts";
+import {
+  callInkCloud,
+  isSafeCloudUrl,
+  redactToken,
+  type CloudFailure,
+  type InkCloudAuth,
+  type InkCloudConfig,
+} from "../inkCloud.ts";
 import {
   formatInkError,
   isFile,
@@ -26,10 +33,9 @@ import {
   jsonError,
   NO_STORE,
   procurementContext,
-  authorizeSession,
-  resolveRequestCloud,
-  writeScope,
+  authorizeInkCloud,
   type EngineHandle,
+  type InkCloudRequestOptions,
   type InkHttpDeps,
   type Request,
 } from "./shared.ts";
@@ -47,14 +53,10 @@ const MAX_TITLE_CODEPOINTS = 120;
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/u;
 const PNG_SIGNATURE = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const INKB_MAGIC = Uint8Array.from([0x49, 0x4e, 0x4b, 0x42]); // "INKB"
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Overrides for testing the share creation/deletion routes without spawning real binaries or hitting the network. */
-export interface InkShareHttpOptions {
+export interface InkShareHttpOptions extends InkCloudRequestOptions {
   readonly runCli?: RunCli;
-  readonly fetch?: typeof globalThis.fetch;
-  readonly resolveCloud?: () => InkCloudConfig | null;
-  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export type InkShareHandlers = ReturnType<typeof makeShareHandlers>;
@@ -65,19 +67,6 @@ function hasMagic(bytes: Uint8Array, expected: Uint8Array): boolean {
     if (bytes[i] !== expected[i]) return false;
   }
   return true;
-}
-
-function isSafeShareUrl(raw: unknown): raw is string {
-  if (typeof raw !== "string" || !raw.trim()) return false;
-  try {
-    const parsed = new URL(raw);
-    const secure =
-      parsed.protocol === "https:" ||
-      (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname));
-    return secure && !parsed.username && !parsed.password;
-  } catch {
-    return false;
-  }
 }
 
 /** Truncates by Unicode codepoints so multi-unit emoji are never split. */
@@ -109,86 +98,6 @@ function relativeModelFile(projectRoot: string | null, fileAbs: string): string 
   return rel;
 }
 
-type CloudFailure = {
-  readonly ok: false;
-  readonly status: number;
-  readonly code: string;
-  readonly error: string;
-};
-
-/**
- * One authorized Ink Cloud request. Answers the reply, or the failure to report when it was
- * cancelled, could not reach Ink Cloud, or was refused for the credential. Never echoes the token.
- */
-async function callInkCloud(input: {
-  readonly url: string;
-  readonly method: "POST" | "DELETE";
-  readonly body?: string;
-  readonly token: string;
-  readonly authSource: InkCloudAuth["source"];
-  readonly fetchImpl: typeof globalThis.fetch;
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number;
-  readonly messages: {
-    readonly cancelled: string;
-    readonly timedOut: string;
-    readonly expired: string;
-  };
-}): Promise<
-  | CloudFailure
-  | {
-      readonly ok: true;
-      readonly response: Response;
-      readonly reply: Record<string, unknown> | null;
-      readonly serverError: string | null;
-    }
-> {
-  const { token, signal, messages } = input;
-  const redact = (message: string) => message.replaceAll(token, "[REDACTED]");
-  const timeout = AbortSignal.timeout(input.timeoutMs);
-  let response: Response;
-  try {
-    response = await input.fetchImpl(input.url, {
-      method: input.method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
-        accept: "application/json",
-      },
-      ...(input.body !== undefined ? { body: input.body } : {}),
-      signal: AbortSignal.any([signal, timeout]),
-    });
-  } catch (cause) {
-    if (signal.aborted) {
-      return { ok: false, status: 499, code: "aborted", error: messages.cancelled };
-    }
-    return {
-      ok: false,
-      status: 502,
-      code: "unreachable",
-      error: timeout.aborted
-        ? messages.timedOut
-        : redact(`Could not reach Ink Cloud: ${formatInkError(cause)}`),
-    };
-  }
-  const parsed: unknown = await response.json().catch(() => null);
-  if (response.status === 401 || response.status === 403) {
-    return {
-      ok: false,
-      status: 401,
-      code: "unauthorized",
-      error:
-        input.authSource === "api-key"
-          ? `Ink Cloud rejected $${INK_CLOUD_API_KEY_ENV} (${response.status}).`
-          : messages.expired,
-    };
-  }
-  const reply = isRecord(parsed) ? parsed : null;
-  const serverError =
-    typeof reply?.error === "string" && reply.error.trim() ? redact(reply.error.trim()) : null;
-  return { ok: true, response, reply, serverError };
-}
-
 type ShareUploadOutcome =
   | {
       readonly ok: true;
@@ -209,26 +118,12 @@ async function exportAndUploadShare(input: {
   readonly title: string;
   readonly relFile: string | undefined;
   readonly cloud: InkCloudConfig;
-  readonly token: string;
-  readonly authSource: InkCloudAuth["source"];
+  readonly auth: InkCloudAuth;
   readonly runCli: RunCli;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly signal: AbortSignal;
 }): Promise<ShareUploadOutcome> {
-  const {
-    inkCli,
-    fileAbs,
-    cwd,
-    title,
-    relFile,
-    cloud,
-    token,
-    authSource,
-    runCli,
-    fetchImpl,
-    signal,
-  } = input;
-  const redact = (message: string) => message.replaceAll(token, "[REDACTED]");
+  const { inkCli, fileAbs, cwd, title, relFile, cloud, auth, runCli, fetchImpl, signal } = input;
   let tempDir: string | null = null;
   try {
     tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-share-"));
@@ -358,8 +253,7 @@ async function exportAndUploadShare(input: {
       url: uploadUrl,
       method: "POST",
       body: JSON.stringify(payload),
-      token,
-      authSource,
+      auth,
       fetchImpl,
       signal,
       timeoutMs: UPLOAD_TIMEOUT_MS,
@@ -411,7 +305,7 @@ async function exportAndUploadShare(input: {
 
     const id = typeof replyRecord?.id === "string" ? replyRecord.id.trim() : "";
     const url = replyRecord?.url;
-    if (!id || !isSafeShareUrl(url)) {
+    if (!id || !isSafeCloudUrl(url)) {
       return {
         ok: false,
         status: 502,
@@ -420,8 +314,8 @@ async function exportAndUploadShare(input: {
       };
     }
 
-    const viewerUrl = isSafeShareUrl(replyRecord?.viewerUrl) ? replyRecord.viewerUrl : `${url}/`;
-    const previewUrl = isSafeShareUrl(replyRecord?.previewUrl) ? replyRecord.previewUrl : null;
+    const viewerUrl = isSafeCloudUrl(replyRecord?.viewerUrl) ? replyRecord.viewerUrl : `${url}/`;
+    const previewUrl = isSafeCloudUrl(replyRecord?.previewUrl) ? replyRecord.previewUrl : null;
     const returnedTitle =
       typeof replyRecord?.title === "string" && replyRecord.title.trim()
         ? replyRecord.title.trim()
@@ -442,7 +336,7 @@ async function exportAndUploadShare(input: {
       ok: false,
       status: 500,
       code: "export-error",
-      error: redact(`Could not prepare 3D share bundle: ${formatInkError(cause)}`),
+      error: redactToken(auth, `Could not prepare 3D share bundle: ${formatInkError(cause)}`),
     };
   } finally {
     if (tempDir) {
@@ -458,17 +352,15 @@ type ShareDeleteOutcome =
 async function deleteCloudShare(input: {
   readonly id: string;
   readonly cloud: InkCloudConfig;
-  readonly token: string;
-  readonly authSource: InkCloudAuth["source"];
+  readonly auth: InkCloudAuth;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly signal: AbortSignal;
 }): Promise<ShareDeleteOutcome> {
-  const { id, cloud, token, authSource, fetchImpl, signal } = input;
+  const { id, cloud, auth, fetchImpl, signal } = input;
   const call = await callInkCloud({
     url: `${cloud.baseUrl}/shares/${encodeURIComponent(id)}`,
     method: "DELETE",
-    token,
-    authSource,
+    auth,
     fetchImpl,
     signal,
     timeoutMs: DELETE_TIMEOUT_MS,
@@ -516,20 +408,11 @@ export function makeShareHandlers(deps: InkHttpDeps, options: InkShareHttpOption
     request: Request,
   ) {
     // Publishing or removing a public link is a change: a read-only session may not.
-    const denied = yield* authorizeSession(auth, request, writeScope(request));
-    if (denied) return denied;
-
-    const { cloudAuth, cloud } = resolveRequestCloud(request, options);
-    if (!cloud) {
-      return jsonError(503, "Ink Cloud is not configured on this host.", "not-configured");
-    }
-    if (!cloudAuth.token) {
-      return jsonError(
-        401,
-        "Sign in to your Ink Account to create a shareable 3D link.",
-        "signed-out",
-      );
-    }
+    const access = yield* authorizeInkCloud(auth, request, options, {
+      signedOut: "Sign in to your Ink Account to create a shareable 3D link.",
+    });
+    if ("denied" in access) return access.denied;
+    const { cloud, cloudAuth } = access;
 
     const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
     if (body !== null && !isRecord(body)) {
@@ -565,8 +448,7 @@ export function makeShareHandlers(deps: InkHttpDeps, options: InkShareHttpOption
         title,
         relFile,
         cloud,
-        token: cloudAuth.token!,
-        authSource: cloudAuth.source,
+        auth: cloudAuth,
         runCli,
         fetchImpl,
         signal,
@@ -580,24 +462,19 @@ export function makeShareHandlers(deps: InkHttpDeps, options: InkShareHttpOption
   });
 
   const deleteShare = Effect.fn("ink.http.deleteShare")(function* (request: Request, id: string) {
-    const denied = yield* authorizeSession(auth, request, writeScope(request));
-    if (denied) return denied;
+    const access = yield* authorizeInkCloud(auth, request, options, {
+      signedOut: "Sign in to your Ink Account to remove a share link.",
+    });
+    if ("denied" in access) return access.denied;
     if (!SHARE_ID_RE.test(id)) {
       return jsonError(400, "Invalid share id.", "invalid-id");
     }
-    const { cloudAuth, cloud } = resolveRequestCloud(request, options);
-    if (!cloud) {
-      return jsonError(503, "Ink Cloud is not configured on this host.", "not-configured");
-    }
-    if (!cloudAuth.token) {
-      return jsonError(401, "Sign in to your Ink Account to remove a share link.", "signed-out");
-    }
+    const { cloud, cloudAuth } = access;
     const outcome = yield* Effect.promise((signal) =>
       deleteCloudShare({
         id,
         cloud,
-        token: cloudAuth.token!,
-        authSource: cloudAuth.source,
+        auth: cloudAuth,
         fetchImpl,
         signal,
       }),

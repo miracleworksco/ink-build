@@ -46,6 +46,7 @@ import {
   type InkParamDescriptor,
   type InkParamSweepAxis,
 } from "./inkParams.logic";
+import type { AgentHighlight } from "./partOverrides";
 import {
   engineBundleKey,
   IDLE_MOTION,
@@ -296,6 +297,7 @@ export function matchesPartPath(query: string, picked: string): boolean {
 
 export type InspectPart = (
   query: string,
+  name: string,
   focus: InkStageActions["focusPart"],
 ) => (() => void) | void;
 
@@ -336,8 +338,16 @@ interface InkViewerStore {
   readonly isolated: boolean;
   readonly hidden: readonly number[];
   readonly selectedPart: InkSelectionSummary | null;
-  /** A mounted stage owns the temporary appearance of the placement open in Parts. */
+  /** Shows a placement open in Parts on the mounted stage, until the returned cleanup runs. */
   readonly inspectPart: InspectPart | null;
+  /** The agent's fade and colors as drawn on the scene on screen, which a rebuild may lag behind. */
+  readonly agent: AgentHighlight | null;
+  /** The highlight last asked to be cleared, until the engine or another scene replaces it. */
+  readonly agentClearing: AgentHighlight | null;
+  /** The part open in Parts that the stage is showing, and the instance paths it keeps solid. */
+  readonly inspected: { readonly name: string; readonly paths: readonly string[] } | null;
+  /** Asking to see parts shows them, so nothing hidden earlier leaves a hole where they are. */
+  readonly reveal: (instances: readonly number[]) => void;
   readonly actions: InkStageActions;
   readonly pendingBotFocus: DraftId | null;
   readonly pendingPartPrompt: { readonly part: string; readonly nonce: number } | null;
@@ -544,7 +554,7 @@ interface InkViewerStore {
   readonly setResolvedQuality: (resolved: InkResolvedViewportQuality) => void;
 }
 
-type ViewerState = InkViewerStore;
+export type ViewerState = InkViewerStore;
 
 /** A scene drawn with `name` swept as its timeline, and where the engine's playhead stood on it. */
 export interface InkParamSweepScene extends InkParamSweepAxis {
@@ -676,6 +686,8 @@ const CLOSED_EXPLODE = { explodeOpen: false, explode: 0 } as const;
 
 const CLEARED_SCENE = {
   engineState: null,
+  agent: null,
+  agentClearing: null,
   ...NO_MASS,
   resolvedTarget: null,
   ...CLEARED_SELECTION,
@@ -770,6 +782,15 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   },
   closeExplode: () => set(CLOSED_EXPLODE),
   inspectPart: null,
+  inspected: null,
+  agent: null,
+  agentClearing: null,
+  reveal: (instances) =>
+    set((state) =>
+      state.hidden.some((index) => instances.includes(index))
+        ? { hidden: state.hidden.filter((index) => !instances.includes(index)) }
+        : state,
+    ),
   actions: NOOP_ACTIONS,
   pendingBotFocus: null,
   pendingPartPrompt: null,
@@ -865,7 +886,15 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
         : state;
     }),
   setSelectedPart: (selectedPart) =>
-    set({ selectedPart, selectedParts: selectedPart ? [selectedPart] : [], isolated: false }),
+    set((state) => ({
+      selectedPart,
+      selectedParts: selectedPart ? [selectedPart] : [],
+      // Another part ends isolation; the same one, named again or at a new index, does not.
+      isolated:
+        state.isolated &&
+        state.selectedParts.length === 1 &&
+        state.selectedPart?.part === selectedPart?.part,
+    })),
   setActions: (actions) => set({ actions }),
   askAboutPart: (part) =>
     set({

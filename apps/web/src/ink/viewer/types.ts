@@ -11,6 +11,7 @@ import type {
   PartOverride,
   PickResult,
   SimOverlay,
+  SlicePlane,
   ViewPresetName,
   ViewportHandle,
 } from "../vendor/ink-viewport.js";
@@ -126,10 +127,11 @@ export function isChoiceControl(target: EventTarget | null): boolean {
   ) {
     return true;
   }
-  // Only the viewer owns playback on its buttons. New app surfaces keep native activation.
+  // Only the viewer owns playback on its buttons. Panels and new app surfaces keep native activation.
   return (
     target.closest("button, a[href], summary, [role='button']") !== null &&
-    target.closest("[data-ink-stage-bounds]") === null
+    (target.closest("[data-ink-stage-bounds]") === null ||
+      target.closest("[data-ink-viewer-panel]") !== null)
   );
 }
 
@@ -154,7 +156,7 @@ export interface InkStageActions {
   readonly setView: (
     view: ViewPresetName | { readonly yaw: number; readonly pitch: number },
   ) => void;
-  /** Frame the selected part, or the whole model when nothing (on screen) is selected. */
+  /** Frame the selected part, else the whole model, from the angle the camera already has. */
   readonly frameSelection: () => void;
   /** Fly back to a view the stage showed earlier (where Parts found the camera before a part). */
   readonly showCameraPose: (pose: CameraPosePayload) => void;
@@ -241,7 +243,11 @@ export type { InkCoupledJointDescriptor, InkJointDescriptor } from "@t3tools/sha
 
 export const NO_JOINTS: readonly InkJointDescriptor[] = [];
 
-export type PartOverrideRecord = Readonly<Record<string, PartOverride>>;
+/** How a shown flow opens up the model: a see-through housing, or a slice of its own. */
+export interface FlowLayer {
+  readonly seeThrough: boolean;
+  readonly slice: SlicePlane | null;
+}
 
 /**
  * The imperative viewport state the stage's hooks share. Fields end in `Ref` so hooks can
@@ -253,13 +259,10 @@ export interface InkStageRefs {
   /** The scene shown; overlays wait for one, and a new one re-maps their parts. */
   readonly loadedBundleKeyRef: RefObject<string | null>;
   readonly pushedOverlayKeyRef: RefObject<string | null>;
-  /** True while a flow overlay owns the slice plane or the ghosted housing. */
-  readonly flowVisualActiveRef: RefObject<boolean>;
+  readonly flowLayerRef: RefObject<FlowLayer | null>;
   readonly decodedOverlaysRef: RefObject<Map<string, Promise<SimOverlay | null>>>;
   /** Counts overlay pushes; one that finishes after a newer push started uploads nothing. */
   readonly overlayPushGenerationRef: RefObject<number>;
-  /** Flow ghosting, merged with the joint poses on every push. */
-  readonly visualOverridesRef: RefObject<PartOverrideRecord | null>;
   /** Joint poses keyed by part path, parents before children so a child's pose wins. */
   readonly jointOverridesRef: RefObject<ReadonlyMap<string, PartOverride>>;
   /** Observe a change in rendered time before confirming a demonstration. */

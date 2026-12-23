@@ -23,24 +23,17 @@ import {
   type InkStudyDescriptor,
 } from "../inkOverlays.logic";
 import { sectionCutPlane } from "../inkSectionCut";
-import {
-  parseInkvAsync,
-  type PartOverride,
-  type SimOverlay,
-  type ViewportHandle,
-} from "../vendor/ink-viewport.js";
-import { mergePartOverrides } from "./inkJoints.logic";
+import { parseInkvAsync, type SimOverlay } from "../vendor/ink-viewport.js";
+import { agentHighlights, agentKeep, composePartOverrides } from "./partOverrides";
 import {
   engineBundleKey,
   NO_OVERLAYS,
   NO_STUDIES,
+  type FlowLayer,
   type InkEngineStateSummary,
   type InkStageRefs,
-  type PartOverrideRecord,
 } from "./types";
-import { useInkViewerStore } from "./viewerStore";
-
-const GHOST_HOUSING: PartOverrideRecord = { "*": { ghost: true } };
+import { useInkViewerStore, type ViewerState } from "./viewerStore";
 
 /** The studies of the open model (none while the list is for another file). */
 export function useInkModelStudies(fileAbs: string | null): readonly InkStudyDescriptor[] {
@@ -152,106 +145,85 @@ export function pruneDecodedOverlays(
   return pruned;
 }
 
-/**
- * Everything the map already says about instance `index`, merged in map order: `"*"`, every text
- * key the viewport matches to it (a joint posed by its sub-assembly's path, a fuzzy part query),
- * and its own index. An index entry replaces the text entries for that instance, so it must carry
- * them all.
- */
-function overridesFor(
-  merged: Map<string | number, PartOverride> | null,
-  viewport: ViewportHandle,
-  index: number,
-  path: string,
-  matches: Map<string, ReadonlySet<number>>,
-): PartOverride {
-  const base: PartOverride = {};
-  if (!merged) return base;
-  for (const [key, override] of merged) {
-    if (typeof key === "number") {
-      if (key === index) Object.assign(base, override);
-      continue;
-    }
-    if (key !== "*" && key !== path) {
-      let hit = matches.get(key);
-      if (!hit) {
-        hit = new Set(viewport.player.matchParts?.(key) ?? []);
-        matches.set(key, hit);
-      }
-      if (!hit.has(index)) continue;
-    }
-    Object.assign(base, override);
-  }
-  return base;
+const describes = (refs: Pick<InkStageRefs, "loadedBundleKeyRef">, state: InkEngineStateSummary) =>
+  engineBundleKey(state) === refs.loadedBundleKeyRef.current;
+
+/** Takes the agent's highlight for the scene now on screen, as a scene lands on it. */
+export function adoptAgentHighlight(refs: Pick<InkStageRefs, "loadedBundleKeyRef">): void {
+  const { engineState } = useInkViewerStore.getState();
+  const shown = engineState && describes(refs, engineState) && agentHighlights(engineState);
+  useInkViewerStore.setState({ agent: shown ? engineState : null, agentClearing: null });
 }
 
-/** A joint step, overlay change or inspection replaces the viewport's entire override map. */
+const agentKey = (state: InkEngineStateSummary) =>
+  JSON.stringify([agentKeep(state), state.partColors ?? {}]);
+
+/**
+ * Follows the engine's highlight for the scene on screen. A frame about a scene still loading
+ * waits for it to land, and one that says nothing new leaves a clear in progress alone.
+ */
+function followAgentHighlight(refs: InkStageRefs, now: ViewerState, before: ViewerState): void {
+  const { engineState } = now;
+  if (engineState === before.engineState || !engineState || !describes(refs, engineState)) return;
+  const last = before.engineState;
+  if (last && describes(refs, last) && agentKey(last) === agentKey(engineState)) return;
+  adoptAgentHighlight(refs);
+}
+
+/** Redraws the parts whenever a layer kept in the store changes. */
+export function subscribePartLayers(refs: InkStageRefs): () => void {
+  return useInkViewerStore.subscribe((now, before) => {
+    followAgentHighlight(refs, now, before);
+    if (
+      (now.hidden !== before.hidden && now.hidden.length + before.hidden.length > 0) ||
+      now.isolated !== before.isolated ||
+      (now.isolated && now.selectedParts !== before.selectedParts) ||
+      now.agent !== before.agent
+    )
+      syncPartOverrides(refs);
+  });
+}
+
+/** Draws every layer on the live viewport. The only writer of its part overrides. */
 export function syncPartOverrides(refs: InkStageRefs): void {
   const viewport = refs.viewportRef.current;
   if (!viewport) return;
-  const state = useInkViewerStore.getState().engineState;
-  const inspection =
-    state && engineBundleKey(state) === refs.loadedBundleKeyRef.current ? state : undefined;
-  let merged = mergePartOverrides(
-    refs.visualOverridesRef.current,
-    refs.jointOverridesRef.current,
-    inspection,
-    inspection?.ghosting || Object.keys(inspection?.partColors ?? {}).length
-      ? viewport.player?.getInstancePaths?.()
-      : undefined,
+  const { agent, hidden, inspected, isolated, selectedParts } = useInkViewerStore.getState();
+  const { player } = viewport;
+  const overrides = composePartOverrides(
+    {
+      overlay: refs.flowLayerRef.current?.seeThrough ?? false,
+      pose: refs.jointOverridesRef.current,
+      agent,
+      inspect:
+        inspected &&
+        player.getInstancePaths().flatMap((path, i) => (inspected.paths.includes(path) ? [i] : [])),
+      isolate: isolated ? selectedIndices(player, selectedParts) : null,
+      hidden,
+      explode: shownExplodeOffsets(viewport),
+    },
+    player,
   );
-  const { hidden, isolated, selectedParts } = useInkViewerStore.getState();
-  const matches = new Map<string, ReadonlySet<number>>();
-  if (hidden.length || isolated) {
-    const paths = viewport.player.getInstancePaths();
-    const selected = new Set(selectedIndices(viewport.player, selectedParts));
-    const invisible = new Set(hidden);
-    const affected = isolated ? paths.keys() : new Set(hidden);
-    for (const index of affected) {
-      const path = paths[index];
-      if (path === undefined) continue;
-      const base = overridesFor(merged, viewport, index, path, matches);
-      const ghost = isolated && !selected.has(index);
-      if (!invisible.has(index) && !ghost) continue;
-      merged ??= new Map();
-      if (ghost) base.ghost = true;
-      if (invisible.has(index)) base.hidden = true;
-      merged.set(index, base);
-    }
-  }
-  // Explode moves parts with `offset`, which the viewport adds after a joint's `transform`, so a
-  // posed joint stays posed and a hidden or ghosted part stays so, only further out.
-  const offsets = shownExplodeOffsets(viewport);
-  if (offsets) {
-    const paths = viewport.player.getInstancePaths();
-    merged ??= new Map();
-    for (const [index, offset] of offsets) {
-      const path = paths[index];
-      if (path === undefined) continue;
-      merged.set(index, { ...overridesFor(merged, viewport, index, path, matches), offset });
-    }
-  }
-  if (merged) viewport.setPartOverrides(merged);
+  if (overrides) viewport.setPartOverrides(overrides);
   else viewport.clearPartOverrides();
 }
 
-function setVisualOverrides(refs: InkStageRefs, visual: PartOverrideRecord | null): void {
-  refs.visualOverridesRef.current = visual;
+/**
+ * Cuts the live viewport along the user's section cut, else a flow's own slice. The only writer of
+ * its slice plane, except a capture that borrows the view.
+ */
+export function syncSlicePlane(refs: Pick<InkStageRefs, "viewportRef" | "flowLayerRef">): void {
+  refs.viewportRef.current?.setSlicePlane(
+    sectionCutPlane() ?? refs.flowLayerRef.current?.slice ?? null,
+  );
+}
+
+/** What a shown flow does to the model, or null once it is gone. */
+export function setFlowLayer(refs: InkStageRefs, layer: FlowLayer | null): void {
+  if (refs.flowLayerRef.current === layer) return;
+  refs.flowLayerRef.current = layer;
   syncPartOverrides(refs);
-}
-
-export function clearFlowVisuals(refs: InkStageRefs, viewport: ViewportHandle): void {
-  if (!refs.flowVisualActiveRef.current) return;
-  setVisualOverrides(refs, null);
-  // The user's section cut, if one is open, takes the plane back.
-  viewport.setSlicePlane(sectionCutPlane());
-  refs.flowVisualActiveRef.current = false;
-}
-
-/** Pushes the active overlays again, so a flow overlay shown as a slice takes its own cut back. */
-export function restoreFlowSlice(refs: InkStageRefs): void {
-  refs.pushedOverlayKeyRef.current = null;
-  void pushActiveOverlays(refs);
+  syncSlicePlane(refs);
 }
 
 /** Pushes the active overlays to the viewport, skipping a push that would change nothing. */
@@ -285,7 +257,7 @@ export async function pushActiveOverlays(refs: InkStageRefs): Promise<void> {
   if (refs.pushedOverlayKeyRef.current === key) return;
   if (summaries.length === 0) {
     viewport.clearSimOverlays();
-    clearFlowVisuals(refs, viewport);
+    setFlowLayer(refs, null);
     refs.pushedOverlayKeyRef.current = key;
     return;
   }
@@ -314,21 +286,14 @@ export async function pushActiveOverlays(refs: InkStageRefs): Promise<void> {
       flowPresentationByOverlay[fluidOverlay.id] ??
       (summary ? defaultFlowPresentation(summary) : "streamlines");
     const plane = mode === "slice" ? computeAutoSlicePlane(fluidOverlay.scalar?.volume) : null;
-    const effectiveMode = plane ? "slice" : "streamlines";
-    if (plane) {
-      setVisualOverrides(refs, null);
-      // An open section cut keeps the plane; the flow's own cut comes back when it closes.
-      viewport.setSlicePlane(sectionCutPlane() ?? plane);
-    } else {
-      viewport.setSlicePlane(sectionCutPlane());
-      setVisualOverrides(refs, GHOST_HOUSING);
-    }
     pushed = ready.map((overlay) =>
-      overlay.id === fluidOverlay.id ? prepareFluidOverlayForMode(overlay, effectiveMode) : overlay,
+      overlay.id === fluidOverlay.id
+        ? prepareFluidOverlayForMode(overlay, plane ? "slice" : "streamlines")
+        : overlay,
     );
-    refs.flowVisualActiveRef.current = true;
+    setFlowLayer(refs, { seeThrough: !plane, slice: plane });
   } else {
-    clearFlowVisuals(refs, viewport);
+    setFlowLayer(refs, null);
   }
   // The switcher may show an overlay its producer left hidden.
   viewport.setSimOverlays(pushed);

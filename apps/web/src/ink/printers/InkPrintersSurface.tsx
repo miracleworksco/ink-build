@@ -1,8 +1,10 @@
 import { useGT } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, PlusIcon, RadioIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { InputGroup, InputGroupAddon } from "../../components/ui/input-group";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { INK_INSET_FOCUS_RING } from "../inkFocus";
@@ -11,7 +13,9 @@ import { InkPrinterCard } from "./InkPrinterCard";
 import { InkPrinterDetail } from "./InkPrinterDetail";
 import { GROUP, SELECT } from "./printerStyles";
 import {
-  models,
+  isKlipper,
+  isPrusa,
+  printerModels,
   type Host,
   type Printer,
   request,
@@ -20,12 +24,21 @@ import {
 } from "./useInkPrinters";
 
 interface Device {
+  /** Absent from a server that only finds Bambu printers. */
+  kind?: "bambu" | "prusa" | "moonraker";
   host: string;
-  serial: string;
+  /** Only Klipper printers announce one. */
+  port?: number;
+  /** Only Bambu printers announce one. */
+  serial?: string;
+  /** Empty where a printer does not say. */
   model: string;
   name?: string;
 }
-const known = (model: string) => models.find((m) => m === model);
+const known = (model: string) => printerModels.find((m) => m === model);
+// One host can run several Moonrakers, each on its own port.
+const deviceKey = (device: Device) =>
+  device.serial ?? `${device.kind}:${device.host}:${device.port ?? ""}`;
 
 function Connect({
   busy,
@@ -43,6 +56,12 @@ function Connect({
   const gt = useGT();
   const accessHint = useId();
   const [device, choose] = useState<Device>();
+  const [model, setModel] = useState("");
+  const password = useRef<HTMLInputElement>(null);
+  const modelPicker = useRef<HTMLSelectElement>(null);
+  // A found PrusaLink or Klipper printer keeps its own fields while its model is still to be picked.
+  const prusa = isPrusa(model) || (!model && device?.kind === "prusa");
+  const klipper = isKlipper(model) || (!model && device?.kind === "moonraker");
   return (
     <form
       className="space-y-3"
@@ -73,29 +92,43 @@ function Connect({
       {devices?.length ? (
         <ul className={GROUP}>
           {devices.map((d) => {
-            const model = known(d.model);
-            const chosen = device?.serial === d.serial;
+            const found = known(d.model);
+            const chosen = device !== undefined && deviceKey(device) === deviceKey(d);
             return (
-              <li key={d.serial}>
+              <li key={deviceKey(d)}>
                 <button
                   type="button"
                   aria-pressed={chosen}
-                  onClick={() => choose(d)}
+                  onClick={() => {
+                    flushSync(() => {
+                      choose(d);
+                      // The model picks the G-code, so it is never guessed: a printer that
+                      // doesn't say, or isn't one Ink Build drives, is left for the person.
+                      setModel(found ?? "");
+                    });
+                    // The address is filled in; go to what is left.
+                    if (d.kind === "prusa" || d.kind === "moonraker")
+                      (found ? password : modelPicker).current?.focus();
+                  }}
                   className={cn(
                     "flex w-full cursor-pointer items-center gap-2.5 px-2 py-1.5 text-start text-xs transition-colors hover:bg-accent/50",
                     chosen && "bg-accent/60",
                     INK_INSET_FOCUS_RING,
                   )}
                 >
-                  {model ? (
-                    <InkPrinterArt model={model} className="size-8 shrink-0" />
+                  {found ? (
+                    <InkPrinterArt model={found} className="size-8 shrink-0" />
                   ) : (
                     <span className="size-8 shrink-0" />
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{d.name || d.model}</span>
+                    <span className="block truncate font-medium">
+                      {d.name || d.model || d.host}
+                    </span>
                     <span className="block truncate text-muted-foreground tabular-nums">
-                      {d.model} · {d.host}
+                      {d.kind === "moonraker"
+                        ? `${d.model || "Klipper"} · ${d.host}:${d.port}`
+                        : `${d.model || "PrusaLink"} · ${d.host}`}
                     </span>
                   </span>
                   {chosen && <CheckIcon aria-hidden className="size-3.5 text-foreground/70" />}
@@ -105,7 +138,7 @@ function Connect({
           })}
         </ul>
       ) : null}
-      <fieldset key={device?.serial} className="min-w-0 space-y-2" disabled={busy}>
+      <fieldset key={device && deviceKey(device)} className="min-w-0 space-y-2" disabled={busy}>
         <Input
           nativeInput
           size="compact"
@@ -118,14 +151,16 @@ function Connect({
         />
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 tabular-nums">
           <select
+            ref={modelPicker}
             name="model"
             aria-label={gt`Model`}
             required
-            defaultValue={known(device?.model ?? "") ?? ""}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
             className={SELECT}
           >
             <option value="" disabled>{gt`Model`}</option>
-            {models.map((m) => (
+            {printerModels.map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
@@ -139,31 +174,91 @@ function Connect({
             aria-label={gt`LAN IP address`}
             placeholder={gt`LAN IP address`}
           />
-          <Input
-            nativeInput
-            size="compact"
-            required
-            name="serial"
-            defaultValue={device?.serial}
-            aria-label={gt`Serial number`}
-            placeholder={gt`Serial number`}
-          />
-          <Input
-            nativeInput
-            size="compact"
-            required
-            name="accessCode"
-            autoComplete="off"
-            type="password"
-            minLength={8}
-            maxLength={8}
-            aria-label={gt`LAN access code`}
-            aria-describedby={accessHint}
-            placeholder={gt`LAN access code`}
-          />
+          {klipper ? (
+            <>
+              {/* It comes filled in, so a placeholder would never say what the number is. */}
+              <InputGroup>
+                <InputGroupAddon>
+                  <span aria-hidden className="text-xs text-muted-foreground">
+                    {gt`Port`}
+                  </span>
+                </InputGroupAddon>
+                <Input
+                  nativeInput
+                  size="compact"
+                  required
+                  name="port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  defaultValue={device?.port ?? 7125}
+                  aria-label={gt`Moonraker port`}
+                />
+              </InputGroup>
+              <Input
+                key="apiKey"
+                ref={password}
+                nativeInput
+                size="compact"
+                name="apiKey"
+                autoComplete="off"
+                type="password"
+                maxLength={128}
+                aria-label={gt`API key (optional)`}
+                aria-describedby={accessHint}
+                placeholder={gt`API key (optional)`}
+              />
+            </>
+          ) : prusa ? (
+            <Input
+              key="password"
+              ref={password}
+              nativeInput
+              size="compact"
+              required
+              name="accessCode"
+              autoComplete="off"
+              type="password"
+              maxLength={128}
+              aria-label={gt`PrusaLink password`}
+              aria-describedby={accessHint}
+              placeholder={gt`PrusaLink password`}
+            />
+          ) : (
+            <>
+              <Input
+                nativeInput
+                size="compact"
+                required
+                name="serial"
+                defaultValue={device?.serial}
+                aria-label={gt`Serial number`}
+                placeholder={gt`Serial number`}
+              />
+              <Input
+                nativeInput
+                size="compact"
+                required
+                name="accessCode"
+                autoComplete="off"
+                type="password"
+                minLength={8}
+                maxLength={8}
+                aria-label={gt`LAN access code`}
+                aria-describedby={accessHint}
+                placeholder={gt`LAN access code`}
+              />
+            </>
+          )}
         </div>
         <p id={accessHint} className="px-1 text-xs text-muted-foreground">
-          {gt`The access code is in the printer’s network settings.`}
+          {klipper
+            ? model === "Klipper"
+              ? gt`Ink Build watches and controls any Klipper printer, and slices only for the two Voron models.`
+              : gt`Leave the API key empty unless Moonraker asks for one. Mainsail and Fluidd show it.`
+            : prusa
+              ? gt`On the printer, open Settings, Network, PrusaLink for its address and password.`
+              : gt`The access code is in the printer’s network settings.`}
         </p>
       </fieldset>
       <div className="flex items-center gap-2">
@@ -188,7 +283,7 @@ function Connect({
 
 /** Three of the machines Ink Build drives, as the empty shop's only decoration. */
 function EmptyShop() {
-  const shown: Printer["model"][] = ["A1 Mini", "X1C", "X2D"];
+  const shown: Printer["model"][] = ["A1 Mini", "X1C", "Prusa MINI"];
   return (
     <div aria-hidden className="flex items-end -space-x-3">
       {shown.map((model, i) => (
@@ -305,6 +400,11 @@ export default function InkPrintersSurface({ environmentId: host }: { environmen
         </div>
       ) : data ? (
         <div className="flex flex-col gap-2">
+          {data.notice && (
+            <p role="status" className="px-0.5 wrap-anywhere text-warning-foreground">
+              {data.notice}
+            </p>
+          )}
           <ul className={GROUP} aria-label={gt`Printers`}>
             {data.printers.map((p) => (
               <InkPrinterCard key={p.id} printer={p} open={() => select(p.id)} />

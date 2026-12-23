@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { sectionCutPlane, useInkSectionCutStore } from "../inkSectionCut";
 import type { ViewportHandle } from "../vendor/ink-viewport.js";
-import { restoreFlowSlice } from "./overlayController";
+import { syncSlicePlane } from "./overlayController";
 import type { InkStageRefs } from "./types";
 import { readSectionBounds } from "./viewportCamera";
 
@@ -17,7 +17,7 @@ function eyeDirection(viewport: ViewportHandle): readonly number[] | null {
 
 /**
  * Keeps the viewport's slice plane on the section cut: places a new cut on the model's mid-plane,
- * refits it to a rebuilt scene, and hands the plane back to a flow overlay's own cut when closed.
+ * and refits it to a rebuilt scene.
  * A new model or project (`sceneKey`) closes the cut.
  */
 export function useInkSectionCutController({
@@ -48,28 +48,13 @@ export function useInkSectionCutController({
         if (bounds) state.place(bounds, eyeDirection(viewport));
         return;
       }
-      const plane = sectionCutPlane(state);
-      if (plane) {
-        viewport.setSlicePlane(plane);
-        cutShown = true;
-        return;
-      }
-      if (!cutShown) return;
-      cutShown = false;
-      if (refs.flowVisualActiveRef.current) {
-        // A flow overlay shown as a slice had the plane first; it takes its cut back.
-        restoreFlowSlice(refs);
-      } else {
-        viewport.setSlicePlane(null);
-      }
+      const cutting = sectionCutPlane(state) !== null;
+      if (!cutting && !cutShown) return;
+      cutShown = cutting;
+      syncSlicePlane(refs);
     };
     apply();
-    const unsubscribe = useInkSectionCutStore.subscribe(apply);
-    return () => {
-      unsubscribe();
-      if (cutShown && !refs.flowVisualActiveRef.current)
-        refs.viewportRef.current?.setSlicePlane(null);
-    };
+    return useInkSectionCutStore.subscribe(apply);
   }, [refs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a rebuilt or reloaded scene can change the model's box; keep the cut inside it and on screen
@@ -81,8 +66,7 @@ export function useInkSectionCutController({
     if (!bounds) return;
     if (state.position === null) state.place(bounds, eyeDirection(viewport));
     else state.refit(bounds);
-    const plane = sectionCutPlane();
-    if (plane) viewport.setSlicePlane(plane);
+    syncSlicePlane(refs);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new sceneRevision means a new scene, whose box the cut must fit again.
   }, [refs, sceneRevision]);
 }

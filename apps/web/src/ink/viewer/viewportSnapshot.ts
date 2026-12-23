@@ -1,6 +1,7 @@
 import { playerFrame } from "./viewportPlayer";
 import { inkFetch, inkJsonRequest, sameInkApiTarget } from "../inkApi";
 import { sectionCutPlane } from "../inkSectionCut";
+import { syncSlicePlane } from "./overlayController";
 import { runViewportSnapshot, withViewportScene } from "./stageFrame";
 import { asCameraPose, asViewPreset, type InkSseEventPayload, type InkStageRefs } from "./types";
 import { parseBundleKey, type BundleLoader } from "./viewportBundles";
@@ -26,7 +27,10 @@ function snapshotSize(canvas: CanvasSize, request: InkSseEventPayload) {
  */
 export function createSnapshotResponder(input: {
   readonly canvas: CanvasSize;
-  readonly refs: Pick<InkStageRefs, "viewportRef" | "activeTargetRef" | "loadedBundleKeyRef">;
+  readonly refs: Pick<
+    InkStageRefs,
+    "viewportRef" | "activeTargetRef" | "loadedBundleKeyRef" | "flowLayerRef"
+  >;
   readonly projectRoot: string;
   readonly copyRef: {
     readonly current: Pick<ViewportCopy, "viewportUnmounted" | "snapshotUploadFailed">;
@@ -166,7 +170,7 @@ export function createSnapshotResponder(input: {
               scene &&
               refs.loadedBundleKeyRef.current === scene
             ) {
-              if (userCut) viewport.setSlicePlane(sectionCutPlane());
+              if (userCut) syncSlicePlane(refs);
               // Restore the live view even if an engine restart now forbids replying.
               lost = Boolean(
                 bundle &&

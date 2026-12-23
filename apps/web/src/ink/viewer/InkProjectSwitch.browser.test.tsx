@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
 import { toastManager } from "../../components/ui/toast";
 import type { InkApiTarget, InkEventsStreamHandlers } from "../inkApi";
 import { InkStageWorldSession } from "../InkViewerOverlay";
@@ -166,6 +167,7 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
       const handle = {
         player: {
           setOrthographic: vi.fn(),
+          matchParts: (query: string) => (query === "root/arm" ? [0] : []),
           getCameraState: () => ({
             eye: [...engine.camera.eye],
             center: [...engine.camera.center],
@@ -2195,7 +2197,7 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     expect(state.selectedPart).toMatchObject({ part: "root/c", instance: 3 });
     const drawn = drawnOverrides(viewport);
     expect(drawn.get(2)).toMatchObject({ hidden: true });
-    expect(drawn.has(3)).toBe(false);
+    expect(drawn.get(3)).toEqual({ ghost: false });
   });
 
   it("fetches joints once per built source fingerprint, not per revision", async () => {
@@ -3089,6 +3091,97 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     );
     emitState(stream, { ...LIMESTONE_BUILT, bundleRevision: 5 });
     expect(viewport.clearPartOverrides).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an agent's highlight and its way out until the scene it is drawn on goes", async () => {
+    using _engine = freshEngine();
+    await using screen = await render(stage(LIMESTONE));
+    await openLimestoneScene((viewport) =>
+      fakeScenes(viewport, { 4: ["root/arm", "root/b"], 5: ["root/arm", "root/b"] }),
+    );
+    const viewport = engine.viewports[0]!;
+    const chip = screen.getByRole("button", { name: "Exit: Agent highlighting" });
+    const highlight = { ghosting: true, keepParts: ["root/arm"] };
+    emitState(lastStream(), { ...LIMESTONE_BUILT, ...highlight });
+    await expect.element(chip).toBeVisible();
+    // The next revision has no highlight, but it is still downloading: the old one is on screen.
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    useInkViewerStore.setState({ hidden: [0] });
+    useInkViewerStore.setState({ hidden: [] });
+    expect(drawnOverrides(viewport).get(1)).toEqual({ ghost: true });
+    await expect.element(chip).toBeVisible();
+    engine.bundles[1]!.resolve(5);
+    await expect.element(chip).not.toBeInTheDocument();
+    expect(drawnOverrides(viewport).size).toBe(0);
+  });
+
+  it("gives typing back to the chat when the viewer closes over a focused model", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await openLimestoneScene();
+    const canvas = document.querySelector<HTMLCanvasElement>("[data-ink-model-canvas]")!;
+    const starts = () => {
+      let typed: boolean | undefined;
+      const listener = (event: KeyboardEvent) => (typed = shouldTypeToFocusComposer(event));
+      document.addEventListener("keydown", listener, { once: true });
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "h", bubbles: true, cancelable: true }),
+      );
+      return typed;
+    };
+    await act(() => canvas.focus());
+    expect(document.activeElement).toBe(canvas);
+    await act(() => useInkViewerStore.getState().toggle());
+    // At once, even before the browser moves focus off the model behind the chat.
+    expect(starts()).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(canvas));
+    expect(starts()).toBe(true);
+  });
+
+  it("starts each bot without the last one's unsent marks or their undo", async () => {
+    using _engine = freshEngine();
+    const thread = (id: string) => (
+      <InkStageWorldSession
+        session={LIMESTONE}
+        threadId={ThreadId.make(id)}
+        covered={false}
+        resolvedTheme="light"
+      />
+    );
+    await using screen = await render(thread("first"));
+    await openLimestoneScene();
+    const markup = useInkMarkupStore.getState;
+    const points: [number, number][] = [
+      [0.2, 0.2],
+      [0.4, 0.4],
+    ];
+    markup().setActive(true);
+    markup().addStroke({ tool: "draw", points }, null);
+    await screen.rerender(thread("first"));
+    expect(markup().strokes).toHaveLength(1);
+    await screen.rerender(thread("second"));
+    await vi.waitFor(() =>
+      expect(markup()).toMatchObject({ active: false, strokes: [], history: [], future: [] }),
+    );
+  });
+
+  it("keeps every mode's way out on the stage through Measure, drawing and an error banner", async () => {
+    using _engine = freshEngine();
+    await using screen = await render(stage(LIMESTONE));
+    await openLimestoneScene((viewport) => fakeScenes(viewport, { 4: ["root/arm", "root/b"] }));
+    const exit = (name: string) => screen.getByRole("button", { name: `Exit: ${name}` });
+    useInkViewerStore.setState({ hidden: [1], measuring: true });
+    await expect.element(exit("Measuring")).toBeVisible();
+    await expect.element(exit("1 hidden")).toBeVisible();
+    useInkMarkupStore.getState().setActive(true);
+    engine.viewportOptions[0]!.onError?.("Buffer is too small");
+    await expect.element(screen.getByText("Buffer is too small")).toBeInTheDocument();
+    await expect.element(exit("Drawing")).toBeVisible();
+    await exit("1 hidden").click();
+    expect(useInkViewerStore.getState().hidden).toEqual([]);
+    await exit("Drawing").click();
+    expect(useInkMarkupStore.getState().active).toBe(false);
   });
 
   it("ghosts around the requested occurrences, defaulting only an empty keep to focus", async () => {

@@ -8,12 +8,7 @@ import {
 } from "@t3tools/shared/inkJoints";
 
 import type { PartOverride } from "../vendor/ink-viewport.js";
-import type {
-  InkCoupledJointDescriptor,
-  InkEngineStateSummary,
-  InkJointDescriptor,
-  PartOverrideRecord,
-} from "./types";
+import type { InkCoupledJointDescriptor, InkJointDescriptor } from "./types";
 
 export {
   advanceSpinningJoints,
@@ -270,73 +265,6 @@ export function computeJointPartOverrides(
     .filter((entry) => entry.pose !== null)
     .toSorted((a, b) => a.depth - b.depth);
   return new Map(entries.map((entry) => [entry.part, entry.pose as PartOverride]));
-}
-
-export function inspectionKeep(state?: InkEngineStateSummary | null): readonly string[] {
-  if (!state?.ghosting) return [];
-  if (state.keepParts?.length) return state.keepParts;
-  return state.focus ? [state.focus] : [];
-}
-
-/** Resolve whole path components on the displayed scene. An unknown keep must never fade everything. */
-function keptPaths(state: InkEngineStateSummary, paths: readonly string[]): Set<string> {
-  const keep = inspectionKeep(state);
-  const kept = new Set<string>();
-  if (!keep.length) return kept;
-  const selectors = keep.filter(Boolean).map((key) => `/${key}/`);
-  const subsystems = new Set(
-    state.parts
-      ?.filter((part) => part.subsystem && keep.includes(part.subsystem))
-      .map((part) => part.id),
-  );
-  for (const path of paths) {
-    const full = `/${path}/`;
-    if (subsystems.has(path) || selectors.some((selector) => full.includes(selector))) {
-      kept.add(path);
-    }
-  }
-  return kept;
-}
-
-/**
- * The viewport keeps the last override per body. Compose flow ghosting, joint poses and
- * inspection colors and ghosting so replacing any one layer preserves the others.
- */
-export function mergePartOverrides(
-  visual: PartOverrideRecord | null,
-  joints: ReadonlyMap<string, PartOverride>,
-  inspection?: InkEngineStateSummary,
-  paths?: readonly string[],
-): Map<string | number, PartOverride> | null {
-  const merged = new Map<string | number, PartOverride>(visual ? Object.entries(visual) : []);
-  const everyPart = visual?.["*"];
-  for (const [part, pose] of joints) {
-    const ownVisual = merged.get(part);
-    merged.delete(part);
-    merged.set(part, { ...everyPart, ...ownVisual, ...pose });
-  }
-  // String keys are fuzzy viewport queries. Resolve against the displayed bundle instead:
-  // a removed path must never recolor a sibling, and repeated paths can have multiple indices.
-  if (inspection && paths) {
-    const kept = keptPaths(inspection, paths);
-    for (const [index, path] of paths.entries()) {
-      const ghost = kept.size > 0 && !kept.has(path);
-      const rgb = inspection.partColors?.[path];
-      const colored =
-        Array.isArray(rgb) &&
-        rgb.length === 3 &&
-        rgb.every((channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1);
-      if (ghost || colored) {
-        merged.set(index, {
-          ...everyPart,
-          ...merged.get(path),
-          ...(ghost ? { ghost: true } : {}),
-          ...(colored ? { color: [rgb[0], rgb[1], rgb[2]] } : {}),
-        });
-      }
-    }
-  }
-  return merged.size > 0 ? merged : null;
 }
 
 /** Keeps a re-fetched scene's pose: values and speeds of joints that still exist, clamped anew. */

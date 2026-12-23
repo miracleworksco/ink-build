@@ -1,0 +1,730 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { useRef } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "../../index.css";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { toastManager } from "../../components/ui/toast";
+import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
+import { InkExplodeBar } from "../InkExplodeBar";
+import { useInkMarkupStore } from "../inkMarkupStore";
+import type { InkOverlaySummary } from "../inkOverlays.logic";
+import { InkMeasureReadout, useInkPicking } from "../InkMeasureOverlay";
+import { InkPartsSurface } from "../InkPartsSurface";
+import { useInkSectionCutStore } from "../inkSectionCut";
+import { InkSectionCutBar } from "../InkSectionCutBar";
+import { InkStageTopLane, usePartInspection } from "../InkViewerOverlay";
+import { makeBomReport, seedProcurementStore } from "../testHelpers";
+import { useInkProcurementStore } from "../useInkProcurement";
+import type { PartOverride, PickResult, SlicePlane } from "../vendor/ink-viewport.js";
+import { InkModeHud } from "./InkModeHud";
+import { mergeOverlaySummary, useInkOverlayPush } from "./overlayController";
+import type { OverrideLayers } from "./partOverrides";
+import { InkStageFrameProbe, useInkStageFraming } from "./stageFrame";
+import { makeTestStage } from "./stageTestHelpers";
+import type { InkEngineStateSummary, InkStageRefs } from "./types";
+import { useInkExplodeController } from "./useInkExplodeController";
+import { useInkJointsController } from "./useInkJointsController";
+import { useInkMotionController } from "./useInkMotionController";
+import { useInkSectionCutController } from "./useInkSectionCutController";
+import { VIEWER_MODES, activeViewerModes, setInkMeasuring, type ViewerModeId } from "./viewerModes";
+import { useInkViewerStore } from "./viewerStore";
+
+const PATHS = ["root/frame", "root/motor", "root/screw"];
+const FLOW = {
+  id: "flow:duct:velocity",
+  title: "Air velocity",
+  visible: true,
+  vectorCount: 0,
+  polylineCount: 1,
+};
+const CHECKS = {
+  id: "verify:report",
+  title: "Checks",
+  visible: true,
+  vectorCount: 0,
+  polylineCount: 0,
+  witnesses: [
+    {
+      id: "thin",
+      label: "Thin wall",
+      severity: "warning",
+      parts: [PATHS[2]!],
+      radius_mm: 2,
+      geometry: { kind: "point", at_mm: [40, 0, 0] },
+    },
+  ],
+} satisfies InkOverlaySummary;
+const BUILT: InkEngineStateSummary = {
+  instanceId: "rig",
+  fileAbs: "/work/rig/rig.ink",
+  bundleRevision: 1,
+  build: { state: "ok" },
+  overlays: [FLOW],
+};
+
+/** A viewport that remembers what it was last told to draw, and where it was sent. */
+function fakeViewport() {
+  const drawn = {
+    overrides: new Map<string | number, PartOverride>(),
+    slice: null as SlicePlane | null,
+    pick: null as PickResult | null,
+    moves: [] as string[],
+    poses: [] as (readonly number[])[],
+  };
+  const matchParts = (query: string) =>
+    PATHS.flatMap((path, i) => (path === query || path.startsWith(`${query}/`) ? [i] : []));
+  const viewport = {
+    bundleRevision: 1,
+    player: {
+      getCameraState: () => ({ eye: [100, -100, 80], center: [0, 0, 0], yaw: 0, pitch: 0 }),
+      getInstancePaths: () => PATHS,
+      getSelectedInstances: () => [],
+      matchParts,
+      focusInstances: () => true,
+      state: {
+        baseXf: new Float32Array(
+          PATHS.flatMap((_, i) => [1, 0, 0, i * 20, 0, 1, 0, 0, 0, 0, 1, 0]),
+        ),
+        bundle: {
+          manifest: {
+            lo: [0, 0, 0],
+            hi: [50, 10, 10],
+            instances: PATHS.map((path) => ({ path, body: 0 })),
+            bodies: [{ bounds_lo: [0, 0, 0], bounds_hi: [10, 10, 10], empty: false }],
+          },
+        },
+      },
+    },
+    pick: async () => drawn.pick,
+    setPartOverrides: (next: Map<string | number, PartOverride>) => (drawn.overrides = next),
+    clearPartOverrides: () => (drawn.overrides = new Map()),
+    setSlicePlane: (plane: SlicePlane | null) => (drawn.slice = plane),
+    setSimOverlays: () => undefined,
+    clearSimOverlays: () => undefined,
+    selectInstances: () => undefined,
+    selectPart: (query: string | null) => (query ? matchParts(query) : []),
+    focusPart: (query: string) => {
+      drawn.moves.push(query);
+      return query === "" || matchParts(query).length > 0;
+    },
+    focusWitness: (_overlay: string, id: string) => {
+      drawn.moves.push(`witness ${id}`);
+      return true;
+    },
+    resetHome: () => drawn.moves.push("home"),
+    setCameraPose: (eye: readonly number[]) => void drawn.poses.push(eye),
+  };
+  return { drawn, viewport };
+}
+
+/** The stage's own controllers, HUD and Parts panel over that viewport. */
+function Stage({ refs }: { readonly refs: InkStageRefs }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const bounds = useInkStageFraming(refs.viewportRef);
+  const drawing = useInkMarkupStore((state) => state.active);
+  const measuring = useInkViewerStore((state) => state.measuring);
+  const points = useInkViewerStore((state) => state.measurePoints);
+  usePartInspection(refs, "rig:1", 1);
+  useInkOverlayPush(refs, 1);
+  useInkPicking(refs, canvas, true, 1, drawing);
+  useInkMotionController({
+    refs,
+    covered: false,
+    stageActive: true,
+    canvasVisible: true,
+    markupActive: drawing,
+    motionSceneKey: null,
+    visibleMotionSpan: null,
+  });
+  useInkJointsController({
+    refs,
+    target: null,
+    sceneKey: null,
+    engineBundleRevision: null,
+    sceneRevision: 1,
+  });
+  useInkSectionCutController({ refs, sceneKey: "rig", sceneRevision: 1 });
+  useInkExplodeController({ refs, sceneKey: "rig", sceneRevision: 1 });
+  return (
+    <div ref={bounds} className="bg-background text-foreground">
+      <canvas
+        ref={canvas}
+        tabIndex={-1}
+        data-ink-model-canvas=""
+        className="fixed inset-0 size-full"
+      />
+      <InkStageTopLane>
+        {measuring ? <InkMeasureReadout points={points} /> : null}
+        <InkSectionCutBar />
+        <InkExplodeBar />
+      </InkStageTopLane>
+      <InkModeHud
+        viewportRef={refs.viewportRef}
+        environmentId={EnvironmentId.make("local")}
+        threadId="thread"
+      />
+      {/* A MacBook Air's chat column beside the sidebar and Parts at its default width. */}
+      <div className="pointer-events-none fixed top-12 right-[540px] bottom-0 left-64">
+        <InkStageFrameProbe bottomOffsetPx={148} />
+      </div>
+      <div
+        data-preview-panel-mode="inline"
+        className="fixed inset-y-12 right-0 z-40 flex w-[540px] flex-col bg-background"
+      >
+        <InkPartsSurface />
+      </div>
+    </div>
+  );
+}
+
+const part = (name: string, path: string) => ({
+  id: name,
+  name,
+  instance_paths: [path],
+  quantity: 1,
+  material: "PETG",
+  material_inferred: false,
+  envelope_mm: [10, 20, 30] as const,
+  estimation_assumptions: "",
+  classification_reason: "",
+});
+
+const store = useInkViewerStore.getState;
+const select = (index: number) =>
+  store().actions.selectParts([{ part: PATHS[index]!, instance: index, point: null }]);
+
+/** How each mode is entered. A new mode does not compile until it is listed, and so tested, here. */
+const ENTER: Record<ViewerModeId, () => void> = {
+  draw: () => useInkMarkupStore.getState().setActive(true),
+  measure: () => setInkMeasuring(true),
+  cut: () => useInkSectionCutStore.getState().toggle(),
+  isolate: () => {
+    select(0);
+    useInkViewerStore.setState({ isolated: true });
+  },
+  inspect: () => useInkProcurementStore.getState().setPartKey("Motor"),
+  selection: () => select(2),
+  agent: () =>
+    store().setEngineState({
+      ...BUILT,
+      ghosting: true,
+      keepParts: ["root/frame"],
+      partColors: { "root/screw": [1, 0, 0] },
+    }),
+  explode: () => store().setExplode(0.05),
+  overlay: () => store().actions.selectOverlay({ kind: "overlay", id: FLOW.id }),
+  hidden: () => useInkViewerStore.setState({ hidden: [1] }),
+  pose: () =>
+    useInkViewerStore.setState({
+      joints: [
+        {
+          id: "lift",
+          name: "lift",
+          label: "Lift",
+          subsystem: null,
+          kind: "slide",
+          axis: "z",
+          worldOrigin: [0, 0, 0],
+          worldAxis: [0, 0, 1],
+          controlKind: "bounded",
+          defaultValue: 0,
+          limits: [0, 10],
+          speedLimits: null,
+          defaultSpeed: 0,
+          readsT: false,
+          affectedParts: ["root/screw"],
+          parentJointId: null,
+        },
+      ],
+      jointValues: { lift: 5 },
+    }),
+};
+const IDS = Object.keys(VIEWER_MODES) as ViewerModeId[];
+/** The promise to the person, written out here so that reordering the registry is a decision. */
+const ESCAPE_ORDER: readonly ViewerModeId[] = [
+  "draw",
+  "measure",
+  "cut",
+  "isolate",
+  "inspect",
+  "selection",
+  "agent",
+  "explode",
+];
+/** Modes that draw the parts differently; the rest are tools over them. */
+const LAYERS = Object.keys({
+  overlay: 0,
+  pose: 0,
+  agent: 0,
+  inspect: 0,
+  isolate: 0,
+  hidden: 0,
+  explode: 0,
+} satisfies Record<keyof OverrideLayers, 0>);
+
+const chip = (id: ViewerModeId) => document.querySelector<HTMLElement>(`[data-ink-mode="${id}"]`);
+const isOn = (id: ViewerModeId) => activeViewerModes().some(([active]) => active === id);
+const canvas = () => document.querySelector<HTMLCanvasElement>("[data-ink-model-canvas]")!;
+const settle = (check: () => void) => vi.waitFor(check, { timeout: 2000, interval: 5 });
+
+async function exitByChip(id: ViewerModeId) {
+  const button = chip(id)?.querySelector<HTMLElement>("[data-ink-mode-exit]");
+  if (!button) throw new Error(`${id} has no visible exit`);
+  await act(() => button.click());
+  await settle(() => expect(isOn(id), `${id} after ×`).toBe(false));
+}
+
+async function escapeFromCanvas() {
+  canvas().focus();
+  await userEvent.keyboard("{Escape}");
+}
+
+async function openStage() {
+  await page.viewport(1280, 800);
+  const { drawn, viewport } = fakeViewport();
+  const { refs, actions } = makeTestStage(viewport, "rig:1");
+  const initial = store();
+  useInkViewerStore.setState({ open: true, sceneVisible: true, actions, engineState: BUILT });
+  const offline = seedProcurementStore({
+    setState: (state) => useInkProcurementStore.setState(state),
+    report: makeBomReport({
+      print_3d: [part("Frame", PATHS[0]!), part("Motor", PATHS[1]!), part("Screw", PATHS[2]!)],
+    }),
+    stubGlobal,
+  });
+  const cleared: unknown[] = [];
+  /** How the engine answers a cleared highlight; by default it drops it and says so. */
+  const engine = {
+    clear: async () => {
+      store().setEngineState(BUILT);
+      return true;
+    },
+    /** Verify's answer, and how long any overlay takes to download. */
+    verify: Promise.resolve() as Promise<void>,
+    download: Promise.resolve() as Promise<void>,
+  };
+  const server = stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/api/ink/inspect")) {
+      cleared.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: (await engine.clear()) ? 200 : 503 });
+    }
+    if (url.includes("/api/ink/overlays/verify")) {
+      await engine.verify;
+      return Response.json({ overlay: CHECKS });
+    }
+    if (!url.includes("/api/ink/overlay/")) return new Response("{}", { status: 404 });
+    await engine.download;
+    if (url.includes("verify")) return Response.json(CHECKS);
+    return Response.json({
+      ...FLOW,
+      scalar: { units: "m/s", min: 0, max: 2, colormap: "viridis", fluid: true },
+      polylines: [],
+    });
+  });
+  const screen = await render(<Stage refs={refs} />);
+  // The chat's "stop the agent" acts on the window, on an Escape nothing has claimed.
+  const stopAgent = vi.fn();
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) stopAgent();
+  };
+  window.addEventListener("keydown", onKey);
+  return {
+    screen,
+    stopAgent,
+    drawn,
+    cleared,
+    engine,
+    plain: () => drawn.overrides.size === 0 && drawn.slice === null,
+    ghosted: () =>
+      PATHS.filter((_, i) => (drawn.overrides.get(i) ?? drawn.overrides.get("*"))?.ghost).length,
+    async [Symbol.asyncDispose]() {
+      window.removeEventListener("keydown", onKey);
+      await screen[Symbol.asyncDispose]();
+      useInkMarkupStore.getState().reset();
+      useInkSectionCutStore.getState().close();
+      useInkViewerStore.setState(initial, true);
+      server[Symbol.dispose]();
+      offline[Symbol.dispose]();
+    },
+  };
+}
+
+it("shows every mode, and leaves each by its × and by Escape for the plain model", async () => {
+  await using stage = await openStage();
+  for (const id of IDS) {
+    const mode = VIEWER_MODES[id];
+    for (const exit of ["×", "Escape"]) {
+      const step = `${id} by ${exit}`;
+      expect(stage.plain(), `plain before ${step}`).toBe(true);
+      await act(ENTER[id]);
+      await settle(() => {
+        const box = chip(id)?.getBoundingClientRect();
+        expect(box && box.width > 0 && box.bottom <= innerHeight, `${step}: chip shows`).toBe(true);
+        if (LAYERS.includes(id)) expect(stage.plain(), `${step}: changes the model`).toBe(false);
+      });
+      if (exit === "×") await exitByChip(id);
+      else {
+        await escapeFromCanvas();
+        await settle(() => expect(isOn(id), step).toBe(!mode.escape));
+        if (!mode.escape) await exitByChip(id);
+        // Isolate gives way to the selection it was of.
+        if (isOn("selection")) await escapeFromCanvas();
+      }
+      if (isOn("selection")) await exitByChip("selection");
+      await settle(() => {
+        expect(stage.plain(), `plain after ${step}`).toBe(true);
+        expect(document.querySelector("[data-ink-mode]"), step).toBeNull();
+      });
+      await escapeFromCanvas();
+      expect(store().open, `${step}: the viewer stays open`).toBe(true);
+    }
+  }
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+  // The engine holds the agent's highlight, so it is told to drop it, once each way.
+  const clear = { ghost: false, keep: [], clear_colors: true };
+  expect(stage.cleared).toEqual([clear, clear]);
+});
+
+it("keeps every pair of modes legible, with every one of them a way back to the plain model", async () => {
+  await using stage = await openStage();
+  for (const first of IDS)
+    for (const second of IDS) {
+      if (first === second) continue;
+      const pair = `${first} + ${second}`;
+      await act(ENTER[first]);
+      await act(ENTER[second]);
+      await settle(() => {
+        expect(isOn(second), pair).toBe(true);
+        for (const [id] of activeViewerModes()) expect(chip(id), `${pair}: ${id}`).not.toBeNull();
+        // A flow is meant to see through everything. Nothing else may fade the whole model.
+        if (!isOn("overlay") || isOn("inspect") || isOn("isolate"))
+          expect(stage.ghosted(), `${pair}: something stays solid`).toBeLessThan(PATHS.length);
+      });
+      // Each press leaves exactly the next mode in the order, and one more leaves nothing.
+      let left = activeViewerModes().map(([id]) => id);
+      for (const id of ESCAPE_ORDER.filter((mode) => left.includes(mode))) {
+        await escapeFromCanvas();
+        left = left.filter((mode) => mode !== id);
+        await settle(() =>
+          expect(
+            activeViewerModes().map(([mode]) => mode),
+            `${pair}: Escape leaves ${id}`,
+          ).toEqual(left),
+        );
+      }
+      await escapeFromCanvas();
+      expect(activeViewerModes().map(([id]) => id)).toEqual(left);
+      expect(left.filter((id) => VIEWER_MODES[id].escape)).toEqual([]);
+      for (const [id] of activeViewerModes()) await exitByChip(id);
+      await settle(() => expect(stage.plain(), `plain after ${pair}`).toBe(true));
+      expect(store().open, pair).toBe(true);
+    }
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+});
+
+it("fits every mode at once beside Parts at 1280 × 800, and Show all brings the model back", async () => {
+  await using _stage = await openStage();
+  for (const id of IDS) if (id !== "draw") await act(ENTER[id]);
+  await settle(() => expect(document.querySelectorAll("[data-ink-mode]")).toHaveLength(9));
+  const lane = document.querySelector("[data-ink-stage-top-lane]")!.getBoundingClientRect();
+  const boxes = [...document.querySelectorAll("[data-ink-mode]")].map((element) =>
+    element.getBoundingClientRect(),
+  );
+  for (const [i, box] of boxes.entries()) {
+    expect(box.top).toBeGreaterThan(lane.bottom);
+    expect(box.left).toBeGreaterThanOrEqual(256);
+    expect(box.right).toBeLessThanOrEqual(innerWidth - 540);
+    expect(box.bottom).toBeLessThanOrEqual(innerHeight - 148);
+    for (const other of boxes.slice(i + 1))
+      expect(box.right <= other.left || other.right <= box.left || box.bottom <= other.top).toBe(
+        true,
+      );
+  }
+  await act(() => document.querySelector<HTMLElement>("[data-ink-show-all]")!.click());
+  // What only moves parts, or is a tool, is not hiding any.
+  await settle(() =>
+    expect(activeViewerModes().map(([id]) => id)).toEqual([
+      "measure",
+      "selection",
+      "explode",
+      "pose",
+    ]),
+  );
+});
+
+it("moves the open part with 3D picks, and empty space puts the model back", async () => {
+  await using stage = await openStage();
+  const { screen } = stage;
+  const clickModel = () => userEvent.click(canvas(), { position: { x: 500, y: 400 } });
+  // A part hidden earlier shows again when asked for.
+  await act(ENTER.hidden);
+  await screen.getByRole("button", { name: "Details for Motor" }).click();
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  expect(store().hidden).toEqual([]);
+  expect(stage.drawn.overrides.get(1)).toEqual({ ghost: false });
+
+  stage.drawn.pick = { path: PATHS[2]!, instance: 2, point: [0, 0, 0] };
+  await clickModel();
+  await expect.element(screen.getByRole("heading", { name: "Screw" })).toBeVisible();
+  expect(stage.ghosted()).toBe(2);
+  expect(stage.drawn.overrides.get(2)).toEqual({ ghost: false });
+
+  stage.drawn.pick = null;
+  await clickModel();
+  await expect.element(screen.getByRole("button", { name: "Details for Screw" })).toBeVisible();
+  await settle(() => expect(stage.plain() && activeViewerModes().length === 0).toBe(true));
+
+  // The panel's own Back button keeps the viewer's keys, and Escape still leaves the part.
+  await screen.getByRole("button", { name: "Details for Screw" }).click();
+  await settle(() => expect(isOn("inspect")).toBe(true));
+  await userEvent.keyboard("x");
+  expect(isOn("cut")).toBe(true);
+  await userEvent.keyboard("{Escape}{Escape}{Escape}{Escape}");
+  await settle(() => expect(activeViewerModes()).toEqual([]));
+  expect(store().open).toBe(true);
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+});
+
+it("frames a double-clicked part, and fits the model at the angle it is turned to", async () => {
+  await using stage = await openStage();
+  stage.drawn.pick = { path: PATHS[2]!, instance: 2, point: [0, 0, 0] };
+  await userEvent.dblClick(canvas(), { position: { x: 500, y: 400 } });
+  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[2]]));
+  await escapeFromCanvas();
+  await userEvent.keyboard("f");
+  expect(stage.drawn.moves).toEqual([PATHS[2], ""]);
+  await userEvent.keyboard("h");
+  expect(stage.drawn.moves).toEqual([PATHS[2], "", "home"]);
+});
+
+it("never drops marks to a stray key while drawing", async () => {
+  await using stage = await openStage();
+  await act(ENTER.draw);
+  const markup = useInkMarkupStore.getState;
+  markup().addStroke(
+    {
+      tool: "draw",
+      points: [
+        [0.2, 0.2],
+        [0.4, 0.4],
+      ],
+    },
+    null,
+  );
+  await userEvent.keyboard("hfrexp");
+  expect(stage.drawn.moves).toEqual([]);
+  expect(markup().strokes).toHaveLength(1);
+  expect(activeViewerModes().map(([id]) => id)).toEqual(["draw"]);
+});
+
+it("keeps a stray letter on the model out of the chat box, and lets a real message start there", async () => {
+  await using _stage = await openStage();
+  const starts = (key: string) => {
+    let typed: boolean | undefined;
+    const listener = (event: KeyboardEvent) => (typed = shouldTypeToFocusComposer(event));
+    document.addEventListener("keydown", listener, { once: true });
+    canvas().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    return typed;
+  };
+  expect(starts("z")).toBe(false);
+  expect(starts("/")).toBe(true);
+});
+
+it("leaves modes in the same order from Parts as from the model", async () => {
+  await using stage = await openStage();
+  await act(ENTER.explode);
+  await stage.screen.getByRole("button", { name: "Details for Motor" }).click();
+  await settle(() => expect(isOn("inspect")).toBe(true));
+  await act(ENTER.cut);
+  for (const left of [
+    ["inspect", "selection", "explode"],
+    ["selection", "explode"],
+    ["explode"],
+    [],
+  ]) {
+    const panel = document.querySelector("[data-ink-viewer-panel]");
+    expect(panel?.contains(document.activeElement), "focus is in Parts").toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await settle(() => expect(activeViewerModes().map(([id]) => id)).toEqual(left));
+  }
+  expect(store().open).toBe(true);
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+});
+
+it("takes a picked part back out with Shift while its detail is open", async () => {
+  await using stage = await openStage();
+  await stage.screen.getByRole("button", { name: "Details for Motor" }).click();
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  const click = (modifiers: "Shift"[] = []) =>
+    userEvent.click(canvas(), { position: { x: 500, y: 400 }, modifiers });
+  stage.drawn.pick = { path: PATHS[2]!, instance: 2, point: [0, 0, 0] };
+  await click();
+  await settle(() => expect(store().inspected?.name).toBe("Screw"));
+  expect(store().selectedParts).toMatchObject([{ part: PATHS[2], instance: 2 }]);
+  await click(["Shift"]);
+  await settle(() => expect(store().selectedParts).toEqual([]));
+
+  // A part selected by name gives up just the body clicked.
+  await act(ENTER.inspect);
+  await settle(() => expect(store().selectedParts).toEqual([{ part: PATHS[1], instance: null }]));
+  stage.drawn.pick = { path: PATHS[1]!, instance: 1, point: [0, 0, 0] };
+  await click(["Shift"]);
+  await settle(() => expect(store().selectedParts).toEqual([]));
+});
+
+it("keeps marks and their undo when a part or a check is asked for, and shows the part once they go", async () => {
+  await using stage = await openStage();
+  await act(ENTER.draw);
+  const markup = useInkMarkupStore.getState;
+  const stroke = (x: number): Parameters<ReturnType<typeof markup>["addStroke"]>[0] => ({
+    tool: "draw",
+    points: [
+      [x, 0.2],
+      [x, 0.4],
+    ],
+  });
+  const pose = { eye: [100, -100, 80] as const, target: [0, 0, 0] as const };
+  await act(() => markup().addStroke(stroke(0.2), pose));
+  await act(() => markup().addStroke(stroke(0.4), pose));
+  using note = vi.spyOn(toastManager, "add");
+
+  await stage.screen.getByRole("button", { name: "Details for Motor" }).click();
+  await expect.element(stage.screen.getByRole("heading", { name: "Motor" })).toBeVisible();
+  store().actions.focusCheck({ name: "Thin wall", status: "warn", part: PATHS[2] } as never);
+  store().actions.focusPart(PATHS[0]!);
+  expect(note).toHaveBeenCalledOnce();
+  expect(stage.drawn.moves).toEqual([]);
+  expect(stage.plain()).toBe(true);
+  expect(markup().strokes).toHaveLength(2);
+  expect(markup().history).toHaveLength(2);
+
+  // Leaving drawing keeps the marks to attach, so the view still waits for them.
+  await exitByChip("draw");
+  expect(stage.drawn.moves).toEqual([]);
+  expect(markup().strokes).toHaveLength(2);
+
+  // Attached or sent, the marks go and the part that was asked for shows.
+  await act(() => markup().reset());
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  expect(stage.drawn.moves).toEqual([PATHS[1]]);
+
+  // Marks drawn on a part already showing outlive its detail too.
+  await act(ENTER.draw);
+  await act(() => markup().addStroke(stroke(0.2), pose));
+  expect(store().inspected?.name).toBe("Motor");
+  using _timers = fakeTimers();
+  await exitByChip("inspect");
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(stage.drawn.poses).toEqual([]);
+  expect(markup().strokes).toHaveLength(1);
+});
+
+it("puts a highlight back when the engine refuses to drop it, whatever else it reported meanwhile", async () => {
+  await using stage = await openStage();
+  const answer = Promise.withResolvers<boolean>();
+  stage.engine.clear = () => answer.promise;
+  await act(ENTER.agent);
+  await settle(() => expect(stage.ghosted()).toBe(2));
+  await exitByChip("agent");
+  expect(stage.plain()).toBe(true);
+  // An unrelated overlay lands while the engine is still being asked. It confirms nothing.
+  await act(() => mergeOverlaySummary({ ...FLOW, id: "sim:heat", title: "Heat" }));
+  expect(isOn("agent")).toBe(false);
+  answer.resolve(false);
+  await settle(() => expect(isOn("agent")).toBe(true));
+  expect(stage.ghosted()).toBe(2);
+
+  // Refused after the engine itself reported it gone: nothing to put back.
+  const late = Promise.withResolvers<boolean>();
+  stage.engine.clear = () => late.promise;
+  await exitByChip("agent");
+  await act(() => store().setEngineState(BUILT));
+  using read = vi.spyOn(Response.prototype, "json");
+  late.resolve(false);
+  await settle(() => expect(read.mock.settledResults.at(-1)?.type).toBe("fulfilled"));
+  await act(async () => undefined);
+  expect(isOn("agent")).toBe(false);
+  expect(stage.plain()).toBe(true);
+});
+
+it("keeps marks drawn while a check is still on its way to its spot", async () => {
+  await using stage = await openStage();
+  const markup = useInkMarkupStore.getState;
+  const check = { name: "Thin wall", status: "warn", part: PATHS[2]!, detail: "" } as const;
+  const draw = () =>
+    act(() => {
+      markup().setActive(true);
+      markup().addStroke(
+        {
+          tool: "draw",
+          points: [
+            [0.2, 0.2],
+            [0.4, 0.4],
+          ],
+        },
+        null,
+      );
+    });
+  using note = vi.spyOn(toastManager, "add");
+
+  // Verify answers after the first mark.
+  const verify = Promise.withResolvers<void>();
+  stage.engine.verify = verify.promise;
+  await act(() => store().actions.focusCheck(check));
+  expect(stage.drawn.moves).toEqual([PATHS[2]]);
+  await draw();
+  await act(() => verify.resolve());
+  await settle(() => expect(note).toHaveBeenCalledOnce());
+  expect(stage.drawn.moves).toEqual([PATHS[2]]);
+  expect(markup()).toMatchObject({ strokes: [{ tool: "draw" }], history: [[]] });
+
+  // The report is here, but its overlay finishes downloading after the first mark.
+  await act(() => markup().reset());
+  const download = Promise.withResolvers<void>();
+  stage.engine.download = download.promise;
+  await act(() => store().actions.focusCheck(check));
+  await draw();
+  await act(() => download.resolve());
+  await settle(() => expect(note).toHaveBeenCalledTimes(2));
+  expect(stage.drawn.moves).toEqual([PATHS[2]]);
+  expect(markup()).toMatchObject({ strokes: [{ tool: "draw" }], history: [[]] });
+
+  // With the marks gone, asking again flies there.
+  await act(() => markup().reset());
+  await act(() => store().actions.focusCheck(check));
+  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[2], "witness thin"]));
+});
+
+it.each(["in order", "in reverse"])(
+  "puts back only the newest highlight when two clears are refused %s",
+  async (order) => {
+    await using stage = await openStage();
+    const answers = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()];
+    let asked = 0;
+    stage.engine.clear = () => answers[asked++]!.promise;
+    const highlight = (path: string) =>
+      act(() => store().setEngineState({ ...BUILT, ghosting: true, keepParts: [path] }));
+    const solid = () => PATHS.filter((_, i) => !stage.drawn.overrides.get(i)?.ghost);
+    using read = vi.spyOn(Response.prototype, "json");
+    await highlight(PATHS[0]!);
+    await exitByChip("agent");
+    await highlight(PATHS[1]!);
+    await settle(() => expect(solid()).toEqual([PATHS[1]]));
+    await exitByChip("agent");
+    expect(asked).toBe(2);
+    for (const answer of order === "in order" ? answers : answers.toReversed()) {
+      const heard = read.mock.calls.length;
+      answer.resolve(false);
+      await settle(() => {
+        expect(read.mock.calls.length).toBeGreaterThan(heard);
+        expect(read.mock.settledResults.at(-1)?.type).toBe("fulfilled");
+      });
+      await act(async () => undefined);
+      // The part highlighted first never comes back: the engine holds the second.
+      if (isOn("agent")) expect(solid()).toEqual([PATHS[1]]);
+    }
+    expect(isOn("agent")).toBe(true);
+  },
+);

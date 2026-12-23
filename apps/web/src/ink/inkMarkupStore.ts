@@ -149,3 +149,19 @@ export const useInkMarkupStore = create<InkMarkupStore>((set, get) => ({
     };
   },
 }));
+
+/**
+ * True while moving the camera on the person's behalf would destroy marks they can still see or
+ * bring back. Orbiting is theirs to do; a flight to something they asked about waits.
+ */
+export function marksHoldView(
+  state: Pick<
+    InkMarkupStore,
+    "active" | "strokes" | "history" | "future"
+  > = useInkMarkupStore.getState(),
+): boolean {
+  return (
+    state.strokes.length > 0 ||
+    (state.active && (state.history.length > 0 || state.future.length > 0))
+  );
+}

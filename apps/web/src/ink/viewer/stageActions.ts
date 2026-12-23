@@ -32,13 +32,16 @@ import {
   type InkOverlaySummary,
 } from "../inkOverlays.logic";
 import { cameraPoseMoved, shortPartName } from "../inkMarkup.logic";
+import { holdViewForMarks } from "../inkMarkupCapture";
 import { isSamePath, modelNameFromFile } from "../inkProjectsHome.logic";
-import { animateCamera, showPartInStage } from "../inkStageFocus";
+import { sectionCutPlane, useInkSectionCutStore } from "../inkSectionCut";
+import { animateCamera, resolveParts, showPartInStage } from "../inkStageFocus";
+import type { WitnessOverlay } from "../vendor/ink-viewport.js";
 import {
-  clearFlowVisuals,
   mergeOverlaySummary,
   pushActiveOverlays,
   requestOverlay,
+  setFlowLayer,
   type OverlayResult,
 } from "./overlayController";
 import {
@@ -53,10 +56,12 @@ import {
   readViewportCameraPose,
   type StageError,
 } from "./types";
-import { selectHit, selectedIndices } from "../inkMeasure.logic";
+import { exactParts, selectHit, selectedIndices } from "../inkMeasure.logic";
 import { assembledPoint } from "../inkExplode.logic";
 import { explodeOffsetOf } from "./explodeState";
 import { parseBundleKey, type BundleLoader } from "./viewportBundles";
+import { assembleNow } from "./useInkExplodeController";
+import { closePartDetail } from "./viewerModes";
 import { modelCheckKey, useInkViewerStore, selectManualJointsActive } from "./viewerStore";
 
 /** How long after flying to a witness the engine's echo of that camera move is ignored. */
@@ -118,6 +123,13 @@ function createMissingPartNote() {
   return { show, dismiss };
 }
 
+/** Where a witness flight lands: the spot the viewport centers on. */
+function witnessCenter({ camera_focus, geometry }: WitnessOverlay): readonly number[] {
+  if (camera_focus) return camera_focus.target_mm;
+  if (geometry.kind === "point") return geometry.at_mm;
+  return geometry.a_mm.map((value, axis) => (value + geometry.b_mm[axis]!) / 2);
+}
+
 /**
  * What to call the model an engine state is about. While another model builds or fails, the
  * engine still reports the last one's name. The project's own list of models is asked first, and
@@ -171,8 +183,34 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     };
   };
 
+  /**
+   * A check speaks of the assembled model, so its spot is shown on that: nothing exploded, and
+   * none of its parts hidden, faded or, at `spot`, cut away.
+   */
+  const showEvidence = (parts: readonly string[], spot: readonly number[] | null = null) => {
+    const player = refs.viewportRef.current?.player;
+    if (!player) return;
+    const { found } = resolveParts(player, parts);
+    const store = useInkViewerStore.getState();
+    assembleNow(refs);
+    store.reveal(found.map((part) => part.instance));
+    const { inspected, isolated, selectedParts } = store;
+    if (isolated) {
+      const shown = selectedIndices(player, selectedParts);
+      if (found.some((part) => !shown.includes(part.instance)))
+        useInkViewerStore.setState({ isolated: false });
+    }
+    if (inspected && found.some((part) => !inspected.paths.includes(part.part))) closePartDetail();
+    const cut = spot && sectionCutPlane();
+    if (cut) {
+      const side = cut.normal.reduce((sum, n, i) => sum + n * (spot[i]! - cut.origin[i]!), 0);
+      if (side < 0) useInkSectionCutStore.getState().close();
+    }
+  };
+
   // When a check has no precise witness, Show in 3D falls back to the first part with geometry.
   const focusCheckPart = (parts: readonly string[]) => {
+    showEvidence(parts);
     const viewport = refs.viewportRef.current;
     const hit = parts.find((part) => part && viewport?.focusPart(part, animateCamera()));
     ctx.pointAt?.(hit ?? null);
@@ -202,6 +240,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     if (!parts.length) return;
     const paths = viewport.player.getInstancePaths();
     if (!parts.every((part) => paths.includes(part))) return;
+    showEvidence(parts);
     const indices = paths.flatMap((path, i) => (parts.includes(path) ? [i] : []));
     if (viewport.player.focusInstances(indices, animateCamera())) ctx.syncCamera(true);
   };
@@ -210,14 +249,21 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     match: { overlayId: string; witness: { id: string } },
     request: number,
   ) => {
+    // Verify can answer long after the click, and the overlay can take a while to arrive. Marks
+    // drawn meanwhile hold the view, so ask at each point where the flight could start.
+    if (holdViewForMarks()) return;
     ctx.pointAt?.(null);
     const store = useInkViewerStore.getState();
     const current = store.engineState?.overlays ?? NO_OVERLAYS;
     if (!activeOverlayIds(current, store.overlaySelection).includes(match.overlayId)) {
       store.setOverlaySelection(match.overlayId);
     }
+    const witness = current
+      .find((overlay) => overlay.id === match.overlayId)
+      ?.witnesses?.find((candidate) => candidate.id === match.witness.id);
+    if (witness) showEvidence(witness.parts ?? [], witnessCenter(witness));
     await pushActiveOverlays(refs);
-    if (ctx.isDisposed() || request !== cameraRequest) return;
+    if (ctx.isDisposed() || request !== cameraRequest || holdViewForMarks()) return;
     // Without the scene or overlay shown here yet, the engine's camera command flies instead.
     const viewport = refs.viewportRef.current;
     if (viewport?.focusWitness(match.overlayId, match.witness.id, animateCamera())) {
@@ -296,6 +342,8 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     },
     focusPart: (query) => {
       cancelPendingFocus();
+      useInkViewerStore.getState().setOpen(true);
+      if (holdViewForMarks()) return;
       const outcome = showPartInStage(
         query,
         refs.viewportRef.current,
@@ -303,9 +351,18 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
         {
           reveal: () => useInkViewerStore.getState().setOpen(true),
           select: (part) => {
-            useInkViewerStore.getState().setSelectedPart({ part, instance: null });
-            ctx.postSelection(part);
+            const viewport = refs.viewportRef.current;
+            const store = useInkViewerStore.getState();
+            if (viewport) store.reveal(viewport.player.matchParts(part));
             ctx.pointAt?.(part);
+            // Showing the very instance just picked keeps the pick, not every part of its name.
+            const picked = store.selectedParts.length === 1 ? store.selectedPart : null;
+            if (picked?.part === part && picked.instance != null) {
+              viewport?.selectInstances([picked.instance]);
+              return;
+            }
+            store.setSelectedPart({ part, instance: null });
+            ctx.postSelection(part);
           },
         },
       );
@@ -321,6 +378,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       const request = ++cameraRequest;
       const store = useInkViewerStore.getState();
       store.setOpen(true);
+      if (holdViewForMarks()) return;
       if (check.id?.startsWith("require:")) {
         pendingVerifyCheck = null;
         if (
@@ -433,6 +491,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       pendingVerifyCheck = null;
       const store = useInkViewerStore.getState();
       store.setOpen(true);
+      if (holdViewForMarks()) return;
       if (requirement.witnessT !== undefined) {
         if (
           requirement.witnessT !== null &&
@@ -454,6 +513,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       if (!viewport) return;
       if (requirement.witness) {
         ctx.pointAt?.(null);
+        showEvidence(requirement.atWitnessParts, requirement.witness);
         const pose = witnessCameraPose(
           requirement.witness,
           readViewportCameraPose(viewport),
@@ -480,7 +540,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
         selectLoaded(null);
         const viewport = refs.viewportRef.current;
         viewport?.clearSimOverlays();
-        if (viewport) clearFlowVisuals(refs, viewport);
+        setFlowLayer(refs, null);
         refs.pushedOverlayKeyRef.current = null;
       } else if (choice.kind === "overlay") {
         selectLoaded(choice.id);
@@ -559,8 +619,13 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
         ...hit,
         point: assembledPoint(hit.point, explodeOffsetOf(viewport, hit.instance)),
       };
-      const selectedParts = selectHit(state.selectedParts, assembled, extend);
+      const before = extend
+        ? exactParts(viewport.player, state.selectedParts)
+        : state.selectedParts;
+      const selectedParts = selectHit(before, assembled, extend);
       const selectedPart = selectedParts.at(-1) ?? null;
+      // Empty space is the plain model: no part selected, none open in Parts.
+      if (!hit && state.inspected) closePartDetail();
       if (!selectedPart) {
         state.actions.clearSelection();
         return;
@@ -654,7 +719,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
         selectedParts.length > 1 &&
         viewport.player.focusInstances(selectedIndices(viewport.player, selectedParts), animate);
       if (!framedGroup && (!part || !viewport.focusPart(part, animate)))
-        viewport.resetHome(animate);
+        viewport.focusPart("", animate);
       ctx.syncCamera(true);
     },
     dismissSceneNotes: missingPartNote.dismiss,

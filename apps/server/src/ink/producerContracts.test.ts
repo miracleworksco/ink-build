@@ -108,7 +108,7 @@ const UNIFIED_BUILTINS_SECTION = [
   "  bench       The user's Shop Profile (~/.ink/profiles/<id>.md).",
   "  buy         4-rung external vendor procurement & quoting.",
   "  drawing     Engineering drawing of an .ink part or assembly.",
-  "  step        STEP interop (pure-Rust SolidCore, optional --backend occt).",
+  "  step        STEP interop (SolidCore): verify, inspect, import, export.",
 ].join("\n");
 
 const PLUGINS_HELP_SECTION = [

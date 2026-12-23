@@ -105,7 +105,7 @@ export function readDirNames(dir: string): string[] {
   }
 }
 
-// ── Project models (mirrors ink-app-core `catalog.rs`) ──────────────────────────────────────
+// ── Project models (mirrors ink-engine `catalog.rs`) ────────────────────────────────────────
 
 /** Keep aliases for display, but only read and deduplicate their checked targets. */
 interface ProjectEntry {
@@ -124,14 +124,21 @@ function projectText(root: string, path: string): string | null {
 }
 
 function readmeTitle(dir: string, root = dir): string | null {
-  const first = projectText(root, NodePath.join(dir, "README.md"))?.split(/\r?\n/, 1)[0] ?? "";
+  return titleFromReadme(projectText(root, NodePath.join(dir, "README.md")) ?? "");
+}
+
+export function titleFromReadme(markdown: string): string | null {
+  const first = markdown.split(/\r?\n/, 1)[0] ?? "";
   const title = first.startsWith("# ") ? first.slice(2).trim() : "";
   return title.length > 0 ? title : null;
 }
 
+/** The name a copied folder was copied from: `gantry-2` holds `gantry.ink`. */
+const copiedFrom = (folder: string) => folder.replace(/-\d+$/, "");
+
 /** `demo.ink`, `<folder>.ink`, `main.ink`, then a file named after any `-` part of the folder. */
 function folderEntryFile(dir: string, folder: string, root = dir): ProjectEntry | null {
-  const names = ["demo", folder, "main", ...folder.split("-")];
+  const names = ["demo", folder, copiedFrom(folder), "main", ...folder.split("-")];
   for (const name of names) {
     if (!name) continue;
     const file = projectFile(root, NodePath.join(dir, `${name}.ink`));
@@ -143,7 +150,11 @@ function folderEntryFile(dir: string, folder: string, root = dir): ProjectEntry 
 function isPrimaryStem(stem: string, folder: string | null): boolean {
   if (stem === "demo" || stem === "main" || stem === "robot" || stem === "assembly") return true;
   if (!folder) return false;
-  return stem === folder || folder.split("-").some((part) => part.length > 0 && part === stem);
+  return (
+    stem === copiedFrom(folder) ||
+    stem === folder ||
+    folder.split("-").some((part) => part.length > 0 && part === stem)
+  );
 }
 
 function fileLooksLikeAssembly(file: string): boolean {
@@ -222,10 +233,16 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
   for (const file of topFiles) {
     for (const name of siblingInkImports(file.target, topNames)) importedSiblings.add(name);
   }
-  const visibleTopFiles = topFiles.filter(
+  let visibleTopFiles = topFiles.filter(
     (file) =>
       !importedSiblings.has(NodePath.basename(file.path)) && fileHasRenderableGeometry(file.target),
   );
+  // Studies of a design import it (its access, its assembly order): with no other main model, the
+  // file named after the project is the one, not the first study.
+  if (!visibleTopFiles.some((file) => isPrimaryStem(stem(file), projectFolder))) {
+    const own = topFiles.find((file) => projectFolder && stem(file) === copiedFrom(projectFolder));
+    if (own) visibleTopFiles = [own, ...visibleTopFiles];
+  }
 
   const seen = new Set<string>();
   const models: InkModelEntry[] = [];
@@ -426,7 +443,7 @@ export function describeFromReadme(markdown: string): string | null {
   return truncateAtWord(line, MAX_DESCRIPTION_CHARS);
 }
 
-function prettifySlug(slug: string): string {
+export function prettifySlug(slug: string): string {
   return capitalize(slug.replace(/[-_]+/g, " ").trim());
 }
 

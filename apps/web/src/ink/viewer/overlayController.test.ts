@@ -389,7 +389,7 @@ describe("turning overlays off", () => {
     expect(viewport.setSimOverlays).toHaveBeenLastCalledWith([
       expect.objectContaining({ id: STRESS.id }),
     ]);
-    expect(refs.flowVisualActiveRef.current).toBe(false);
+    expect(refs.flowLayerRef.current).toBeNull();
 
     useInkViewerStore.setState({ overlaySelection: null });
     await pushActiveOverlays(refs);

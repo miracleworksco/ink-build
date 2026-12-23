@@ -762,6 +762,18 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     );
   });
 
+  it.effect("never leaves a missing Git for Windows to find in the folder it starts in", () =>
+    Effect.gen(function* () {
+      const { command } = yield* resolveSpawnCommand("git", ["init"], {
+        env: { PATH: "", PATHEXT: ".EXE", SystemRoot: "C:\\Windows" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+      );
+      expect(command).toBe("C:\\Windows\\System32\\git.exe");
+    }),
+  );
+
   it.effect("does not fall back to a shell for unresolved Windows commands", () =>
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand("missing & calc", ["unsafe & value"], {

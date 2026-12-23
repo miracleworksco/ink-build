@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { INK_INSET_FOCUS_RING } from "../inkFocus";
 import { InkPrinterArt } from "./InkPrinterArt";
-import { busyStates, type Printer } from "./useInkPrinters";
+import { busyStates, isKlipper, isPrusa, type Printer } from "./useInkPrinters";
 
 const tones: Record<string, string> = {
   running: "bg-info",
@@ -11,8 +11,25 @@ const tones: Record<string, string> = {
   idle: "bg-success-foreground",
   finish: "bg-success-foreground",
   pause: "bg-warning-foreground",
+  attention: "bg-warning-foreground",
   failed: "bg-destructive",
 };
+
+/**
+ * Why a printer that looks ready must not start a print yet, and what to do about it. The server
+ * refuses for the same reasons. `levels` is the leveling command the file to start runs itself.
+ */
+export function useStartHold(p: Printer | undefined, levels?: string): string | undefined {
+  const gt = useGT();
+  if (p?.state !== "idle" && p?.state !== "finish") return undefined;
+  if (p.stillPaused)
+    return gt`Klipper is still paused from an earlier print. Run CLEAR_PAUSE in Mainsail or Fluidd.`;
+  if (p.needsLevel && p.needsLevel !== levels)
+    return gt`Level the gantry before printing: run G28, then ${{ command: p.needsLevel }}, in Mainsail or Fluidd.`;
+  if (p.levelUnknown)
+    return gt`Klipper doesn’t report whether the gantry is level. Check ${{ section: `[${p.levelUnknown}]` }} is set up in printer.cfg.`;
+  return p.hold;
+}
 
 /** A colored dot and the plain word for what the printer is doing. */
 export function Status({
@@ -27,7 +44,11 @@ export function Status({
   const gt = useGT();
   const label =
     p.state === "offline" && p.problem === "access"
-      ? gt`Access code rejected`
+      ? isKlipper(p.model)
+        ? gt`API key rejected`
+        : isPrusa(p.model)
+          ? gt`Password rejected`
+          : gt`Access code rejected`
       : ((
           {
             running: gt`Printing`,
@@ -35,6 +56,7 @@ export function Status({
             idle: gt`Ready`,
             finish: gt`Finished`,
             pause: gt`Paused`,
+            attention: gt`Needs attention`,
             failed: gt`Failed`,
             offline: gt`Offline`,
             connecting: gt`Connecting…`,

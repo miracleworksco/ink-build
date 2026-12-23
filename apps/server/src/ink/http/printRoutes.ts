@@ -42,6 +42,7 @@ const machines = new Set([
   "prusa",
   "coreone",
   "mk4s",
+  "mini",
 ]);
 const commands = new Set(["upload", "start", "pause", "resume", "cancel"]);
 const validPrinter = (id: unknown): id is string =>
@@ -73,9 +74,10 @@ function connect(socketPath: string, action: string, signal: AbortSignal, args?:
       resolve,
     );
     req.on("error", reject);
-    req.setTimeout(action === "slice" ? 330000 : 30000, () =>
-      req.destroy(Error("Print service timeout")),
-    );
+    // A printer's Wi-Fi can take many minutes to receive a large file; the service itself gives up
+    // on one that stalls.
+    const patience = action === "upload" ? 1_800_000 : action === "slice" ? 330_000 : 30_000;
+    req.setTimeout(patience, () => req.destroy(Error("Print service timeout")));
     req.end(data);
   });
 }

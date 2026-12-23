@@ -3,7 +3,7 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
-import { FolderOpenIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { FolderOpenIcon, LayoutGridIcon, LinkIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
@@ -46,6 +46,7 @@ import {
   ThumbnailFrame,
 } from "./InkHomeCards";
 import { NewProjectDialog, type NewProjectSource } from "./InkHomeProjectDialogs";
+import { askToOpenInkProject } from "./share/inkOpenProject";
 import { ProjectFolderBar, projectFolderProps, useProjectFolders } from "./InkProjectFolders";
 import { projectKeyOf } from "./useActiveInkProject";
 import {
@@ -517,6 +518,10 @@ export function InkProjectsHome() {
                 >
                   <FolderOpenIcon />
                   <T>Open folder…</T>
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => askToOpenInkProject("paste")}>
+                  <LinkIcon />
+                  <T>Open link…</T>
                 </Button>
                 <Button size="sm" onClick={() => setNewProject({ kind: "blank" })}>
                   <PlusIcon />

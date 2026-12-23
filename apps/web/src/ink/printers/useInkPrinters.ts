@@ -3,7 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { inkFetch } from "../inkApi";
 
-export const models = [
+const models = [
   "X1C",
   "X1",
   "X1E",
@@ -18,6 +18,14 @@ export const models = [
   "H3C",
   "X2D",
 ] as const;
+const prusaModels = ["Prusa MINI", "Prusa MK4S", "Prusa CORE One"] as const;
+/** Klipper printers, reached through Moonraker. Ink Build slices only for the Vorons. */
+const klipperModels = ["Voron Trident 300", "Voron 2.4 350", "Klipper"] as const;
+export const printerModels = [...models, ...prusaModels, ...klipperModels] as const;
+/** Whether a model connects over PrusaLink. */
+export const isPrusa = (model: string) => prusaModels.some((m) => m === model);
+/** Whether a model connects over Moonraker. */
+export const isKlipper = (model: string) => klipperModels.some((m) => m === model);
 /** A loaded spool, as the server reports it. */
 export interface Spool {
   /** As the printer's screen names it: A1–D4, HT-A, Ext. */
@@ -33,12 +41,14 @@ export interface Spool {
 }
 export interface Printer {
   id: string;
-  model: (typeof models)[number];
+  model: (typeof printerModels)[number];
   name: string;
-  /** Bambu's own state, or `connecting` before a new connection has heard from the printer. */
+  /** Bambu's words for the state, `attention` for one waiting at its screen, or `connecting` before a new connection has heard from the printer. */
   state: string;
   /** Why an offline printer cannot be reached, where Ink Build can tell. */
-  problem?: "access" | "unreachable";
+  problem?: "access" | "certificate" | "unreachable";
+  /** Why the printer bridge will start nothing, though the printer looks ready. */
+  hold?: string;
   job?: string;
   jobToken?: string;
   preview?: string;
@@ -52,6 +62,16 @@ export interface Printer {
   bed_target_temper?: number;
   /** Only from machines with a chamber sensor. */
   chamber_temper?: number;
+  /** Klipper itself is down, rather than a print having failed. */
+  klipper?: "down";
+  /** The command that levels a Klipper gantry which has lost its level. */
+  needsLevel?: string;
+  /** The config section of a Klipper gantry that does not say whether it is level. */
+  levelUnknown?: string;
+  /** Klipper is still paused, whatever its print state says. */
+  stillPaused?: boolean;
+  /** Minutes since the print began, where the printer says. */
+  elapsed_time?: number;
   /** Both nozzles of a dual-nozzle machine; 1 is the left, 0 the right. */
   nozzles?: Array<{ id: number; temp: number; target: number }>;
   spools?: Spool[];
@@ -67,6 +87,8 @@ export interface Printer {
     minutes: number | null;
     grams: number | null;
     preview?: string;
+    /** The command the file levels the gantry with before it moves. */
+    levels?: string;
   };
 }
 export type Host = EnvironmentId | null;
@@ -79,7 +101,7 @@ export interface RequestError extends Error {
   detail?: string;
 }
 /** Printing, paused or about to start: a job owns the machine. */
-export const busyStates = ["running", "pause", "prepare"];
+export const busyStates = ["running", "pause", "attention", "prepare"];
 /**
  * Asks in the app's own dialog (title, then detail on the next line), or the browser's where no
  * dialog host is mounted. Physical actions always go through here first.
@@ -116,6 +138,8 @@ export async function request(
 export interface Fleet {
   printers: Printer[];
   importable: boolean;
+  /** Why this machine can reach no printer at all. */
+  notice?: string;
   ink: boolean;
   studio: boolean;
 }

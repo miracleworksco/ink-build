@@ -25,7 +25,13 @@ import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { enqueueInkHomeSwitch, inkApiTarget, inkJsonRequest, type InkApiTarget } from "./inkApi";
+import {
+  enqueueInkHomeSwitch,
+  getInkCloudHeaders,
+  inkApiTarget,
+  inkJsonRequest,
+  type InkApiTarget,
+} from "./inkApi";
 import { useInkRequestHost as useInkHomeRequestHost } from "./useInkRequestHost";
 import { isRecord } from "./inkUtil";
 import { resolveBotActivity, resolveBotRoster } from "./botRoster.logic";
@@ -177,8 +183,12 @@ async function requestJson(
   body?: Record<string, unknown>,
   target?: InkApiTarget | null,
   signal?: AbortSignal,
+  headers?: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const response = await inkJsonRequest(url, body, target, signal ? { signal } : {});
+  const response = await inkJsonRequest(url, body, target, {
+    ...(signal ? { signal } : {}),
+    ...(headers ? { headers } : {}),
+  });
   if (response.ok) return response.body ?? {};
   throw Object.assign(
     new Error(
@@ -506,11 +516,10 @@ async function createHomeProject<T>(
     ...body
   }: {
     readonly requestHost: EnvironmentId | null;
-    readonly name: string;
-    readonly parentDir?: string;
-  },
+  } & Record<string, unknown>,
+  headers?: Record<string, string>,
 ): Promise<T> {
-  const result = await requestJson(url, body, inkApiTarget(requestHost));
+  const result = await requestJson(url, body, inkApiTarget(requestHost), undefined, headers);
   void refreshDiscoveredProjects(undefined, null, requestHost);
   return result as unknown as T;
 }
@@ -537,6 +546,23 @@ export async function copyExampleToProject(input: {
     primaryModelPath: string;
   }>("/api/ink/home/copy-example", input);
   return { path, title: name, model: primaryModelPath };
+}
+
+/** `POST /api/ink/home/open-published`: downloads a published release into a new folder. */
+export async function downloadPublishedProject(input: {
+  readonly owner: string;
+  readonly project: string;
+  readonly release: number | null;
+  readonly origin: string | null;
+  readonly requestHost: EnvironmentId | null;
+}): Promise<InkFolderRequest & { readonly underGit: boolean }> {
+  const { path, name, primaryModelPath, underGit } = await createHomeProject<{
+    path: string;
+    name: string;
+    primaryModelPath: string;
+    underGit: boolean;
+  }>("/api/ink/home/open-published", input, await getInkCloudHeaders());
+  return { path, title: name, model: primaryModelPath, underGit };
 }
 
 /** `POST /api/ink/home/reveal`: reveals a project folder in the OS file manager. */

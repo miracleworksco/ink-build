@@ -109,6 +109,16 @@ describe("listProjectModels", () => {
     ]);
   });
 
+  it("opens a copy on the model it is named after, not on a study that imports it", () => {
+    const proj = NodePath.join(makeTempDir(), "gantry-3");
+    write(proj, "access.ink", '(import "gantry.ink" as g)\n(assembly access)');
+    write(proj, "gantry.ink", "(assembly gantry)");
+    const listed = () => listProjectModels(proj).map((model) => NodePath.basename(model.path));
+    expect(listed()).toEqual(["gantry.ink", "access.ink"]);
+    write(proj, "demo.ink", '(import "gantry.ink" as g)\n(assembly demo)');
+    expect(listed()).toEqual(["demo.ink", "access.ink"]);
+  });
+
   it("ignores reference/ and tdp/ folders so blueprint-scan assemblies don't leak into the model picker", () => {
     const proj = makeTempDir();
     write(proj, "demo.ink", "(assembly a)");
@@ -637,7 +647,7 @@ describe("starter examples", () => {
       write(
         assemblies,
         "corexy/demo.ink",
-        '(import "../../parts/extrusion/HFS5-2020-300.ink" as beam)\n(import "common.ink")\n',
+        '(import "../../parts/extrusion/HFS5-2020-300.ink" as beam)\n(def d (read-json "../../parts/extrusion/HFS5.json"))\n(import "common.ink")\n',
       );
       write(assemblies, "corexy/sweeps/test.ink", '(import "../common.ink")\n');
       write(
@@ -664,7 +674,7 @@ describe("starter examples", () => {
       expect(corexy.status).toBe(200);
       const corexyPath = (corexy.body as { path: string }).path;
       expect(NodeFS.readFileSync(NodePath.join(corexyPath, "demo.ink"), "utf8")).toBe(
-        '(import "parts/extrusion/HFS5-2020-300.ink" as beam)\n(import "common.ink")\n',
+        '(import "parts/extrusion/HFS5-2020-300.ink" as beam)\n(def d (read-json "parts/extrusion/HFS5.json"))\n(import "common.ink")\n',
       );
       expect(NodeFS.readFileSync(NodePath.join(corexyPath, "sweeps", "test.ink"), "utf8")).toBe(
         '(import "../common.ink")\n',

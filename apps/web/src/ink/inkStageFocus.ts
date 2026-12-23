@@ -1,4 +1,5 @@
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
+import type { InkSelectionSummary } from "./viewer/types";
 
 export function animateCamera(): boolean {
   return (
@@ -26,6 +27,36 @@ export function focusQueryCandidates(query: string): readonly string[] {
     }
   }
   return candidates;
+}
+
+type PartLookup = Pick<ViewportHandle["player"], "getInstancePaths" | "matchParts">;
+
+/** What `query` names on the scene on screen: the lookup that found it, and its instances. */
+export function resolvePart(player: PartLookup, query: string) {
+  for (const candidate of focusQueryCandidates(query)) {
+    if (candidate === "*") continue;
+    const instances = player.matchParts(candidate);
+    if (instances.length) return { candidate, instances };
+  }
+  return null;
+}
+
+/** Each name's instances on screen, through the same lookups Show in 3D uses. */
+export function resolveParts(player: PartLookup, queries: readonly string[]) {
+  const paths = player.getInstancePaths();
+  const found: (InkSelectionSummary & { readonly instance: number })[] = [];
+  const unmatched: string[] = [];
+  const seen = new Set<number>();
+  for (const query of queries) {
+    const matches = resolvePart(player, query)?.instances ?? [];
+    if (!matches.length) unmatched.push(query);
+    for (const index of matches) {
+      if (seen.has(index) || paths[index] === undefined) continue;
+      seen.add(index);
+      found.push({ part: paths[index], instance: index, point: null });
+    }
+  }
+  return { found, unmatched };
 }
 
 /** `shown`: framed and selected. `missing`: the scene on screen has no geometry for it. */

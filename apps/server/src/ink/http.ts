@@ -23,6 +23,7 @@ import { makeOverlayExportHandlers, makeOverlayExportRoutes } from "./http/overl
 import { collectStartupThumbnailModels, makeProjectRoutes } from "./http/projects.ts";
 import { makeProjectScopedDispatcher } from "./http/projectScope.ts";
 import { makeProjectFolderRoutes } from "./http/projectFolders.ts";
+import { makePublishHandlers, makePublishRoutes } from "./http/publishRoutes.ts";
 import { makeReferenceRoutes } from "./http/referenceRoutes.ts";
 import { makeShareHandlers, makeShareRoutes } from "./http/shareRoutes.ts";
 import { makeVendorCredentialRoutes } from "./http/vendorCredentials.ts";
@@ -154,6 +155,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
       const engineHandlers = makeEngineHandlers(deps);
       const overlayExportHandlers = makeOverlayExportHandlers(deps);
       const shareHandlers = makeShareHandlers(deps, options.share);
+      const publishHandlers = makePublishHandlers(deps, options.publish);
 
       return Layer.mergeAll(
         printers.layer,
@@ -167,6 +169,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
             overlayExportHandlers,
             print.handle,
             shareHandlers,
+            publishHandlers,
           ),
         ),
         makeProjectRoutes(deps),
@@ -176,6 +179,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         makeOverlayExportRoutes(deps, overlayExportHandlers),
         makeCloudRoutes(deps, options.cloud),
         makeShareRoutes(deps, shareHandlers),
+        makePublishRoutes(deps, publishHandlers),
         makeVendorCredentialRoutes(deps, vendorSecrets),
       );
     }),

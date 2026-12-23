@@ -91,18 +91,22 @@ export declare function formulaScratch(alloc: number, maxBind: number, lut: {
 };
 /**
  * What a pixel's `gbuf` and `veil` entries (read back together) say was hit: the nearest instance
- * and its distance, the solid's or the veil's nearer; null where the pixel is unfinished.
+ * and its distance, the solid's or the veil's nearer; null where the pixel is unfinished. A part
+ * faded to a ghost (`ghosted`) is seen through to the solid behind it, and hit only before none; one
+ * whose own material is clear is hit as any other.
  */
-export declare function readHit(raw: ArrayBuffer): {
+export declare function readHit(raw: ArrayBuffer, ghosted: Ghosted): {
     inst: number;
     t: number;
 } | null;
+/** Whether an instance is shown as a ghost by an override. */
+export type Ghosted = (inst: number) => boolean;
 /**
  * Rows of `w` pixels read back as each row's `gbuf` entries then its `veil` entries: per row, the
  * runs of columns `[first, last]` that pick `instance` and the first and last known hits on any
  * part. An unfinished pixel ends a run and marks the row incomplete.
  */
-export declare function rowRuns(raw: ArrayBuffer, w: number, rows: number, instance: number): Array<{
+export declare function rowRuns(raw: ArrayBuffer, w: number, rows: number, instance: number, ghosted: Ghosted): Array<{
     runs: Array<[number, number]>;
     scene: [number, number] | null;
     complete: boolean;

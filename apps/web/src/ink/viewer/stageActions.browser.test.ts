@@ -5,6 +5,7 @@ import { toastManager } from "../../components/ui/toast";
 import type { InkRequirementItem } from "../inkEvidence.logic";
 import type { InkCheckSummary } from "../InkModelCard";
 import type { InkOverlaySummary } from "../inkOverlays.logic";
+import { useInkSectionCutStore } from "../inkSectionCut";
 import type { WitnessOverlay } from "../vendor/ink-viewport.js";
 import { createInkStageActions, type PendingOverlayJob } from "./stageActions";
 import type { InkSseEventPayload } from "./types";
@@ -54,6 +55,7 @@ function stage({ knows, loaded = false }: { knows?: readonly string[]; loaded?: 
     player: {
       getCameraState: () => ({ eye: [0, 0, 100], center: [0, 0, 0] }),
       getInstancePaths: () => ["root/post", "other/tip", "root/tip"],
+      matchParts: (query: string) => (knows?.includes(query) ? [0] : []),
       focusInstances: vi.fn(() => true),
     },
   };
@@ -332,11 +334,13 @@ describe("stage actions: Show in 3D and framing", () => {
 
     useInkViewerStore.setState({ selectedPart: { part: "root/gone", instance: null } });
     actions.frameSelection();
-    expect(viewport.resetHome).toHaveBeenCalledWith(true);
+    // Fitting the model keeps the angle the person turned it to; only Home gives that up.
+    expect(viewport.focusPart).toHaveBeenLastCalledWith("", true);
+    expect(viewport.resetHome).not.toHaveBeenCalled();
 
     useInkViewerStore.setState({ selectedPart: null });
     actions.resetView();
-    expect(viewport.resetHome).toHaveBeenCalledTimes(2);
+    expect(viewport.resetHome).toHaveBeenCalledOnce();
     expect(syncCamera.mock.calls).toEqual([[true], [true], [true]]);
   });
 
@@ -391,6 +395,56 @@ describe("stage actions: Show in 3D and framing", () => {
     ).toBe(false);
     expect(actions.consumeWitnessEcho(echo)).toBe(true);
     expect(actions.consumeWitnessEcho(echo)).toBe(false);
+  });
+});
+
+describe("stage actions: showing a check", () => {
+  it("assembles, reveals and uncuts the model around the spot it flies to", async () => {
+    using _server = stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("{}"))),
+    );
+    const { actions, viewport } = stage({ knows: ["root/arm", "root/bolt"] });
+    const initial = useInkViewerStore.getState();
+    const cut = useInkSectionCutStore.getState();
+    const box = [
+      [-10, -10, -10],
+      [10, 10, 10],
+    ] as const;
+    const overlays = [VERIFY];
+    try {
+      useInkViewerStore.setState({
+        engineState: { overlays },
+        overlaySelection: VERIFY.id,
+        hidden: [0, 2],
+        selectedParts: [{ part: "other/tip", instance: 1 }],
+        isolated: true,
+      });
+      initial.setExplode(0.5);
+      // Keeps z above 5, so the witness at the origin is cut away.
+      cut.toggle();
+      cut.place(box, null);
+      useInkSectionCutStore.setState({ axis: 2, position: 5, flipped: false });
+      actions.focusWitness(VERIFY.id, "wall-arm");
+      await vi.waitFor(() => expect(viewport.focusWitness).toHaveBeenCalledOnce());
+      expect(useInkViewerStore.getState()).toMatchObject({
+        explodeOpen: false,
+        hidden: [2],
+        isolated: false,
+      });
+      expect(useInkSectionCutStore.getState().active).toBe(false);
+
+      // A cut that shows the spot stays.
+      cut.toggle();
+      useInkSectionCutStore.setState({ axis: 2, position: -5, flipped: false });
+      actions.focusWitness(VERIFY.id, "wall-arm");
+      await vi.waitFor(() => expect(viewport.focusWitness).toHaveBeenCalledTimes(2));
+      expect(useInkSectionCutStore.getState().active).toBe(true);
+    } finally {
+      cut.close();
+      cut.setAxis(1);
+      useInkViewerStore.setState(initial, true);
+    }
   });
 });
 

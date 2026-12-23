@@ -9,7 +9,9 @@ import { cn } from "../lib/utils";
 import { INK_UI_FEATURES } from "./features";
 import { inkApiTarget } from "./inkApi";
 import { InkMarkupCanvas, InkMarkupControls, useInkMarkupStore } from "./InkMarkupOverlay";
-import { InkSelectionPill, useToolLane } from "./InkSelectionPill";
+import { holdViewForMarks } from "./inkMarkupCapture";
+import { marksHoldView } from "./inkMarkupStore";
+import { useToolLane } from "./InkSelectionPill";
 import { InkMeasureOverlay, InkMeasureReadout, useInkPicking } from "./InkMeasureOverlay";
 import { InkModelLoadingBar } from "./InkModelLoadingBar";
 import { normalizeBuildProgress } from "./inkModelLoading.logic";
@@ -28,13 +30,12 @@ import { InkViewCube } from "./InkViewCube";
 import { useActiveInkProject } from "./useActiveInkProject";
 import { stageBackdropColor } from "./workshopBotArt";
 import { InkPartPointer, useStageBot, type StageBot } from "./viewer/InkPartPointer";
-import { focusQueryCandidates } from "./inkStageFocus";
+import { resolvePart } from "./inkStageFocus";
 import {
   engineBundleKey,
   readViewportCameraPose,
   type CameraPosePayload,
   type InkStageRefs,
-  type PartOverrideRecord,
 } from "./viewer/types";
 import { playerFrame } from "./viewer/viewportPlayer";
 import { cameraPoseMoved } from "./inkMarkup.logic";
@@ -42,6 +43,7 @@ import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkStageRecoveryBanner } from "./viewer/InkStageRecoveryBanner";
 import { engineModelName } from "./viewer/stageActions";
 import { INK_STAGE_X, useInkStageFraming } from "./viewer/stageFrame";
+import { InkModeHud } from "./viewer/InkModeHud";
 import {
   syncPartOverrides,
   useInkAvailableStudiesSync,
@@ -169,6 +171,7 @@ function scheduleHome(refs: InkStageRefs, trip: PartTrip) {
   trip.timer = window.setTimeout(() => {
     if (partTrips.get(refs) !== trip) return;
     partTrips.delete(refs);
+    if (marksHoldView()) return;
     const shown = refs.viewportRef.current;
     const now = readViewportCameraPose(shown);
     if (!shown || !now || refs.loadedBundleKeyRef.current === null) return;
@@ -186,9 +189,14 @@ export function usePartInspection(
   bundle: string | null,
   sceneRevision: number,
 ) {
+  // Marks belong to the view they were drawn on, so a part opened over them waits until they are
+  // attached or cleared. One already showing when the first mark lands stays.
+  const held = useInkMarkupStore(marksHoldView);
+  const nothingShown = useInkViewerStore((state) => state.inspected === null);
+  const waiting = held && nothingShown;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the Parts panel to the current imperative viewport for this scene only
   useLayoutEffect(() => {
-    const inspectPart: InspectPart = (query, focus) => {
+    const inspectPart: InspectPart = (query, name, focus) => {
       // A trip home still pending waits for what this inspection finds.
       const before = partTrips.get(refs);
       if (before) window.clearTimeout(before.timer);
@@ -198,26 +206,18 @@ export function usePartInspection(
       const viewport = refs.viewportRef.current;
       // A rebuild downloading, or a cover over the stage, keeps the trip for the bundle to come.
       if (!viewport || !bundle || refs.loadedBundleKeyRef.current !== bundle) return resumeTrip;
-      const player = viewport.player;
-      let matches: number[] = [];
-      let found: string | null = null;
-      for (const candidate of focusQueryCandidates(query)) {
-        if (candidate === "*") continue;
-        matches = player.matchParts(candidate);
-        if (matches.length) {
-          found = candidate;
-          break;
-        }
-      }
+      if (holdViewForMarks()) return resumeTrip;
+      const { player } = viewport;
+      const found = resolvePart(player, query);
       // With nothing to show, a detail that was showing a part flies home.
-      if (found === null) {
+      if (!found) {
         resumeTrip();
         return;
       }
       const home = before?.home ?? readViewportCameraPose(viewport);
       const model = before?.model ?? openModelFile();
       partTrips.delete(refs);
-      focus(found);
+      focus(found.candidate);
       const away: PartTrip | null = home ? { home, model, landed: null, timer: 0 } : null;
       if (away) partTrips.set(refs, away);
       const watchLanding = () => {
@@ -227,20 +227,17 @@ export function usePartInspection(
         else away.landed = readViewportCameraPose(shown);
       };
       if (away) away.timer = window.setTimeout(watchLanding, CAMERA_SETTLE_MS);
-      // Joint poses and colors compose by full body path. Keep those bodies solid even
-      // when the BOM query matched the parent of a multi-body part.
       const paths = player.getInstancePaths();
-      const solid = matches.map((index) => [paths[index], { ghost: false }]);
-      const previous = refs.visualOverridesRef.current;
-      const inspection: PartOverrideRecord = { "*": { ghost: true }, ...Object.fromEntries(solid) };
-      refs.visualOverridesRef.current = inspection;
-      syncPartOverrides(refs);
+      const inspected = { name, paths: found.instances.flatMap((index) => paths[index] ?? []) };
+      const show = (next: typeof inspected | null) => {
+        useInkViewerStore.setState({ inspected: next });
+        syncPartOverrides(refs);
+      };
+      show(inspected);
       return () => {
         // Stepping to another placement inspects again before this fires, and keeps the trip.
         if (away && partTrips.get(refs) === away) scheduleHome(refs, away);
-        if (refs.visualOverridesRef.current !== inspection) return;
-        refs.visualOverridesRef.current = previous;
-        syncPartOverrides(refs);
+        if (useInkViewerStore.getState().inspected === inspected) show(null);
       };
     };
     useInkViewerStore.setState({ inspectPart });
@@ -251,8 +248,9 @@ export function usePartInspection(
   }, [
     refs,
     bundle,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a replacement viewport can reload the same bundle
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a replacement viewport can reload the same bundle, and a part that waited for marks shows once they go
     sceneRevision,
+    waiting,
   ]);
 }
 
@@ -403,6 +401,8 @@ function InkStageWorldActive({
         style={{ backgroundColor: stageBackdropColor(resolvedTheme) }}
       >
         <div
+          // Inert behind the chat: the canvas gives up focus, so typing reaches the message box.
+          inert={!stageActive}
           className={cn(
             "absolute inset-0 [[data-panel-animations=true]_&]:motion-safe:transition-[filter] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
             stageActive ? "pointer-events-auto blur-none" : "pointer-events-none blur-xl",
@@ -411,6 +411,9 @@ function InkStageWorldActive({
         >
           <canvas
             ref={canvasRef}
+            tabIndex={-1}
+            aria-label={gt`3D viewer`}
+            data-ink-model-canvas=""
             className={cn(
               "block h-full w-full touch-none object-cover outline-none",
               measuring && "cursor-crosshair",
@@ -512,8 +515,8 @@ function InkStageWorldActive({
         {markupOnStage ? <InkExplodeBar /> : null}
       </InkStageTopLane>
 
-      {markupOnStage && !markupActive && !measuring && !errorShown ? (
-        <InkSelectionPill
+      {markupOnStage ? (
+        <InkModeHud
           viewportRef={refs.viewportRef}
           environmentId={session.environmentId}
           threadId={threadId}

@@ -15,13 +15,13 @@ import {
   jointReadoutMinCh,
   jointSliderStep,
   jointSpeedStep,
-  mergePartOverrides,
   parseJointsResponse,
   rangeFill,
   snapJointDragValue,
   viewportSupportsTransformOverrides,
 } from "./inkJoints.logic";
 import type { PartOverride } from "../vendor/ink-viewport.js";
+import { composePartOverrides, type AgentHighlight } from "./partOverrides";
 import type { InkJointDescriptor } from "./types";
 import { selectManualJointsActive, useInkViewerStore } from "./viewerStore";
 
@@ -354,25 +354,35 @@ describe("computeJointPartOverrides", () => {
   });
 });
 
-describe("mergePartOverrides", () => {
+/** The flow, pose and agent layers over a scene of `paths`, which match a text key exactly here. */
+function compose(
+  overlay: boolean,
+  pose: ReadonlyMap<string, PartOverride>,
+  agent: AgentHighlight | null = null,
+  paths: readonly string[] = [],
+) {
+  return composePartOverrides(
+    { overlay, pose, agent, inspect: null, isolate: null, hidden: [], explode: null },
+    {
+      getInstancePaths: () => [...paths],
+      matchParts: (query) => paths.flatMap((path, i) => (path === query ? [i] : [])),
+    },
+  );
+}
+
+describe("joint poses under the other drawing layers", () => {
   it("applies color only to matching indices and preserves their flow and joint layers", () => {
     const joints = computeJointPartOverrides([LIFT], { lift: 10 });
-    const flow = { "*": { ghost: true } };
     const color = [0, 0.5, 1];
     const paths = ["carriage", "carriage/wrist", "other/carriage", "carriage"];
-    const base = mergePartOverrides(flow, joints);
-    const merged = mergePartOverrides(
-      flow,
-      joints,
-      { partColors: { carriage: color, other: color } },
-      paths,
-    );
+    const base = compose(true, joints);
+    const merged = compose(true, joints, { partColors: { carriage: color, other: color } }, paths);
     expect([...(merged?.keys() ?? [])]).toEqual(["*", "carriage", 0, 3]);
     for (const index of [0, 3]) {
       expect(merged?.get(index)).toEqual({ ...base?.get("carriage"), color });
       expectPoint(placed(merged?.get(index), [1, 2, 3]), [1, 2, 13]);
     }
-    expect(mergePartOverrides(flow, joints, {}, paths)).toEqual(base);
+    expect(compose(true, joints, {}, paths)).toEqual(base);
   });
 
   it("fades only resolved complements without removing existing colors, flow or transforms", () => {
@@ -384,28 +394,27 @@ describe("mergePartOverrides", () => {
       keepParts: ["frame"],
       partColors: { carriage: color, frame: color },
     };
-    const merged = mergePartOverrides(null, joints, state, paths);
+    const merged = compose(false, joints, state, paths);
     expect(merged?.get(0)).toEqual({ ...joints.get("carriage"), ghost: true, color });
     expect(merged?.get(1)).toEqual({ color });
     expect(merged?.get(2)).toEqual({ ghost: true });
-    const flow = { "*": { ghost: true } };
-    expect(mergePartOverrides(flow, joints, state, paths)?.get(1)).toEqual({ color, ghost: true });
-    const base = mergePartOverrides(null, joints, { partColors: state.partColors }, paths);
+    expect(compose(true, joints, state, paths)?.get(1)).toEqual({ color, ghost: true });
+    const base = compose(false, joints, { partColors: state.partColors }, paths);
     for (const keepParts of [[], ["missing"], ["car"]]) {
-      expect(mergePartOverrides(null, joints, { ...state, keepParts }, paths)).toEqual(base);
+      expect(compose(false, joints, { ...state, keepParts }, paths)).toEqual(base);
     }
-    expect(mergePartOverrides(null, joints, { ...state, ghosting: false }, paths)).toEqual(base);
+    expect(compose(false, joints, { ...state, ghosting: false }, paths)).toEqual(base);
   });
 
   it("keeps flow ghosting on joint-posed parts and drops to null when empty", () => {
     const joints = computeJointPartOverrides([LIFT], { lift: 10 });
-    const merged = mergePartOverrides({ "*": { ghost: true } }, joints);
+    const merged = compose(true, joints);
     expect([...(merged?.keys() ?? [])]).toEqual(["*", "carriage"]);
     const carriage = merged?.get("carriage");
     expect(carriage).toMatchObject({ ghost: true });
     expect(carriage?.offset).toBeUndefined();
     expectPoint(placed(carriage, [0, 0, 0]), [0, 0, 10]);
-    expect(mergePartOverrides(null, new Map())).toBeNull();
+    expect(compose(false, new Map())).toBeNull();
   });
 });
 

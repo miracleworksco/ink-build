@@ -1,4 +1,4 @@
-import { SceneState, type Framing } from '../nav';
+import { SceneState, type Framing, type V3 } from '../nav';
 import { type FrameEncoder } from '../frame';
 import { type ResolvedQualityTier } from '../quality';
 import { RendererResources } from './resources';
@@ -42,6 +42,10 @@ export declare abstract class RendererPasses extends RendererResources {
     /** Waits (under `step()`'s `inFlight` lock) till at most `keep` frames are on the GPU: false if the player changed or `idle()` is waiting. */
     protected waitFrames(keep: number): Promise<boolean>;
     protected applyFraming({ eye, yaw, pitch, center, radius }: Framing): void;
+    /** The camera zoomed by `k` about `point`, its target with it. */
+    protected zoomBy(point: V3, k: number): void;
+    /** Looks up the surface under `zoomAt` in the picture drawn (`WebGpuPlayer`). */
+    protected findZoomSurface(): void;
     /** Smooth wheel zoom and view flights, `dtSec` on: whether the camera moved. */
     protected glide(dtSec: number): boolean;
     /** The moments, tables and instances on the GPU brought up to the scene's (a time set, overrides changed). */

@@ -20,6 +20,7 @@ import { InkTopbarToolsSlot } from "./viewer/inkTopbarSlot";
 import { makeTestStage } from "./viewer/stageTestHelpers";
 import type { InkStageRefs } from "./viewer/types";
 import { shownExplodeFactor } from "./viewer/explodeState";
+import { useViewerEscape } from "./viewer/useViewerEscape";
 import { useInkExplodeController } from "./viewer/useInkExplodeController";
 import { useInkSectionCutController } from "./viewer/useInkSectionCutController";
 import { answerViewerControl } from "./viewer/viewerControls";
@@ -105,6 +106,7 @@ function Stage({ refs }: { refs: InkStageRefs }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const points = useInkViewerStore((s) => s.measurePoints);
   useInkPicking(refs, canvas, true, 1, false);
+  useViewerEscape(true);
   useInkSectionCutController({ refs, sceneKey: "scene", sceneRevision: 1 });
   useInkExplodeController({ refs, sceneKey: "scene", sceneRevision: 1 });
   return (

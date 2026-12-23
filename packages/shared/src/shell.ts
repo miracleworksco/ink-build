@@ -16,6 +16,7 @@ import type { ShellEnvironmentPatch } from "@t3tools/contracts";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
+import { windowsSystem32Path } from "./windowsSystem.ts";
 const SHELL_ENV_NAME_PATTERN = /^[A-Z0-9_]+$/;
 const WINDOWS_PATH_DELIMITER = ";";
 const POSIX_PATH_DELIMITER = ":";
@@ -1547,7 +1548,9 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);
     }
   }
-  const resolvedCommand = resolvedExecutable ?? command;
+  // Windows looks for a bare name in the folder it starts in, which may be a stranger's project.
+  const resolvedCommand =
+    resolvedExecutable ?? (command === "git" ? windowsSystem32Path(env, "git.exe") : command);
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
   // Windows cannot execute a script entry such as an npm package's bin .js; node must run it.
   if (extension === ".js" || extension === ".mjs" || extension === ".cjs") {

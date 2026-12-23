@@ -7,7 +7,15 @@ import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as zip from "yauzl";
-import { refusal, type Printer } from "./printersStore.ts";
+import { modelSlug } from "./exportFiles.ts";
+import {
+  isKlipper,
+  isPrusa,
+  klipperMachines,
+  prusaMachines,
+  refusal,
+  type Printer,
+} from "./printersStore.ts";
 import { inkTreeDetached, isRecord, parseJsonEnvelope, stopInkTree } from "./inkUtil.ts";
 import { findOnPath, resolveExecutablePath, stripSurroundingQuotes } from "./toolbelt.ts";
 
@@ -301,18 +309,37 @@ function inspectPackage(file: string, model: Printer["model"] | undefined) {
 /** The printer a slice targets: a configured printer, or only its model for a dry run. */
 export type SliceTarget = Pick<Printer, "model"> & { readonly id?: string | undefined };
 
+/** The print bridge's check of a Voron file: its highest Z in mm and the leveling it runs. */
+export type VetGcode = (
+  model: string,
+  file: string,
+) => Promise<{ readonly maxZ: number; readonly leveling: string }>;
+
 export async function slice(
   root: string,
   file: string,
   printer?: SliceTarget,
   material: unknown = "pla",
   signal?: AbortSignal,
+  vet?: VetGcode,
 ) {
   signal?.throwIfAborted();
   if (material !== "pla" && material !== "petg" && material !== "abs") throw Error();
   const input = projectInput(root, file);
   const { ink, studio, problems } = detectSlicers();
   const direct = input.toLowerCase().endsWith(".ink");
+  const prusa = printer && isPrusa(printer.model) ? prusaMachines[printer.model] : undefined;
+  const klipper = printer && isKlipper(printer.model) ? klipperMachines[printer.model] : undefined;
+  if (klipper === null)
+    throw refusal(
+      "Ink Build doesn’t know this Klipper printer’s bed, so it won’t slice for it. It slices for Voron Trident 300 and Voron 2.4 350.",
+    );
+  // Printers that take plain G-code, sliced for their own machine.
+  const gcode = prusa ?? klipper;
+  if (gcode && !direct)
+    throw refusal(
+      `Ink Build prints only .ink parts on a ${printer?.model}. Slice an .stl for it in ${prusa ? "PrusaSlicer" : "OrcaSlicer"}.`,
+    );
   const bin = direct ? ink : studio;
   if (!bin)
     throw refusal(
@@ -326,9 +353,18 @@ export async function slice(
   try {
     const packaged = !direct || printer?.model === "X2D";
     const id = NodeCrypto.randomUUID();
-    const filename = "ink-" + id + (packaged ? ".gcode.3mf" : ".gcode");
+    // A Prusa or Klipper printer shows the file's own name, so name the part there. The print
+    // bridge takes only a name that starts with a letter or digit and has no "..".
+    const part =
+      modelSlug(input, null)
+        .replace(/[.]{2,}/g, ".")
+        .replace(/^[^a-zA-Z0-9]+/, "") || "model";
+    const filename = gcode
+      ? `${part.slice(0, 40).replace(/[.]+$/, "")}-${id.slice(0, 8)}.gcode`
+      : "ink-" + id + (packaged ? ".gcode.3mf" : ".gcode");
     const output = NodePath.join(dir, filename);
-    const machine = printer?.model === "X2D" ? "x2d" : printer?.model === "A1" ? "a1" : "bambu";
+    const machine =
+      gcode ?? (printer?.model === "X2D" ? "x2d" : printer?.model === "A1" ? "a1" : "bambu");
     const profiles = process.env.INK_STUDIO_SETTINGS;
     const args = direct
       ? [
@@ -339,6 +375,8 @@ export async function slice(
           material,
           "--verify",
           "--json",
+          // As the print service sends it: straight moves only.
+          ...(gcode ? ["--no-arcs"] : []),
           packaged ? "--gcode-3mf" : "--gcode",
           output,
         ]
@@ -401,6 +439,20 @@ export async function slice(
     });
     const size = NodeFS.statSync(output).size;
     if (!size || size > 512 * 1024 * 1024) throw Error();
+    // Ink Slicer's own verdict is not enough for a Voron: an older one (INK_SLICER_BIN, PATH) may
+    // have written this. The print bridge reads the G-code as Klipper does, and again before it
+    // starts the file.
+    let vetted;
+    if (klipper && printer) {
+      if (!vet) throw refusal("Ink Build can’t check this print, so it won’t send it.");
+      try {
+        vetted = await vet(printer.model, output);
+      } catch (error) {
+        throw refusal(
+          `Ink Build won’t send this print: ${error instanceof Error ? error.message : "it could not be checked"}`,
+        );
+      }
+    }
     const info = packaged
       ? await inspectPackage(output, printer?.model)
       : { matches: false, minutes: null, grams: null };
@@ -426,8 +478,11 @@ export async function slice(
       dispose,
       md5: hash.digest("hex").toUpperCase(),
       name: NodePath.basename(input),
-      matches: Boolean(printer?.id) && info.matches,
+      // A package names its printer. Plain G-code was sliced for this one's own machine, and counts
+      // only when Ink Slicer checked it.
+      matches: Boolean(printer?.id) && (gcode ? stats.verified === true : info.matches),
       ...(info.preview ? { preview: info.preview } : {}),
+      ...(vetted ? { levels: vetted.leveling } : {}),
       stats,
     };
   } catch (error) {

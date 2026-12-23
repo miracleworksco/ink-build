@@ -8,7 +8,7 @@ import {
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -27,6 +27,9 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
+import { useViewerEscape } from "~/ink/viewer/useViewerEscape";
+import { setInkMeasuring } from "~/ink/viewer/viewerModes";
+import { useInkViewerStore } from "~/ink/viewer/viewerStore";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
 
@@ -718,4 +721,65 @@ it("does not type an IME processing key into the composer before composition sta
   document.body.dispatchEvent(key);
   expect(key.defaultPrevented).toBe(false);
   expect(composerKeys).toEqual([]);
+});
+
+function OpenViewer() {
+  useViewerEscape(true);
+  return <button type="button">3D model</button>;
+}
+
+it("never stops the agent from the open 3D viewer, wherever focus is or whatever is open", async () => {
+  const stops: string[] = [];
+  const chat = (layer?: ReactNode) => (
+    <>
+      {layer}
+      <Chat composerKeys={[]} stops={stops} />
+      <OpenViewer />
+      <textarea aria-label="Message" />
+    </>
+  );
+  const { open, setOpen } = useInkViewerStore.getState();
+  try {
+    setOpen(true);
+    await using screen = await render(chat());
+    const message = screen.getByRole("textbox", { name: "Message" });
+    const focuses = [
+      () => (document.activeElement as HTMLElement | null)?.blur(),
+      () => (screen.getByRole("button", { name: "3D model" }).element() as HTMLElement).focus(),
+      () => (message.element() as HTMLElement).focus(),
+    ];
+    for (const focus of focuses) {
+      focus();
+      await userEvent.keyboard("{Escape}{Escape}{Escape}");
+    }
+    // A layer the chat does not know, such as a page's file request in the browser panel, must not
+    // leave Escape to neither of them.
+    for (const layer of [
+      <div key="files" role="dialog" aria-label="Choose files for the page" />,
+      <div key="menu" role="menu" />,
+      <div key="alert" role="alertdialog" />,
+      <div key="popup" data-slot="popover-popup" data-open="" />,
+    ]) {
+      await screen.rerender(chat(layer));
+      for (const focus of focuses) {
+        focus();
+        await userEvent.keyboard("{Escape}");
+      }
+      expect(stops, String(layer.key)).toEqual([]);
+    }
+    // A request that never uses Escape does not keep it from the model either.
+    await screen.rerender(chat(<div role="dialog" aria-label="Choose files for the page" />));
+    setInkMeasuring(true);
+    await userEvent.keyboard("{Escape}");
+    expect(useInkViewerStore.getState().measuring).toBe(false);
+    await screen.rerender(chat());
+    expect(stops).toEqual([]);
+    expect(useInkViewerStore.getState().open).toBe(true);
+    // Back in the chat, Escape is the agent's stop again.
+    setOpen(false);
+    await userEvent.keyboard("{Escape}");
+    expect(stops).toEqual(["main"]);
+  } finally {
+    setOpen(open);
+  }
 });

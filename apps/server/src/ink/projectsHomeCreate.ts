@@ -3,12 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { gitCommand } from "./gitCommand.ts";
 import {
   bridgeFailure,
   canonicalizePath,
@@ -20,6 +22,7 @@ import {
   parseJsonEnvelope,
   type BridgeAnswer,
 } from "./inkUtil.ts";
+import { releaseFilesProblem, writeProjectOrigin, type ProjectOrigin } from "./publishedFiles.ts";
 import { isInkFile, readDirNames, readText, type StarterExample } from "./projectsHome.ts";
 
 /**
@@ -46,6 +49,7 @@ const DEFAULT_PROJECT_GITIGNORE = [
   "prints/",
   "sweeps/",
   "cache/",
+  ".ink/origin.json",
   "tmp/",
   ".DS_Store",
   "Thumbs.db",
@@ -59,6 +63,10 @@ interface GitOptions {
   readonly gitTimeoutMs?: number;
   /** For tests: the `xcode-select` the macOS developer-tools check runs. */
   readonly xcodeSelectBin?: string;
+  /** The first commit's message. */
+  readonly message?: string;
+  /** Commits every file there, even one the project's own `.gitignore` names. */
+  readonly everyFile?: boolean;
 }
 
 interface ProjectCreationOptions extends GitOptions {
@@ -131,15 +139,8 @@ function writeDefaultGitignore(projectDir: string): void {
  * Whether `command` is macOS's `/usr/bin/git`, a stub that opens a "requires the command line
  * developer tools" dialog until they are installed. A Homebrew or Xcode git earlier on PATH is real.
  */
-function isMacGitStub(command: string, platform: NodeJS.Platform): boolean {
-  if (platform !== "darwin") return false;
-  if (NodePath.isAbsolute(command)) return command === "/usr/bin/git";
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    const candidate = dir ? NodePath.join(dir, command) : "";
-    if (candidate && isFile(candidate)) return candidate === "/usr/bin/git";
-  }
-  return false;
-}
+const isMacGitStub = (command: string, platform: NodeJS.Platform) =>
+  platform === "darwin" && command === "/usr/bin/git";
 
 /**
  * Puts `projectDir` under Git with a default `.gitignore` and an initial commit; false when Git is
@@ -155,7 +156,8 @@ export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializePr
     writeDefaultGitignore(projectDir);
     const runner = yield* ProcessRunner.ProcessRunner;
     const platform = yield* HostProcess.Platform;
-    const command = options.gitBin ?? "git";
+    const command = options.gitBin ?? gitCommand(projectDir, platform);
+    if (command === null) return false;
     const run = (bin: string, args: readonly string[]) =>
       runner
         .run({
@@ -195,8 +197,9 @@ export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializePr
     if (!ok(init) && !(refused(init) && ok(yield* git(["init"])))) return false;
     // Never run add/commit unless this directory itself now holds a `.git` repo.
     if (!NodeFS.existsSync(gitDir)) return false;
-    if (!ok(yield* git(["add", "-A"]))) return false;
-    const commit = yield* git(["commit", "--quiet", "--no-gpg-sign", "-m", "Initial Ink project"]);
+    if (!ok(yield* git(["add", "-A", ...(options.everyFile ? ["--force"] : [])]))) return false;
+    const message = options.message ?? "Initial Ink project";
+    const commit = yield* git(["commit", "--quiet", "--no-gpg-sign", "-m", message]);
     if (ok(commit)) return true;
     if (!refused(commit)) return false;
     // Fresh machines / CI runners may not have global git user.name or user.email configured.
@@ -210,7 +213,7 @@ export const initializeProjectGitRepo = Effect.fn("ink.projectsHome.initializePr
         "--quiet",
         "--no-gpg-sign",
         "-m",
-        "Initial Ink project",
+        message,
       ]),
     );
   },
@@ -360,7 +363,7 @@ function rewriteCopiedExampleImports(sourceRoot: string, targetRoot: string): vo
     let changed = false;
 
     const updated = raw.replace(
-      /(\(import\s+")(\.\.\/[^"]+)(")/g,
+      /(\((?:import|read-json|import-stl)\s+")(\.\.\/[^"]+)(")/g,
       (full, prefix: string, relImport: string, suffix: string) => {
         const resolved = NodePath.resolve(origDir, relImport);
         if (isPathInsideDir(sourceRoot, resolved)) return full;
@@ -592,3 +595,92 @@ export const copyExampleToProject = Effect.fn("ink.projectsHome.copyExampleToPro
   if (created) yield* startProjectGitRepo(created, options);
   return answer;
 });
+
+/** Makes `<parent>/<folder>`, or the first free `<folder>-2`, …, never one that was there. */
+function claimNewFolder(parent: string, folder: string): string | null {
+  for (let target = uniqueTarget(parent, folder); target; target = uniqueTarget(parent, folder)) {
+    try {
+      NodeFS.mkdirSync(target);
+      return target;
+    } catch (error) {
+      // Another project took the name first.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+    }
+  }
+  return null;
+}
+
+function writeNewFiles(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [path, text] of Object.entries(files)) {
+    const to = NodePath.join(root, path);
+    NodeFS.mkdirSync(NodePath.dirname(to), { recursive: true });
+    // `wx`: a disk that folds two names together fails here instead of losing one.
+    NodeFS.writeFileSync(to, text, { flag: "wx" });
+  }
+}
+
+/**
+ * Writes a published release into a new folder in the projects directory, under Git with a first
+ * commit, and remembers where it came from. Whatever stops it partway, the folder goes; a Git that
+ * is missing or fails does not, since the design is as useful without (`underGit` says which).
+ */
+export const createPublishedProject = Effect.fn("ink.projectsHome.createPublishedProject")(
+  function* (
+    release: {
+      readonly title: string;
+      readonly files: Readonly<Record<string, string>>;
+      readonly file: string;
+      readonly origin: ProjectOrigin;
+    },
+    homeDir: string,
+    options: ProjectCreationOptions = {},
+  ) {
+    const { title, files, file, origin } = release;
+    const problem = releaseFilesProblem(files);
+    if (problem) return bridgeFailure(422, problem);
+    const parent = defaultProjectsParent(homeDir, options.env);
+    const parentError = ensureParent(parent);
+    if (parentError) return bridgeFailure(400, parentError);
+    const failed = bridgeFailure(500, "Couldn’t write the project. Nothing was kept.");
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        claimNewFolder(parent, projectFolderName(origin.project) ?? "published-project"),
+      ),
+      (target) =>
+        target === null
+          ? Effect.succeed(bridgeFailure(500, "Couldn’t create the project folder."))
+          : Effect.gen(function* () {
+              yield* Effect.sync(() => writeNewFiles(target, files));
+              const underGit = yield* initializeProjectGitRepo(target, {
+                ...options,
+                everyFile: true,
+                message: `Open ${origin.owner}/${origin.project} release ${origin.release}`,
+              });
+              // Half a repository would pass for one; publishing sets up a whole one.
+              if (!underGit)
+                NodeFS.rmSync(NodePath.join(target, ".git"), { recursive: true, force: true });
+              yield* writeProjectOrigin(target, origin);
+              return {
+                status: 200,
+                body: {
+                  path: target,
+                  name: title,
+                  primaryModelPath: NodePath.join(target, file),
+                  underGit,
+                },
+              };
+            }),
+      (target, exit) =>
+        Effect.sync(() => {
+          if (target && exit._tag === "Failure")
+            NodeFS.rmSync(target, { recursive: true, force: true });
+        }),
+    ).pipe(
+      Effect.tapCause((cause) => Effect.logWarning("Could not write a published project", cause)),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        () => Effect.succeed<BridgeAnswer>(failed),
+      ),
+    );
+  },
+);

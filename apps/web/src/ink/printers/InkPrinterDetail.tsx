@@ -15,11 +15,13 @@ import { Input } from "../../components/ui/input";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { InkPrinterArt } from "./InkPrinterArt";
-import { Progress, Remaining, Status } from "./InkPrinterCard";
+import { Progress, Remaining, Status, useStartHold } from "./InkPrinterCard";
 import { amsSpools, spoolCheck, SpoolPicker, Spools, useSpoolChoice } from "./InkPrinterSpools";
 import {
   ask,
   busyStates,
+  isKlipper,
+  isPrusa,
   type Host,
   type Printer,
   request,
@@ -250,7 +252,9 @@ function Prepared({
   // Only Ink Slicer slices for a material; Bambu Studio and OrcaSlicer use their own profile.
   const sliced = file.toLowerCase().endsWith(".ink") ? material : undefined;
   const { spool, missing, pick, request: picked } = useSpoolChoice(p, sliced);
-  const ready = !stale && (p.state === "idle" || p.state === "finish");
+  // The reason is shown above, with what to do.
+  const hold = useStartHold(p, p.prepared.levels);
+  const ready = !stale && !hold && (p.state === "idle" || p.state === "finish");
   // Nothing waits for the printer: Start print stays off until it is ready.
   const notReady =
     p.state === "offline"
@@ -453,11 +457,18 @@ export function InkPrinterDetail({
       action === "remove"
         ? gt`Remove ${{ printer: p.name }}?` +
           "\n" +
-          gt`Ink Build forgets its address and access code.`
+          (isKlipper(p.model)
+            ? gt`Ink Build forgets its address and API key.`
+            : isPrusa(p.model)
+              ? gt`Ink Build forgets its address and password.`
+              : gt`Ink Build forgets its address and access code.`)
         : action === "stop"
           ? gt`Stop the print on ${{ printer: p.name }}?` + "\n" + gt`This cannot be undone.`
-          : gt`Pause printing on ${{ printer: p.name }}?`;
-    if (action !== "rename" && !(await ask(prompt, action !== "pause"))) return;
+          : action === "resume"
+            ? gt`Resume printing on ${{ printer: p.name }}?`
+            : gt`Pause printing on ${{ printer: p.name }}?`;
+    const destructive = action === "stop" || action === "remove";
+    if (action !== "rename" && !(await ask(prompt, destructive))) return;
     setBusy(true);
     setError("");
     try {
@@ -466,8 +477,8 @@ export function InkPrinterDetail({
       toggle(false);
       reload();
     } catch (failure) {
-      const { status } = failure as RequestError;
-      // Rename and Remove change Ink Build's own settings; only Pause and Stop reach the printer.
+      const { status, reason } = failure as RequestError;
+      // Rename and Remove change Ink Build's own settings; Pause, Resume and Stop reach the printer.
       setError(
         status === 401
           ? action === "rename" || action === "remove"
@@ -477,12 +488,15 @@ export function InkPrinterDetail({
             ? gt`Couldn’t rename the printer. Try again.`
             : action === "remove"
               ? gt`Couldn’t remove the printer. Try again.`
-              : gt`Command unconfirmed. Check the printer.`,
+              : (reason ?? gt`Command unconfirmed. Check the printer.`),
       );
     }
     setBusy(false);
   }
   const active = busyStates.includes(p.state);
+  const klipper = isKlipper(p.model);
+  // A lost level holds only a print that does not level itself. With none waiting, none is held.
+  const hold = useStartHold(p, p.prepared ? p.prepared.levels : p.needsLevel);
   return (
     <div className="space-y-3">
       <header className="flex items-center gap-2">
@@ -545,11 +559,42 @@ export function InkPrinterDetail({
       {p.state === "offline" && (
         <p role="status" className="px-0.5 text-xs text-muted-foreground">
           {p.problem === "access"
-            ? gt`Remove this printer and connect it again with the access code from its network settings.`
-            : gt`Can’t reach the printer. Check it’s on and on the same network as Ink Build.`}
+            ? klipper
+              ? gt`Remove this printer and connect it again with the API key from Mainsail or Fluidd.`
+              : isPrusa(p.model)
+                ? gt`Remove this printer and connect it again with the password from its PrusaLink screen.`
+                : gt`Remove this printer and connect it again with the access code from its network settings.`
+            : p.problem === "certificate"
+              ? gt`This printer’s certificate doesn’t match. Remove it and connect it again.`
+              : gt`Can’t reach the printer. Check it’s on and on the same network as Ink Build.`}
         </p>
       )}
-      <Camera host={host} id={p.id} model={p.model} />
+      {p.state === "attention" && (
+        <p role="status" className="px-0.5 text-xs text-warning-foreground">
+          {gt`The printer is waiting for an answer on its own screen.`}
+        </p>
+      )}
+      {klipper && p.state === "failed" && (
+        <p role="status" className="px-0.5 text-xs text-warning-foreground">
+          {p.klipper === "down"
+            ? gt`Klipper isn’t ready. Check the printer has power, then restart its firmware in Mainsail or Fluidd.`
+            : gt`Klipper stopped the print with an error. Check it in Mainsail or Fluidd.`}
+        </p>
+      )}
+      {hold && (
+        <p role="status" className="px-0.5 text-xs text-warning-foreground">
+          {hold}
+        </p>
+      )}
+      {klipper || isPrusa(p.model) ? (
+        <InkPrinterArt
+          model={p.model}
+          active={busyStates.includes(p.state)}
+          className="mx-auto size-28"
+        />
+      ) : (
+        <Camera host={host} id={p.id} model={p.model} />
+      )}
       {active && (
         <section className="space-y-2.5 rounded-xl border border-border/60 bg-card/40 p-2.5">
           <div className="flex items-center gap-2.5">
@@ -563,6 +608,11 @@ export function InkPrinterDetail({
                     p.layer_num !== undefined && p.total_layer_num
                       ? gt`Layer ${{ layer: p.layer_num }} / ${{ total: p.total_layer_num }}`
                       : null,
+                    p.elapsed_time === undefined
+                      ? null
+                      : p.elapsed_time >= 60
+                        ? gt`${{ hours: Math.floor(p.elapsed_time / 60) }}h ${{ minutes: p.elapsed_time % 60 }}m elapsed`
+                        : gt`${{ minutes: p.elapsed_time }}m elapsed`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -584,6 +634,17 @@ export function InkPrinterDetail({
                 >
                   <PauseIcon />
                   {gt`Pause`}
+                </Button>
+              )}
+              {klipper && p.state === "pause" && (
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={busy || stale}
+                  onClick={() => void act("resume")}
+                >
+                  <PlayIcon />
+                  {gt`Resume`}
                 </Button>
               )}
               {p.state !== "prepare" && (

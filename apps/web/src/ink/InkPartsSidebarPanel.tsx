@@ -1,6 +1,13 @@
 import { useGT } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { cn } from "../lib/utils";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -12,7 +19,15 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Skeleton } from "../components/ui/skeleton";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { InkSearch } from "./InkSearch";
-import { linePrice, OrderMenu, OrderNotice, OrderStatus, useInkOrder } from "./InkOrderControls";
+import {
+  lineAtPath,
+  linePrice,
+  OrderMenu,
+  OrderNotice,
+  OrderStatus,
+  partKeyOf,
+  useInkOrder,
+} from "./InkOrderControls";
 import { InkSetupLink } from "./InkBomSection";
 import { InkPartDetail } from "./InkPartDetail";
 import {
@@ -33,6 +48,8 @@ import type { ProcurementUnavailable } from "./inkProcurement.types";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { useChecklistParts } from "./printers/PartBuild";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
+import { stepViewerBack } from "./viewer/useViewerEscape";
+import { useInkViewerStore } from "./viewer/viewerStore";
 
 /** Below this many parts the whole order fits on screen, so a search field would only be chrome. */
 const SEARCH_MIN_PARTS = 8;
@@ -250,7 +267,7 @@ export function InkPartsSidebarPanel({
     null;
   const openLine = (line: OrderLine) => {
     focusBackRef.current = true;
-    setPartKey(line.benchName !== null ? line.key : line.partId);
+    setPartKey(partKeyOf(line));
   };
   const closePart = () => {
     returnKeyRef.current = partKey;
@@ -276,6 +293,24 @@ export function InkPartsSidebarPanel({
     }
   }, [settled, partKey, openPart, setPartKey]);
 
+  // The open detail and the model show one part. Picking another in 3D moves the detail to it, or
+  // back to the list when nothing on the order is that part. A Shift-click run leaves it be.
+  const followPick = useEffectEvent((path: string) => {
+    if (!openPart || lineAtPath([openPart], path)) return;
+    const line = lineAtPath([...everyLine, ...view.bench], path);
+    setPartKey(line ? partKeyOf(line) : null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows picks made on the imperative viewport while a detail is showing its part there
+  useEffect(
+    () =>
+      useInkViewerStore.subscribe((now, before) => {
+        const [picked, another] = now.selectedParts;
+        if (now.inspected && picked && !another && now.selectedPart !== before.selectedPart)
+          followPick(picked.part);
+      }),
+    [],
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the order once when the surface mounts, in case the model card never pre-warmed it
   useEffect(() => {
     useInkProcurementStore.getState().warm();
@@ -294,7 +329,9 @@ export function InkPartsSidebarPanel({
           // The narrow right panel is a Sheet that closes on a document-level Escape.
           event.preventDefault();
           event.stopPropagation();
-          closePart();
+          if (event.repeat) return;
+          // In the open viewer the part is one step of its Escape, in the same order from anywhere.
+          if (!useInkViewerStore.getState().open || !stepViewerBack()) closePart();
         }}
       >
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>

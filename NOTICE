@@ -9,8 +9,15 @@ the MIT terms in LICENSE. T3 Tools, Inc. does not maintain or endorse Ink Build.
 Third-party materials retain their own licenses. Preserve the accompanying
 license files, third-party-licenses directory and attribution data in
 third-party-licenses.config.json. The web build generates dependency notices.
-These materials include dependencies, fonts, SDKs, Bambu Lab printer images,
-Apple device models and third-party code modified by patches/.
+These materials include dependencies, fonts, SDKs, Bambu Lab printer images
+and third-party code modified by patches/.
+
+The MIT terms cover the source code in this repository. Prebuilt Ink Build
+desktop installers also bundle Miracle Works' proprietary plugins and the
+Ink Parts catalog. Those are not MIT licensed and are not in this repository.
+The Ink terms (https://inkbuild.com/terms) cover them, along with the catalog
+notices installed at ink/catalog/ in the app's resources. Third-party models
+in the catalog keep their own licenses.
 
 Product names and logos identify their respective owners' products and
 do not imply endorsement. See docs/TRADEMARKS.md.

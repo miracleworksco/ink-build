@@ -65,6 +65,7 @@ function setup() {
       player,
       focusPart: player.focusPart.bind(player),
       selectPart: player.selectPart.bind(player),
+      selectInstances,
       setPartOverrides: player.setPartOverrides.bind(player),
       clearPartOverrides: player.clearPartOverrides.bind(player),
       setCameraPose,

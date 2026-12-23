@@ -47,6 +47,23 @@ export function selectHit(
   return retained.length === previous.length ? [...previous, picked] : retained;
 }
 
+/** `parts` one instance at a time, so a whole part picked by name can lose one of its bodies. */
+export function exactParts(
+  player: ViewportHandle["player"],
+  parts: readonly InkSelectionSummary[],
+): readonly InkSelectionSummary[] {
+  const paths = player.getInstancePaths();
+  return parts.flatMap((part) =>
+    part.instance == null
+      ? player.matchParts(part.part).map((instance): InkSelectionSummary => ({
+          part: paths[instance] ?? part.part,
+          instance,
+          point: null,
+        }))
+      : [part],
+  );
+}
+
 export function selectedIndices(
   player: ViewportHandle["player"],
   parts: readonly InkSelectionSummary[],

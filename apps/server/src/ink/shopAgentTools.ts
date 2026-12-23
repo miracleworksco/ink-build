@@ -20,7 +20,7 @@ import {
   readChecklistStates,
   writeChecklistStates,
 } from "./checklist.ts";
-import { models, PrinterRefusal, refusal, unknownPrinter } from "./printersStore.ts";
+import { printerModels, PrinterRefusal, refusal, unknownPrinter } from "./printersStore.ts";
 import {
   activeShopRuntime,
   connectedVendors,
@@ -40,7 +40,7 @@ const shared = {
 };
 
 const Material = Schema.Literals(["pla", "petg", "abs"]);
-const PrinterModel = Schema.Literals(models);
+const PrinterModel = Schema.Literals(printerModels);
 const Status = Schema.Literals([
   "idle",
   "printing",
@@ -131,7 +131,7 @@ const SlicePartTool = Tool.make("ink_slice_part", {
 const PreparePrintTool = Tool.make("ink_prepare_print", {
   ...shared,
   description:
-    "Slice a project file for a connected printer and hold it for the user, who must press Start print in the Printers panel. Only when asked to print. Cannot start a print. The user can start it once printer.status is idle or finished.",
+    "Slice a project file for a printer and hold it. Only when asked to print. Never prints: the user presses Start print in the Printers panel once printer.status is idle or finished.",
   parameters: Schema.Struct({
     file: Schema.String,
     printerId: Schema.String,

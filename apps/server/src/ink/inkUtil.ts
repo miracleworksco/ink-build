@@ -180,6 +180,12 @@ export function existingPathInside(
   }
 }
 
+/** {@link isPathInsideDir} by the names alone, without touching the disk. */
+function isLexicallyInside(root: string, candidate: string): boolean {
+  const rel = NodePath.relative(root, candidate);
+  return rel !== ".." && !rel.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(rel);
+}
+
 export function isPathInsideDir(root: string, candidate: string): boolean {
   const base = canonicalizePath(root);
   const target = canonicalizePath(candidate);
@@ -237,6 +243,8 @@ export function makePngCache(dir: string | null, maxMemoryEntries: number) {
 }
 
 const MAX_SOURCE_FILES = 256;
+/** Past any source or table a person writes; a bigger file is known by its size and time alone. */
+const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_SOURCE_MEMO_ENTRIES = 1024;
 
 interface InkSourceFile {
@@ -332,13 +340,28 @@ export function extractInkImports(source: string, includeAssets = false): string
   return imports;
 }
 
-function readInkSource(real: string, includeAssets: boolean): InkSourceFile {
-  let bytes: Buffer;
+/**
+ * A source file's bytes. An import can name anything on the computer, and a pipe never answers and
+ * a device never ends, so only a regular file of a sane size is read. Null for anything else.
+ */
+export function readSourceBytes(file: string, limit = MAX_SOURCE_BYTES): Buffer | null {
+  let handle: number | null = null;
   try {
-    bytes = NodeFS.readFileSync(real);
+    // Without `O_NONBLOCK`, opening a pipe already waits.
+    const { O_RDONLY, O_NONBLOCK } = NodeFS.constants;
+    handle = NodeFS.openSync(file, O_RDONLY | O_NONBLOCK);
+    const stat = NodeFS.fstatSync(handle);
+    return stat.isFile() && stat.size <= limit ? NodeFS.readFileSync(handle) : null;
   } catch {
-    return { rawImports: [], contentHash: "unreadable" };
+    return null;
+  } finally {
+    if (handle !== null) NodeFS.closeSync(handle);
   }
+}
+
+function readInkSource(real: string, stat: NodeFS.Stats, includeAssets: boolean): InkSourceFile {
+  const bytes = readSourceBytes(real);
+  if (!bytes) return { rawImports: [], contentHash: `unread ${stat.size} ${stat.mtimeMs}` };
   return {
     rawImports: extractInkImports(bytes.toString("utf8"), includeAssets),
     contentHash: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
@@ -366,6 +389,20 @@ export function defaultInkCatalogDirs(env: NodeJS.ProcessEnv, inkCli?: string): 
     }
   }
   return [...dirs];
+}
+
+/** Where a folder's project is published. Its presence makes the folder a published project. */
+export const PROJECT_ORIGIN_FILE = ".ink/origin.json";
+
+/**
+ * The published project `file` is in, or null. It may be a stranger's, so Ink reads for it only
+ * what is in its folder and the catalog (ink/platform/SPEC.md, section 5).
+ */
+export function openedProjectRoot(file: string): string | null {
+  for (let dir = NodePath.dirname(NodePath.resolve(file)); ; dir = NodePath.dirname(dir)) {
+    if (isFile(NodePath.join(dir, PROJECT_ORIGIN_FILE))) return dir;
+    if (NodePath.dirname(dir) === dir) return null;
+  }
 }
 
 /**
@@ -397,13 +434,14 @@ export function resolveInkImportDirs(
     for (const dir of defaultInkCatalogDirs(env, inkCli)) addDir(dir);
   }
 
+  const opened = openedProjectRoot(rootFile);
   let dir = NodePath.dirname(NodePath.resolve(rootFile));
   while (true) {
     if (isDir(NodePath.join(dir, "parts"))) addDir(dir);
     const catalog = NodePath.join(dir, "catalog");
     if (isDir(NodePath.join(catalog, "parts"))) addDir(catalog);
     const parent = NodePath.dirname(dir);
-    if (parent === dir) break;
+    if (parent === dir || dir === opened) break;
     dir = parent;
   }
   return dirs;
@@ -439,7 +477,7 @@ function readFamilyIndex(indexPath: string): ReadonlyMap<string, string> | null 
   if (cached) return cached;
   const members = new Map<string, string>();
   try {
-    const parsed: unknown = JSON.parse(NodeFS.readFileSync(real, "utf8"));
+    const parsed: unknown = JSON.parse(readSourceBytes(real)?.toString("utf8") ?? "");
     if (isRecord(parsed)) {
       for (const [family, table] of Object.entries(parsed)) {
         collectFamilyMembers(table, family, members);
@@ -466,21 +504,31 @@ function resolveFamilyMember(
   return { index, family: NodePath.join(dir, `${family}.ink`) };
 }
 
+/**
+ * The files an import reads. For a published project (`opened`) there are none outside its folder
+ * and `importDirs`, and those are not even looked at: on Windows a look at `//host/share` signs in
+ * to that host.
+ */
 export function resolveImportTargets(
   fromFile: string,
   spec: string,
   importDirs: readonly string[],
+  opened: string | null = null,
 ): readonly string[] {
+  const allowed = (path: string) =>
+    opened === null || [opened, ...importDirs].some((dir) => isLexicallyInside(dir, path));
   const bases = NodePath.isAbsolute(spec)
     ? [NodePath.dirname(fromFile)]
     : [NodePath.dirname(fromFile), ...importDirs];
   for (const base of bases) {
     const candidate = NodePath.resolve(base, spec);
+    if (!allowed(candidate)) continue;
     if (isFile(candidate)) return [candidate];
     const member = resolveFamilyMember(candidate);
     if (member) return [member.index, member.family];
   }
-  return [NodePath.resolve(NodePath.dirname(fromFile), spec)];
+  const missing = NodePath.resolve(NodePath.dirname(fromFile), spec);
+  return allowed(missing) ? [missing] : [];
 }
 
 export interface InkSourceFingerprint {
@@ -527,6 +575,7 @@ function scanInkSources(
   let rootDir = NodePath.dirname(root);
   let latestMtimeMs = 0;
   let importDirs: readonly string[] | null = null;
+  let opened: string | null = null;
   let catalog: string | undefined;
   const queue = [root];
   while (queue.length > 0 && seen.size < MAX_SOURCE_FILES) {
@@ -546,10 +595,14 @@ function scanInkSources(
     }
     if (stamps.length === 0) {
       rootDir = NodePath.dirname(real);
+      opened = openedProjectRoot(real);
       importDirs = resolveInkImportDirs(real, env, options.inkCli);
       if (options.onPartImport)
         catalog = importDirs.find((dir) => isDir(NodePath.join(dir, "parts")));
     }
+    // A link inside the folder may lead out of it.
+    if (opened && ![opened, ...(importDirs ?? [])].some((dir) => isLexicallyInside(dir, real)))
+      continue;
     if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
     const stamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
     stamps.push(stamp);
@@ -558,7 +611,7 @@ function scanInkSources(
     const cacheKey = stampAssets ? `assets\0${stamp}` : stamp;
     let source = sourcesByStamp.get(cacheKey);
     if (!source) {
-      source = readInkSource(real, stampAssets);
+      source = readInkSource(real, stat, stampAssets);
       rememberBounded(sourcesByStamp, cacheKey, source, MAX_SOURCE_MEMO_ENTRIES);
     }
     content.update(`${NodePath.relative(rootDir, real)}\0${source.contentHash}\n`);
@@ -570,7 +623,7 @@ function scanInkSources(
     }
     const searchDirs = importDirs ?? [];
     for (const spec of source.rawImports) {
-      const targets = resolveImportTargets(real, spec, searchDirs);
+      const targets = resolveImportTargets(real, spec, searchDirs, opened);
       queue.push(...targets);
       const first = targets[0];
       if (catalog && first && spec.endsWith(".ink")) {

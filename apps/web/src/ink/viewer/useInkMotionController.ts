@@ -15,7 +15,8 @@ import {
   type InkMotionSpan,
 } from "../inkMotion.logic";
 import { useInkSectionCutStore } from "../inkSectionCut";
-import { setInkMeasuring } from "./inkTopbarSlot";
+import { setInkMeasuring } from "./viewerModes";
+import { useViewerEscape } from "./useViewerEscape";
 import { engineBundleKey, isChoiceControl, type InkStageRefs } from "./types";
 import { isCapturingSnapshot } from "./stageFrame";
 import { selectAnyJointSpinning, useInkViewerStore } from "./viewerStore";
@@ -143,8 +144,8 @@ interface MotionControllerInput {
 
 /**
  * The demo routine's playhead (`t`) and the stage's keyboard: points the playhead at the scene on
- * screen, steps it each frame while playing, mirrors it into the viewport, and owns Space, Escape,
- * and the viewport keys.
+ * screen, steps it each frame while playing, mirrors it into the viewport, and owns Space and the
+ * viewport keys. Escape is `useViewerEscape`'s.
  */
 export function useInkMotionController({
   refs,
@@ -157,7 +158,7 @@ export function useInkMotionController({
 }: MotionControllerInput): void {
   const { viewportRef, motionStopsRef, playbackReplyRef } = refs;
   const motionPlaying = useInkViewerStore((state) => state.motion.playing);
-  const setStageActive = useInkViewerStore((state) => state.setOpen);
+  useViewerEscape(!covered);
   /** Ping-pong's travel direction; kept across pauses, reset with the scene. */
   const motionDirectionRef = useRef<1 | -1>(1);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -198,29 +199,6 @@ export function useInkMotionController({
         return;
       }
       const markup = useInkMarkupStore.getState();
-      if (event.key === "Escape") {
-        const store = useInkViewerStore.getState();
-        // Escape peels one layer at a time: the joint controls, drawing mode, then the stage. A
-        // drawer that is not on screen (no joints, no scene, or hidden by drawing mode) is no layer.
-        if (
-          store.controlsOpen &&
-          !markup.active &&
-          document.querySelector("[data-ink-joint-list]")
-        ) {
-          // Within the disclosure its own handler restores focus before the rows disappear.
-          if (event.target instanceof Element && event.target.closest("[data-ink-controls-panel]"))
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          store.setControlsOpen(false);
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        if (markup.active && isCanvasVisible) markup.setActive(false);
-        else setStageActive(false);
-        return;
-      }
       if (event.metaKey || event.ctrlKey || event.altKey) {
         if (!markup.active || !isCanvasVisible || event.altKey) return;
         const key = event.key.toLowerCase();
@@ -291,10 +269,14 @@ export function useInkMotionController({
         event.stopPropagation();
         run();
       };
+      // Marks belong to the view they were drawn on. These keys would move it or change the model
+      // under them, and drop the marks for good, so they wait until drawing ends.
+      if (markup.active && isCanvasVisible && "hrfpex".includes(key)) act(() => undefined);
       // H and R go home; F frames the selected part, or the whole model, the way CAD tools do.
-      if (key === "h" || key === "r") act(() => useInkViewerStore.getState().actions.resetView());
+      else if (key === "h" || key === "r")
+        act(() => useInkViewerStore.getState().actions.resetView());
       else if (key === "f") act(() => useInkViewerStore.getState().actions.frameSelection());
-      else if (key === "p" && toolsShown && !markup.active)
+      else if (key === "p" && toolsShown)
         act(() => useInkViewerStore.getState().toggleProjection());
       else if (key === "s") act(() => viewport.cycleStudio());
       else if (key === "e" && toolsShown) act(() => useInkViewerStore.getState().toggleExplode());
@@ -315,7 +297,7 @@ export function useInkMotionController({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [keyHandlerStateRef, setStageActive, viewportRef]);
+  }, [keyHandlerStateRef, viewportRef]);
 
   // A new model or project starts stopped at the engine's time. The same model keeps its playhead
   // while hidden and through an edit to how long it runs.

@@ -120,11 +120,17 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   return true;
 }
 
+const OPEN_MODEL_SELECTOR = "[data-ink-model-canvas]:not([inert] *)";
+
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (!/^.$/u.test(event.key)) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
+  // A letter pressed on the 3D model is a viewer shortcut or a slip, never the start of a message.
+  // Behind the chat the model is inert, and typing is a message again.
+  if (/^\p{L}$/u.test(event.key) && eventPathContainsSelector(event, OPEN_MODEL_SELECTOR))
+    return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
   if (isKeyClaimedInPath(event)) return false;

@@ -5,9 +5,9 @@ import { create } from "zustand";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Toggle } from "../../components/ui/toggle";
 import { ExplodeIcon } from "../InkExplodeBar";
-import { useInkMarkupStore } from "../inkMarkupStore";
 import { InkShareControl } from "../share/InkShareControl";
-import { CLEARED_MEASURE, useInkViewerStore } from "./viewerStore";
+import { setInkMeasuring } from "./viewerModes";
+import { useInkViewerStore } from "./viewerStore";
 import { observeResize } from "~/lib/observeResize";
 
 /**
@@ -82,12 +82,6 @@ export function InkTopbarToolsSlot() {
       ) : null}
     </div>
   );
-}
-
-/** Measure on or off, as its button and the M key do: drawing stops, and the points start over. */
-export function setInkMeasuring(measuring: boolean): void {
-  if (measuring) useInkMarkupStore.getState().setActive(false);
-  useInkViewerStore.setState({ measuring, ...CLEARED_MEASURE });
 }
 
 function InkMeasureToggle() {

@@ -6,6 +6,8 @@ import * as NodePath from "node:path";
 import {
   canonicalizePath,
   extractInkImports,
+  openedProjectRoot,
+  readSourceBytes,
   isDir,
   isFile,
   resolveImportTargets,
@@ -75,6 +77,9 @@ async function copyStockRecords(
   }
 }
 
+/** Meshes are inputs too, and bigger than any source. */
+const MAX_INPUT_BYTES = 512 * 1024 * 1024;
+
 /** Mirror only reached inputs, including family tables and part records. Never link back to editable originals. */
 async function copyInputs(
   file: string,
@@ -87,10 +92,12 @@ async function copyInputs(
     return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(":");
   };
   const todo = new Set([file]);
+  const opened = openedProjectRoot(file);
   for (const path of todo) {
     const dest = mirror(path);
     stamps.set(path, await stamp(path));
-    const bytes = await NodeFSP.readFile(path);
+    const bytes = readSourceBytes(path, MAX_INPUT_BYTES);
+    if (!bytes) throw new Error("A model's input can't be read.");
     await NodeFSP.mkdir(NodePath.dirname(dest), { recursive: true });
     await NodeFSP.writeFile(dest, bytes, { flag: "wx", mode: 0o400 });
     if (NodePath.extname(path).toLowerCase() !== ".ink") continue;
@@ -106,7 +113,7 @@ async function copyInputs(
         if (NodePath.resolve(mirror(base), spec) !== mirror(NodePath.resolve(base, spec)))
           return null;
       }
-      for (const dep of resolveImportTargets(path, spec, roots)) {
+      for (const dep of resolveImportTargets(path, spec, roots, opened)) {
         if (isFile(dep)) todo.add(dep);
       }
     }

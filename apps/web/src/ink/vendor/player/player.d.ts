@@ -103,7 +103,19 @@ export declare class WebGpuPlayer extends PlayerScene {
     private retraceRow;
     /** Puts back the row `retraceRow` kept in `backup`. */
     private restoreRow;
+    /**
+     * What the picture last drawn shows at `u`, `v` (0..1 from its top left): the instance (-1: none)
+     * and the point of it, of the scene `state`; null where unfinished or the player changed.
+     * `exact` traces the row again where LOD proxies drew it; one a native tile was drawn over always
+     * is. All it encodes is submitted before it first waits, so frames may be drawn meanwhile.
+     */
+    private readPicture;
     pick(clientX: number, clientY: number): Promise<PickResult | null>;
+    /**
+     * Reads how far the surface under a zoom's pointer is, for the zoom to be about it. The glide does
+     * not wait, nor is a frame held. (Called where no frame is being encoded: at an event, or as `step` begins.)
+     */
+    protected findZoomSurface(): void;
     /**
      * Profile one frame's per-pass GPU compute times (ms) using WebGPU `timestamp-query`. At rest,
      * `fresh` draws its first sample; else the sample after the last one drawn (its guesses from that).

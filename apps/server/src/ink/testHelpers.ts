@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 
 import * as ProcessRunner from "../processRunner.ts";
 import type { CliRun } from "./inkUtil.ts";
+import type { BridgePrinter, PrintBridge, Report } from "./printBridge.ts";
 
 /** The real process runner on Node, for Ink code and HTTP layers that run git. */
 export const inkTestProcessRunnerLayer = ProcessRunner.layer.pipe(
@@ -84,4 +85,58 @@ export function gitOutput(cwd: string, args: readonly string[]): string {
     throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
   }
   return result.stdout.trim();
+}
+
+/** A self-signed certificate and key naming `name`, as a printer makes its own. Needs openssl. */
+export function selfSigned(name: string): { readonly key: string; readonly cert: string } {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-test-cert-"));
+  try {
+    const args = "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1";
+    NodeChildProcess.execFileSync(
+      "openssl",
+      [...args.split(" "), "-subj", `/CN=${name}`, "-keyout", "key.pem", "-out", "cert.pem"],
+      { cwd: dir, stdio: "ignore" },
+    );
+    return {
+      key: NodeFS.readFileSync(NodePath.join(dir, "key.pem"), "utf8"),
+      cert: NodeFS.readFileSync(NodePath.join(dir, "cert.pem"), "utf8"),
+    };
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export const FAKE_PEM = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n";
+
+/**
+ * A print bridge that answers from `report` and records what it was asked to do. Tests of the real
+ * protocol and its safety rules run the native bridge instead (printersBridge.test.ts).
+ */
+export function fakeBridge(
+  report: (printer: BridgePrinter) => Report,
+  overrides: Partial<PrintBridge> = {},
+) {
+  const calls: Array<{ readonly op: string } & Record<string, unknown>> = [];
+  const bridge: PrintBridge = {
+    generation: () => 1,
+    unavailable: () => undefined,
+    discover: async () => [],
+    certificate: async (host, serial) => {
+      calls.push({ op: "certificate", host, serial });
+      return FAKE_PEM;
+    },
+    vetGcode: async () => ({ maxZ: 1, leveling: "Z_TILT_ADJUST" }),
+    status: async (printer) => ({ report: report(printer), runToken: "run-1", generation: 1 }),
+    uploadAndStart: async (printer, print) => {
+      calls.push({ op: "upload_and_start", printer, ...print });
+    },
+    control: async (printer, action, runToken) => {
+      calls.push({ op: "control", printer, action, runToken });
+    },
+    close: () => {},
+    ...overrides,
+  };
+  /** Everything that would change what a printer does. */
+  const acted = () => calls.filter((call) => call.op !== "certificate");
+  return Object.assign(bridge, { calls, acted });
 }

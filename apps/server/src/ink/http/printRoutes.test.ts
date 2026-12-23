@@ -200,8 +200,9 @@ it.effect("releases verified G-code and X2D packages only to their project", () 
   Effect.gen(function* () {
     using t = setup();
     using failed = setup(true, false);
-    for (const machine of ["prusa", "x2d"]) {
+    for (const machine of ["prusa", "mini", "x2d"]) {
       const slice = (yield* t.request("slice", { ...t.params, machine })).json();
+      expect(t.run.mock.lastCall![1]).toEqual(expect.arrayContaining(["--machine", machine]));
       expect(slice.summary.layer_count).toBe(42);
       expect(slice.filename.endsWith(machine === "x2d" ? ".gcode.3mf" : ".gcode")).toBe(true);
       expect((yield* t.request("download?id=" + slice.id)).text).toBe("verified bytes");

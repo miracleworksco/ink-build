@@ -257,6 +257,45 @@ describe("ink export bridge", () => {
     expect(cli.meshes).toHaveLength(2);
   });
 
+  it("prints plain G-code on the Prusa MINI the Shop Profile names", async () => {
+    const dir = makeTempDir();
+    const benchPath = NodePath.join(dir, "bench.json");
+    const detect = (name: string) => {
+      NodeFS.writeFileSync(
+        benchPath,
+        JSON.stringify({
+          schema_version: "1.0.0",
+          items: [{ id: "home", name, category: "printer", summary: "At home" }],
+        }),
+      );
+      const found = detectBenchPrinter(benchPath);
+      return [found?.machine, found?.model];
+    };
+    expect(detect("Bambu Lab A1 Mini")).toEqual(["bambu", "A1 Mini"]);
+    expect(detect("Prusa MK4S")).toEqual(["mk4s", "MK4S"]);
+    expect(detect("Prusa CORE One")).toEqual(["coreone", "CORE One"]);
+    expect(detect("Original Prusa MINI+")).toEqual(["mini", "Prusa MINI"]);
+
+    const calls: string[][] = [];
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        calls.push([...args]);
+        const file = args[args.indexOf("--gcode") + 1];
+        if (args.includes("--gcode") && file) NodeFS.writeFileSync(file, "G28");
+        return cliRun("{}");
+      },
+    });
+    const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { benchPath });
+    const options = (await bridge.options(ctx)).body as InkExportOptionsResponse;
+    expect(options.options.find((o) => o.id === "gcode-3mf")?.format).toBe(".gcode");
+    const answer = await bridge.run(ctx, "gcode-3mf");
+    expect((answer.body as InkExportRunResponse).files.map((f) => f.name)).toEqual([
+      "bracket.gcode",
+    ]);
+    expect(calls.at(-1)).toEqual(expect.arrayContaining(["--machine", "mini", "--verify"]));
+    expect(calls.at(-1)).not.toContain("--gcode-3mf");
+  });
+
   it("exports the displayed body across formats without overwriting the root files", async () => {
     const dir = makeTempDir();
     const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { target: "case/panel" });

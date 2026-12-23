@@ -152,7 +152,7 @@ export function InkPartsSurface() {
   const conceptParts = collectConceptPartNames(bomReportOf(bomState));
 
   return (
-    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col">
+    <div ref={panelRef} data-ink-viewer-panel="" className="flex min-h-0 flex-1 flex-col">
       {conceptParts.length > 0 ? (
         <div
           role="status"

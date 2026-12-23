@@ -24,6 +24,7 @@ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
+import { withoutDeviceModelsPlugin } from "./vite/withoutDeviceModels";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
@@ -459,6 +460,7 @@ export default defineConfig(({ command, mode }) => {
       devCompressionPlugin(),
       // Ink Build keeps its dev frontend keys apart from T3 Code's ~/.t3 so both can run side by side.
       desktopFrontendPlugin(NodePath.join(NodeOS.homedir(), ".ink-build", "frontend-keys")),
+      withoutDeviceModelsPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),

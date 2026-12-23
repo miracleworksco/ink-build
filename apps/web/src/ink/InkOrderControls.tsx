@@ -24,6 +24,7 @@ import {
   useInkProcurementStore,
   type LiveState,
 } from "./useInkProcurement";
+import { matchesPartPath } from "./viewer/viewerStore";
 
 /**
  * Order controls for the Parts tab's By vendor and Spreadsheet layouts: the order itself, each
@@ -32,6 +33,20 @@ import {
 
 export function linePrice(line: OrderLine): string | null {
   return line.cost === null ? null : formatMoney(line.cost, line.currency);
+}
+
+/** The order line a part on screen belongs to: its exact path, else its group's, else its name. */
+export function lineAtPath(lines: readonly OrderLine[], path: string): OrderLine | undefined {
+  return (
+    lines.find((line) => line.usedIn.includes(path)) ??
+    lines.find((line) => line.usedIn.some((query) => matchesPartPath(query, path))) ??
+    lines.find((line) => !line.usedIn.length && matchesPartPath(line.name, path))
+  );
+}
+
+/** What names `line` as the part open in Parts. */
+export function partKeyOf(line: OrderLine): string {
+  return line.benchName !== null ? line.key : line.partId;
 }
 
 export interface ActionContext {

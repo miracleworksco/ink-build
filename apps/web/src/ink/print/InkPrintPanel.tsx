@@ -29,6 +29,7 @@ import type { InkApiTarget } from "../inkApi";
 import { useInkTopbarSlot } from "../viewer/inkTopbarSlot";
 import { engineModelName } from "../viewer/stageActions";
 import { engineBundleKey } from "../viewer/types";
+import { useViewerPanel } from "../viewer/useViewerEscape";
 import { useInkViewerStore } from "../viewer/viewerStore";
 import {
   drivers,
@@ -43,6 +44,7 @@ const machineNames: Record<string, string> = {
   prusa: "Prusa",
   coreone: "CORE One",
   mk4s: "MK4S",
+  mini: "Prusa MINI",
   voron: "Voron 300",
   voron24: "Voron 350",
   x2d: "Bambu X2D",
@@ -124,7 +126,9 @@ function Queue({
   const { status, jobs, updating, control, error } = usePrintQueue(target, printer.id, refresh);
   const active = jobs.find((job) => job.id === status?.job);
   const free = !!status && ["idle", "finished", "cancelled"].includes(status.state);
-  const live = status?.state === "printing" || status?.state === "paused";
+  // Waiting for someone at the printer's own screen: it can be canceled from here, not resumed.
+  const waiting = status?.state === "attention";
+  const live = waiting || status?.state === "printing" || status?.state === "paused";
   const paused = status?.state === "paused";
   const pct = status?.progress_pct;
   const temp = (value?: number | null) => (value == null ? "–" : Number(value.toFixed(1)) + " °C");
@@ -163,7 +167,9 @@ function Queue({
               live || free ? "bg-success" : "bg-muted-foreground",
             )}
           />
-          <span className="capitalize">{status?.state ?? gt`Connecting…`}</span>
+          <span className="capitalize">
+            {waiting ? gt`Needs attention` : (status?.state ?? gt`Connecting…`)}
+          </span>
           {active && live && (
             <span className="truncate text-muted-foreground">{active.part_name}</span>
           )}
@@ -194,16 +200,18 @@ function Queue({
       )}
       {active && live && (
         <div className="flex gap-2">
-          <Button
-            className="flex-1"
-            size="compact"
-            variant="outline"
-            disabled={updating}
-            onClick={() => confirm(paused ? "resume" : "pause", active)}
-          >
-            {paused ? <PlayIcon /> : <PauseIcon />}
-            {paused ? gt`Resume` : gt`Pause`}
-          </Button>
+          {!waiting && (
+            <Button
+              className="flex-1"
+              size="compact"
+              variant="outline"
+              disabled={updating}
+              onClick={() => confirm(paused ? "resume" : "pause", active)}
+            >
+              {paused ? <PlayIcon /> : <PauseIcon />}
+              {paused ? gt`Resume` : gt`Pause`}
+            </Button>
+          )}
           <Button
             className="flex-1"
             size="compact"
@@ -446,7 +454,8 @@ function PrintContents({
         ))}
         {(setup || discovered.length > 0 || print.serviceError) && (
           <p className="text-muted-foreground">
-            {gt`Verify the address, add the printer to the local service’s printers.json and restart the service. Bambu LAN requires manual pairing. Scan again to refresh.`}
+            {gt`Verify the address, add the printer to the local service’s printers.json and restart the service. Bambu LAN requires manual pairing. Scan again to refresh.`}{" "}
+            {gt`Or connect a Bambu, Prusa or Klipper printer in the Printers panel to print without this service.`}
           </p>
         )}
         {printer && (
@@ -497,23 +506,11 @@ export function InkPrintPanel() {
     setOpen(false);
     trigger.current?.focus();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape dismisses the drawer even when a disabled action has released keyboard focus.
+  useViewerPanel(!!open, close);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus into the drawer as it opens
   useEffect(() => {
-    if (!open) return;
-    dismiss.current?.focus();
-    const escape = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !event.defaultPrevented &&
-        !document.querySelector('[aria-modal="true"]')
-      ) {
-        event.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [close, open]);
+    if (open) dismiss.current?.focus();
+  }, [open]);
   if (!slot || !state?.fileAbs || state.bundleRevision == null) return null;
   const printLabel = gt`Print`;
   return (
@@ -544,6 +541,7 @@ export function InkPrintPanel() {
       {open !== undefined && (
         <div
           role={open ? "dialog" : undefined}
+          data-ink-viewer-panel=""
           hidden={!open}
           aria-label={gt`Print`}
           className="pointer-events-auto fixed z-40 w-[min(23rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover text-xs wrap-anywhere text-popover-foreground shadow-xl"

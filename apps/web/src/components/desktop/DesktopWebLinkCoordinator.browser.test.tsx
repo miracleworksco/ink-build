@@ -103,6 +103,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
+import { useInkOpenProjectStore } from "../../ink/share/inkOpenProject";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
@@ -250,6 +251,20 @@ it("starts a webpage's browser thread on the backend of the thread on screen", a
   await using _coordinator = await mount("https://example.com/docs");
   await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
   expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
+});
+
+it("asks about a published project's link instead of opening it in the browser", async () => {
+  setup();
+  useInkOpenProjectStore.setState({ request: null });
+  await using _coordinator = await mount("t3code://app/open?project=charlie/gantry&release=2");
+  await vi.waitFor(() =>
+    expect(useInkOpenProjectStore.getState().request).toEqual({
+      owner: "charlie",
+      project: "gantry",
+      release: 2,
+    }),
+  );
+  expect(state.openScratchProject).not.toHaveBeenCalled();
 });
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {

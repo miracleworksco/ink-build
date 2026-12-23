@@ -4,7 +4,7 @@
  * headless host API key (`INK_CLOUD_API_KEY`), never mixing either with server session auth.
  */
 import { hasInkAccountConfig } from "../cloud/publicConfig.ts";
-import { isRecord } from "./inkUtil.ts";
+import { formatInkError, isRecord } from "./inkUtil.ts";
 
 const INK_CLOUD_API_URL_ENV = "INK_CLOUD_API_URL";
 export const INK_CLOUD_API_KEY_ENV = "INK_CLOUD_API_KEY";
@@ -19,6 +19,8 @@ const DEFAULT_INK_CLOUD_API_URL = "https://inkbuild.com";
 const DEFAULT_API_PATH = "/api/v1";
 const DEFAULT_STATUS_TIMEOUT_MS = 8_000;
 const MAX_TOKEN_CHARS = 8192;
+/** The largest release's files as JSON (publishedFiles.ts), and room for what describes it. */
+const MAX_ANSWER_BYTES = 13 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const OPT_OUT_VALUES = new Set(["", "off", "false", "0", "none", "disabled"]);
 const STRIP_LEAF_SUFFIXES = [
@@ -148,6 +150,139 @@ export function resolveInkCloudConfig(
   };
 }
 
+/** A web address Ink Cloud answered with, safe to show and open: HTTPS (or loopback), no credentials. */
+export function isSafeCloudUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw);
+    const secure =
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname));
+    return secure && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An answer's text, read no further than any valid one goes; null past that. Ink Cloud is trusted
+ * with a design, not with this computer's memory.
+ */
+async function readAnswer(response: Response): Promise<string | null> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_ANSWER_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+export const redactToken = ({ token }: InkCloudAuth, message: string) =>
+  token ? message.replaceAll(token, "[REDACTED]") : message;
+
+export interface CloudFailure {
+  readonly ok: false;
+  readonly status: number;
+  readonly code: string;
+  readonly error: string;
+}
+
+export interface CloudReply {
+  readonly ok: true;
+  readonly response: Response;
+  readonly reply: Record<string, unknown> | null;
+  readonly serverError: string | null;
+}
+
+/**
+ * One Ink Cloud request, with the caller's credential when there is one. Answers the reply, or the
+ * failure to report when it was cancelled, could not reach Ink Cloud, or was refused for the
+ * credential. Never echoes the token.
+ */
+export async function callInkCloud(input: {
+  readonly url: string;
+  readonly method: "GET" | "POST" | "DELETE";
+  readonly body?: string;
+  readonly auth: InkCloudAuth;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+  readonly messages: {
+    readonly cancelled: string;
+    readonly timedOut: string;
+    readonly expired: string;
+  };
+}): Promise<CloudFailure | CloudReply> {
+  const { auth, signal, messages } = input;
+  const timeout = AbortSignal.timeout(input.timeoutMs);
+  const lost = (cause: unknown): CloudFailure =>
+    signal.aborted
+      ? { ok: false, status: 499, code: "aborted", error: messages.cancelled }
+      : {
+          ok: false,
+          status: 502,
+          code: "unreachable",
+          error: timeout.aborted
+            ? messages.timedOut
+            : redactToken(auth, `Could not reach Ink Cloud: ${formatInkError(cause)}`),
+        };
+  let response: Response;
+  let text: string | null;
+  try {
+    response = await input.fetchImpl(input.url, {
+      method: input.method,
+      headers: {
+        ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
+        ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
+        accept: "application/json",
+      },
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      // Another host would be sent the design.
+      redirect: "error",
+      signal: AbortSignal.any([signal, timeout]),
+    });
+    text = await readAnswer(response);
+  } catch (cause) {
+    return lost(cause);
+  }
+  if (text === null)
+    return {
+      ok: false,
+      status: 502,
+      code: "invalid-response",
+      error: "Ink Cloud sent more than any release holds.",
+    };
+  const parsed = parseJson(text);
+  const reply = isRecord(parsed) ? parsed : null;
+  // A 403 that names its reason (not invited, say) is about the request, not the sign-in.
+  if (response.status === 401 || (response.status === 403 && typeof reply?.code !== "string")) {
+    return {
+      ok: false,
+      status: 401,
+      code: "unauthorized",
+      error:
+        auth.source === "api-key"
+          ? `Ink Cloud rejected $${INK_CLOUD_API_KEY_ENV} (${response.status}).`
+          : messages.expired,
+    };
+  }
+  const serverError =
+    typeof reply?.error === "string" && reply.error.trim()
+      ? redactToken(auth, reply.error.trim())
+      : null;
+  return { ok: true, response, reply, serverError };
+}
+
 const asNonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 
@@ -264,7 +399,12 @@ export async function fetchInkCloudStatus(input: {
 
   let response: Response;
   try {
-    response = await fetchImpl(config.capabilitiesUrl, { method: "GET", headers, signal });
+    response = await fetchImpl(config.capabilitiesUrl, {
+      method: "GET",
+      headers,
+      signal,
+      redirect: "error",
+    });
   } catch (cause) {
     return result("unreachable", {
       reachable: false,
@@ -288,7 +428,7 @@ export async function fetchInkCloudStatus(input: {
     });
   }
 
-  const text = await response.text().catch(() => "");
+  const text = await readAnswer(response).catch(() => null);
   if (!response.ok) {
     return result("error", {
       latencyMs,
@@ -296,13 +436,7 @@ export async function fetchInkCloudStatus(input: {
     });
   }
 
-  let parsed: unknown = null;
-  try {
-    parsed = text ? JSON.parse(text) : null;
-  } catch {
-    // Decoded below as an unrecognised reply.
-  }
-  const capabilities = parseCapabilities(parsed);
+  const capabilities = parseCapabilities(parseJson(text ?? ""));
   if (!capabilities) {
     return result("error", { latencyMs, error: "Ink Cloud answered without its capabilities." });
   }

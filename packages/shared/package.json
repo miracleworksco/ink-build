@@ -5,6 +5,7 @@
   "exports": {
     "./inkBuildRepository": "./src/inkBuildRepository.ts",
     "./inkJoints": "./src/inkJoints.ts",
+    "./inkProjectLinks": "./src/inkProjectLinks.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

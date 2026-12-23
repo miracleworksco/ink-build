@@ -1,8 +1,7 @@
 /**
  * 3D redline markup: geometry, rendering and agent context for marks drawn over the live stage.
  *
- * Mirrors the desktop app's `ink-app-core/src/markup.rs` so a mark means the same thing in both:
- * points are height-normalized and centered on the viewport, which keeps them locked to the 3D
+ * Points are height-normalized and centered on the viewport, which keeps them locked to the 3D
  * projection across DPR and width changes (the camera's vertical field of view is what is fixed).
  */
 

@@ -193,6 +193,8 @@ const UNIFIED_COMMANDS = new Set<string>([
   "effort",
   "share",
   "engine",
+  "print-bridge",
+  "print-server",
   "bench",
   "drawing",
   "check",
@@ -309,13 +311,8 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
 
   const realBin = inkBin && canonicalizePath(inkBin);
   const binaryRoots = candidateInkRoots(realBin, inkBin, input.inkEngineBin);
-  const inkRoots = [
-    ...new Set([
-      ...candidateInkRoots(input.projectDir, input.cwd),
-      ...binaryRoots,
-      NodePath.join(homeDir, "Projects", "miracleworks", "ink"),
-    ]),
-  ];
+  const ownRoots = [...binaryRoots, NodePath.join(homeDir, "Projects", "miracleworks", "ink")];
+  const inkRoots = [...new Set([...candidateInkRoots(input.projectDir, input.cwd), ...ownRoots])];
 
   // INK_PATH (preserve explicit user entries, append discovered catalog dir if missing)
   const inkPathEntries: string[] = [];
@@ -385,7 +382,9 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
   for (const manifest of listManifestsInDir(NodePath.join(homeDir, ".ink", "plugins"))) {
     addManifest(manifest);
   }
-  for (const root of inkRoots) {
+  // Never around the project or where the server started: a plugin is a program, and that may be a
+  // stranger's.
+  for (const root of new Set(ownRoots)) {
     for (const pluginDir of GRADUATED_PLUGIN_DIRS) {
       for (const manifest of listManifestsInDir(NodePath.join(root, "plugins", pluginDir))) {
         addManifest(manifest);

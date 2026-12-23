@@ -335,13 +335,28 @@ export function copyFilteredTree(srcDir, dstDir, predicate) {
   }
 }
 
+/** Drop parts whose sources forbid commercial use (parts/held.json). held_parts.py has the rule. */
+function removeHeldParts(catalogDir) {
+  if (!isFile(NodePath.join(catalogDir, "parts", "held.json"))) return;
+  const python = NodeProcess.platform === "win32" ? "python" : "python3";
+  const script = NodePath.join(import.meta.dirname, "held_parts.py");
+  const result = capture(python, [script, catalogDir]);
+  if (result.status !== 0) {
+    throw new Error(`Could not remove held parts: ${result.error?.message ?? result.stderr}`);
+  }
+  console.log(`[catalog] Held parts: ${result.stdout.trim()}`);
+}
+
 export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir) {
   const nestedCatalog = NodePath.join(miracleworksOrCatalogDir, "ink", "catalog");
   const srcCatalog = NodeFS.existsSync(nestedCatalog) ? nestedCatalog : miracleworksOrCatalogDir;
   if (!NodeFS.existsSync(srcCatalog)) {
     throw new Error(`Catalog directory not found: ${srcCatalog}`);
   }
-  const keepCatalogFile = (_fullPath, name) => name.endsWith(".ink") || name.endsWith(".json");
+  // Keep the catalog and vendor notices alongside their models.
+  const isNotice = (name) => name.startsWith("LICENSE") || name.includes("-LICENSE");
+  const keepCatalogFile = (_fullPath, name) =>
+    name.endsWith(".ink") || name.endsWith(".json") || isNotice(name);
   let copiedAny = false;
   const partsSrc = NodePath.join(srcCatalog, "parts");
   if (NodeFS.existsSync(partsSrc)) {
@@ -372,7 +387,7 @@ export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir)
     copyFilteredTree(
       source,
       NodePath.join(destCatalogDir, folder),
-      (_path, name) => name.endsWith(".ink") || name === "README.md",
+      (_path, name) => name.endsWith(".ink") || name === "README.md" || isNotice(name),
     );
     copiedAny = true;
   }
@@ -387,7 +402,7 @@ export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir)
       }
     }
     const dest = NodePath.join(destCatalogDir, robot);
-    copyFilteredTree(src, dest, (_path, name) => name.endsWith(".ink"));
+    copyFilteredTree(src, dest, (_path, name) => name.endsWith(".ink") || isNotice(name));
     NodeFS.writeFileSync(
       NodePath.join(dest, "README.md"),
       "# Limestone (FRC 1678, 2026)\n\n" +
@@ -400,6 +415,10 @@ export function copyCatalogLightweight(miracleworksOrCatalogDir, destCatalogDir)
   if (!copiedAny) {
     throw new Error(`Catalog directory ${srcCatalog} did not contain parts or starter assemblies`);
   }
+  // The catalog-wide notice covers the assemblies too.
+  const notice = NodePath.join(srcCatalog, "LICENSE.txt");
+  if (isFile(notice)) NodeFS.copyFileSync(notice, NodePath.join(destCatalogDir, "LICENSE.txt"));
+  removeHeldParts(destCatalogDir);
   return destCatalogDir;
 }
 

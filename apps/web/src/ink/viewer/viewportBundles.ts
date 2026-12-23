@@ -2,7 +2,7 @@ import { formatInkError, inkFetch, inkJsonRequest } from "../inkApi";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { isLoadedSceneForProject, type LoadedViewportScene } from "../inkProjectsHome.logic";
 import type { SceneBundle, ViewportHandle } from "../vendor/ink-viewport.js";
-import { syncPartOverrides } from "./overlayController";
+import { adoptAgentHighlight, syncPartOverrides } from "./overlayController";
 import { withViewportScene } from "./stageFrame";
 import { selectedIndices } from "../inkMeasure.logic";
 import {
@@ -220,7 +220,7 @@ export function sceneCarriesInspection(viewport: ViewportHandle | null, since: n
 
 interface BundleLoaderInput {
   readonly refs: Pick<InkStageRefs, "viewportRef" | "activeTargetRef" | "loadedBundleKeyRef"> &
-    Partial<Pick<InkStageRefs, "visualOverridesRef" | "jointOverridesRef">>;
+    Partial<Pick<InkStageRefs, "flowLayerRef" | "jointOverridesRef">>;
   readonly projectRoot: string;
   readonly isDisposed: () => boolean;
   readonly setLoadingBundle: (loading: boolean) => void;
@@ -375,15 +375,8 @@ export function createBundleLoader({
     setLoadedScene({ bundleKey, file, project });
     // A reload may preserve old overrides or reorder indices. Recompose synchronously
     // before paint, including when a clear arrived while the bundle was downloading.
-    const viewer = useInkViewerStore.getState();
-    const latestState = viewer.engineState;
-    if (
-      refs.visualOverridesRef &&
-      refs.jointOverridesRef &&
-      (preserveCamera ||
-        latestState?.ghosting ||
-        Object.keys(latestState?.partColors ?? {}).length > 0)
-    ) {
+    adoptAgentHighlight(refs);
+    if (refs.flowLayerRef && refs.jointOverridesRef && preserveCamera) {
       syncPartOverrides(refs as InkStageRefs);
     }
     bumpSceneRevision();
@@ -406,11 +399,6 @@ export function createBundleLoader({
       }
     } else {
       syncSelectionAfterLoad(viewport, preserveCamera, postSelection);
-      // Following the primary pick to its new index must not end isolation.
-      const after = useInkViewerStore.getState();
-      if (carry && wasIsolated && after.selectedPart && !after.isolated) {
-        useInkViewerStore.setState({ isolated: true });
-      }
     }
     // The player starts a scene it did not hold at the routine's start. Nothing else moves it to
     // a playhead that has not changed: a model first seen mid-routine, a scene lost to a capture.

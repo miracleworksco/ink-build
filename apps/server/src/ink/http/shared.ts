@@ -58,6 +58,7 @@ export interface InkHttpOptions {
   readonly thumbnailPrewarmMaxConcurrent?: number;
   readonly cloud?: InkCloudHttpOptions;
   readonly share?: InkShareHttpOptions;
+  readonly publish?: InkCloudRequestOptions;
 }
 
 /** Everything the route modules need, resolved once when the HTTP layer is built. */
@@ -105,14 +106,15 @@ export const readPostJson = (request: Request): Effect.Effect<unknown> =>
     ? request.json.pipe(Effect.orElseSucceed(() => null))
     : Effect.succeed(null);
 
+/** Overrides for testing routes that call Ink Cloud without the network or this process's settings. */
+export interface InkCloudRequestOptions {
+  readonly fetch?: typeof globalThis.fetch;
+  readonly resolveCloud?: () => InkCloudConfig | null;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
 /** The caller's Ink Cloud credential and config; a per-request sign-in implies an Ink account. */
-export function resolveRequestCloud(
-  request: Request,
-  options: {
-    readonly resolveCloud?: () => InkCloudConfig | null;
-    readonly env?: Readonly<Record<string, string | undefined>>;
-  },
-) {
+export function resolveRequestCloud(request: Request, options: InkCloudRequestOptions) {
   const cloudAuth = resolveInkCloudAuth(request, options.env);
   const cloud = options.resolveCloud
     ? options.resolveCloud()
@@ -152,6 +154,31 @@ export const authorizeSession = Effect.fn("ink.http.authorizeSession")(function*
     { error: "This session doesn't have permission for that.", requiredPermission: scope },
     { status: 403, headers: NO_STORE },
   );
+});
+
+/**
+ * The Ink Cloud and credential to call it with, once the session may change things; otherwise the
+ * answer to send instead. `signedOut` is what to say without an Ink account; null when the call
+ * needs none.
+ */
+export const authorizeInkCloud = Effect.fn("ink.http.authorizeInkCloud")(function* (
+  auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  request: Request,
+  options: InkCloudRequestOptions,
+  { signedOut }: { readonly signedOut: string | null },
+) {
+  const denied = yield* authorizeSession(auth, request, AuthOrchestrationOperateScope);
+  if (denied) return { denied };
+  const { cloudAuth, cloud } = resolveRequestCloud(request, options);
+  if (!cloud) {
+    return {
+      denied: jsonError(503, "Ink Cloud is not configured on this host.", "not-configured"),
+    };
+  }
+  if (signedOut !== null && !cloudAuth.token) {
+    return { denied: jsonError(401, signedOut, "signed-out") };
+  }
+  return { cloud, cloudAuth };
 });
 
 /**

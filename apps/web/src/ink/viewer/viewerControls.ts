@@ -17,11 +17,12 @@ import { selectedIndices } from "../inkMeasure.logic";
 import { clampExplode } from "../inkExplode.logic";
 import { useInkMarkupStore } from "../inkMarkupStore";
 import { useInkSectionCutStore, type SceneBox, type SectionAxis } from "../inkSectionCut";
-import { focusQueryCandidates } from "../inkStageFocus";
+import { resolveParts } from "../inkStageFocus";
 import type { ViewportHandle } from "../vendor/ink-viewport.js";
-import { engineBundleKey, type InkSelectionSummary, type InkStageRefs } from "./types";
+import { engineBundleKey, type InkStageRefs } from "./types";
 import { readExplodeInstances } from "./useInkExplodeController";
-import { CLEARED_MEASURE, useInkViewerStore } from "./viewerStore";
+import { hideInstances, setInkMeasuring } from "./viewerModes";
+import { useInkViewerStore } from "./viewerStore";
 import { readSectionBounds } from "./viewportCamera";
 
 /** A reply before its request id: each variant keeps its own fields. */
@@ -112,29 +113,6 @@ async function sceneReady(event: InkViewerControlEvent, ctx: ViewerControlContex
     problem = sceneProblem(event, ctx);
   }
   return problem;
-}
-
-/** Each name's instances on screen, through the same lookups Show in 3D uses. */
-function resolveParts(viewport: ViewportHandle, queries: readonly string[]) {
-  const paths = viewport.player.getInstancePaths();
-  const found: InkSelectionSummary[] = [];
-  const unmatched: string[] = [];
-  const seen = new Set<number>();
-  for (const query of queries) {
-    let matches: number[] = [];
-    for (const candidate of focusQueryCandidates(query)) {
-      if (candidate === "*") continue;
-      matches = viewport.player.matchParts(candidate);
-      if (matches.length) break;
-    }
-    if (!matches.length) unmatched.push(query);
-    for (const index of matches) {
-      if (seen.has(index) || paths[index] === undefined) continue;
-      seen.add(index);
-      found.push({ part: paths[index], instance: index, point: null });
-    }
-  }
-  return { found, unmatched };
 }
 
 function sectionState(): InkViewerControlState["sectionCut"] {
@@ -266,7 +244,7 @@ function resolveEnd(
       return "A point needs three finite millimetre coordinates.";
     return { label: null, box: null, point: end.pointMm, anchor: null };
   }
-  const { found, unmatched } = resolveParts(viewport, [end.part!]);
+  const { found, unmatched } = resolveParts(viewport.player, [end.part!]);
   if (unmatched.length || !boxes) return `No part on screen matches "${end.part}".`;
   const box = unionBox(
     found.flatMap((part) => {
@@ -291,7 +269,7 @@ function measure(
   viewport: ViewportHandle,
 ): InkMeasurement | string | null {
   if (command.clear) {
-    useInkViewerStore.setState({ measuring: false, ...CLEARED_MEASURE });
+    setInkMeasuring(false);
     return null;
   }
   const boxes = readExplodeInstances(viewport);
@@ -351,37 +329,30 @@ function applyParts(
 ): Reply | { readonly unmatched: readonly string[] } {
   const viewer = useInkViewerStore.getState();
   const queries = command.parts ?? [];
-  const { found, unmatched } = resolveParts(viewport, queries);
+  const { found, unmatched } = resolveParts(viewport.player, queries);
   const needsParts =
     command.action === "select" || command.action === "hide" || command.action === "show";
   if (needsParts && !queries.length)
     return invalid(`"${command.action}" needs the parts to act on.`);
   if (queries.length && !found.length)
     return invalid(`No part on screen matches ${unmatched.map((name) => `"${name}"`).join(", ")}.`);
-  const named = new Set(found.map((part) => part.instance!));
-  // Asking to see parts shows them: a hidden part would stay invisible, and isolating only hidden
-  // parts would ghost the whole model.
-  const reveal = () => {
-    if (viewer.hidden.some((index) => named.has(index)))
-      useInkViewerStore.setState({ hidden: viewer.hidden.filter((index) => !named.has(index)) });
-  };
+  const named = found.map((part) => part.instance);
   switch (command.action) {
     case "select":
-      reveal();
+      viewer.reveal(named);
       viewer.actions.selectParts(found);
       useInkViewerStore.setState({ isolated: false });
       break;
     case "isolate":
       if (found.length) {
-        reveal();
+        viewer.reveal(named);
         viewer.actions.selectParts(found);
       } else if (!viewer.selectedParts.length)
         return invalid("Name the parts to isolate, or select some first.");
       useInkViewerStore.setState({ isolated: true });
       break;
     case "hide": {
-      const hiddenNow = new Set([...viewer.hidden, ...named]);
-      useInkViewerStore.setState({ hidden: [...hiddenNow] });
+      const hiddenNow = new Set(hideInstances(viewport.player, named));
       // As the pill's Hide does, a part with nothing left on screen leaves the selection; an
       // emptied selection ends isolation.
       const kept = viewer.selectedParts.filter((part) =>
@@ -391,7 +362,7 @@ function applyParts(
       break;
     }
     case "show":
-      reveal();
+      viewer.reveal(named);
       break;
     case "show_all":
       useInkViewerStore.setState({ hidden: [], isolated: false });

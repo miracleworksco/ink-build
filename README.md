@@ -33,4 +33,8 @@ Open the pairing link in Chrome or Edge with WebGPU enabled. Keep the link priva
 
 ## License
 
-Miracle Works maintains Ink Build as an independent fork of [T3 Code](docs/UPSTREAM.md). The source is available under the [MIT License](LICENSE). See [NOTICE](NOTICE) for credits and [Trademarks](docs/TRADEMARKS.md) for brand usage.
+Miracle Works maintains Ink Build as an independent fork of [T3 Code](docs/UPSTREAM.md). The source code in this repository is available under the [MIT License](LICENSE).
+
+The prebuilt desktop installers are a separate distribution. They combine this MIT-licensed source with Miracle Works' proprietary plugins and the Ink Parts catalog, which are not MIT licensed and are not in this repository. The [Ink terms](https://inkbuild.com/terms) and the catalog's own license notices cover those. An app you build from this source contains neither.
+
+See [NOTICE](NOTICE) for credits and [Trademarks](docs/TRADEMARKS.md) for brand usage.

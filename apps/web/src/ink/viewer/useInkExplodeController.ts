@@ -39,6 +39,16 @@ export function readExplodeInstances(viewport: ViewportHandle): ExplodeInstance[
   });
 }
 
+/** Assembles the model at once and closes the tool, for a flight that must land where parts belong. */
+export function assembleNow(refs: InkStageRefs): void {
+  const viewport = refs.viewportRef.current;
+  if (viewport && shownExplodeFactor(viewport) > 0) {
+    setShownExplosion(viewport, null);
+    syncPartOverrides(refs);
+  }
+  useInkViewerStore.getState().closeExplode();
+}
+
 /**
  * Keeps the viewport's part offsets on the Explode slider: works out the spread from the scene on
  * screen, eases toward each new amount, and works it out again for a rebuilt scene. A new model or
@@ -84,6 +94,8 @@ export function useInkExplodeController({
     };
     const easeTo = (target: number, animate: boolean) => {
       cancelAnimationFrame(frame);
+      shown = shownExplodeFactor(viewport);
+      if (shown === 0) vectors = null;
       if (!animate || !animateCamera() || Math.abs(target - shown) < 1e-4) {
         if (target !== shown) show(target);
         return;

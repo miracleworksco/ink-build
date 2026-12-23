@@ -726,7 +726,7 @@ describe("viewportBundles and viewportSnapshot", () => {
       viewportRef: { current: viewport },
       activeTargetRef: { current: null },
       loadedBundleKeyRef: { current: null as string | null },
-      visualOverridesRef: { current: null },
+      flowLayerRef: { current: null },
       jointOverridesRef: {
         current: new Map([["root/arm", { offset: [1, 2, 3] as [number, number, number] }]]),
       },
