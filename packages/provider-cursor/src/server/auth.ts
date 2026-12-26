@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { cursorInstallation, CURSOR_INSTALL_MESSAGE } from "./installation.ts";
 import { isCursorSdkError, loadCursorSdk } from "./sdk.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 
@@ -107,6 +108,13 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
   });
 
   const requireApiKey = Effect.gen(function* () {
+    if (!cursorInstallation()) {
+      return yield* new ProviderSetupError({
+        instanceId: options.instanceId,
+        operation: "credentials",
+        detail: CURSOR_INSTALL_MESSAGE,
+      });
+    }
     if (operation !== "idle") {
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
@@ -178,7 +186,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "start",
-            detail: "Could not load the Cursor SDK. Try signing in again.",
+            detail: CURSOR_INSTALL_MESSAGE,
             cause,
           }),
       });

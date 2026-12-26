@@ -17,7 +17,7 @@ export const INK_UI_FEATURES = {
   projectsHome: true,
   /** Live WebGPU 3D viewer mounted behind frosted translucent chat, with smooth focus-pull switch. */
   stageBackdrop: true,
-  /** Parts row in the model card and the Parts tab in the right panel (`ink bom` / `ink buy`). */
+  /** Parts panel with vendor and parts list views (`ink bom` / `ink buy`). */
   procurement: true,
   /** The right panel's raw project File Browser (a software-dev surface, hidden in Ink Build). */
   fileBrowser: false,
@@ -30,7 +30,9 @@ export const INK_APP_NAME = INK_UI_FEATURES.inkBranding ? "Ink Build" : "Ink Bui
 
 /** Rewrites user-facing "T3 Code" copy to "Ink Build" when `inkBranding` is enabled. */
 export function brandAppText(text: string): string {
-  return INK_UI_FEATURES.inkBranding ? text.replaceAll("T3 Code", "Ink Build") : text;
+  return INK_UI_FEATURES.inkBranding
+    ? text.replaceAll("a T3 Code", "an Ink Build").replaceAll("T3 Code", "Ink Build")
+    : text;
 }
 
 /** Whether a right-panel launcher, keyed by its shortcut letter, is offered in Ink Build. */

@@ -87,7 +87,7 @@ function fakeViewport() {
     player: {
       getCameraState: () => ({ eye: [100, -100, 80], center: [0, 0, 0], yaw: 0, pitch: 0 }),
       getInstancePaths: () => PATHS,
-      getSelectedInstances: () => [],
+      getSelectedInstances: () => [...drawn.lit],
       matchParts,
       focusInstances: () => true,
       state: {
@@ -293,12 +293,34 @@ const LAYERS = Object.keys({
 } satisfies Record<keyof OverrideLayers, 0>);
 
 const chip = (id: ViewerModeId) => document.querySelector<HTMLElement>(`[data-ink-mode="${id}"]`);
+/** Parts and Controls carry their own way out, so these two have no chip. */
+const OWN_EXIT: readonly ViewerModeId[] = ["inspect", "pose"];
+/** A tool whose bar is open leaves by the bar's own ×; its chip shows only once the bar gives way. */
+const BAR_EXIT: Partial<Record<ViewerModeId, string>> = {
+  cut: "[data-ink-section-close]",
+  explode: "[data-ink-explode-close]",
+};
+/** Where a mode says it is on and offers its exit: its chip, or the open bar of its tool. */
+const wayOut = (id: ViewerModeId) => {
+  const bar = BAR_EXIT[id];
+  return (
+    chip(id)?.querySelector<HTMLElement>("[data-ink-mode-exit]") ??
+    (bar ? document.querySelector<HTMLElement>(bar) : null)
+  );
+};
 const isOn = (id: ViewerModeId) => activeViewerModes().some(([active]) => active === id);
 const canvas = () => document.querySelector<HTMLCanvasElement>("[data-ink-model-canvas]")!;
 const settle = (check: () => void) => vi.waitFor(check, { timeout: 2000, interval: 5 });
 
-async function exitByChip(id: ViewerModeId) {
-  const button = chip(id)?.querySelector<HTMLElement>("[data-ink-mode-exit]");
+async function exitByButton(id: ViewerModeId) {
+  if (OWN_EXIT.includes(id)) {
+    expect(chip(id)).toBeNull();
+    // Parts' Back and Controls' Reset all, which have tests of their own, take this same exit.
+    await act(() => VIEWER_MODES[id].exit());
+    await settle(() => expect(isOn(id)).toBe(false));
+    return;
+  }
+  const button = wayOut(id);
   if (!button) throw new Error(`${id} has no visible exit`);
   await act(() => button.click());
   await settle(() => expect(isOn(id), `${id} after ×`).toBe(false));
@@ -381,6 +403,50 @@ async function openStage({ cube = false, strict = false } = {}) {
   };
 }
 
+it("leaves letters and Escape to chat when the model has no claim on them", async () => {
+  await using stage = await openStage();
+  await using chat = await render(
+    <div data-ink-workspace="side">
+      <div data-ink-dock="" tabIndex={-1}>
+        Chat message
+      </div>
+    </div>,
+  );
+  chat.container.querySelector<HTMLElement>("[data-ink-dock]")!.focus();
+  await userEvent.keyboard("x");
+  expect(isOn("cut")).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  expect(stage.stopAgent).toHaveBeenCalledOnce();
+
+  // The body can have focus on first load, before any click in an empty project.
+  chat.container.querySelector("[data-ink-workspace]")!.setAttribute("data-ink-workspace", "empty");
+  (document.activeElement as HTMLElement).blur();
+  await userEvent.keyboard("x");
+  expect(isOn("cut")).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  expect(stage.stopAgent).toHaveBeenCalledTimes(2);
+});
+
+it("gives Escape to the focused chat or viewer even when Find is open", async () => {
+  await using stage = await openStage();
+  await using dock = await render(
+    <div data-ink-dock="">
+      <input />
+    </div>,
+  );
+  await act(ENTER.cut);
+  const input = dock.container.querySelector("input")!;
+  input.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(stage.stopAgent).toHaveBeenCalledOnce();
+  expect(isOn("cut")).toBe(true);
+
+  input.setAttribute("data-thread-find-bar", "");
+  await escapeFromCanvas();
+  expect(isOn("cut")).toBe(false);
+  expect(stage.stopAgent).toHaveBeenCalledOnce();
+});
+
 it("shows every mode, and leaves each by its × and by Escape for the plain model", async () => {
   await using stage = await openStage();
   for (const id of IDS) {
@@ -390,19 +456,23 @@ it("shows every mode, and leaves each by its × and by Escape for the plain mode
       expect(stage.plain(), `plain before ${step}`).toBe(true);
       await act(ENTER[id]);
       await settle(() => {
-        const box = chip(id)?.getBoundingClientRect();
-        expect(box && box.width > 0 && box.bottom <= innerHeight, `${step}: chip shows`).toBe(true);
+        expect(isOn(id), step).toBe(true);
+        const box = wayOut(id)?.getBoundingClientRect();
+        if (!OWN_EXIT.includes(id))
+          expect(box && box.width > 0 && box.bottom <= innerHeight, `${step}: exit shows`).toBe(
+            true,
+          );
         if (LAYERS.includes(id)) expect(stage.plain(), `${step}: changes the model`).toBe(false);
       });
-      if (exit === "×") await exitByChip(id);
+      if (exit === "×") await exitByButton(id);
       else {
         await escapeFromCanvas();
         await settle(() => expect(isOn(id), step).toBe(!mode.escape));
-        if (!mode.escape) await exitByChip(id);
+        if (!mode.escape) await exitByButton(id);
         // Isolate gives way to the selection it was of.
         if (isOn("selection")) await escapeFromCanvas();
       }
-      if (isOn("selection")) await exitByChip("selection");
+      if (isOn("selection")) await exitByButton("selection");
       await settle(() => {
         expect(stage.plain(), `plain after ${step}`).toBe(true);
         expect(document.querySelector("[data-ink-mode]"), step).toBeNull();
@@ -417,6 +487,30 @@ it("shows every mode, and leaves each by its × and by Escape for the plain mode
   expect(stage.cleared).toEqual([clear, clear]);
 });
 
+it("says of a selected wire that was refused that it is a guess, and why", async () => {
+  await using _stage = await openStage();
+  const why = "it is pulled straight and needs 100 mm, 40 mm more than it has";
+  const parts = PATHS.map((path) => ({ id: path, path }));
+  const said = () => document.querySelector("[data-ink-guess]")?.textContent;
+  await act(() => {
+    store().setEngineState({
+      ...BUILT,
+      parts: parts.map((part, i) => (i === 2 ? { ...part, guess: why } : part)),
+    });
+    select(2);
+  });
+  await settle(() => expect(said()).toBe("Only a guess: this wire does not fit" + why));
+  await act(() => select(0));
+  await settle(() => expect(said()).toBeUndefined());
+  // Mended: the engine says nothing of it any more.
+  await act(() => {
+    store().setEngineState({ ...BUILT, parts });
+    select(2);
+  });
+  await settle(() => expect(chip("selection")).not.toBeNull());
+  expect(said()).toBeUndefined();
+});
+
 it.each(IDS)(
   "keeps %s legible with every other mode, and every one of them a way back to the plain model",
   async (first) => {
@@ -428,7 +522,8 @@ it.each(IDS)(
       await act(ENTER[second]);
       await settle(() => {
         expect(isOn(second), pair).toBe(true);
-        for (const [id] of activeViewerModes()) expect(chip(id), `${pair}: ${id}`).not.toBeNull();
+        for (const [id] of activeViewerModes())
+          if (!OWN_EXIT.includes(id)) expect(wayOut(id), `${pair}: ${id}`).not.toBeNull();
         // A flow is meant to see through everything. Nothing else may fade the whole model.
         if (!isOn("overlay") || isOn("inspect") || isOn("isolate"))
           expect(stage.ghosted(), `${pair}: something stays solid`).toBeLessThan(PATHS.length);
@@ -448,7 +543,7 @@ it.each(IDS)(
       await escapeFromCanvas();
       expect(activeViewerModes().map(([id]) => id)).toEqual(left);
       expect(left.filter((id) => VIEWER_MODES[id].escape)).toEqual([]);
-      for (const [id] of activeViewerModes()) await exitByChip(id);
+      for (const [id] of activeViewerModes()) await exitByButton(id);
       await settle(() => expect(stage.plain(), `plain after ${pair}`).toBe(true));
       expect(store().open, pair).toBe(true);
     }
@@ -458,8 +553,15 @@ it.each(IDS)(
 
 it("fits every mode at once beside Parts at 1280 × 800, and Show all brings the model back", async () => {
   await using _stage = await openStage();
-  for (const id of IDS) if (id !== "draw") await act(ENTER[id]);
-  await settle(() => expect(document.querySelectorAll("[data-ink-mode]")).toHaveLength(9));
+  for (const id of IDS) {
+    // Inspect the isolated frame so both modes stay on.
+    if (id === "inspect") await act(() => useInkProcurementStore.getState().setPartKey("Frame"));
+    else if (id !== "draw") await act(ENTER[id]);
+  }
+  await settle(() => expect(document.querySelectorAll("[data-ink-mode]")).toHaveLength(7));
+  // Explode is the tool in hand, so its bar has the lane and its ×.
+  expect(chip("explode")).toBeNull();
+  expect(wayOut("explode")).not.toBeNull();
   const lane = document.querySelector("[data-ink-stage-top-lane]")!.getBoundingClientRect();
   const boxes = [...document.querySelectorAll("[data-ink-mode]")].map((element) =>
     element.getBoundingClientRect(),
@@ -486,15 +588,62 @@ it("fits every mode at once beside Parts at 1280 × 800, and Show all brings the
   );
 });
 
+it("says what of the picture is not as the model has it, for as long as the engine does", async () => {
+  await using _stage = await openStage();
+  const said = () => document.querySelector("[data-ink-picture-notes]")?.textContent ?? null;
+  expect(said()).toBeNull();
+  const note = "Wires between moving parts are drawn where they hang in the model as loaded.";
+  await act(() => store().setEngineState({ ...BUILT, pictureNotes: [note] }));
+  await settle(() => expect(said()).toBe(note));
+  await act(() => store().setEngineState(BUILT));
+  await settle(() => expect(said()).toBeNull());
+  const carried = "Drawn by a guess, between parts moved by hand:";
+  await act(() => store().setCarriedWires(["root/a/lead", "root/b/lead", "root/a/fan"]));
+  await settle(() => expect(said()).toBe(`${carried} root/a/lead, root/b/lead, fan.`));
+  await act(() => store().setCarriedWires(["a/1", "a/2", "a/3", "a/4", "a/5", "a/6"]));
+  await settle(() => expect(said()).toBe(`${carried} 1, 2, 3, 4 +2 more.`));
+});
+
+it("opens another part outside isolation without moving the camera or losing the pick", async () => {
+  await using stage = await openStage();
+  const { drawn, screen } = stage;
+  const press = (name: string) => screen.getByRole("button", { name, exact: true }).click();
+  drawn.pick = hit(0);
+  await userEvent.click(canvas(), { position: AT });
+  await settle(() => expect(store().selectedPart?.instance).toBe(0));
+  await userEvent.keyboard("i");
+  await settle(() => expect(store().isolated).toBe(true));
+  const picked = store().selectedParts;
+  expect(drawn.overrides.get(1)?.ghost).toBe(true);
+
+  await press("Details for Motor");
+  expect(drawn.overrides.get(1)?.ghost).toBe(false);
+  expect(drawn.overrides.get(0)?.ghost).toBe(true);
+  expect(store().isolated).toBe(false);
+  await press("Parts");
+  expect(stage.plain()).toBe(true);
+  expect(store().selectedParts).toBe(picked);
+  expect(drawn.lit).toEqual([0]);
+
+  await press("Details for Motor");
+  expect(drawn.overrides.get(1)?.ghost).toBe(false);
+  expect(drawn.moves).toEqual([]);
+  expect(drawn.poses).toEqual([]);
+  await press("Show in 3D");
+  expect(drawn.moves).toEqual([PATHS[1]]);
+  expect(store().selectedPart?.part).toBe(PATHS[1]);
+});
+
 it("moves the open part with 3D picks, and empty space puts the model back", async () => {
   await using stage = await openStage();
   const { screen } = stage;
   const clickModel = () => userEvent.click(canvas(), { position: { x: 500, y: 400 } });
-  // A part hidden earlier shows again when asked for.
+  // Browsing Parts leaves what the person hid, with its chip there to show it again.
   await act(ENTER.hidden);
   await screen.getByRole("button", { name: "Details for Motor" }).click();
   await settle(() => expect(store().inspected?.name).toBe("Motor"));
-  expect(store().hidden).toEqual([]);
+  expect(stage.drawn.overrides.get(1)).toEqual({ hidden: true });
+  await exitByButton("hidden");
   expect(stage.drawn.overrides.get(1)).toEqual({ ghost: false });
 
   stage.drawn.pick = { path: PATHS[2]!, instance: 2, point: [0, 0, 0] };
@@ -570,12 +719,7 @@ it("leaves modes in the same order from Parts as from the model", async () => {
   await stage.screen.getByRole("button", { name: "Details for Motor" }).click();
   await settle(() => expect(isOn("inspect")).toBe(true));
   await act(ENTER.cut);
-  for (const left of [
-    ["inspect", "selection", "explode"],
-    ["selection", "explode"],
-    ["explode"],
-    [],
-  ]) {
+  for (const left of [["inspect", "explode"], ["explode"], []]) {
     const panel = document.querySelector("[data-ink-viewer-panel]");
     expect(panel?.contains(document.activeElement), "focus is in Parts").toBe(true);
     await userEvent.keyboard("{Escape}");
@@ -600,7 +744,8 @@ it("takes a picked part back out with Shift while its detail is open", async () 
 
   // A part selected by name gives up just the body clicked.
   await act(ENTER.inspect);
-  await settle(() => expect(store().selectedParts).toEqual([{ part: PATHS[1], instance: null }]));
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
+  await act(() => store().actions.selectParts([{ part: PATHS[1]!, instance: null }]));
   stage.drawn.pick = { path: PATHS[1]!, instance: 1, point: [0, 0, 0] };
   await click(["Shift"]);
   await settle(() => expect(store().selectedParts).toEqual([]));
@@ -633,21 +778,23 @@ it("keeps marks and their undo when a part or a check is asked for, and shows th
   expect(markup().history).toHaveLength(2);
 
   // Leaving drawing keeps the marks to attach, so the view still waits for them.
-  await exitByChip("draw");
+  await exitByButton("draw");
   expect(stage.drawn.moves).toEqual([]);
   expect(markup().strokes).toHaveLength(2);
 
   // Attached or sent, the marks go and the part that was asked for shows.
   await act(() => markup().reset());
   await settle(() => expect(store().inspected?.name).toBe("Motor"));
-  expect(stage.drawn.moves).toEqual([PATHS[1]]);
+  // It is lit where it stands; browsing Parts never moves the camera.
+  expect(stage.drawn.lit).toEqual([1]);
+  expect(stage.drawn.moves).toEqual([]);
 
   // Marks drawn on a part already showing outlive its detail too.
   await act(ENTER.draw);
   await act(() => markup().addStroke(stroke(0.2), pose));
   expect(store().inspected?.name).toBe("Motor");
   using _timers = fakeTimers();
-  await exitByChip("inspect");
+  await exitByButton("inspect");
   await act(() => vi.advanceTimersByTime(1000));
   expect(stage.drawn.poses).toEqual([]);
   expect(markup().strokes).toHaveLength(1);
@@ -659,7 +806,7 @@ it("puts a highlight back when the engine refuses to drop it, whatever else it r
   stage.engine.clear = () => answer.promise;
   await act(ENTER.agent);
   await settle(() => expect(stage.ghosted()).toBe(2));
-  await exitByChip("agent");
+  await exitByButton("agent");
   expect(stage.plain()).toBe(true);
   // An unrelated overlay lands while the engine is still being asked. It confirms nothing.
   await act(() => mergeOverlaySummary({ ...FLOW, id: "sim:heat", title: "Heat" }));
@@ -671,7 +818,7 @@ it("puts a highlight back when the engine refuses to drop it, whatever else it r
   // Refused after the engine itself reported it gone: nothing to put back.
   const late = Promise.withResolvers<boolean>();
   stage.engine.clear = () => late.promise;
-  await exitByChip("agent");
+  await exitByButton("agent");
   await act(() => store().setEngineState(BUILT));
   using read = vi.spyOn(Response.prototype, "json");
   late.resolve(false);
@@ -741,10 +888,10 @@ it.each(["in order", "in reverse"])(
     const solid = () => PATHS.filter((_, i) => !stage.drawn.overrides.get(i)?.ghost);
     using read = vi.spyOn(Response.prototype, "json");
     await highlight(PATHS[0]!);
-    await exitByChip("agent");
+    await exitByButton("agent");
     await highlight(PATHS[1]!);
     await settle(() => expect(solid()).toEqual([PATHS[1]]));
-    await exitByChip("agent");
+    await exitByButton("agent");
     expect(asked).toBe(2);
     for (const answer of order === "in order" ? answers : answers.toReversed()) {
       const heard = read.mock.calls.length;
@@ -807,6 +954,21 @@ it("right-clicks a part for what it can do, and closing the menu changes nothing
   // The keys are the model's again.
   await userEvent.keyboard("i");
   expect(store().isolated).toBe(false);
+});
+
+it("returns the outline to the open part after a right-click without selecting it", async () => {
+  await using stage = await openStage();
+  await act(ENTER.inspect);
+  await settle(() => expect(stage.drawn.lit).toEqual([1]));
+  stage.drawn.pick = hit(2);
+  await rightClick([...PART_MENU, "Show all"]);
+  expect(stage.drawn.lit).toEqual([2]);
+  await userEvent.keyboard("{Escape}");
+  await menuGone();
+  expect(stage.drawn.lit).toEqual([1]);
+  expect(store().selectedParts).toEqual([]);
+  await exitByButton("inspect");
+  expect(stage.drawn.lit).toEqual([]);
 });
 
 it("hides, isolates, frames and opens the part right-clicked, and shows all again", async () => {
@@ -895,11 +1057,12 @@ it("isolates with I, hides with Shift+H and shows all with Shift+A, but never wh
   await act(ENTER.cut);
   await userEvent.keyboard("{Shift>}A{/Shift}");
   await settle(() => expect(stage.plain()).toBe(true));
-  // Annotate keeps its own A.
-  expect(isOn("draw")).toBe(false);
   await act(() => select(0));
-  await userEvent.keyboard("a");
-  expect(isOn("draw")).toBe(true);
+  // Drawing and Measure have no keys of their own.
+  await userEvent.keyboard("am");
+  expect(isOn("draw")).toBe(false);
+  expect(isOn("measure")).toBe(false);
+  await act(ENTER.draw);
   const cut = useInkSectionCutStore.getState().active;
   await userEvent.keyboard("ix{Shift>}HAX{/Shift}");
   expect(store()).toMatchObject({ hidden: [], isolated: false });
@@ -939,7 +1102,7 @@ it("keeps the last measurement once Measure is left, until it is dismissed or re
   await act(ENTER.measure);
   await measure([0, 3, 4]);
   expect(measured()).toBeNull();
-  await stage.screen.getByRole("button", { name: "Stop measuring (M)" }).click();
+  await stage.screen.getByRole("button", { name: "Stop measuring (Esc)" }).click();
   expect(isOn("measure")).toBe(false);
   expect(measured()).toContain("5 mmΔX 0 mmΔY 3 mmΔZ 4 mm");
   // It is a note, not a mode: Escape has nothing to leave, and the model is plain.
@@ -1029,14 +1192,16 @@ it("opens one tool's controls at a time beside Parts on a 1280 × 800 screen", a
     act(() => chip(mode)!.querySelector<HTMLElement>("[data-ink-tool-expand]")!.click());
   await expand("cut");
   expect(bars()).toEqual([CUT]);
-  expect(chip("cut")!.querySelector("[data-ink-tool-expand]")).toBeNull();
+  // Its bar is open, so its chip steps aside and Explode's comes back.
+  expect(chip("cut")).toBeNull();
+  expect(chip("explode")).not.toBeNull();
   await settle(() => expect(box("[data-ink-stage-top-lane]").bottom).toBeLessThan(110));
   // Every tool is still on, and picking a point is measuring again.
   expect(activeViewerModes().map(([id]) => id)).toEqual(["measure", "cut", "explode"]);
   stage.drawn.pick = hit(0);
   await userEvent.click(canvas(), { position: AT });
   await settle(() => expect(bars()).toEqual([MEASURE]));
-  await exitByChip("measure");
+  await exitByButton("measure");
   expect(bars()).toEqual([CUT]);
   await act(() => select(1));
   // The words fit beside the selected part's icons.
@@ -1186,7 +1351,7 @@ it("flies to a check whose overlay is still on its way, not back to before the o
   await using stage = await openStage();
   await act(() => store().setEngineState({ ...BUILT, overlays: [CHECKS] }));
   await act(ENTER.inspect);
-  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[1]]));
+  await settle(() => expect(store().inspected?.name).toBe("Motor"));
   const download = Promise.withResolvers<void>();
   stage.engine.download = download.promise;
   {
@@ -1204,6 +1369,6 @@ it("flies to a check whose overlay is still on its way, not back to before the o
     await act(() => vi.advanceTimersByTime(1000));
   }
   await act(() => download.resolve());
-  await settle(() => expect(stage.drawn.moves).toEqual([PATHS[1], "witness thin"]));
+  await settle(() => expect(stage.drawn.moves).toEqual(["witness thin"]));
   expect(stage.drawn.poses).toEqual([]);
 });

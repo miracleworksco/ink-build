@@ -32,4 +32,23 @@ describe("preserveReadingPosition", () => {
 
     await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
   });
+
+  it("returns to the same line after widening and narrowing a long reply", async () => {
+    const scroller = document.createElement("div");
+    scroller.style.cssText =
+      "width: 320px; height: 240px; overflow-y: auto; overflow-anchor: none; font: 16px/20px monospace;";
+    scroller.textContent = "Check each screw and bearing before closing the housing. ".repeat(80);
+    document.body.append(scroller);
+    onTestFinished(() => scroller.remove());
+    onTestFinished(preserveReadingPosition(scroller));
+
+    scroller.scrollTop = 640;
+    scroller.dispatchEvent(new Event("scroll"));
+    const start = scroller.scrollTop;
+    scroller.style.width = "840px";
+    await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(start));
+
+    scroller.style.width = "320px";
+    await vi.waitFor(() => expect(Math.abs(scroller.scrollTop - start)).toBeLessThan(2));
+  });
 });

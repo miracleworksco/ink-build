@@ -33,12 +33,14 @@ import {
   subscribeClientSettings,
   subscribeClientSettingsHydration,
 } from "../hooks/useSettings";
+import { resolveBotActivity } from "../ink/botRoster.logic";
 import { brandAppText } from "../ink/features";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { environmentThreadShells } from "../state/threads";
 import { toastManager } from "./ui/toast";
 
 const SENT_KEY = GITHUB_STAR_PROMPT_SENT_KEY;
@@ -61,6 +63,13 @@ const starPromptServersAtom = Atom.make((get): ReadonlyArray<StarPromptServer> =
     ),
   })),
 ).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("web-github-star-prompt-servers"));
+
+/** An agent is working or waiting on the user, in any thread: the star request stays out of the way. */
+const agentsBusyAtom = Atom.make((get) =>
+  get(environmentThreadShells.threadShellsAtom).some(
+    (thread) => resolveBotActivity(thread) !== "idle",
+  ),
+).pipe(Atom.withLabel("web-github-star-prompt-agents-busy"));
 
 let shownThisSession = false;
 let promptCheckInFlight = false;
@@ -151,6 +160,7 @@ export function startGitHubStarPromptSync(): () => void {
 // Every close path (buttons, swipe, Escape, cross-tab sync) runs `onClose`; `dismiss` is idempotent.
 function showStarPrompt(environmentId: EnvironmentId, m: M) {
   let closed = false;
+  let withdrawn = false;
   const close = () => toastManager.close(id);
   const openInBrowser = () => {
     close();
@@ -193,8 +203,9 @@ function showStarPrompt(environmentId: EnvironmentId, m: M) {
     timeout: 0,
     onClose: () => {
       closed = true;
+      stopWatchingAgents();
       if (activeToastId === id) activeToastId = null;
-      dismiss();
+      if (!withdrawn) dismiss();
     },
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },
     data: {
@@ -205,6 +216,13 @@ function showStarPrompt(environmentId: EnvironmentId, m: M) {
     },
   });
   activeToastId = id ?? null;
+  // Stepping aside for an agent is no answer from the user: a later prompt may ask again.
+  const stopWatchingAgents = appAtomRegistry.subscribe(agentsBusyAtom, (busy) => {
+    if (!busy || closed || dismissedThisSession) return;
+    withdrawn = true;
+    shownThisSession = false;
+    close();
+  });
 }
 
 // One burst out of the toast. The library loads only here, and its canvas stops when done.
@@ -244,6 +262,21 @@ function waitForIdle() {
   });
 }
 
+/** Resolves once no agent is busy and the user has then been idle. */
+async function waitForQuiet() {
+  for (;;) {
+    await waitForIdle();
+    if (!appAtomRegistry.get(agentsBusyAtom)) return;
+    await new Promise<void>((resolve) => {
+      const stop = appAtomRegistry.subscribe(agentsBusyAtom, (busy) => {
+        if (busy) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+}
+
 // The server's GitHub account stands in for the user's; it may not be theirs on a shared server.
 const starInput = (environmentId: EnvironmentId) => ({
   environmentId,
@@ -272,8 +305,9 @@ async function starRepository(environmentId: EnvironmentId) {
 
 /**
  * Counts a sent prompt. After more than five, asks once per session for a star when the user is
- * idle. Never asks once the prompt was dismissed in local storage, client settings, or any server,
- * or once the environment's GitHub account starred the repo.
+ * idle and no agent is working or waiting on them. Never asks once the prompt was dismissed in
+ * local storage, client settings, or any server, or once the environment's GitHub account starred
+ * the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
@@ -298,10 +332,10 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
     const starred = await alreadyStarred(environmentId);
     if (starred === undefined) return;
     if (starred) return dismiss();
-    await waitForIdle();
+    await waitForQuiet();
     const m = await getMessages();
     // Another tab or server can dismiss while the check or the idle wait runs.
-    if (!canAsk()) return;
+    if (!canAsk() || appAtomRegistry.get(agentsBusyAtom)) return;
     shownThisSession = true;
     showStarPrompt(environmentId, m);
   } finally {

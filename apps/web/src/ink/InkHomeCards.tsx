@@ -242,7 +242,11 @@ function useProjectMeta(
     count === null
       ? null
       : count === 0
-        ? gt`No models yet`
+        ? !summary?.stepCount
+          ? gt`No models yet`
+          : summary.stepCount === 1
+            ? gt`1 STEP file`
+            : gt`${{ count: summary.stepCount }} STEP files`
         : count === 1
           ? gt`1 model`
           : gt`${{ count }} models`;

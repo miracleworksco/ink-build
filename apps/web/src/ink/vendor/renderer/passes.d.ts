@@ -1,6 +1,7 @@
 import { SceneState, type Framing, type V3 } from '../nav';
 import { type FrameEncoder } from '../frame';
 import { type ResolvedQualityTier } from '../quality';
+import type { VeilFill } from '../shader_plan';
 import { RendererResources } from './resources';
 import type { Frame } from './types';
 /** The passes a frame is encoded with, from the GPU state (`RendererResources`). */
@@ -12,11 +13,13 @@ export declare abstract class RendererPasses extends RendererResources {
     /** The last picture composited again (a selection, arrows or an overlay changed), and shown. */
     protected redrawCompositeOnly(): void;
     /**
-     * A moving frame's eye counts, copied to `movingStatRead` (`bands` null: `left`'s unfinished count
-     * alone; else each band's [eyeUnfin, lampUnfin, eyeUsed, lampUsed]), read once the GPU is done and
-     * never awaited by a frame. None is copied in again till this one is read (`movingStatBusy`).
+     * A moving frame's counts, copied to `movingStatRead` (each band's [eyeUnfin, lampUnfin, eyeUsed, lampUsed];
+     * `bands` null: a frame in one submission, both counts of unfinished pixels in the first), read once the GPU is done and never awaited by a frame, which `ran` so many rounds. None is copied in again till this one is read (`movingStatBusy`).
      */
-    protected readMovingStats(bands: number | null, gen: number): void;
+    protected readMovingStats(bands: number | null, gen: number, ran: {
+        eyeRounds: number;
+        lampRounds: number;
+    }): void;
     /** Next free ring slot for a pipelined resting sample's unfinished-pixel readback, or -1 if both are busy. */
     protected takeRestStatSlot(): number;
     /**
@@ -24,7 +27,7 @@ export declare abstract class RendererPasses extends RendererResources {
      * sub-pixel jitter hits an extra formula round or overflows `fbox`, bumps rounds / caps band rows
      * and restarts the settle cleanly (`shade.wgsl` never adds unfinished pixels into `sum`).
      */
-    protected readRestStats(slot: number, gen: number, startEpoch: number, eyeShort: boolean, lampShort: boolean, rows: number): void;
+    protected readRestStats(slot: number, gen: number, startEpoch: number, eyeRounds: number, lampRounds: number, rows: number): void;
     /**
      * What a moving frame's eye left: a real tear or box-pool overflow (at least 0.02% of pixels,
      * clamped to [64, 256] px, e.g. flying inside a belt where pixels wait on its formula) holds
@@ -36,9 +39,10 @@ export declare abstract class RendererPasses extends RendererResources {
     /**
      * A moving frame took `frameMs` at `renderedScale`, drawn at quality `tier`: the next moving
      * frame's scale (quality.ts `fitMovingScale`), and (`judge`, `auto`) its say in the quality.
-     * `isGpuTime`: `frameMs` comes from hardware `timestamp-query`.
+     * `isGpuTime`: `frameMs` comes from hardware `timestamp-query`. `ghostLog`: the blocks its ghosts were traced in (null: no
+     * say in them), `ghostPart` their part of its time: not measured (no `timestamp-query`), they stay as they are, a pixel each.
      */
-    protected adaptMovingScale(frameMs: number, renderedScale: number, tier?: ResolvedQualityTier, judge?: boolean, isGpuTime?: boolean): void;
+    protected adaptMovingScale(frameMs: number, renderedScale: number, tier?: ResolvedQualityTier, judge?: boolean, isGpuTime?: boolean, ghostLog?: number | null, ghostPart?: number | null): void;
     /** Waits (under `step()`'s `inFlight` lock) till at most `keep` frames are on the GPU: false if the player changed or `idle()` is waiting. */
     protected waitFrames(keep: number): Promise<boolean>;
     protected applyFraming({ eye, yaw, pitch, center, radius }: Framing): void;
@@ -54,10 +58,10 @@ export declare abstract class RendererPasses extends RendererResources {
     private encodeSeed;
     /** `left`'s unfinished count and, with formulas, the rounds used, copied into `stat` at byte `at` (and `at` + 8). */
     private copyStat;
-    /** One band's `rows` traced: the eye, the clear walls, the lamp (`stat`: its 16-byte slot for the counts, or none). */
-    protected traceBand(f: Frame, enc: GPUCommandEncoder, rows: number, stat: number | null): void;
-    /** The clear walls' pass, where there are any: overrides' looks, else the moving or resting sheets. */
-    protected encodeSheets(fe: FrameEncoder, enc: GPUCommandEncoder, moving: boolean): void;
+    /** One band's `rows` traced: the eye, the clear walls, the lamp (`stat`: its 16-byte slot for the counts, or none; `told`: the eye's rounds used alone, for `readMovingStats`). */
+    protected traceBand(f: Frame, enc: GPUCommandEncoder, rows: number, stat: number | null, told?: boolean): void;
+    /** The clear walls' pass, where there are any: overrides' looks (`blocks`: a pixel a block of those traced), else the moving or resting sheets. */
+    protected encodeSheets(fe: FrameEncoder, enc: GPUCommandEncoder, moving: boolean, blocks?: VeilFill | null): void;
     /** The display composited again, if asked for while generation `gen`'s frame was being made. */
     protected compositeIfPending(gen: number): void;
     /** After the bands: AO, the shade, a scalar overlay, the composite (into the TSR target, or a native tile), and the overlays. */

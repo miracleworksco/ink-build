@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { startsWithDock } from "../workspaceDock";
 
 import type { Point } from "../inkMeasure.logic";
 import { clampExplode, EXPLODE_DEFAULT } from "../inkExplode.logic";
@@ -12,7 +13,12 @@ import type {
 import { focusQueryCandidates } from "../inkStageFocus";
 import { modelMass, type InkModelMass } from "../inkMass";
 import type { MotionCheck } from "../inkMotion.logic";
-import { clampMotionTime, sameMotionSpan, type InkMotionSpan } from "../inkMotion.logic";
+import {
+  clampMotionTime,
+  motionRestTime,
+  sameMotionSpan,
+  type InkMotionSpan,
+} from "../inkMotion.logic";
 import type {
   InkFlowPresentation,
   InkOverlaySelection,
@@ -55,6 +61,7 @@ import {
   engineBundleKey,
   IDLE_MOTION,
   NO_JOINTS,
+  NO_WIRES,
   NO_STUDIES,
   NOOP_ACTIONS,
   type InkEngineStateSummary,
@@ -126,7 +133,7 @@ const NO_MASS = { displayMass: null, displayMassStale: false } as const;
  * True while the engine's scene previews values the file does not say (asked or drawn): its
  * checks and mass are of the file's own values, so none describes what is on screen.
  */
-export function enginePreviewsValues(state: InkEngineStateSummary | null | undefined): boolean {
+function enginePreviewsValues(state: InkEngineStateSummary | null | undefined): boolean {
   if (!state) return false;
   return (
     state.showsFile === false ||
@@ -376,6 +383,10 @@ interface InkViewerStore {
   readonly selectedPart: InkSelectionSummary | null;
   /** Shows a placement open in Parts on the mounted stage, until the returned cleanup runs. */
   readonly inspectPart: InspectPart | null;
+  /** Preview all placements without navigating the camera or changing the user's selection. */
+  readonly inspectParts:
+    | ((placements: readonly string[], name: string) => (() => void) | void)
+    | null;
   /** The agent's fade and colors as drawn on the scene on screen, which a rebuild may lag behind. */
   readonly agent: AgentHighlight | null;
   /** The highlight last asked to be cleared, until the engine or another scene replaces it. */
@@ -479,6 +490,9 @@ interface InkViewerStore {
   /** Playing hands the stage back to the demo routine, so it ends manual joint mode. */
   readonly setMotionPlaying: (playing: boolean, from?: number | "start") => void;
   readonly toggleMotionPlaying: () => void;
+  /** Playing, but the scene on screen has no motion in it yet: it starts by itself once one that has is there. */
+  readonly motionWaits: boolean;
+  readonly setMotionWaits: (waits: boolean) => void;
   readonly toggleMotionMode: () => void;
   /** Starts a scrub: pauses playback, ends manual joint mode, holds off engine time updates. */
   readonly beginMotionScrub: () => void;
@@ -494,9 +508,13 @@ interface InkViewerStore {
   /** Positions the user set (degrees or mm); a joint absent here sits at its default. */
   readonly jointValues: JointNumbers;
   readonly jointSpins: JointFlags;
+  /** Wires carried between parts a pose has moved apart, by path: drawn by a guess. */
+  readonly carriedWires: readonly string[];
+  readonly setCarriedWires: (paths: readonly string[]) => void;
   /** Drive speeds the user dialed; absent means the joint's default speed. */
   readonly jointSpeeds: JointNumbers;
   readonly controlsOpen: boolean;
+  readonly motionDockOpen: boolean;
   /** True while the open model is drawn on the stage, so stage chrome over it has something to sit on. */
   readonly sceneVisible: boolean;
   readonly setSceneVisible: (visible: boolean) => void;
@@ -511,6 +529,8 @@ interface InkViewerStore {
   ) => void;
   /** Moving a joint pauses the demo routine and enters manual joint mode. */
   readonly setJointValue: (jointId: string, value: number) => void;
+  /** Takes the model back from the routine, to rest. */
+  readonly restMotion: () => void;
   /** Homes the joint, stops it if it is a drive, and forgets its dialed speed. */
   readonly resetJoint: (jointId: string) => void;
   readonly toggleJointSpin: (jointId: string) => void;
@@ -628,9 +648,28 @@ export function selectManualJointsActive(state: ViewerState): boolean {
   return hasAnyActiveJointOverride(state.joints, state.jointValues, state.jointSpins);
 }
 
-/** True while any geometry parameter shows a value the file does not say. */
-export function selectParamsPreviewing(state: ViewerState): boolean {
+/** The routine moves this joint, and is not at rest: its angle now is not one the page knows. */
+export function selectJointLed(state: ViewerState, joint: InkJointDescriptor): boolean {
+  const { span, playing, scrubbing, time } = state.motion;
+  return joint.readsT && span !== null && (playing || scrubbing || time !== motionRestTime(span));
+}
+
+export function selectShowControls(state: ViewerState): boolean {
+  return state.sceneVisible && (state.joints.length > 0 || state.params.length > 0);
+}
+
+/** Changes the local controls can reset. The engine may still be drawing another preview. */
+export function selectLocalParamPreview(state: ViewerState): boolean {
   return hasParamPreview(state.params, state.paramValues);
+}
+
+/** The model card and motion controls must agree on whether the saved checks apply. */
+export function selectParamsPreviewing(state: ViewerState): boolean {
+  return enginePreviewsValues(state.engineState) || selectLocalParamPreview(state);
+}
+
+export function selectMotionPreview(state: ViewerState): boolean {
+  return selectManualJointsActive(state) || selectParamsPreviewing(state);
 }
 
 /** True while `Reset all` has something to undo: a pose, a dialed drive speed or a previewed value. */
@@ -638,7 +677,7 @@ export function selectJointsResettable(state: ViewerState): boolean {
   return (
     selectManualJointsActive(state) ||
     Object.keys(state.jointSpeeds).length > 0 ||
-    selectParamsPreviewing(state)
+    selectLocalParamPreview(state)
   );
 }
 
@@ -717,6 +756,7 @@ const CLEARED_SELECTION = {
   selectedPart: null,
   selectedParts: [],
   isolated: false,
+  carriedWires: NO_WIRES,
   hidden: [],
   measuring: false,
   ...CLEARED_MEASURE,
@@ -746,9 +786,11 @@ const CLEARED_SCENE = {
   openingModelFrom: null,
   openingModelAccepted: false,
   motion: IDLE_MOTION,
+  motionWaits: false,
   ...CLEARED_JOINTS,
   paramSweepScenes: NO_SWEEP_SCENES,
   controlsOpen: false,
+  motionDockOpen: false,
   sceneVisible: false,
 } as const satisfies Partial<ViewerState>;
 
@@ -761,6 +803,20 @@ const pausedMotion = (state: ViewerState) =>
         timeCommitSeq: state.motion.timeCommitSeq + (state.motion.playing ? 1 : 0),
       })
     : {};
+
+/** A hand on a joint takes the model back from the routine: what it sets starts from rest. */
+const restedMotion = (state: ViewerState) => {
+  const { span, playing, scrubbing, time, timeCommitSeq } = state.motion;
+  if (!span) return {};
+  const rest = motionRestTime(span);
+  if (!playing && !scrubbing && time === rest) return {};
+  return withMotion(state, {
+    playing: false,
+    scrubbing: false,
+    time: rest,
+    timeCommitSeq: timeCommitSeq + 1,
+  });
+};
 
 /** Starting the demo routine takes the pose back from manual joints. */
 const releasedJoints = (state: ViewerState) =>
@@ -806,7 +862,9 @@ const OPEN_ENDED = {
 let lastModelOpenTicket = 0;
 
 export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
-  open: false,
+  // Start in the viewer before the first bundle arrives. Revealing a scene
+  // later must not override the user’s choice of chat or viewer.
+  open: startsWithDock(),
   activeTarget: null,
   checkTone: "idle",
   engineState: null,
@@ -824,6 +882,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   },
   closeExplode: () => set(CLOSED_EXPLODE),
   inspectPart: null,
+  inspectParts: null,
   inspected: null,
   agent: null,
   agentClearing: null,
@@ -846,7 +905,8 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   showBuildProgress: (threadKey) =>
     set((state) =>
       !state.sceneVisible &&
-      (state.open || isSettledEmptyProject(state.engineState, state.engineState?.project))
+      !state.openingModelPath &&
+      isSettledEmptyProject(state.engineState, state.engineState?.project)
         ? { open: false, waitingForDesign: threadKey }
         : state,
     ),
@@ -866,7 +926,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
       ...massForDisplay(state, engineState),
       resolvedTarget:
         engineState && !isInkBuildReady(engineState)
-          ? state.resolvedTarget
+          ? (engineState.refining && engineState.target) || state.resolvedTarget
           : (engineState?.target ?? null),
       ...sceneAnswers(state, engineState, state.openingModelPath),
     })),
@@ -996,6 +1056,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
     };
   },
   motion: IDLE_MOTION,
+  motionWaits: false,
   setMotionScene: (sceneKey, span, time) =>
     set((state) => {
       const motion = state.motion;
@@ -1032,7 +1093,12 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   setMotionTime: (time, span = get().motion.span) =>
     set((state) => {
       const next = span ? clampMotionTime(time, span) : time;
-      return next === state.motion.time ? state : withMotion(state, { time: next });
+      if (next === state.motion.time) return state;
+      return {
+        ...withMotion(state, { time: next }),
+        // (A joint moved by hand is posed from rest, and so belongs to no other moment.)
+        ...(span && next !== motionRestTime(span) ? releasedJoints(state) : {}),
+      };
     }),
   showWrittenPose: (time) =>
     set((state) => ({
@@ -1062,10 +1128,15 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
           scrubbing: false,
           timeCommitSeq: motion.timeCommitSeq + (from === "start" && !playing ? 1 : 0),
         }),
-        ...(playing || from === "start" ? releasedJoints(state) : {}),
+        // (As in `setMotionTime`.)
+        ...(playing || from === "start" || time !== motionRestTime(motion.span)
+          ? releasedJoints(state)
+          : {}),
       };
     }),
   toggleMotionPlaying: () => get().setMotionPlaying(!get().motion.playing),
+  setMotionWaits: (motionWaits) =>
+    set((state) => (state.motionWaits === motionWaits ? state : { motionWaits })),
   toggleMotionMode: () =>
     set((state) => withMotion(state, { mode: state.motion.mode === "loop" ? "pingpong" : "loop" })),
   beginMotionScrub: () =>
@@ -1099,6 +1170,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
 
   ...CLEARED_JOINTS,
   controlsOpen: false,
+  motionDockOpen: false,
   sceneVisible: false,
   setSceneVisible: (sceneVisible) =>
     set((state) =>
@@ -1120,6 +1192,7 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
           params,
           jointsSceneKey: sceneKey,
           controlsOpen: false,
+          motionDockOpen: false,
         };
       }
       const carried = carryJointState(
@@ -1147,16 +1220,24 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
         paramDrag: held ? state.paramDrag : null,
       };
     }),
+  setCarriedWires: (paths) =>
+    set((state) =>
+      paths.length === state.carriedWires.length &&
+      paths.every((path, k) => path === state.carriedWires[k])
+        ? state
+        : { carriedWires: paths },
+    ),
   setJointValue: (jointId, value) =>
     set((state) => {
       const joint = findJoint(state, jointId);
       if (!joint || selectParamPosedJoints(state).has(jointId)) return state;
       const next = clampJointValue(joint, value);
-      const motion = pausedMotion(state);
+      const motion = restedMotion(state);
       // A drag pinned at a stop or detent repeats its value. Re-posing the viewport would be waste.
       if (state.jointValues[jointId] === next && !("motion" in motion)) return state;
       return { ...motion, jointValues: { ...state.jointValues, [jointId]: next } };
     }),
+  restMotion: () => set(restedMotion),
   resetJoint: (jointId) =>
     set((state) => {
       if (
@@ -1184,15 +1265,16 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
         const { [jointId]: _spin, ...jointSpins } = state.jointSpins;
         return { jointSpins };
       }
-      return { ...pausedMotion(state), jointSpins: { ...state.jointSpins, [jointId]: true } };
+      return { ...restedMotion(state), jointSpins: { ...state.jointSpins, [jointId]: true } };
     }),
   setJointSpeed: (jointId, speed) =>
     set((state) => {
       const joint = findJoint(state, jointId);
       if (!joint) return state;
       const next = clampJointSpeed(joint, speed);
-      if (state.jointSpeeds[jointId] === next) return state;
-      return { jointSpeeds: { ...state.jointSpeeds, [jointId]: next } };
+      const motion = selectJointLed(state, joint) ? restedMotion(state) : {};
+      if (state.jointSpeeds[jointId] === next && !("motion" in motion)) return state;
+      return { ...motion, jointSpeeds: { ...state.jointSpeeds, [jointId]: next } };
     }),
   stepJointSpins: (dt) =>
     set((state) => {

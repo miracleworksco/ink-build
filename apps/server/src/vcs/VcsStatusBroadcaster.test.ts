@@ -1777,6 +1777,70 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live.each(["in one step", "after a moment with none", "holding a folder of its own name"])(
+    "a watch on an empty folder goes on with the clone that takes its place, %s",
+    (how) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const cwd = path.join(parent, "project");
+        const clone = path.join(parent, "clone");
+        const head = (folder: string) => path.join(folder, ".git", "HEAD");
+        yield* fs.makeDirectory(cwd);
+        yield* fs.makeDirectory(path.dirname(head(clone)), { recursive: true });
+        yield* fs.writeFileString(head(clone), "main");
+        const watching = yield* Queue.unbounded<string>();
+        const missed = yield* Queue.unbounded<string>();
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          fileSystem: {
+            ...fs,
+            stat: (target) =>
+              fs.stat(target).pipe(Effect.tapError(() => Queue.offer(missed, target))),
+            watch: (target, options) =>
+              fs.watch(target, {
+                ...options,
+                onReady: () => {
+                  Queue.offerUnsafe(watching, target);
+                  options?.onReady?.();
+                },
+              }),
+          },
+        };
+
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd }));
+          assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
+          assert.strictEqual(yield* Queue.take(watching), cwd);
+
+          state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+          if (how === "after a moment with none") {
+            yield* fs.remove(cwd, { recursive: true });
+            yield* Queue.take(missed);
+          }
+          if (how === "holding a folder of its own name") {
+            yield* fs.makeDirectory(path.join(clone, path.basename(cwd)));
+          }
+          yield* fs.rename(clone, cwd);
+          // Git finds a repository only once it is there.
+          state.headPath = head(cwd);
+          while ((yield* Queue.take(watching)) !== path.dirname(head(cwd)));
+
+          state.currentLocalStatus = { ...baseLocalStatus, refName: "other" };
+          yield* fs.writeFileString(`${head(cwd)}.lock`, "other");
+          yield* fs.rename(`${head(cwd)}.lock`, head(cwd));
+          while ((yield* branches)[0].refName !== "other");
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a HEAD watch ends when its git directory is removed", () =>
     Effect.gen(function* () {
       const gitDir = "/repo/.git/worktrees/feature";

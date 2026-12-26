@@ -3,6 +3,10 @@ import * as Schema from "effect/Schema";
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
+/** Claude account tokens belong exclusively in the vendor CLI. Reject before saving or forwarding. */
+export const containsClaudeLoginToken = (value: string) =>
+  /sk-ant-oat01-[A-Za-z0-9_-]{80,}/.test(value);
+
 /** The http(s) page a secret card may open, or null for anything else. */
 export function secretRequestPageUrl(value: string): URL | null {
   // React Native's URL has no `canParse`.

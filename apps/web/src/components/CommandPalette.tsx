@@ -3126,7 +3126,10 @@ function OpenCommandPaletteDialog(props: {
         ? gt`Project name`
         : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
           getCommandPaletteInputPlaceholder(paletteMode, messages));
-  const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
+  // A standalone picker closes on Escape. An explicit search still has a parent to return to.
+  const isSubmenu =
+    (paletteMode === "submenu" || paletteMode === "submenu-browse") &&
+    (INK_UI_FEATURES.commandPalette || linkedThreadSearch !== null || viewStack.length > 1);
   const handleSubmenuEscape = useStableCallback((): boolean => {
     if (!isSubmenu) return false;
     popView();

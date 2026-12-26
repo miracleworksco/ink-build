@@ -5869,7 +5869,13 @@ interface ActiveClaudeTurnContext {
     } | null;
     readonly blocks: Map<
       string,
-      { readonly startedAt: DateTime.Utc; readonly ordinal: number; text: string }
+      {
+        readonly startedAt: DateTime.Utc;
+        readonly ordinal: number;
+        text: string;
+        /** The client shows this block as running. */
+        live?: boolean;
+      }
     >;
     cutOff?: boolean;
   };
@@ -10771,52 +10777,67 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
           }
         });
+        /* Provider events include streaming deltas; avoid a span for each update. */
+        const emitReasoning = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          itemId: string,
+          text: string,
+          completed: boolean,
+        ) {
+          const block = context.reasoning.blocks.get(itemId);
+          if (block === undefined) return;
+          block.text = text;
+          block.live = !completed;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CLAUDE_PROVIDER,
+                nativeItemId: itemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: {
+                driver: CLAUDE_PROVIDER,
+                nativeId: itemId,
+                strength: "strong",
+              },
+              parentItemId: null,
+              ordinal: block.ordinal,
+              type: "reasoning",
+              title: "Thinking",
+              text,
+              streaming: !completed,
+              status: !completed
+                ? "running"
+                : context.reasoning.cutOff === true
+                  ? "interrupted"
+                  : "completed",
+              startedAt: block.startedAt,
+              completedAt: completed ? now : null,
+              updatedAt: now,
+            },
+          });
+        });
+        // Claude withholds its thinking by default: a block then opens and closes with no text.
+        const endSilentReasoning = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          for (const [itemId, block] of context.reasoning.blocks) {
+            if (block.live === true) yield* emitReasoning(context, itemId, block.text, true);
+          }
+        });
         const reasoningDeltas = yield* makeProviderTextDeltaCoalescer({
           flushIntervalMs: 50,
-          emit:
-            /* Provider events include streaming deltas; avoid a span for each update. */
-            Effect.fnUntraced(function* (update) {
-              const context = yield* Ref.get(activeTurn);
-              if (context === null || context.nativeTurnId !== update.turnId) return;
-              const block = context.reasoning.blocks.get(update.itemId);
-              if (block === undefined || update.text.length === 0) return;
-              block.text = update.text;
-              const now = yield* DateTime.now;
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CLAUDE_PROVIDER,
-                    nativeItemId: update.itemId,
-                  }),
-                  threadId: context.input.threadId,
-                  runId: context.input.runId,
-                  nodeId: context.input.rootNodeId,
-                  providerThreadId: context.input.providerThread.id,
-                  providerTurnId: context.providerTurnId,
-                  nativeItemRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: update.itemId,
-                    strength: "strong",
-                  },
-                  parentItemId: null,
-                  ordinal: block.ordinal,
-                  type: "reasoning",
-                  title: "Thinking",
-                  text: update.text,
-                  streaming: !update.completed,
-                  status: !update.completed
-                    ? "running"
-                    : context.reasoning.cutOff === true
-                      ? "interrupted"
-                      : "completed",
-                  startedAt: block.startedAt,
-                  completedAt: update.completed ? now : null,
-                  updatedAt: now,
-                },
-              });
-            }),
+          emit: Effect.fnUntraced(function* (update) {
+            const context = yield* Ref.get(activeTurn);
+            if (context === null || context.nativeTurnId !== update.turnId) return;
+            if (update.text.length === 0) return;
+            yield* emitReasoning(context, update.itemId, update.text, update.completed);
+          }),
         });
 
         const publishAssistantArtifacts = Effect.fnUntraced(function* (input: {
@@ -10891,6 +10912,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const cutOffStreamedText = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
           context.reasoning.cutOff = true;
           yield* reasoningDeltas.flushTurn(context.nativeTurnId);
+          yield* endSilentReasoning(context);
           context.reasoning.cutOff = false;
           for (const item of context.assistant.streamItems.values()) item.status = "interrupted";
           yield* assistantDeltas.flushTurn(context.nativeTurnId);
@@ -11171,6 +11193,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (input.status === "completed") {
             yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
+            yield* endSilentReasoning(input.context);
             yield* assistantDeltas.flushTurn(input.context.nativeTurnId);
           } else {
             yield* cutOffStreamedText(input.context);
@@ -12836,6 +12859,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const itemId = `${reasoning.messageId}:thinking:${index}`;
               reasoning.streamBlocks.set(event.index, itemId);
               yield* ensureReasoningBlock(context, itemId);
+              yield* emitReasoning(context, itemId, "", false);
               yield* reasoningDeltas.append({
                 turnId: context.nativeTurnId,
                 itemId,
@@ -12892,6 +12916,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   itemId,
                   emitEmpty: false,
                 });
+                yield* endSilentReasoning(context);
                 reasoning.streamBlocks.delete(event.index);
               }
               const textItemId = context.assistant.streamBlocks.get(event.index);

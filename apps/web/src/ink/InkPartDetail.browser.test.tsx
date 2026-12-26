@@ -36,7 +36,8 @@ function setup() {
   // Use the shipped player for path resolution, selection, focus and override expansion.
   // Replace only camera motion and the GPU writes with observations.
   // The camera: a part's focus lands it close, and a stage pose command moves it at once.
-  const camera = { eye: [100, 100, 100], center: [0, 0, 0] };
+  const camera = { eye: [100, 100, 100], center: [0, 0, 0], whole: false };
+  const fitView = vi.fn();
   const focusInstances = vi.fn((_indices: number[]) => {
     camera.eye = [10, 10, 10];
     camera.center = [1, 1, 1];
@@ -54,11 +55,13 @@ function setup() {
       bundle: { manifest: { instances: paths.map((path) => ({ path })) } },
       setOverrides,
       clearOverrides,
+      carriedWires: () => [],
     },
     focusInstances,
     selectInstances,
     overridesChanged: vi.fn(),
-    getCameraState: () => ({ eye: camera.eye, center: camera.center }),
+    getCameraState: () => ({ ...camera }),
+    fitView,
   }) as WebGpuPlayer;
   const { refs, actions } = makeTestStage(
     {
@@ -91,6 +94,7 @@ function setup() {
     clearOverrides,
     camera,
     setCameraPose,
+    fitView,
     [Symbol.dispose]() {
       useInkViewerStore.setState(previous);
       offline[Symbol.dispose]();
@@ -113,6 +117,80 @@ function makePart(name: string, instance_paths: string[]) {
 }
 
 describe("Part detail in the viewer", () => {
+  it("only fits and slices the current BOM body and retires its slice when that body changes", async () => {
+    const viewer = useInkViewerStore.getState();
+    const procurement = useInkProcurementStore.getState();
+    const target = { projectId: "demo" };
+    const report = (id: string, material = "PETG") =>
+      makeBomReport({
+        print_3d: [{ ...makePart("arm", ["root/arm"]), line_id: "arm-1", id, material }],
+      });
+    const previous = report("custom:old.arm");
+    const requests: unknown[] = [];
+    using _offline = stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!url.includes("/print/")) return Response.json({});
+      const action = url.split("/").at(-1);
+      requests.push({ action, ...JSON.parse(String(init?.body)) });
+      return Response.json(
+        action === "fit-part"
+          ? { bed_fit: true, bed_mm: [200, 200, 200], part_mm: [20, 20, 20] }
+          : { filename: "arm.gcode", warnings: [], risks: {} },
+      );
+    });
+    try {
+      useInkViewerStore.setState({
+        activeTarget: target,
+        engineState: { fileAbs: "/demo.ink", bundleRevision: 2 },
+      });
+      useInkProcurementStore.setState({
+        target,
+        revision: 1,
+        bom: { status: "ready", value: previous },
+        partKey: "arm-1",
+        plan: { status: "idle" },
+      });
+      await using screen = await render(<InkPartsSurface />);
+      await screen.getByRole("button", { name: "Print", exact: true }).click();
+      await act(() =>
+        useInkProcurementStore.setState({ revision: 2, bom: { status: "loading", previous } }),
+      );
+      const ready = (id: string, material?: string) =>
+        act(() =>
+          useInkProcurementStore.setState({
+            bom: { status: "ready", value: report(id, material) },
+          }),
+        );
+      await ready("custom:arm", "TPU");
+      await expect.element(screen.getByText(/requires PLA, PETG or ABS/)).toBeVisible();
+      const arm = report("custom:arm").print_3d[0]!;
+      await act(() =>
+        useInkProcurementStore.setState({
+          bom: {
+            status: "ready",
+            value: makeBomReport({ print_3d: [arm, { ...arm, line_id: "arm-2" }] }),
+          },
+        }),
+      );
+      await expect.element(screen.getByText(/no unique printable body/)).toBeVisible();
+      expect(requests).toEqual([]);
+      await ready("custom:left.arm");
+      await screen.getByRole("button", { name: "Slice", exact: true }).click();
+      const download = screen.getByRole("button", { name: "Download G-code" });
+      await expect.element(download).toBeVisible();
+      await ready("custom:right.arm");
+      await expect.element(screen.getByText("Fits bed")).toBeVisible();
+      expect(download.query()).toBeNull();
+      expect(requests).toMatchObject([
+        { action: "fit-part", part: "left.arm", revision: 2 },
+        { action: "slice-part", part: "left.arm", revision: 2, material: "petg" },
+        { action: "fit-part", part: "right.arm", revision: 2 },
+      ]);
+    } finally {
+      useInkViewerStore.setState(viewer);
+      useInkProcurementStore.setState(procurement);
+    }
+  });
+
   it("reveals a picked body, focuses the group, and restores the assembly on Back and close", async () => {
     using stage = setup();
     const { Panel } = stage;
@@ -128,20 +206,24 @@ describe("Part detail in the viewer", () => {
     await expect.poll(() => list.scrollTop).toBeGreaterThan(0);
     expect(document.activeElement).not.toBe(motor.element());
     await motor.click();
+    expect(stage.focusInstances).not.toHaveBeenCalled();
+    expect(useInkViewerStore.getState().selectedPart?.part).toBe(paths[2]);
+    expect(useInkViewerStore.getState().inspected?.paths).toEqual(paths.slice(1, 3));
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
     expect(stage.focusInstances.mock.calls[0]?.[0]).toEqual([1, 2]);
     expect(stage.selectInstances).toHaveBeenCalledWith([1, 2]);
     expect(stage.setOverrides.mock.results.at(-1)?.value).toEqual(
       new Map([
-        [0, { ghost: true }],
+        [0, { ghost: true, shellContext: true }],
         [1, { ghost: false }],
         [2, { ghost: false }],
-        [3, { ghost: true }],
-        [4, { ghost: true }],
+        [3, { ghost: true, shellContext: true }],
+        [4, { ghost: true, shellContext: true }],
       ]),
     );
     expect(useInkViewerStore.getState().selectedPart?.part).toBe("root/motor");
     await screen.getByRole("button", { name: "Parts" }).click();
-    expect(stage.clearOverrides).toHaveBeenCalledTimes(1);
+    expect(stage.clearOverrides).toHaveBeenCalledTimes(2);
     await expect.element(motor).toHaveAttribute("data-part-selected", "true");
     viewer.setSelectedPart(null);
     await expect.element(motor).not.toHaveAttribute("data-part-selected");
@@ -149,9 +231,11 @@ describe("Part detail in the viewer", () => {
     const screw = screen.getByRole("button", { name: "Details for Screw" });
     await expect.element(screw).toHaveAttribute("data-part-selected", "true");
     await screw.click();
+    expect(useInkViewerStore.getState().inspected?.paths).toEqual(paths.slice(3));
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
     expect(stage.selectInstances).toHaveBeenLastCalledWith([4]);
     await screen.unmount();
-    expect(stage.clearOverrides).toHaveBeenCalledTimes(2);
+    expect(stage.clearOverrides).toHaveBeenCalledTimes(4);
   });
 
   it("flies back to the view it left when the detail closes, unless the person moved the camera", async () => {
@@ -163,6 +247,7 @@ describe("Part detail in the viewer", () => {
       act(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
     const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
     await press("Details for Screw");
+    await press("Show in 3D");
     expect(camera.eye).toEqual([10, 10, 10]);
     // Stepping to the other placement keeps the way home, and does not fly there in between.
     await press(/Show next in 3D/);
@@ -170,11 +255,12 @@ describe("Part detail in the viewer", () => {
     expect(stage.setCameraPose).not.toHaveBeenCalled();
     await press("Parts");
     await tick(1);
-    expect(camera).toEqual({ eye: [100, 100, 100], center: [0, 0, 0] });
+    expect(camera).toEqual({ eye: [100, 100, 100], center: [0, 0, 0], whole: false });
     expect(stage.setCameraPose).toHaveBeenCalledOnce();
 
     // A rebuild under the open detail: no bounce while it downloads, and the same way home after.
     await press("Details for Screw");
+    await press("Show in 3D");
     await tick(500);
     await act(() => screen.rerender(<Panel bundle={null} />));
     await tick(500);
@@ -185,16 +271,32 @@ describe("Part detail in the viewer", () => {
     await tick(500);
     await press("Parts");
     await tick(1);
-    expect(camera).toEqual({ eye: [100, 100, 100], center: [0, 0, 0] });
+    expect(camera).toEqual({ eye: [100, 100, 100], center: [0, 0, 0], whole: false });
     expect(stage.setCameraPose).toHaveBeenCalledTimes(2);
 
     // The person orbits after the flight lands: closing leaves the camera where they put it.
     await press("Details for Motor");
+    await press("Show in 3D");
     await tick(500);
     camera.eye = [20, 5, 5];
+    // A background BOM reload replaces the placement list without changing the model.
+    await act(() => useInkProcurementStore.setState(({ bom }) => ({ bom: structuredClone(bom) })));
+    await tick(500);
+    expect(camera.eye).toEqual([20, 5, 5]);
     await press("Parts");
     await tick(500);
     expect(camera.eye).toEqual([20, 5, 5]);
+    expect(stage.setCameraPose).toHaveBeenCalledTimes(2);
+
+    // Away from the whole model, home is the whole model again, in the room there is by then.
+    camera.whole = true;
+    await press("Details for Motor");
+    await press("Show in 3D");
+    camera.whole = false;
+    await tick(500);
+    await press("Parts");
+    await tick(1);
+    expect(stage.fitView).toHaveBeenCalledOnce();
     expect(stage.setCameraPose).toHaveBeenCalledTimes(2);
   });
 
@@ -219,7 +321,7 @@ describe("Part detail in the viewer", () => {
     const selected = () =>
       screen.container.querySelector<HTMLElement>("[data-part-selected=true]")?.dataset.partId;
     await expect.poll(selected).toBe("second");
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     await expect.poll(selected).toBe("second");
   });
 

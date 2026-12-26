@@ -2,10 +2,8 @@ import { useEffect, useRef, type RefObject } from "react";
 import { create } from "zustand";
 
 import { observeResize } from "../../lib/observeResize";
-import { animateCamera } from "../inkStageFocus";
-import { useInkMarkupStore } from "../inkMarkupStore";
 import type { FitInsets, ViewportHandle } from "../vendor/ink-viewport.js";
-import { useInkViewerStore } from "./viewerStore";
+import { playerFrame } from "./viewportPlayer";
 
 /**
  * The part of the full-window stage that no glass covers, in client pixels, with the stage's own
@@ -83,57 +81,57 @@ function fitInsetsKey(insets: Required<FitInsets>): string {
   return `${insets.top} ${insets.right} ${insets.bottom} ${insets.left}`;
 }
 
-/** Upper bound on a viewport fly glide; a snapshot starting within it may have interrupted a reframe. */
-const REFRAME_GLIDE_WINDOW_MS = 1000;
 const appliedFitInsets = new WeakMap<ViewportHandle, string>();
-const lastReframeAt = new WeakMap<ViewportHandle, number>();
 const activeSnapshots = new WeakMap<ViewportHandle, number>();
-const snapshotStartState = new WeakMap<
-  ViewportHandle,
-  { readonly key: string; readonly interruptedReframe: boolean }
->();
+const snapshotFrames = new WeakSet<NonNullable<ViewportHandle["player"]["presentedFrame"]>>();
+const snapshotCameras = new WeakMap<ViewportHandle, CameraState | null>();
+
+export type CameraState = ReturnType<ViewportHandle["player"]["getCameraState"]>;
+
+/** Where someone has put the camera, whatever a capture does with it now; null while it shows the whole model. */
+export function ownCamera(viewport: ViewportHandle): CameraState | null {
+  const camera = snapshotCameras.has(viewport)
+    ? snapshotCameras.get(viewport)
+    : viewport.player?.getCameraState?.();
+  return !camera || camera.whole ? null : camera;
+}
 
 /** A capture can temporarily replace the live camera and model. */
 export function isCapturingSnapshot(viewport: ViewportHandle): boolean {
   return activeSnapshots.has(viewport);
 }
 
-function applyFitInsets(
-  viewport: ViewportHandle,
-  frame: InkStageFrame | null,
-  reframe: boolean,
-): void {
+/** The live scene has produced a frame with its own pick data, outside a temporary capture. */
+export function hasLiveFrame(viewport: ViewportHandle): boolean {
+  const frame = playerFrame(viewport.player);
+  const picture = viewport.player.presentedFrame;
+  return (
+    !isCapturingSnapshot(viewport) &&
+    !!frame.state &&
+    frame.gbufState === frame.state &&
+    !(picture && snapshotFrames.has(picture))
+  );
+}
+
+/** Update the next Home fit without moving the camera when panels open or close. */
+function applyFitInsets(viewport: ViewportHandle, frame: InkStageFrame | null): void {
   const insets = stageFitInsets(frame);
   const key = fitInsetsKey(insets);
-  const hadPrevious = appliedFitInsets.has(viewport);
   if (appliedFitInsets.get(viewport) === key) return;
   appliedFitInsets.set(viewport, key);
   if (typeof viewport.setFitInsets === "function") {
     viewport.setFitInsets(insets);
   }
-  if (
-    reframe &&
-    hadPrevious &&
-    frame !== null &&
-    !isCapturingSnapshot(viewport) &&
-    useInkViewerStore.getState().sceneVisible &&
-    useInkMarkupStore.getState().strokes.length === 0 &&
-    typeof viewport.focusPart === "function"
-  ) {
-    lastReframeAt.set(viewport, performance.now());
-    viewport.focusPart("", animateCamera());
-  }
 }
 
-/** A camera command supersedes any earlier automatic fit, even if it was still moving. */
-export function stopStageReframe(viewport: ViewportHandle) {
-  lastReframeAt.delete(viewport);
-  snapshotStartState.delete(viewport);
+/** An explicit camera command supersedes the view saved before a capture. */
+export function forgetSnapshotCamera(viewport: ViewportHandle) {
+  snapshotCameras.delete(viewport);
 }
 
 /** Gives a freshly booted (or rebooted) viewport the current framing before its first fit. */
 export function adoptInkStageFraming(viewport: ViewportHandle): void {
-  applyFitInsets(viewport, useInkStageFrameStore.getState().frame, false);
+  applyFitInsets(viewport, useInkStageFrameStore.getState().frame);
 }
 
 // A snapshot can swap in another assembly and restore the original on completion.
@@ -163,13 +161,8 @@ export async function runViewportSnapshot<T>(
   viewport: ViewportHandle,
   capture: () => Promise<T>,
 ): Promise<T> {
-  if (!snapshotStartState.has(viewport)) {
-    const lastReframe = lastReframeAt.get(viewport);
-    snapshotStartState.set(viewport, {
-      key: fitInsetsKey(stageFitInsets(useInkStageFrameStore.getState().frame)),
-      interruptedReframe:
-        lastReframe !== undefined && performance.now() - lastReframe < REFRAME_GLIDE_WINDOW_MS,
-    });
+  if (!snapshotCameras.has(viewport)) {
+    snapshotCameras.set(viewport, viewport.player?.getCameraState?.() ?? null);
   }
   activeSnapshots.set(viewport, (activeSnapshots.get(viewport) ?? 0) + 1);
   try {
@@ -180,19 +173,13 @@ export async function runViewportSnapshot<T>(
       activeSnapshots.set(viewport, remaining);
     } else {
       activeSnapshots.delete(viewport);
-      const startState = snapshotStartState.get(viewport);
-      snapshotStartState.delete(viewport);
-      const currentFrame = useInkStageFrameStore.getState().frame;
-      const currentKey = fitInsetsKey(stageFitInsets(currentFrame));
-      const shouldReframe =
-        startState !== undefined &&
-        (currentKey !== startState.key || startState.interruptedReframe);
+      snapshotCameras.delete(viewport);
       appliedFitInsets.delete(viewport);
-      if (shouldReframe) {
-        // Seed a sentinel key so `applyFitInsets` knows a prior framing existed and finishes reframing.
-        appliedFitInsets.set(viewport, "");
-      }
-      applyFitInsets(viewport, currentFrame, shouldReframe);
+      adoptInkStageFraming(viewport);
+      // Restoring a camera or hidden parts schedules a redraw of the same scene. Until
+      // then its pick buffer can still describe the snapshot, even after capture returns.
+      const picture = viewport.player?.presentedFrame;
+      if (picture && playerFrame(viewport.player).dirty) snapshotFrames.add(picture);
     }
   }
 }
@@ -235,13 +222,13 @@ export function useInkStageFraming(
   const boundsRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes measured framing into the imperative WebGPU viewport and CSS variables without re-rendering the stage every resize frame
   useEffect(() => {
-    const apply = (frame: InkStageFrame | null, reframe: boolean) => {
+    const apply = (frame: InkStageFrame | null) => {
       writeStageBounds(boundsRef.current, frame);
-      if (viewportRef.current) applyFitInsets(viewportRef.current, frame, reframe);
+      if (viewportRef.current) applyFitInsets(viewportRef.current, frame);
     };
-    apply(useInkStageFrameStore.getState().frame, false);
+    apply(useInkStageFrameStore.getState().frame);
     return useInkStageFrameStore.subscribe((state, previous) => {
-      if (state.frame !== previous.frame) apply(state.frame, true);
+      if (state.frame !== previous.frame) apply(state.frame);
     });
   }, [viewportRef]);
   return boundsRef;

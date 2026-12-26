@@ -70,6 +70,10 @@ export interface InkExportResult {
   readonly primaryDownloadUrl: string | null;
   readonly warnings: readonly string[];
   readonly missingParts: readonly string[];
+  /** Parts the mesh was too coarse for: thin material left out, or a thin gap closed. */
+  readonly coarseParts: readonly string[];
+  /** What the mesher said about its resolution, for whoever wants it. */
+  readonly meshNotes: readonly string[];
   readonly drawing?: {
     readonly sheet: string | null;
     readonly scale: string | null;
@@ -222,6 +226,8 @@ export function decodeExportResult(raw: unknown): InkExportResult | null {
       : {}),
     warnings: uniqueMessages(r.warnings),
     missingParts: uniqueMessages(r.missingParts),
+    coarseParts: uniqueMessages(r.coarseParts),
+    meshNotes: uniqueMessages(r.meshNotes),
     primaryDownloadUrl: sameOriginPath(r.primaryDownloadUrl) ?? files[0]?.downloadUrl ?? null,
   };
 }

@@ -289,6 +289,19 @@
   transition: scale 120ms ease-out;
 }
 
+/* The routine moves the joint: where the slider would stand is not where the joint is. */
+.ink-motion-range[data-ink-led] {
+  --ink-motion-fill: var(--ink-motion-track);
+}
+
+.ink-motion-range[data-ink-led]::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+.ink-motion-range[data-ink-led]::-moz-range-thumb {
+  opacity: 0;
+}
+
 .ink-motion-range::-moz-range-track {
   height: 3px;
   border-radius: 9999px;
@@ -484,26 +497,41 @@
   grid-template-columns: 13px 1fr 13px;
   grid-template-rows: 13px 1fr 13px;
   backface-visibility: hidden;
-  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
-  background: color-mix(in srgb, var(--background) 90%, var(--foreground) 6%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--background) 40%, transparent);
 }
 
-.dark .ink-view-cube-face {
-  border-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-  background: color-mix(in srgb, var(--background) 78%, var(--foreground) 16%);
+/* Light from above keeps the adjoining faces distinct in either theme. */
+.ink-view-cube-face[data-ink-view-cube-face="top"] {
+  box-shadow: inset 0 0 0 32px rgb(255 255 255 / 11%);
 }
 
-.ink-view-cube-hotspot {
-  transition:
-    background-color 100ms ease-out,
-    color 100ms ease-out;
+.ink-view-cube-face:is([data-ink-view-cube-face="right"], [data-ink-view-cube-face="left"]) {
+  box-shadow: inset 0 0 0 32px rgb(0 0 0 / 10%);
 }
 
 .ink-view-cube-hotspot[data-hovered],
 .ink-view-cube-hotspot:focus-visible {
   background: color-mix(in srgb, var(--app-theme-accent, #ce5826) 30%, transparent);
   color: var(--foreground);
+}
+
+/* Shade the whole face under its label. Shared edge and corner targets join
+   at the seam, with no fading trails as the pointer crosses cells. */
+.ink-view-cube-face {
+  /* The outline and rounding are paint only. The square grid must reach
+     the exact shared edge, including where three corners meet. */
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--background) 86%, var(--foreground) 10%);
+  overflow: visible;
+  outline: 1px solid color-mix(in srgb, var(--foreground) 21%, transparent);
+  outline-offset: -1px;
+  &:has([data-ink-view-cube-hotspot="face"][data-hovered]) {
+    background: color-mix(in srgb, var(--background) 74%, var(--app-theme-accent, #ce5826));
+    [data-ink-view-cube-hotspot="face"] {
+      background: transparent;
+    }
+  }
 }
 
 .ink-view-cube-face:has(:focus-visible) {

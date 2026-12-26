@@ -63,7 +63,8 @@ describe("view cube", () => {
         onResetView={vi.fn()}
       />,
     );
-    await view.getByRole("button", { name: "Copy image" }).click();
+    await view.getByRole("button", { name: "Snapshot options" }).click();
+    await page.getByRole("menuitem", { name: "Copy image" }).click();
     const png = await write.mock.calls[0]![0][0]!.getType("image/png");
     expect(await png.text()).toBe("pixels");
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Viewport image copied" }));
@@ -128,6 +129,17 @@ describe("view cube", () => {
       .filter((button) => button.tabIndex === 0)
       .map((button) => button.getAttribute("aria-label"));
     expect(focusable).toEqual(["Front view"]);
+    // A visible face can still lose every pointer target when its parent turns edge-on.
+    for (const [x, kind] of [
+      [front.width / 2, "face"],
+      [front.width - 6, "edge"],
+    ] as const) {
+      const hit = document.elementFromPoint(front.left + x, front.top + front.height / 2);
+      expect(hit?.getAttribute("data-ink-view-cube-hotspot")).toBe(kind);
+      expect(
+        hit?.closest("[data-ink-view-cube-face]")?.getAttribute("data-ink-view-cube-face"),
+      ).toBe("front");
+    }
     expect(
       document.querySelectorAll('[data-ink-view-cube-hotspot="face"][aria-hidden="true"]'),
     ).toHaveLength(5);
@@ -138,6 +150,42 @@ describe("view cube", () => {
     await home.click();
     expect(onResetView).toHaveBeenCalledOnce();
   });
+  it("keeps the shared edge and corner clickable across the rounded faces", async () => {
+    const { viewport } = fakeViewport({ yaw: -55, pitch: 30, eye: [170, -245, 150] });
+    await using _view = await render(
+      <InkViewCube
+        viewportRef={{ current: viewport }}
+        onSetView={vi.fn()}
+        onOrbit={vi.fn()}
+        onResetView={vi.fn()}
+      />,
+    );
+    const body = document.querySelector<HTMLElement>("[data-ink-view-cube-body]")!;
+    await expect.poll(() => body.dataset.yaw).toBe("-55.000");
+    // A scan between the centers of adjacent facets must never hit their
+    // borders, the unrotated parent box or a different target.
+    for (const key of ["1,-1,0", "1,-1,1"]) {
+      const centers = ["front", "right", ...(key.endsWith("1") ? ["top"] : [])].map((face) => {
+        const rect = body
+          .querySelector(`[data-ink-view-cube-face="${face}"] [data-view-key="${key}"]`)!
+          .getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      const segments = centers.length === 2 ? 1 : centers.length;
+      for (let index = 0; index < segments; index++) {
+        const a = centers[index]!;
+        const b = centers[(index + 1) % centers.length]!;
+        for (let i = 0; i <= 16; i++) {
+          const hit = document.elementFromPoint(
+            a.x + ((b.x - a.x) * i) / 16,
+            a.y + ((b.y - a.y) * i) / 16,
+          );
+          expect(hit?.getAttribute("data-view-key")).toBe(key);
+        }
+      }
+    }
+  });
+
   it("runs no frame loop at rest, and wakes for a camera move or a layout change", async () => {
     await page.viewport(1000, 700);
     // Frames run only when the test runs them, so "at rest" is a frame queue left empty.
@@ -166,10 +214,9 @@ describe("view cube", () => {
     const readCamera = vi.spyOn(viewport.player, "getCameraState");
     await using _view = await render(
       <>
-        <div
-          data-workspace-area="details"
-          style={{ position: "fixed", top: 64, right: 12, width: 300, height: 400 }}
-        />
+        <div data-ink-stage-top-lane="" style={{ position: "fixed", top: 64, left: 0, right: 0 }}>
+          <div data-lane-item="" style={{ height: 36 }} />
+        </div>
         <InkViewCube
           viewportRef={{ current: viewport }}
           onSetView={vi.fn()}
@@ -196,16 +243,17 @@ describe("view cube", () => {
     expect(queue.size).toBe(0);
     expect(readCamera.mock.calls.length).toBeGreaterThan(reads);
 
-    // The details card closing resizes it: the cube moves into the stage's own corner.
-    const card = document.querySelector<HTMLElement>('[data-workspace-area="details"]')!;
-    card.style.display = "none";
+    // A tool bar closing resizes the top lane: the cube moves up into the stage's own corner.
+    expect(root.getBoundingClientRect().top).toBe(64 + 36 + 12);
+    document.querySelector<HTMLElement>("[data-lane-item]")!.style.display = "none";
     await vi.waitFor(() => expect(queue.size).toBeGreaterThan(0));
     expect(runFrames()).toBeLessThan(20);
+    expect(root.getBoundingClientRect().top).toBe(60);
     expect(Math.round(1000 - root.getBoundingClientRect().right)).toBe(16);
     expect(queue.size).toBe(0);
   });
 
-  it("sits in the top-right corner, left of the details card and clear of the top lane", async () => {
+  it("keeps the top-right corner under a details popover, and clears the top lane", async () => {
     await page.viewport(1000, 700);
     const { viewport } = fakeViewport({ yaw: -55, pitch: 30, eye: [170, -245, 150] });
     await using _view = await render(
@@ -231,35 +279,37 @@ describe("view cube", () => {
     const root = document.querySelector<HTMLElement>("[data-ink-view-cube]")!;
     const card = document.querySelector<HTMLElement>('[data-workspace-area="details"]')!;
     const box = () => root.getBoundingClientRect();
-    // Level with the card's top, with breathing room to its left, and never floating mid-stage.
-    await expect.poll(() => Math.round(box().top)).toBe(64);
-    expect(Math.round(card.getBoundingClientRect().left - box().right)).toBe(18);
+    const corner = () => [Math.round(1000 - box().right), Math.round(box().top)];
+    await expect.poll(corner).toEqual([16, 60]);
     expect(root.style.bottom).toBe("");
-    expect(box().width).toBe(80);
+    expect(box().width).toBe(96);
     expect(box().bottom).toBeLessThan(700 / 2);
-
-    // With the card closed it moves into the stage's own corner.
-    card.style.display = "none";
-    await expect.poll(() => Math.round(1000 - box().right)).toBe(16);
-    expect(Math.round(box().top)).toBe(60);
 
     // Controls in the top lane that reach across the corner push it down rather than overlap.
     const lane = document.querySelector<HTMLElement>("[data-lane-item]")!;
     lane.style.display = "block";
-    await expect.poll(() => Math.round(box().top)).toBe(64 + 36 + 12);
+    await expect.poll(corner).toEqual([16, 64 + 36 + 12]);
+
+    // Closing the popover then moves nothing.
+    card.style.display = "none";
+    await expect.poll(corner).toEqual([16, 64 + 36 + 12]);
 
     // The cube itself clears this row, but the camera tools below it would collide.
     const item = document.querySelector<HTMLElement>("[data-lane-item]")!;
-    item.style.marginTop = "90px";
+    item.style.marginTop = "110px";
     await expect.poll(() => box().top).toBe(item.getBoundingClientRect().bottom + 12);
 
-    // Home tucks onto the cube's top-left corner.
+    // Home and the snapshot menu share one row centred under the cube.
     const home = document
       .querySelector<HTMLElement>("[data-ink-view-cube-home]")!
       .getBoundingClientRect();
-    expect(home.left).toBeLessThan(box().left + 4);
-    expect(home.top).toBeLessThan(box().top + 4);
-    expect(home.right).toBeGreaterThan(box().left);
+    const camera = document
+      .querySelector<HTMLElement>("[data-ink-camera-tools]")!
+      .getBoundingClientRect();
+    expect(home.top).toBe(box().bottom);
+    expect(camera.top).toBe(home.top);
+    expect(home.right).toBe(box().left + box().width / 2);
+    expect(camera.left).toBe(home.right);
   });
 });
 
@@ -292,8 +342,7 @@ describe("dragging the view cube", () => {
     const box = front.element().getBoundingClientRect();
     const at = {
       x: Math.round(box.left + box.width / 2),
-      // Off the middle: Chrome misses the face on the line where the cube's own plane crosses it.
-      y: Math.round(box.top + box.height / 2) - 4,
+      y: Math.round(box.top + box.height / 2),
     };
     /** Moves the mouse to `(dx, dy)` from its start on Front. */
     const move = (dx: number, dy: number) =>
@@ -530,13 +579,13 @@ describe("section cut", () => {
     useInkSectionCutStore.getState().toggle();
     await expect.element(view.getByRole("toolbar", { name: "Section cut" })).toBeVisible();
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 81, 0], normal: [0, 1, 0] });
-    await expect.element(view.getByText("81 mm")).toBeVisible();
+    await expect.element(view.getByText("81.0 mm")).toBeVisible();
 
     const slider = view.getByRole("slider", { name: "Section position along Y" });
     await slider.click();
     await userEvent.keyboard("{End}");
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, 1, 0] });
-    await expect.element(view.getByText("162 mm")).toBeVisible();
+    await expect.element(view.getByText("162.0 mm")).toBeVisible();
 
     await view.getByRole("button", { name: "Flip", exact: true }).click();
     expect(setSlicePlane).toHaveBeenLastCalledWith({ origin: [0, 162, 0], normal: [0, -1, 0] });

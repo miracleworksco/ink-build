@@ -68,8 +68,8 @@ export interface ProviderMaintenanceRunnerShape {
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
           /**
-           * Read once the update holds its lock, with the version it would install; false drops it
-           * without installing and puts back the update state it replaced.
+           * Checked under the lock and again after waiting, with the version it would install.
+           * A false result drops the update and restores the previous state.
            */
           readonly canStart?:
             | ((candidateVersion: string | null) => Effect.Effect<boolean>)
@@ -714,6 +714,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               }
             }
 
+            // Managed installs skip the drain below, so recheck eligibility after the version probe.
+            if (!command && canStart && !(yield* canStart(candidateVersion))) {
+              return yield* finish(previousUpdateState);
+            }
             let postDrainFailure: string | null = null;
             // The drain can also outlast the reason an automatic update was started.
             let drainedOut = false;
@@ -861,9 +865,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 message: couldNotVerify
                   ? startupFailure
                     ? `Update command completed, but the provider cannot start: ${startupFailure.trim()}`
-                    : "Update command completed, but Ink Build could not verify the provider version."
+                    : "Installer finished. Could not verify the version."
                   : stillOutdated
-                    ? "Update command completed, but Ink Build still detects an outdated provider version."
+                    ? "The version check still detects an older release."
                     : needsOpenCodeServerRestart(verifiedProviders)
                       ? OPENCODE_SERVER_RESTART_MESSAGE
                       : "Provider updated.",

@@ -1,6 +1,8 @@
-import type { SceneManifest } from '../bundle';
+import type { InstanceMeta, SceneManifest } from '../bundle';
 import type { PartOverride } from './scene';
 export declare const NO_TREE = 4294967295;
+/** The most instances a tree holds. */
+export declare const MOST_PLACED: number;
 export interface LeafBox {
     inst: number;
     clear: boolean;
@@ -29,5 +31,5 @@ export declare function stackCapOf(count: number): number;
 export declare function clearOf(inst: {
     clear: boolean;
 }, ov: PartOverride | undefined, allowClear: boolean): boolean;
-/** The packed tables of `m`'s instances at `leaves` (`SceneState.rebuildInstances`), as `overrides` show them. */
-export declare function packTables(m: SceneManifest, leaves: LeafBox[], overrides: ReadonlyMap<number, PartOverride>, allowClear: boolean): Tables;
+/** The packed tables of `instances` (with the pieces of `m`'s belts: `Belts`) at `leaves` (`SceneState.rebuildInstances`), as `overrides` show them. */
+export declare function packTables(m: SceneManifest, instances: readonly InstanceMeta[], leaves: LeafBox[], overrides: ReadonlyMap<number, PartOverride>, allowClear: boolean): Tables;

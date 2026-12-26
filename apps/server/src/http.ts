@@ -857,6 +857,7 @@ export const layerAssetRoute = HttpRouter.add(
     const asset = yield* resolveAsset(
       suffix.slice(0, separatorIndex),
       suffix.slice(separatorIndex + 1),
+      url.value.searchParams.get("inkPreview"),
     );
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });

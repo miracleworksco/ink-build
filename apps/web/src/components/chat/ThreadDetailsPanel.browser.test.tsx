@@ -597,7 +597,7 @@ it("composes Ink's model sections with T3's subagents, automations and tasks, wi
   await expect.element(screen.getByRole("heading", { name: "Model" })).toBeVisible();
   await expect.element(screen.getByText("Gimbal")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Export…" })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "1 to order · $9.00" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "1 to order · $9.00" }).query()).toBeNull();
   await expect.element(screen.getByRole("heading", { name: "Checks" })).toBeVisible();
   await expect.element(screen.getByText("1 check failed")).toBeVisible();
 
@@ -637,6 +637,7 @@ it("composes Ink's model sections with T3's subagents, automations and tasks, wi
   await screen.rerender(panel(fullHeight - 1));
   expect(card?.getAttribute("data-density")).toBe("compact");
   await expect.element(screen.getByText("1 check failed")).toBeVisible();
+  await screen.getByText("Verification and simulation", { exact: true }).click();
   await expect.element(screen.getByRole("button", { name: "Run Verify" })).toBeVisible();
   await expect.element(screen.getByText("Re-run clearance checks")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Subagents" }).query()).toBeNull();

@@ -1,0 +1,21 @@
+Ink Build desktop media libraries
+
+Ink Build uses heic-to 1.5.2 by Hopper Gee (LGPL v3) for HEIC decoding.
+The CSP build includes libheif 1.22.2 and libde265 1.0.16 by Dirk Farin,
+struktur AG and contributors (LGPL v3 or later). Ink Build uses LAME
+(https://lame.sourceforge.net/) through @breezystack/lamejs 1.2.7,
+the JavaScript port by Alex Zhukov and contributors (LGPL v3).
+Ink Build uses FFmpeg (https://ffmpeg.org/) under the LGPL v2.1 or later
+as a shared library supplied with Electron 44.12.2.
+
+These libraries are provided without warranty. You may modify and replace
+the libraries, and reverse engineer the application for debugging those
+modifications. Their licenses and individual copyright notices apply.
+See heic-to for the GNU Lesser General Public License v3 and JSZip for
+the accompanying GNU General Public License v3 in these notices. See
+Electron's LICENSES.chromium.html for the FFmpeg terms.
+
+Download Ink-Build-third-party-sources.tar.gz beside the installer for
+the same release at https://github.com/miracleworksco/ink-build/releases.
+It contains the library sources, licenses, build scripts, Electron patches
+and REBUILD.txt with steps for replacing the libraries in your own copy.

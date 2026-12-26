@@ -88,11 +88,19 @@ function OpenMenu({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lights the menu's parts on the imperative viewport for as long as it is open
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    if (!viewport || viewport.bundleRevision !== menu.revision) return;
+    // Part Detail can outline placements without selecting anything.
+    const { inspected, selectedPart } = useInkViewerStore.getState();
+    const outline = inspected && !selectedPart ? viewport.player.getSelectedInstances() : [];
     const light = (parts: typeof menu.parts) =>
       viewport.selectInstances(selectedIndices(viewport.player, parts));
     light(menu.parts);
-    return () => light(useInkViewerStore.getState().selectedParts);
+    return () => {
+      if (viewportRef.current !== viewport || viewport.bundleRevision !== menu.revision) return;
+      const current = useInkViewerStore.getState();
+      if (current.selectedPart || !current.inspected) light(current.selectedParts);
+      else if (current.inspected === inspected) viewport.selectInstances(outline);
+    };
   }, [menu, viewportRef]);
   // A right-click outside closes the menu, and never opens the browser's.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one document listener while the menu is open

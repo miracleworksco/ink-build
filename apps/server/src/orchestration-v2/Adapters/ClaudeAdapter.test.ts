@@ -5368,6 +5368,46 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a thinking block as running while Claude withholds its text", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Think it over");
+      const think = (id: string) => [
+        F.streamDelta({ type: "message_start", message: { id } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: "" },
+        }),
+      ];
+      yield* h.claude.emitAll([
+        ...think("finished"),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        ...think("cut-off"),
+        F.result({ result: "", terminalReason: "aborted_streaming" as const }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const states = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.type === "reasoning"
+            ? [[e.turnItem.nativeItemRef?.nativeId, e.turnItem.status, e.turnItem.streaming]]
+            : [],
+        );
+      assert.deepEqual(states, [
+        ["finished:thinking:0", "running", true],
+        ["finished:thinking:0", "completed", false],
+        ["cut-off:thinking:0", "running", true],
+        ["cut-off:thinking:0", "interrupted", false],
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17270 root text_delta frames stream into one item before the completed snapshot
   it.effect("streams Claude assistant text deltas before the completed snapshot", () =>
     Effect.gen(function* () {

@@ -118,6 +118,8 @@ interface CheckAssembly {
   readonly params: readonly CheckAssemblyParam[];
   readonly instances: readonly CheckInstance[];
   readonly relations: readonly CheckRelation[];
+  /** The parts that what a wiring brings goes along with, by its path: one, or those at a wire's two ends. */
+  readonly rides: ReadonlyMap<string, readonly string[]>;
 }
 
 const finite = (value: unknown): value is number =>
@@ -192,6 +194,16 @@ function readAssemblyParams(value: unknown): readonly CheckAssemblyParam[] {
     else if (finite(item.value)) out.push({ name: item.name, value: String(item.value) });
   }
   return out;
+}
+
+function readRides(value: unknown): ReadonlyMap<string, readonly string[]> {
+  if (typeof value !== "object" || value === null) return new Map();
+  return new Map(
+    Object.entries(value).map(([body, parts]) => [
+      body,
+      Array.isArray(parts) ? parts.filter((part): part is string => typeof part === "string") : [],
+    ]),
+  );
 }
 
 function readRelations(value: unknown): readonly CheckRelation[] {
@@ -888,6 +900,7 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
       params: readAssemblyParams(asm.params),
       instances: instances.map(readInstance).filter((inst): inst is CheckInstance => inst !== null),
       relations: readRelations(asm.relations),
+      rides: readRides(asm.rides),
     });
   }
   if (assemblies.size === 0) return NO_JOINT_CONTROLS;
@@ -952,6 +965,8 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
   const parents = new Map<string, string | null>();
   const leaves: Array<{ id: string; carrier: string | null }> = [];
   const leafCarrier = new Map<string, string | null>();
+  const carrierOf = new Map<string, string | null>();
+  const ridesOf = new Map<string, readonly string[]>();
   const partsByJointId = new Map<string, string[]>();
   const rawJoints: RawPhysicalJoint[] = [];
   const rawJointById = new Map<string, RawPhysicalJoint>();
@@ -1057,6 +1072,13 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
     stack.add(asmName);
     const namespace = namespaceOfAssembly(asm);
 
+    for (const [body, parts] of asm.rides) {
+      ridesOf.set(
+        `${path}/${body}`,
+        parts.map((part) => `${path}/${part}`),
+      );
+    }
+
     for (const rel of asm.relations) {
       if (rel.isCoupling) {
         recordedRelations.push({
@@ -1125,6 +1147,7 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
         rawJointById.set(id, raw);
       }
       const nearestJoint = inst.joint ? id : carrier;
+      carrierOf.set(id, nearestJoint);
       if (inst.kind === "body") {
         leaves.push({ id, carrier: nearestJoint });
         leafCarrier.set(id, nearestJoint);
@@ -1177,8 +1200,18 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
     }
     return result;
   };
+  /** The one joint that carries all a wiring's part rides; none (undefined) where those move apart. */
+  const riddenJoint = (id: string, depth = 0): string | null | undefined => {
+    const parts = ridesOf.get(id);
+    if (!parts?.length || depth > MAX_DEPTH) return carrierOf.get(id);
+    const joints = new Set(
+      // (A crimp is on a pin of its plug, which rides a part itself.)
+      parts.map((part) => (ridesOf.has(part) ? riddenJoint(part, depth + 1) : carrierOf.get(part))),
+    );
+    return joints.size === 1 ? [...joints][0] : undefined;
+  };
   for (const { id, carrier } of leaves) {
-    const owners = fullChain(carrier);
+    const owners = fullChain(ridesOf.has(id) ? (riddenJoint(id) ?? carrier) : carrier);
     if (!owners.length) partsByJointId.get(id)?.push(id);
     for (const owner of owners) partsByJointId.get(owner)?.push(id);
   }
@@ -1717,6 +1750,9 @@ function extractJointControls(checkJson: unknown, targetAssembly?: string | null
   return { joints, jointsByParam: controlsByParam };
 }
 
+/** Where the catalog keeps the parts one buys, in a checkout and in an installed app. */
+const CATALOG_PART = /[\\/]catalog[\\/]parts[\\/]/;
+
 /** Slider steps across a parameter's range: fine enough to feel continuous. */
 const PARAM_STEPS = 400;
 
@@ -1749,8 +1785,9 @@ function deriveParamLimits(
 
 /**
  * Pure: sliders for the params `ink check` says the viewer can preview (`live: "sweep" | "rebuild"`),
- * none for pose-only, claims-only, text, measured, solved or importer-given ones, nor for one whose
- * `targets` leave out the `target` in view. `jointsByParam` names the joints each one also poses.
+ * none for pose-only, claims-only, text, measured, solved or importer-given ones, nor for the
+ * insides of a bought part (a motor's length, a shaft's chamfer), nor for one whose `targets` leave
+ * out the `target` in view. `jointsByParam` names the joints each one also poses.
  */
 export function extractParamsFromCheckJson(
   checkJson: unknown,
@@ -1766,6 +1803,9 @@ export function extractParamsFromCheckJson(
     // A value given by an importing file belongs to that file's author (`set_at`).
     if (!finite(p.value) || (p.set_at !== undefined && p.set_at !== null)) continue;
     if (target && Array.isArray(p.targets) && !p.targets.includes(target)) continue;
+    const source = readParamSource(p.source);
+    // An imported param is named through its import, so a catalog part opened by itself keeps its own.
+    if (p.name.includes(".") && source && CATALOG_PART.test(source.file)) continue;
     seen.add(p.name);
     // Canonical values exactly as the kernel holds them: a bound rounded for show (1/3 as
     // 0.333333333) would lie past the kernel's own and refuse the whole sweep. Labels round.
@@ -1784,7 +1824,6 @@ export function extractParamsFromCheckJson(
       unit === null &&
       [value, ...limits, ...cases].every((n) => Number.isInteger(n));
     const why = typeof p.live_why === "string" && p.live_why.trim() ? p.live_why.trim() : null;
-    const source = readParamSource(p.source);
     const joints = jointsByParam.get(p.name);
     params.push({
       name: p.name,

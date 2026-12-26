@@ -1,6 +1,7 @@
 import { isRecord } from "./inkUtil";
 import type {
   BomReport,
+  BuyItem,
   OrderPacket,
   PriceFreshness,
   ProcurementHandoff,
@@ -20,6 +21,15 @@ const amount = (n: unknown) =>
   n === undefined || (typeof n === "number" && Number.isFinite(n) && n >= 0);
 const strings = (list: unknown) =>
   list === undefined || (Array.isArray(list) && list.every((v) => typeof v === "string"));
+/** Absent from older engines. Anything unreadable fails the report: it may be a wire not to cut. */
+const wiresNotCut = (list: unknown) =>
+  list === undefined ||
+  (Array.isArray(list) &&
+    list.every(
+      (held) =>
+        isRecord(held) &&
+        [held.wire, held.why].every((text) => typeof text === "string" && text.trim() !== ""),
+    ));
 const url = (value: unknown) =>
   typeof value === "string" && /^https?:\/\//i.test(value) && URL.canParse(value);
 
@@ -145,6 +155,7 @@ export function decodeOrderPacket(raw: unknown): OrderPacket | null {
   if (
     !strings(summary.in_house_line_ids) ||
     !strings(summary.stock_warnings) ||
+    !wiresNotCut(summary.wires_not_cut) ||
     !Array.isArray(custom) ||
     !custom.every(validHandoff) ||
     !amount(summary.live_priced_usd) ||
@@ -157,17 +168,69 @@ export function decodeOrderPacket(raw: unknown): OrderPacket | null {
   return { ...raw, custom_fabrication: custom } as unknown as OrderPacket;
 }
 
-/** Accepts a BOM report only when its lists are lists, so rendering never throws. */
+// The copy list can be used before `ink buy` sees the report. Match its hold on
+// older lookups that could read a namesake in the calling file, including partial stock.
+function uncheckedSource(item: BuyItem | undefined) {
+  return (
+    typeof item?.source === "string" &&
+    item.source_ref_in_definition !== true &&
+    item.source.split("+").includes("source_ref")
+  );
+}
+
+function checkedItem(item: BuyItem): BuyItem {
+  if (!uncheckedSource(item) && !uncheckedSource(item?.on_bench?.remaining)) return item;
+  const { id, name, category, quantity, source, sku, mpn, instance_paths } = item;
+  return {
+    id,
+    name,
+    category,
+    quantity,
+    source,
+    ...(sku && { sku }),
+    ...(mpn && { mpn }),
+    ...(instance_paths && { instance_paths }),
+    vendor: "Unmatched Vendor",
+    has_vendor: false,
+    purchase_hold:
+      item.purchase_hold ??
+      "Ink may have taken this part number from a different body with the same name. Make the list again from the design in the latest version of Ink.",
+  };
+}
+
+/** Accepts a BOM report only when its lists are lists, so rendering never throws, and it says
+ * readably which wires not to cut. */
 export function decodeBomReport(raw: unknown): BomReport | null {
-  if (!isRecord(raw) || !Array.isArray(raw.buy_by_vendor)) return null;
+  if (!isRecord(raw) || !Array.isArray(raw.buy_by_vendor) || !wiresNotCut(raw.wires_not_cut))
+    return null;
   const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  let held = false;
+  const groups = raw.buy_by_vendor.filter(isRecord).map((group) => ({
+    ...(group as unknown as VendorGroup),
+    items: (list(group.items) as VendorGroup["items"]).map((item) => {
+      const checked = checkedItem(item);
+      if (checked !== item) held = true;
+      return checked;
+    }),
+  }));
+  // Omit stale totals so summarizeBom counts and prices the remaining lines.
+  let bench = raw.bench;
+  if (held && bench) {
+    const stocked = groups.flatMap((group) => group.items.filter((item) => item.on_bench));
+    bench = {
+      matched_lines: stocked.length,
+      matched_qty: stocked.reduce(
+        (n, i) => n + i.quantity - (i.on_bench?.remaining?.quantity ?? 0),
+        0,
+      ),
+      saved_order_cost_usd: null,
+    };
+  }
   return {
     ...(raw as unknown as BomReport),
-    summary: (isRecord(raw.summary) ? raw.summary : {}) as unknown as BomReport["summary"],
-    buy_by_vendor: (raw.buy_by_vendor as unknown[]).filter(isRecord).map((group) => ({
-      ...(group as unknown as VendorGroup),
-      items: list(group.items) as VendorGroup["items"],
-    })),
+    summary: (!held && isRecord(raw.summary) ? raw.summary : {}) as unknown as BomReport["summary"],
+    ...(bench ? { bench: bench as NonNullable<BomReport["bench"]> } : {}),
+    buy_by_vendor: groups,
     print_3d: list(raw.print_3d) as BomReport["print_3d"],
     cnc_laser: list(raw.cnc_laser) as BomReport["cnc_laser"],
     pcb_fab: list(raw.pcb_fab) as BomReport["pcb_fab"],

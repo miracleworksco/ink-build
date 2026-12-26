@@ -1,6 +1,5 @@
 import { useGT } from "gt-react";
 import { FlipHorizontal2Icon, RotateCcwIcon, XIcon } from "lucide-react";
-import type { SVGProps } from "react";
 
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
@@ -37,6 +36,8 @@ export function InkSectionCutBar() {
   const value = ready ? clampToBox(position, bounds, axis) : 0;
   const progress = ready && hi > lo ? (value - lo) / (hi - lo) : 0.5;
   const readout = ready ? mm(value) : "";
+  const precision = ready && hi - lo < 10 ? 2 : 1;
+  const rounded = Math.abs(value) < 0.5 * 10 ** -precision ? 0 : value;
   const axisName = AXES[axis][1];
 
   return (
@@ -102,13 +103,13 @@ export function InkSectionCutBar() {
           render={
             <output
               data-ink-section-readout=""
-              className="min-w-20 shrink-0 text-right text-xs font-medium text-foreground tabular-nums"
+              className="w-20 shrink-0 text-right text-xs font-medium text-foreground tabular-nums"
             />
           }
           label={ready ? formatSectionOffset(value, bounds, axis) : ""}
           side="bottom"
         >
-          {readout}
+          {ready ? `${rounded.toFixed(precision)} mm` : ""}
         </SharedTooltipTrigger>
         <div className="flex items-center gap-1 @max-[14rem]/hud:gap-0">
           <ViewerToolButton
@@ -137,27 +138,5 @@ export function InkSectionCutBar() {
         </div>
       </div>
     </div>
-  );
-}
-
-/** A cube with a plane through it, drawn on Lucide's grid and stroke so it sits with the others. */
-export function SectionCutIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      {...props}
-    >
-      <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
-      <path d="M4 7.5 12 12l8-4.5" />
-      <path d="M12 12v9" />
-      <path d="M8 5.25 16 9.75v9L8 14.25Z" fill="currentColor" fillOpacity=".3" strokeWidth="1.6" />
-    </svg>
   );
 }

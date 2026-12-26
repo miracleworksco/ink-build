@@ -4,6 +4,7 @@ import {
   FocusIcon,
   PaperclipIcon,
   PenLineIcon,
+  SquareSplitVerticalIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -37,7 +38,6 @@ import {
 import { ViewerToolButton } from "./viewer/ViewerToolbar";
 import { attachInkMarkup, clearMarksWithUndoToast } from "./inkMarkupCapture";
 import { useInkMarkupStore } from "./inkMarkupStore";
-import { SectionCutIcon } from "./InkSectionCutBar";
 import { useInkSectionCutStore } from "./inkSectionCut";
 import { useInkTopbarSlot } from "./viewer/inkTopbarSlot";
 import { readViewportCameraPose } from "./viewer/types";
@@ -173,7 +173,7 @@ export interface InkMarkupControlsProps {
 }
 
 /**
- * The viewer's tools: Annotate (the redline toolbar while drawing) and Section cut. They sit in
+ * The viewer's tools: Section cut, and the redline toolbar while drawing. They sit in
  * the top bar beside the panel toggles, styled like them, when the bar offers its slot, and
  * otherwise float as a glass group in the top lane. The marks and selected-part pills always stay
  * in the lane, under any stage banner.
@@ -197,20 +197,20 @@ export function InkMarkupControls({
   const narrow = useMediaQuery("(width < 35rem)");
   const slot = active && narrow ? null : topbar;
   const rootRef = useRef<HTMLDivElement>(null);
-  const annotateRef = useRef<HTMLButtonElement>(null);
-  /** Set as the toolbar or the idle controls leave with focus inside, so focus follows the swap. */
+  const sectionRef = useRef<HTMLButtonElement>(null);
+  /** Set as the toolbar or the marks pill leaves with focus inside, so focus follows the swap. */
   const focusHandoffRef = useRef(false);
 
   const selectedTool = '[role="radio"][aria-checked="true"]';
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus across the Annotate/toolbar swap so it never drops to the page body
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus as the redline toolbar comes and goes so it never drops to the page body
   useLayoutEffect(() => {
     const handoff = focusHandoffRef.current;
     focusHandoffRef.current = false;
     if (!handoff || !visible) return;
     const target = active
       ? (slot ?? rootRef.current)?.querySelector<HTMLElement>(selectedTool)
-      : annotateRef.current;
+      : sectionRef.current;
     target?.focus();
   }, [active, visible, slot]);
 
@@ -246,13 +246,12 @@ export function InkMarkupControls({
 
   // In the top bar the tools sit bare on the bar's glass, like the panel toggles beside them; on
   // their own they float as one glass group.
-  const groupClass = "pointer-events-auto flex flex-wrap items-center justify-center gap-1";
-  const primary = active ? (
+  const toolbar = active ? (
     <FocusHandoffGroup
       key="toolbar"
       handoffRef={focusHandoffRef}
       data-ink-markup-toolbar=""
-      className={groupClass}
+      className="pointer-events-auto flex flex-wrap items-center justify-center gap-1"
     >
       <span
         role="status"
@@ -349,29 +348,7 @@ export function InkMarkupControls({
         <XIcon />
       </ViewerToolButton>
     </FocusHandoffGroup>
-  ) : (
-    <FocusHandoffGroup key="idle" handoffRef={focusHandoffRef} className={groupClass}>
-      <SharedTooltipTrigger
-        render={
-          <Toggle
-            ref={annotateRef}
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            pressed={false}
-            aria-label={gt({ context: "button, starts drawing in the viewer" })`Annotate`}
-            data-ink-markup-toggle="idle"
-            aria-keyshortcuts="A"
-            onPressedChange={() => store().setActive(true)}
-          />
-        }
-        label={gt`Annotate 3D viewer (${{ shortcut: "A" }})`}
-        side="bottom"
-      >
-        <PenLineIcon className="size-4" />
-      </SharedTooltipTrigger>
-    </FocusHandoffGroup>
-  );
+  ) : null;
   const extras =
     !active && (count > 0 || selectedPart) ? (
       <FocusHandoffGroup
@@ -399,8 +376,8 @@ export function InkMarkupControls({
               variant="ghost-destructive"
               size="xs-pill"
               onClick={() => {
-                // The pill leaves with the marks, so focus moves to Annotate first.
-                annotateRef.current?.focus();
+                // The pill leaves with the marks, so focus moves to Section cut first.
+                sectionRef.current?.focus();
                 clearMarksWithUndoToast();
               }}
             >
@@ -445,6 +422,7 @@ export function InkMarkupControls({
     <SharedTooltipTrigger
       render={
         <Toggle
+          ref={sectionRef}
           variant="ghost"
           size="sm"
           className="shrink-0"
@@ -462,7 +440,7 @@ export function InkMarkupControls({
       }
       side="bottom"
     >
-      <SectionCutIcon className="size-4" />
+      <SquareSplitVerticalIcon className="size-4" />
     </SharedTooltipTrigger>
   );
   const primaryBox = (
@@ -477,7 +455,7 @@ export function InkMarkupControls({
       )}
     >
       {sectionToggle}
-      {primary}
+      {toolbar}
     </div>
   );
 

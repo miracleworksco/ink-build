@@ -5,6 +5,7 @@ import { searchable } from "./inkUtil";
 import { orderPadText, sortHandoffs } from "./inkProcurement.actions";
 import {
   cleanVendorText,
+  holdText,
   uploadReminder,
   vendorProblems,
   type OrderProblem,
@@ -17,7 +18,6 @@ import {
   filterNotes,
   machinedFacts,
   materialLabel,
-  packOf,
   partKindOf,
   pcbFacts,
   printFacts,
@@ -34,7 +34,10 @@ import {
   type PartFacts,
 } from "./inkProcurement.facts";
 import {
+  packSizeProblem,
   formatUnitPrice,
+  packOf,
+  packsToOrder,
   lineOrderCost,
   roundMoney,
   summarizeBom,
@@ -174,9 +177,9 @@ export interface OrderViewOptions {
   readonly now?: number;
 }
 
-function packFacts(packQty: number | null, packs: number | undefined): PartFact[] {
+function packFacts(packQty: number | null, quantity: number, packs?: number): PartFact[] {
   if (packQty === null) return [];
-  const count = packs ?? 1;
+  const count = Math.max(1, packs ?? Math.ceil(quantity / packQty));
   return fact(
     m(msg("Order")),
     count === 1
@@ -186,9 +189,11 @@ function packFacts(packQty: number | null, packs: number | undefined): PartFact[
 }
 
 function lineFromBuyItem(item: BuyItem, vendor: string | null, revision: number | null): OrderLine {
-  const facts = buyFacts(item, revision, vendor);
+  const disputed = packSizeProblem(item);
+  const skipped = disputed !== null || Boolean(item.purchase_hold || item.cuts_mm?.length);
+  const facts = buyFacts(item, revision, skipped ? null : vendor);
   const cost = lineOrderCost(item);
-  const packQty = packOf(item.pack_qty);
+  const packQty = skipped ? null : packOf(item);
   return {
     ...facts,
     key: `bom:${item.vendor}:${item.id}`,
@@ -205,10 +210,25 @@ function lineFromBuyItem(item: BuyItem, vendor: string | null, revision: number 
     quote: false,
     inCartQuote: false,
     outOfStock: false,
-    notInCart: false,
-    problems: [],
+    notInCart: skipped,
+    problems: disputed
+      ? [
+          {
+            tone: "error",
+            parts: [item.name],
+            text:
+              disputed === "unknown"
+                ? m(msg("Confirm the number of pieces per pack before ordering."))
+                : disputed === "cuts"
+                  ? `${m(msg("Sources disagree"))} · ${m(msg`1 pack of ${{ size: packOf(item) }}`)} / ${item.cuts_mm!.map((mm) => `${mm} mm`).join(" + ")}`
+                  : `${m(msg("Sources disagree"))} · ${m(msg`1 pack of ${{ size: item.pack_qty }}`)} / ${m(msg`1 pack of ${{ size: item.price?.pack_qty }}`)}`,
+          },
+        ]
+      : item.purchase_hold
+        ? [{ tone: "error", parts: [item.name], text: holdText(item.purchase_hold) }]
+        : [],
     details: [
-      ...packFacts(packQty, item.packs_to_order),
+      ...packFacts(packQty, item.quantity, packsToOrder(item)),
       ...fact(m(msg("Catalog date")), cost !== null ? item.price?.observed_at : null),
       ...facts.details,
     ],
@@ -262,15 +282,18 @@ function lineFromHandoffItem(
   fromCustomFab: boolean,
   revision: number | null,
 ): OrderLine {
-  const known: PartFacts = facts ?? { ...UNKNOWN_FACTS, kind: partKindOf(item.name) };
+  const { alternateSuppliers, ...known }: PartFacts = facts ?? {
+    ...UNKNOWN_FACTS,
+    kind: partKindOf(item.name),
+  };
   const blocked = refused(handoff);
   const made = fromCustomFab || known.source !== "buy";
   const action = handoff.handoff;
   const link =
-    action.kind === "open_links"
+    !item.purchase_hold && action.kind === "open_links"
       ? action.links.find((entry) => entry.name === item.name && entry.sku === item.sku)?.url
       : undefined;
-  const packQty = packOf(item.pack_qty);
+  const packQty = packOf(item);
   const unquoted =
     item.price_freshness === "quote_required" ||
     handoff.pricing.freshness === "quote_required" ||
@@ -297,7 +320,7 @@ function lineFromHandoffItem(
     : null;
   const each = m(msg("Each"));
   const vendorFacts: PartFact[] = [
-    ...packFacts(packQty, item.order_quantity),
+    ...packFacts(packQty, item.quantity, item.order_quantity),
     ...fact(m(msg("Catalog date")), observed),
     ...fact(each, eachValue),
     ...fact(m(msg("Stock")), item.in_stock === false ? m(msg("Out of stock")) : null),
@@ -309,8 +332,12 @@ function lineFromHandoffItem(
   const inCartQuote = !blocked && made && cost === null && pricedAsOneCart(handoff);
   const material = known.details.find((entry) => entry.label === m(msg("Material")))?.value;
   const materialWords = new Set(material?.toLowerCase().match(/[a-z0-9]+/g));
+  const notesLabel = m(msg("Notes"));
+  // The handoff can repeat a note from the BOM alongside its own instructions.
+  const bomNote = known.details.find((entry) => entry.label === notesLabel)?.value;
   const vendorNotes = (item.notes ?? [])
     .map(cleanVendorText)
+    .filter((note) => note.trim() !== bomNote)
     .filter((note) => {
       // Preserve different vendor grades and any additional instructions.
       const match = /^material:\s*(.+)$/i.exec(note);
@@ -331,8 +358,8 @@ function lineFromHandoffItem(
   });
   return {
     ...known,
-    // Name fallback can recover a picture, but cannot identify the source of a grade.
-    trust: facts && item.id === facts.canonicalPartId ? (facts.trust ?? null) : null,
+    ...(!blocked && alternateSuppliers?.length ? { alternateSuppliers } : {}),
+    trust: known.trust ?? null,
     category: made ? "make" : "buy",
     shopPrep,
     key: item.line_id ?? `${handoff.adapter}:${handoff.vendor}:${item.id}:${index}`,
@@ -355,10 +382,20 @@ function lineFromHandoffItem(
     benchName: null,
     quote: cost === null && vendor !== null && made && !inCartQuote,
     inCartQuote,
-    missingSku: !made && Boolean(handoff.missing_sku_count && !item.sku?.trim()),
+    missingSku:
+      !made &&
+      Boolean(
+        handoff.missing_sku_count &&
+        !item.sku?.trim() &&
+        !(item.manufacturer?.trim() && item.mpn?.trim()),
+      ),
     outOfStock: item.in_stock === false,
-    notInCart: matchesUnresolved(item, unresolved),
-    problems: [],
+    notInCart: Boolean(item.purchase_hold) || matchesUnresolved(item, unresolved),
+    // Unsourced lines have no vendor actions, but still need the planner's reason.
+    problems:
+      vendor === null && item.purchase_hold
+        ? [{ tone: "error", parts: [item.name], text: holdText(item.purchase_hold) }]
+        : [],
     details: [
       ...(shopPrep && !known.details.some((entry) => entry.label === shopPrepLabel)
         ? fact(shopPrepLabel, shopPrep)
@@ -383,7 +420,7 @@ function lineFromHandoffItem(
       ...(made && !known.details.some((entry) => entry.label === m(msg("Vendor stock")))
         ? fact(m(msg("Vendor stock")), item.sku)
         : []),
-      ...fact(m(msg("Notes")), filteredNotes),
+      ...fact(notesLabel, filteredNotes),
     ],
   };
 }
@@ -457,7 +494,9 @@ function finishGroup(draft: GroupDraft, options: Required<OrderViewOptions>): Or
       ? "make"
       : "buy";
   const quote = draft.handoffs.length ? groupQuoteOf(accepted, options) : null;
-  const findings = vendorProblems(draft.handoffs);
+  const findings = draft.handoffs.length
+    ? vendorProblems(draft.handoffs)
+    : draft.lines.flatMap((line) => line.problems);
   const advisories = new Set<string>();
   if (
     draft.handoffs.some(
@@ -486,6 +525,8 @@ function finishGroup(draft: GroupDraft, options: Required<OrderViewOptions>): Or
     vendor: draft.vendor,
     category,
     lines: draft.lines.map((line) => {
+      // Without a vendor handoff each finding already belongs to its line, even for namesakes.
+      if (!draft.handoffs.length) return line;
       const own = findings.filter((problem) => problem.parts.includes(line.name));
       return own.length > 0 ? { ...line, problems: own } : line;
     }),
@@ -529,6 +570,9 @@ function splitUnsourcedByCategory(
     const { subtotal, currency } = lineSubtotal(lines);
     return {
       ...unsourced,
+      problems: unsourced.problems.filter((problem) =>
+        lines.some((line) => problem.parts.includes(line.name)),
+      ),
       unpricedCount: category === "buy" ? unsourced.unpricedCount : 0,
       key,
       category,
@@ -628,7 +672,6 @@ export function buildOrderView(
   _shopCapabilities?: readonly string[],
   { live = false, now = Date.now() }: OrderViewOptions = {},
 ): OrderView {
-  const facts = bomFactsIndex(report, revision);
   let adjustedPlan = false;
   let sendsPartFiles = false;
 
@@ -651,6 +694,7 @@ export function buildOrderView(
   };
 
   if (packet) {
+    const factsFor = bomFactsIndex(report, revision);
     const cots = sortHandoffs(packet.handoffs).map((handoff) => ({ handoff, customFab: false }));
     const custom = sortHandoffs(packet.custom_fabrication ?? []).map((handoff) => ({
       handoff,
@@ -663,8 +707,7 @@ export function buildOrderView(
       const draft = draftFor(vendor);
 
       handoff.items.forEach((item, index) => {
-        const known =
-          facts.get(item.line_id ?? item.id) ?? facts.get(item.id) ?? facts.get(item.name);
+        const known = factsFor(item);
         const line = lineFromHandoffItem(item, handoff, index, vendor, known, customFab, revision);
         draft.lines.push(line);
       });

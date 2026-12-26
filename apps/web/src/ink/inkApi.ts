@@ -343,11 +343,16 @@ export class InkSseParser {
 }
 
 export interface InkEventsStreamHandlers {
-  readonly onOpen?: () => void;
+  /** `doubtedAt`: since when the one before had said nothing for too long, or the network was another; else null. */
+  readonly onOpen?: (doubtedAt: number | null) => void;
   readonly onMessage: (message: InkSseMessage) => void;
   readonly onError?: (error: Error, status?: number) => void;
   readonly initialReconnectDelayMs?: number;
   readonly maxReconnectDelayMs?: number;
+  /** How long a stream whose sender keeps it alive may be silent before another is asked for. */
+  readonly silentMs?: number;
+  /** It was silent that long, and a request for another is not answered either (said at each). */
+  readonly onSilent?: () => void;
 }
 
 export interface InkEventsStreamHandle {
@@ -365,96 +370,151 @@ export function openInkEventsStream(
 ): InkEventsStreamHandle {
   const initialDelay = handlers.initialReconnectDelayMs ?? 1000;
   const maxDelay = handlers.maxReconnectDelayMs ?? 5000;
-  let closed = false;
-  let reconnectDelayMs = initialDelay;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let activeController: AbortController | null = null;
+  const { silentMs } = handlers;
+  const closing = new AbortController();
+  /** The stream that speaks. One gone silent stays until another opens, or a second passes without. */
+  let live: AbortController | null = null;
+  /** The requests for one not answered yet: the first that is takes over. */
+  let asked: AbortController[] = [];
+  let heardAt = Date.now();
+  let askDelayMs = initialDelay;
+  let askTimer: ReturnType<typeof setTimeout> | undefined;
+  let doubtedAt: number | null = null;
+  // By the time of day: a timer does not count the time a laptop sleeps, and this must find it
+  // gone the moment it wakes. (A clock can be set back, too.)
+  const silent = () => silentMs !== undefined && Math.abs(Date.now() - heardAt) > silentMs;
 
-  const scheduleReconnect = () => {
-    if (closed) return;
-    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-    const delay = reconnectDelayMs;
-    reconnectDelayMs = Math.min(reconnectDelayMs * 2, maxDelay);
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      void connect();
-    }, delay);
+  const askLater = () => {
+    clearTimeout(askTimer);
+    if (closing.signal.aborted) return;
+    askTimer = setTimeout(() => {
+      if (silent()) {
+        live?.abort();
+        live = null;
+        doubtedAt ??= Date.now();
+        handlers.onSilent?.();
+      }
+      ask();
+    }, askDelayMs);
+    askDelayMs = Math.min(askDelayMs * 2, maxDelay);
   };
 
-  const connect = async () => {
-    if (closed) return;
-    activeController?.abort();
-    const controller = new AbortController();
-    activeController = controller;
+  const ask = () => {
+    if (closing.signal.aborted) return;
+    // (A slow engine may yet answer the first; of the rest only the newest is worth its connection.)
+    if (asked.length === 2) asked.pop()!.abort();
+    const request = new AbortController();
+    asked.push(request);
+    // A request sent down a dead connection gets no answer, nor an error: ask on another meanwhile.
+    if (silentMs !== undefined) askLater();
+    void listen(request);
+  };
+
+  const listen = async (mine: AbortController) => {
+    const heard = () => {
+      heardAt = Date.now();
+      // (What the old one says may have come before the sleep: the new one takes over all the same.)
+      if (live === mine) return;
+      for (const other of [live, ...asked]) if (other !== mine) other?.abort();
+      live = mine;
+      asked = [];
+      clearTimeout(askTimer);
+      askDelayMs = initialDelay;
+      const since = doubtedAt;
+      doubtedAt = null;
+      handlers.onOpen?.(since);
+    };
+    const failed = (error: Error, status?: number) => {
+      if (mine.signal.aborted) return;
+      mine.abort();
+      asked = asked.filter((request) => request !== mine);
+      const ended = live === mine;
+      if (ended) live = null;
+      if (live === null) handlers.onError?.(error, status);
+      if (silentMs === undefined || (ended && asked.length === 0)) askLater();
+    };
+    const say = (message: InkSseMessage) => {
+      if (!mine.signal.aborted) handlers.onMessage(message);
+    };
     try {
       const response = await inkFetch(target, path, {
         method: "GET",
         cache: "no-store",
         headers: { Accept: "text/event-stream" },
-        signal: controller.signal,
+        signal: mine.signal,
       });
-      if (closed || controller.signal.aborted) return;
+      if (mine.signal.aborted) return;
       if (!response.ok || !response.body) {
-        handlers.onError?.(
-          new Error(`Ink event stream failed (${response.status})`),
-          response.status,
-        );
-        scheduleReconnect();
+        failed(new Error(`Ink event stream failed (${response.status})`), response.status);
         return;
       }
-      reconnectDelayMs = initialDelay;
-      handlers.onOpen?.();
-
+      heard();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       const parser = new InkSseParser();
-      while (!closed && !controller.signal.aborted) {
+      while (!mine.signal.aborted) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) {
-          parser.push(decoder.decode(value, { stream: true }), (msg) => {
-            if (!closed && !controller.signal.aborted) {
-              handlers.onMessage(msg);
-            }
-          });
+        if (value && !mine.signal.aborted) {
+          heard();
+          parser.push(decoder.decode(value, { stream: true }), say);
         }
       }
-      if (!closed && !controller.signal.aborted) {
-        const trailing = decoder.decode();
-        if (trailing) {
-          parser.push(trailing, (msg) => {
-            if (!closed && !controller.signal.aborted) handlers.onMessage(msg);
-          });
-        }
-        parser.flush((msg) => {
-          if (!closed && !controller.signal.aborted) handlers.onMessage(msg);
-        });
-        handlers.onError?.(new Error("Ink event stream ended unexpectedly"));
-        scheduleReconnect();
-      }
+      parser.push(decoder.decode(), say);
+      parser.flush(say);
+      failed(new Error("Ink event stream ended unexpectedly"));
     } catch (error) {
-      if (closed || controller.signal.aborted) return;
-      handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
-      scheduleReconnect();
+      failed(error instanceof Error ? error : new Error(String(error)));
     }
   };
 
-  void connect();
+  if (silentMs !== undefined) {
+    const again = () => {
+      doubtedAt = Date.now();
+      askDelayMs = initialDelay;
+      ask();
+    };
+    const doubt = () => {
+      if (live && asked.length === 0 && silent()) again();
+    };
+    const tick = setInterval(doubt, Math.min(1000, silentMs));
+    closing.signal.addEventListener("abort", () => clearInterval(tick));
+    if (typeof window !== "undefined") {
+      const { signal } = closing;
+      // Another network: what was open over the last one may be dead, though nothing says so.
+      window.addEventListener("online", again, { signal });
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (live) doubt();
+          else if (document.visibilityState === "visible") again();
+        },
+        { signal },
+      );
+    }
+  }
+  ask();
 
   return {
     close: () => {
-      closed = true;
-      if (reconnectTimer !== null) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      activeController?.abort();
-      activeController = null;
+      closing.abort();
+      clearTimeout(askTimer);
+      for (const request of [live, ...asked]) request?.abort();
+      live = null;
+      asked = [];
     },
   };
 }
 
 const pendingHomeSwitchByHost = new Map<string, Promise<void>>();
+/** What an engine last answered a Home switch there with. */
+const answeredHomeSwitchByHost = new Map<string, InkEngineMoment>();
+
+/** An engine and how far it had come: its state's `revision` advances with everything it is asked. */
+export interface InkEngineMoment {
+  readonly instanceId?: unknown;
+  readonly revision?: unknown;
+}
 
 function homeSwitchHostKey(target?: InkApiTarget | null): string {
   return target?.environmentId ?? "__local__";
@@ -466,11 +526,13 @@ function homeSwitchHostKey(target?: InkApiTarget | null): string {
  */
 export function enqueueInkHomeSwitch(
   target: InkApiTarget | null | undefined,
-  run: () => Promise<void>,
+  run: () => Promise<InkEngineMoment | null | void>,
 ): Promise<void> {
   const key = homeSwitchHostKey(target);
   const prior = pendingHomeSwitchByHost.get(key) ?? Promise.resolve();
-  const next = prior.then(run, run);
+  const next = prior.then(run, run).then((state) => {
+    if (state) answeredHomeSwitchByHost.set(key, state);
+  });
   const settled = next.finally(() => {
     if (pendingHomeSwitchByHost.get(key) === settled) {
       pendingHomeSwitchByHost.delete(key);
@@ -483,4 +545,22 @@ export function enqueueInkHomeSwitch(
 /** Returns the in-flight Home project-switch promise for `target`'s host, or null when idle. */
 export function getPendingInkHomeSwitch(target?: InkApiTarget | null): Promise<void> | null {
   return pendingHomeSwitchByHost.get(homeSwitchHostKey(target)) ?? null;
+}
+
+/**
+ * Whether `state` is from before the engine did what Home last asked of that host. An event stream
+ * can bring one after Home has its answer.
+ */
+export function isBeforeInkHomeSwitch(
+  state: InkEngineMoment,
+  target?: InkApiTarget | null,
+): boolean {
+  if (getPendingInkHomeSwitch(target)) return true;
+  const answered = answeredHomeSwitchByHost.get(homeSwitchHostKey(target));
+  return (
+    typeof answered?.revision === "number" &&
+    typeof state.revision === "number" &&
+    state.instanceId === answered.instanceId &&
+    state.revision <= answered.revision
+  );
 }

@@ -7,12 +7,16 @@ import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, EyeIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
 import type { ThreadId } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
-import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
+import {
+  useAllEnvironmentShellsBootstrapped,
+  useDelegatedUnderParent,
+  useVisibleThreadShells,
+} from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../components/sidebar/SidebarChrome";
 import { SidebarFolderDrop } from "../components/sidebar/SidebarFolderDrop";
@@ -21,14 +25,9 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { BotAvatar, PRIMARY_BOT_LOOK } from "./botAvatars";
-import {
-  botMessagePreview,
-  resolveBotActivity,
-  resolveBotRoster,
-  resolvePendingBotNames,
-  type BotActivity,
-} from "./botRoster.logic";
+import { resolveBotActivity, resolveBotRoster, type BotActivity } from "./botRoster.logic";
 import { EMPTY_PROJECT_BOT_ROSTER, useBotRosterStore } from "./botRosterStore";
+import { FILE_DROP_OUTLINE, useBotFileDrop, useShownDraftId } from "./inkFileDrop";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import {
   BotActionsMenu,
@@ -42,6 +41,8 @@ import {
   type BotCustomizing,
 } from "./InkBotSidebarActions";
 import { projectKeyOf, useActiveInkProject } from "./useActiveInkProject";
+import { InkDock, useDockCentered } from "./InkWorkspaceLayout";
+import { useWorkspaceDock } from "./workspaceDock";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
 const HIDDEN_BOTS_PAGE_SIZE = 40;
@@ -124,6 +125,7 @@ export function InkBotSidebar() {
 
   const actions = useBotActions({
     activeProjectKey,
+    firstId: roster?.first?.id ?? null,
     selectedThreadId:
       routeThreadRef &&
       routeThread &&
@@ -137,11 +139,12 @@ export function InkBotSidebar() {
   const primary = roster?.primary ?? null;
   const owners = roster?.owners ?? [];
   const hidden = roster?.hidden ?? [];
-  usePendingBotNames(activeProjectKey, primary ? [primary, ...owners, ...hidden] : hidden, actions);
+  const docked = useWorkspaceDock();
+  const rosterVisible = useDockCentered() || !docked;
   const customizer: BotCustomizerControl = {
     // One opened for a new bot belongs to that draft; it must not come back once the bot is sent.
     customizing:
-      customizing && (customizing.takeFocus || customizing.threadId === newBotId)
+      rosterVisible && customizing && (customizing.takeFocus || customizing.threadId === newBotId)
         ? customizing
         : null,
     open: (threadId) => setCustomizing({ threadId, takeFocus: true }),
@@ -149,6 +152,75 @@ export function InkBotSidebar() {
       setCustomizing((current) => (current?.threadId === threadId ? null : current)),
   };
   const newBotInList = newBotId !== null && primary !== null;
+  const botList = (
+    <SidebarContent className="min-h-full">
+      <SidebarGroup>
+        {activeProject === null ? (
+          <NoProjectsState onAddProject={addProject} />
+        ) : (
+          <>
+            {!(docked && primary) && (
+              <PrimaryBotCard
+                key={
+                  primary
+                    ? `${primary.environmentId}:${primary.id}`
+                    : `empty:${activeProjectKey ?? ""}`
+                }
+                thread={primary}
+                newBotId={primary ? null : newBotId}
+                projectTitle={activeProject.title}
+                actions={actions}
+                customizer={customizer}
+                onStart={() => void startNewBot(activeProject, false)}
+              />
+            )}
+            {(docked && primary) || owners.length > 0 || newBotInList ? (
+              <ul
+                className="mt-2 flex flex-col gap-0.5"
+                aria-label={docked ? gt`Bots` : gt`Specialist bots`}
+              >
+                {docked && primary && (
+                  <OwnerBotRow
+                    key={primary.id}
+                    thread={primary}
+                    actions={actions}
+                    customizer={customizer}
+                    primary
+                  />
+                )}
+                {owners.map((thread) => (
+                  <OwnerBotRow
+                    key={`${thread.environmentId}:${thread.id}`}
+                    thread={thread}
+                    actions={actions}
+                    customizer={customizer}
+                  />
+                ))}
+                {newBotInList ? (
+                  <NewBotRow
+                    key={newBotId}
+                    threadId={newBotId}
+                    actions={actions}
+                    customizer={customizer}
+                    onFocus={() => void startNewBot(activeProject, false)}
+                  />
+                ) : null}
+              </ul>
+            ) : null}
+            {hidden.length > 0 ? (
+              <HiddenBotsSection
+                key={activeProjectKey}
+                bots={hidden}
+                expanded={hiddenExpanded}
+                actions={actions}
+                onToggle={() => setHiddenExpanded(!hiddenExpanded)}
+              />
+            ) : null}
+          </>
+        )}
+      </SidebarGroup>
+    </SidebarContent>
+  );
 
   return (
     <SidebarFolderDrop>
@@ -173,59 +245,17 @@ export function InkBotSidebar() {
           ) : null
         }
       />
-      <SidebarContent className="min-h-full">
-        <SidebarGroup>
-          {activeProject === null ? (
-            <NoProjectsState onAddProject={addProject} />
-          ) : (
-            <>
-              <PrimaryBotCard
-                key={
-                  primary
-                    ? `${primary.environmentId}:${primary.id}`
-                    : `empty:${activeProjectKey ?? ""}`
-                }
-                thread={primary}
-                newBotId={primary ? null : newBotId}
-                projectTitle={activeProject.title}
-                actions={actions}
-                customizer={customizer}
-                onStart={() => void startNewBot(activeProject, false)}
-              />
-              {owners.length > 0 || newBotInList ? (
-                <ul className="mt-2 flex flex-col gap-0.5" aria-label={gt`Specialist bots`}>
-                  {owners.map((thread) => (
-                    <OwnerBotRow
-                      key={`${thread.environmentId}:${thread.id}`}
-                      thread={thread}
-                      actions={actions}
-                      customizer={customizer}
-                    />
-                  ))}
-                  {newBotInList ? (
-                    <NewBotRow
-                      key={newBotId}
-                      threadId={newBotId}
-                      actions={actions}
-                      customizer={customizer}
-                      onFocus={() => void startNewBot(activeProject, false)}
-                    />
-                  ) : null}
-                </ul>
-              ) : null}
-              {hidden.length > 0 ? (
-                <HiddenBotsSection
-                  key={activeProjectKey}
-                  bots={hidden}
-                  expanded={hiddenExpanded}
-                  actions={actions}
-                  onToggle={() => setHiddenExpanded(!hiddenExpanded)}
-                />
-              ) : null}
-            </>
-          )}
-        </SidebarGroup>
-      </SidebarContent>
+      {docked ? (
+        <InkDock
+          roster={botList}
+          primary={primary}
+          owners={owners}
+          actions={actions}
+          draftId={newBotId}
+        />
+      ) : (
+        botList
+      )}
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );
@@ -247,53 +277,8 @@ function customizerProps(control: BotCustomizerControl, threadId: ThreadId) {
   };
 }
 
-/**
- * Names picked for a bot before it started become its title once its thread exists. Each name is
- * written once per title the thread shows, so a generated title that lands later is renamed again.
- */
-function usePendingBotNames(
-  projectKey: string | null,
-  threads: readonly EnvironmentThreadShell[],
-  actions: BotActions,
-) {
-  const pendingNames = useBotRosterStore(
-    (store) =>
-      (projectKey ? store.rosters[projectKey]?.pendingNameByThreadId : undefined) ??
-      EMPTY_PROJECT_BOT_ROSTER.pendingNameByThreadId,
-  );
-  const attempts = useRef(new Map<string, string>());
-  const steps = resolvePendingBotNames(threads, pendingNames);
-  const work = steps
-    .map((step) =>
-      step.kind === "settled"
-        ? `settled:${step.threadId}`
-        : `rename:${step.thread.id}:${step.name}:${step.thread.title}`,
-    )
-    .join("\n");
-  const apply = useEffectEvent(() => {
-    const bound = actions;
-    for (const step of steps) {
-      if (step.kind === "settled") {
-        attempts.current.delete(step.threadId);
-        bound.setPendingName(step.threadId as ThreadId, null);
-        continue;
-      }
-      const attempt = `${step.name}\0${step.thread.title}`;
-      if (attempts.current.get(step.thread.id) === attempt) continue;
-      attempts.current.set(step.thread.id, attempt);
-      void bound.rename(step.thread, step.name).then((renamed) => {
-        // A refused name would be retried forever; drop it and keep the title the thread has.
-        if (!renamed) bound.setPendingName(step.thread.id, null);
-      });
-    }
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the chosen name to the server once its thread exists
-  useEffect(() => {
-    if (work.length > 0) apply();
-  }, [work]);
-}
-
 function NoProjectsState({ onAddProject }: { onAddProject: () => void }) {
+  if (!useAllEnvironmentShellsBootstrapped()) return null;
   return (
     <div className="flex flex-col items-center gap-3 px-6 pt-10 text-center">
       <BotAvatar look={PRIMARY_BOT_LOOK} className="size-20 opacity-90" />
@@ -325,14 +310,14 @@ function ActivityIndicator({ activity }: { activity: BotActivity }) {
   return null;
 }
 
-function useBotSubtitle(thread: EnvironmentThreadShell, activity: BotActivity): string {
+function useBotSubtitle(thread: EnvironmentThreadShell, activity: BotActivity, name: string) {
   const gt = useGT();
   if (thread.hasPendingApprovals) return gt`Needs your approval`;
   if (thread.hasPendingUserInput) return gt`Waiting for your answer`;
-  const preview = botMessagePreview(thread);
-  if (preview) return preview;
-  if (activity === "working") return gt`Working…`;
-  return gt`Ready`;
+  if (activity === "waiting") return gt`Waiting for you`;
+  const title = thread.title.trim();
+  if (title && title !== name) return title;
+  return activity === "working" ? gt`Working…` : null;
 }
 
 function PrimaryBotCard({
@@ -354,6 +339,8 @@ function PrimaryBotCard({
   const gt = useGT();
   const { renaming, startRenaming, finishRenaming, botButtonRef } = useBotRename(thread, actions);
   const cardRef = useRef<HTMLDivElement>(null);
+  const shownDraftId = useShownDraftId();
+  const fileDrop = useBotFileDrop(thread ?? (newBotId ? shownDraftId : null));
   const activity = thread ? resolveBotActivity(thread) : "idle";
   const botId = thread?.id ?? newBotId;
   const selected = botId !== null && actions.selectedThreadId === botId;
@@ -361,10 +348,10 @@ function PrimaryBotCard({
     (thread
       ? actions.nameFor(thread)
       : newBotId
-        ? actions.pendingNameFor(newBotId)
+        ? actions.customNameFor(newBotId)
         : null
     )?.trim() || projectTitle;
-  const look = botId ? actions.lookForId(botId, true) : PRIMARY_BOT_LOOK;
+  const look = botId ? actions.lookFor(botId) : PRIMARY_BOT_LOOK;
   const avatar = (
     <BotAvatar
       active={selected || actions.selectedThreadId === null}
@@ -380,7 +367,14 @@ function PrimaryBotCard({
       </span>
     );
   return (
-    <div ref={cardRef} className="group/bot relative mx-auto my-1 w-full max-w-56">
+    <div
+      ref={cardRef}
+      className={cn(
+        "group/bot relative mx-auto my-1 w-full max-w-56 rounded-xl",
+        fileDrop.active && FILE_DROP_OUTLINE,
+      )}
+      {...fileDrop.handlers}
+    >
       <button
         ref={botButtonRef}
         type="button"
@@ -448,18 +442,18 @@ function PrimaryBotCard({
           look={look}
           anchor={cardRef}
           onLookChange={(next) => actions.setLook(thread.id, next)}
-          onNameChange={(next) => actions.setName(thread, next)}
+          onNameChange={(next) => actions.setName(thread.id, next)}
         />
       ) : newBotId ? (
         <BotCustomizerPopover
           {...customizerProps(customizer, newBotId)}
-          name={actions.pendingNameFor(newBotId) ?? ""}
+          name={actions.customNameFor(newBotId) ?? ""}
           placeholder={projectTitle}
           look={look}
           anchor={cardRef}
           nameWhileTyping
           onLookChange={(next) => actions.setLook(newBotId, next)}
-          onNameChange={(next) => actions.setPendingName(newBotId, next)}
+          onNameChange={(next) => actions.setName(newBotId, next)}
         />
       ) : null}
     </div>
@@ -472,38 +466,47 @@ const ROW_AVATAR_BADGE_CLASS = "-right-0.5 -bottom-0.5";
 
 function OwnerBotRow({
   thread,
+  primary = false,
   actions,
   customizer,
 }: {
   thread: EnvironmentThreadShell;
+  primary?: boolean;
   actions: BotActions;
   customizer: BotCustomizerControl;
 }) {
   const { renaming, startRenaming, finishRenaming, botButtonRef } = useBotRename(thread, actions);
   const rowRef = useRef<HTMLLIElement>(null);
+  const fileDrop = useBotFileDrop(thread);
   const activity = resolveBotActivity(thread);
-  const subtitle = useBotSubtitle(thread, activity);
   const selected = actions.selectedThreadId === thread.id;
   const name = actions.nameFor(thread);
-  const look = actions.lookFor(thread, false);
+  const subtitle = useBotSubtitle(thread, activity, name);
+  const look = actions.lookFor(thread.id);
   const rowClassName = cn(
     "flex min-h-12 w-full items-center gap-3 rounded-xl py-2 pr-9 pl-13 text-left",
     selected && "bg-sidebar-row-selected",
   );
-  const subtitleLine = (
+  const subtitleLine = subtitle && (
     <span
+      dir="auto"
       className={cn(
         "text-xs leading-snug",
         activity === "waiting"
           ? "font-medium wrap-anywhere text-foreground"
-          : "truncate text-sidebar-muted-foreground",
+          : "line-clamp-2 wrap-anywhere text-sidebar-muted-foreground",
       )}
     >
       {subtitle}
     </span>
   );
   return (
-    <li ref={rowRef} className="group/bot relative">
+    <li
+      ref={rowRef}
+      data-ink-dock-bot=""
+      className={cn("group/bot relative rounded-xl", fileDrop.active && FILE_DROP_OUTLINE)}
+      {...fileDrop.handlers}
+    >
       {renaming ? (
         // A field can't live inside the row's button, so a plain row holds its place while editing.
         <div className={rowClassName}>
@@ -548,7 +551,7 @@ function OwnerBotRow({
           thread={thread}
           name={name}
           actions={actions}
-          isPrimary={false}
+          isPrimary={primary}
           onRename={startRenaming}
           onCustomize={() => customizer.open(thread.id)}
           className="absolute top-1/2 right-2 -translate-y-1/2"
@@ -556,12 +559,12 @@ function OwnerBotRow({
       )}
       <BotCustomizerPopover
         {...customizerProps(customizer, thread.id)}
-        name={name}
-        placeholder={thread.title}
+        name={actions.customNameFor(thread.id) ?? ""}
+        placeholder={name}
         look={look}
         anchor={rowRef}
         onLookChange={(next) => actions.setLook(thread.id, next)}
-        onNameChange={(next) => actions.setName(thread, next)}
+        onNameChange={(next) => actions.setName(thread.id, next)}
       />
     </li>
   );
@@ -581,16 +584,22 @@ function NewBotRow({
 }) {
   const gt = useGT();
   const rowRef = useRef<HTMLLIElement>(null);
-  const pendingName = actions.pendingNameFor(threadId);
-  const name = pendingName ?? gt`New bot`;
-  const look = actions.lookForId(threadId, false);
+  const fileDrop = useBotFileDrop(useShownDraftId());
+  const customName = actions.customNameFor(threadId);
+  const name = customName ?? gt`New bot`;
+  const look = actions.lookFor(threadId);
   const popover = customizerProps(customizer, threadId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the new bot into view so its customizer has an anchor on screen
   useEffect(() => {
     rowRef.current?.scrollIntoView({ block: "nearest" });
   }, []);
   return (
-    <li ref={rowRef} className="group/bot relative">
+    <li
+      ref={rowRef}
+      data-ink-dock-bot=""
+      className={cn("group/bot relative rounded-xl", fileDrop.active && FILE_DROP_OUTLINE)}
+      {...fileDrop.handlers}
+    >
       <button
         type="button"
         aria-current="page"
@@ -604,7 +613,7 @@ function NewBotRow({
           <span
             className={cn(
               "min-w-0 line-clamp-3 text-sm font-medium wrap-anywhere",
-              pendingName ? "text-foreground" : "text-muted-foreground",
+              customName ? "text-foreground" : "text-muted-foreground",
             )}
           >
             {name}
@@ -625,13 +634,13 @@ function NewBotRow({
       </BotAvatarButton>
       <BotCustomizerPopover
         {...popover}
-        name={pendingName ?? ""}
+        name={customName ?? ""}
         placeholder={gt`New bot`}
         look={look}
         anchor={rowRef}
         nameWhileTyping
         onLookChange={(next) => actions.setLook(threadId, next)}
-        onNameChange={(next) => actions.setPendingName(threadId, next)}
+        onNameChange={(next) => actions.setName(threadId, next)}
       />
     </li>
   );
@@ -709,8 +718,12 @@ function HiddenBotRow({
   const gt = useGT();
   const activity = resolveBotActivity(thread);
   const selected = actions.selectedThreadId === thread.id;
+  const fileDrop = useBotFileDrop(thread);
   return (
-    <li className="group/bot relative">
+    <li
+      className={cn("group/bot relative rounded-lg", fileDrop.active && FILE_DROP_OUTLINE)}
+      {...fileDrop.handlers}
+    >
       <button
         type="button"
         aria-current={selected ? "page" : undefined}
@@ -721,7 +734,7 @@ function HiddenBotRow({
         )}
         onClick={() => actions.open(thread)}
       >
-        <BotAvatar look={actions.lookFor(thread, false)} className="size-6" />
+        <BotAvatar look={actions.lookFor(thread.id)} className="size-6" />
         <span className="min-w-0 flex-1 line-clamp-2 text-sm wrap-anywhere text-foreground/90">
           {actions.nameFor(thread)}
         </span>

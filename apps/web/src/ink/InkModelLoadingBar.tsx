@@ -20,6 +20,8 @@ export interface InkModelLoadingBarProps {
   readonly modelName: string | null;
   readonly building: boolean;
   readonly refining: boolean;
+  /** The model on screen is as another version of the app last drew it. */
+  readonly older?: boolean;
   readonly buildProgress: InkBuildProgress | null;
   readonly loadingBundle: boolean;
   readonly hasVisibleScene: boolean;
@@ -28,7 +30,7 @@ export interface InkModelLoadingBarProps {
 
 /**
  * Model loading feedback on the 3D viewer: a centered glass card while there is nothing to look at
- * yet, and a quiet bottom pill while a visible model rebuilds or refines. Never takes pointer
+ * yet, and a quiet pill below the tools while a visible model rebuilds or refines. Never takes pointer
  * input, so orbit and pan on the canvas keep working underneath it.
  */
 export function InkModelLoadingBar({
@@ -36,6 +38,7 @@ export function InkModelLoadingBar({
   modelName,
   building,
   refining,
+  older = false,
   buildProgress,
   loadingBundle,
   hasVisibleScene,
@@ -88,7 +91,7 @@ export function InkModelLoadingBar({
   if (mode === "blocking") {
     return <BlockingCard presentation={presentation} modelName={modelName} />;
   }
-  return <RefiningPill presentation={presentation} />;
+  return <RefiningPill presentation={presentation} older={older} />;
 }
 
 function BlockingCard({
@@ -159,9 +162,24 @@ function BlockingCard({
   );
 }
 
-function RefiningPill({ presentation }: { readonly presentation: InkStageLoadingPresentation }) {
+function RefiningPill({
+  presentation,
+  older,
+}: {
+  readonly presentation: InkStageLoadingPresentation;
+  readonly older: boolean;
+}) {
   const gt = useGT();
-  const label = presentation.stage === "rebuilding" ? gt`Rebuilding…` : gt`Refining detail…`;
+  // Each save restarts the count. Keep the label steady over the previous model
+  // until a preview of this build is visible, while retaining accessible progress.
+  const rebuilding = older || presentation.stage === "rebuilding";
+  const label = older
+    ? gt`An earlier picture. Rebuilding…`
+    : rebuilding
+      ? gt`Rebuilding…`
+      : presentation.stage === "settling"
+        ? gt`Settling wires…`
+        : gt`Loading full model…`;
   const { done, total } = presentation;
   const counter =
     presentation.determinate && done !== null && total !== null
@@ -170,28 +188,24 @@ function RefiningPill({ presentation }: { readonly presentation: InkStageLoading
 
   return (
     <div
-      className={cn(
-        "pointer-events-none fixed z-20 flex justify-center px-6",
-        INK_STAGE_X,
-        "bottom-14",
-      )}
+      data-ink-loading-bar="refining"
+      data-ink-loading-determinate={presentation.determinate ? "true" : "false"}
+      className="ink-loading-pill surface-glass pointer-events-none flex items-center gap-2.5 rounded-full border border-foreground/20 px-3 py-1.5 text-xs shadow-sm"
     >
-      <div
-        data-ink-loading-bar="refining"
-        data-ink-loading-determinate={presentation.determinate ? "true" : "false"}
-        className="ink-loading-pill surface-glass pointer-events-none flex items-center gap-2.5 rounded-full border border-foreground/20 px-3 py-1.5 text-xs shadow-sm"
-      >
-        <ProgressTrack
-          presentation={presentation}
-          label={label}
-          counter={counter}
-          className="h-1 w-12 bg-foreground/[0.14] dark:bg-foreground/[0.22]"
-        />
-        <span className="text-foreground/85">{label}</span>
-        {counter ? (
-          <span className="text-xs text-foreground/80 tabular-nums">{counter}</span>
-        ) : null}
-      </div>
+      <ProgressTrack
+        presentation={presentation}
+        label={label}
+        counter={counter}
+        className={
+          rebuilding
+            ? "sr-only absolute"
+            : "h-1 w-12 bg-foreground/[0.14] dark:bg-foreground/[0.22]"
+        }
+      />
+      <span className="text-foreground/85">{label}</span>
+      {!rebuilding && counter ? (
+        <span className="text-xs text-foreground/80 tabular-nums">{counter}</span>
+      ) : null}
     </div>
   );
 }

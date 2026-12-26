@@ -63,6 +63,7 @@ export interface InkCheckSummary {
 export function isCheckDiagnostic(check: InkCheckSummary): boolean {
   return (
     check.id === "stderr" ||
+    check.id === "check-timeout" ||
     /^ink check diagnostics$/i.test(check.name.trim()) ||
     /^\s*ink:\s*plugin\b/i.test(check.detail) ||
     /^\s*ink check (?:exited|did not return|failed to run|could not run)\b/i.test(check.detail)

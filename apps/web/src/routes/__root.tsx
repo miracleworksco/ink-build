@@ -8,6 +8,7 @@ import {
   createRootRoute,
   type ErrorComponentProps,
   useLocation,
+  useMatches,
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
@@ -182,6 +183,11 @@ function RootRouteView() {
 
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
+  // The URL changes before the outlet. Keep the sidebar with its project until Home renders.
+  const showSidebar = useMatches({
+    select: (matches) =>
+      showsAppSidebar(matches.at(-1)?.pathname ?? "", INK_UI_FEATURES.projectsHome),
+  });
   const { authGateState } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
@@ -237,9 +243,7 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
-      {/* Welcome starts with an empty workspace and Projects Home sits above every project, so
-          neither shows a project's bots. */}
-      <AppSidebarLayout showSidebar={showsAppSidebar(pathname, INK_UI_FEATURES.projectsHome)}>
+      <AppSidebarLayout showSidebar={showSidebar}>
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}

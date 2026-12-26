@@ -32,8 +32,7 @@ import {
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
-import * as ClaudeResetCredits from "../claudeResetCredits.ts";
-import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
+import * as ClaudeAccount from "../claudeAccount.ts";
 import {
   checkClaudeProviderStatus,
   makePendingClaudeProvider,
@@ -66,11 +65,9 @@ import {
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
-  makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
-import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
@@ -88,7 +85,6 @@ export type ClaudeDriverEnv =
   | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
-  | ResetCreditCoordinator.ResetCreditCoordinator
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | HttpClient.HttpClient
@@ -124,7 +120,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
     const modelCatalog = catalogService
       .current(DRIVER_KIND)
@@ -156,7 +151,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
-    const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
+    const accountConfigPath = yield* ClaudeAccount.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
         : undefined,
@@ -172,7 +167,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
-      setup: { canAuthenticate: true, canInstall },
+      setup: { canAuthenticate: false, canInstall },
     });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
@@ -182,6 +177,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv.CLAUDE_CONFIG_DIR !== (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
     // Only a successful probe records routes, so a failed one never sends turns back to slugs
     // the backend rejects.
+    const instanceScope = yield* Effect.scope;
+    let probeModels: Effect.Effect<void> = Effect.void;
     const modelRoutes = yield* makeClaudeCodeModelRoutes(
       (cwd) =>
         resolveClaudeModelSettingsKey(
@@ -192,6 +189,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.provideService(Path.Path, path),
         ),
       stateDir,
+      // The turn's own fiber must not own a probe that a status check may share.
+      Effect.suspend(() => probeModels.pipe(Effect.forkIn(instanceScope), Effect.asVoid)),
     );
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
@@ -232,7 +231,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        allowed ? ClaudeAccount.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
@@ -297,6 +296,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
       Effect.map((result) => result.capabilities),
     );
+    probeModels = resolveCapabilities.pipe(Effect.ignore);
 
     const checkProvider = catalogService.refreshInBackground.pipe(
       Effect.andThen(
@@ -309,18 +309,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               stateDir,
               catalog,
               scopedLimitNames,
-              // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-              (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-                      : Effect.undefined,
-                  ),
-                  Effect.provideService(HttpClient.HttpClient, httpClient),
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                ),
             ),
           ),
           Effect.tap((provider) =>
@@ -342,7 +330,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
-      const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(
         effectiveConfig,
@@ -357,7 +344,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
-        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+        !("CLAUDE_CODE_OAUTH_TOKEN" in processEnv);
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
       const auth =
         capabilities.email || workspaceId
@@ -387,13 +374,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         response: capabilities.usage,
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-          : undefined;
       return {
-        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+        usageLimits,
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -444,84 +426,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
     readCurrentSnapshot = snapshot.getSnapshot;
-
-    const auth = yield* makeClaudeAuth({
-      instanceId,
-      credentialKey: continuationGroupKey,
-      binaryPath: effectiveConfig.binaryPath,
-      environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignore,
-      ),
-    });
-
-    // Same rules as Codex: serialised on the config directory that holds the
-    // login, one request id kept until Claude answers (a cooldown or rate
-    // limit is an answer), then a re-probe.
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
-      "ClaudeDriver.consumeResetCredit",
-    )(
-      function* (creditId) {
-        const current = yield* snapshot.getSnapshot;
-        const credits = current.usageLimits?.resetCredits;
-        const grantId =
-          creditId === undefined
-            ? credits?.nextCreditId
-            : credits?.options?.some((option) => option.creditId === creditId)
-              ? creditId
-              : undefined;
-        if (!grantId || !current.version) return "noCredit" as const;
-        const version = current.version;
-        return yield* resetCreditCoordinator.redeem(
-          configDir,
-          (requestId) =>
-            ClaudeResetCredits.consumeClaudeResetCredit({
-              configDir,
-              accountConfigPath,
-              version,
-              grantId,
-              requestId,
-            }),
-          ClaudeResetCredits.isSettledClaudeResetCreditFailure,
-        );
-      },
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail:
-              cause._tag === "ClaudeResetCreditError"
-                ? cause.message
-                : "Claude could not redeem the reset.",
-            cause,
-          }),
-      ),
-      Effect.tap((outcome) =>
-        ResetCreditCoordinator.refreshAfterRedemption({
-          outcome,
-          getSnapshot: snapshot.getSnapshot,
-          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refresh),
-          ),
-        }).pipe(
-          Effect.filterOrFail(
-            (confirmed) => confirmed,
-            () =>
-              new ProviderDriverError({
-                driver: DRIVER_KIND,
-                instanceId,
-                detail:
-                  "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
-              }),
-          ),
-        ),
-      ),
-    );
 
     return {
       instanceId,
@@ -575,8 +479,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
-      consumeResetCredit,
-      auth,
     } satisfies ProviderInstance;
   }),
 };

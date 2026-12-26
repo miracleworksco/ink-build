@@ -36,6 +36,11 @@ export type RunCli = (
     readonly env?: NodeJS.ProcessEnv;
     readonly maxBuffer?: number;
     readonly signal?: AbortSignal;
+    /**
+     * Nobody waits for it: it gives way to everything else. A model being opened is fitted on
+     * threads that give way too, so a thumbnail at the usual priority was drawn before it.
+     */
+    readonly background?: boolean;
   },
 ) => Promise<CliRun>;
 
@@ -791,20 +796,54 @@ export function stopInkTree(
 }
 
 /**
+ * The `ink` runs under way. Each is its own process group and its timeout is this process's, so
+ * without this one outlived the app by minutes, at two cores, for an answer nobody would read.
+ */
+const liveRuns = new Set<NodeChildProcess.ChildProcess>();
+let stopsRunsOnExit = false;
+
+function trackRun(child: NodeChildProcess.ChildProcess): void {
+  if (!stopsRunsOnExit) {
+    stopsRunsOnExit = true;
+    process.once("exit", () => {
+      for (const live of liveRuns) stopInkTree(live);
+    });
+  }
+  liveRuns.add(child);
+}
+
+/**
  * Runs an `ink` CLI subprocess with bounded timeout, bounded output, hidden Windows console, and
  * Rayon core cap. `ink` runs plugins as child processes, so a timeout, cancel or output overflow
- * stops the whole tree (see {@link stopInkTree}), not just `ink`.
+ * stops the whole tree (see {@link stopInkTree}), not just `ink`, as does this process's exit.
  */
-export const runInkCli: RunCli = (cli, args, { cwd, timeoutMs, stdin, env, maxBuffer, signal }) =>
+export const runInkCli: RunCli = (
+  cli,
+  args,
+  { cwd, timeoutMs, stdin, env, maxBuffer, signal, background },
+) =>
   new Promise((resolve) => {
     const limit = maxBuffer ?? DEFAULT_CLI_MAX_BUFFER;
-    const child = NodeChildProcess.spawn(cli, [...args], {
+    // macOS schedules by quality of service, which a nice value leaves as it is.
+    const clamped = background && HostProcess.Platform.defaultValue() === "darwin";
+    const [file, argv] = clamped
+      ? ["/usr/sbin/taskpolicy", ["-c", "background", cli, ...args]]
+      : [cli, [...args]];
+    const child = NodeChildProcess.spawn(file, argv, {
       cwd,
       env: buildInkSubprocessEnv(env),
       stdio: ["pipe", "pipe", "pipe"],
       detached: inkTreeDetached(),
       windowsHide: true,
     });
+    trackRun(child);
+    if (background && !clamped && child.pid !== undefined) {
+      try {
+        NodeOS.setPriority(child.pid, NodeOS.constants.priority.PRIORITY_LOW);
+      } catch {
+        // It has ended, or this system does not allow it.
+      }
+    }
     const output = { stdout: "", stderr: "" };
     let failure = "";
     let timedOut = false;
@@ -837,6 +876,7 @@ export const runInkCli: RunCli = (cli, args, { cwd, timeoutMs, stdin, env, maxBu
     const settle = (code: number | null, error?: Error) => {
       if (settled) return;
       settled = true;
+      liveRuns.delete(child);
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
       if (error) failure ||= error.message;

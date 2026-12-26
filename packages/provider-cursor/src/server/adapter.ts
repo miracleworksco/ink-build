@@ -62,6 +62,7 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
+import { cursorAncestorRules } from "./ancestorRules.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -951,9 +952,6 @@ interface ActiveCursorTurn {
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
-const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
-
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
 function cursorBackgroundShellDetail(exit: {
@@ -1012,6 +1010,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
   const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
   const platform = yield* HostProcess.Platform;
   const host = yield* ProviderHost.ProviderHost;
+  const home = yield* HostProcess.HomeDirectory;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const adapterOptions = options;
@@ -1045,7 +1044,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly orchestration: boolean;
           readonly device: boolean;
           readonly browser: boolean;
-          readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
@@ -2490,7 +2488,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   orchestration: false,
                   device: false,
                   browser: false,
-                  backgroundWait: false,
                   runtime: undefined,
                 });
                 yield* Ref.update(interruptedPrompt, (current) =>
@@ -2897,7 +2894,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly browser: boolean;
-            readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
@@ -2922,8 +2918,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
-            providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
-            providerInstructionsDelivered: delivered.backgroundWait,
           });
           const userText =
             interrupted === undefined
@@ -2964,12 +2958,22 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
-          const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
-            harness: "Cursor",
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-          });
+          const { cwd } = turnInput.runtimePolicy;
+          const rules =
+            cwd !== null && cursorLoadsProjectConfig(turnInput.runtimePolicy, platform)
+              ? yield* cursorAncestorRules(fileSystem, path, cwd, home)
+              : "";
+          const runtimeInstructions = [
+            buildRuntimeInstructions({
+              agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+              harness: "Cursor",
+              model: turnInput.modelSelection.model,
+              runtimePolicy: turnInput.runtimePolicy,
+            }),
+            rules,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
           const text = sendRuntimeInstructions
@@ -3014,7 +3018,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
-                    backgroundWait: false,
                     runtime: undefined,
                   };
             const interrupted = yield* Ref.get(interruptedPrompt);
@@ -3175,8 +3178,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
-                backgroundWait:
-                  !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
               });
             }
@@ -3732,7 +3733,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     orchestration: false,
                     device: false,
                     browser: false,
-                    backgroundWait: false,
                     runtime: undefined,
                   }),
                   Ref.set(interruptedPrompt, null),

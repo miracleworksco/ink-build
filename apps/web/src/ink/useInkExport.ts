@@ -219,7 +219,8 @@ export const useInkExportStore = create<InkExportStore>((set, get) => ({
       }
       if (expectedRevision !== null) payload.expectedRevision = expectedRevision;
       const answer = await inkJsonRequest("/api/ink/export/run", payload, scope.target, {
-        timeoutMs: 300_000,
+        // Longer than the server gives the export itself: for STEP, an exact try and then a fitted one.
+        timeoutMs: kind === "step" ? 960_000 : 300_000,
       });
       if (pendingExports.get(key) !== scope) return { status: "skipped" };
       const result = answer.ok ? decodeExportResult(answer.body) : null;

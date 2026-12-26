@@ -80,10 +80,13 @@ type ReportedModel = Pick<ClaudeModelInfo, "value" | "resolvedModel">;
 /**
  * Claude Code's reported model ids, applied to a turn only where its cwd resolves model settings
  * as the probe's cwd did. `settle` releases turns waiting for the first probe, whatever its outcome.
+ * `startProbe` begins that probe, or joins it: a turn can be the first to need it, since startup
+ * checks wait for onboarding and a computer that already has projects never opens the agents page.
  */
 export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(function* (
   settingsKey: (cwd: string | null) => Effect.Effect<string | undefined>,
   probeCwd: string,
+  startProbe: Effect.Effect<void> = Effect.void,
 ) {
   const firstProbeSettled = yield* Deferred.make<void>();
   const reported = yield* Ref.make<{
@@ -102,6 +105,7 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
       cwd: string | null,
       launchSettings?: ClaudeSdkSettings,
     ) {
+      if (!(yield* Deferred.isDone(firstProbeSettled))) yield* startProbe;
       // Leave room for the sequential version and capability probes before falling back once;
       // an expired wait counts as settled so later calls do not wait again.
       yield* Deferred.await(firstProbeSettled).pipe(

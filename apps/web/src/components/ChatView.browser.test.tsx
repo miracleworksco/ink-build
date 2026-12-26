@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   NodeId,
   ProviderSessionId,
@@ -18,7 +22,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
-import appCss from "~/index.css?inline";
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -54,6 +58,25 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
+
+async function chatViewport(width = 1400, height = 900) {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(width, height);
+  return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+}
+
+// Start the composer fixtures with the conversation centered and the bot roster visible.
+function installCenteredChat(...args: Parameters<typeof installFakeEnvironment>): Disposable {
+  const env = installFakeEnvironment(...args);
+  const viewer = restoreViewer();
+  useInkViewerStore.getState().setOpen(false);
+  return {
+    [Symbol.dispose]() {
+      viewer[Symbol.dispose]();
+      env[Symbol.dispose]();
+    },
+  };
+}
 
 const PNG = Uint8Array.from(
   atob(
@@ -136,7 +159,7 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -191,7 +214,7 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
 it("returns focus to the pop-out composer when one of its menus closes", async () => {
   const thread = threadWithHistory("menu-focus-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installCenteredChat([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -241,7 +264,7 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
 it("copies the Markdown selected in a thread pop-out", async () => {
   const thread = threadWithHistory("copy-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installCenteredChat([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -277,38 +300,87 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   expect(clipboardData.getData("text/plain")).toBe(answer);
 });
 
-it("reveals an approval over the design so the user can respond in the conversation", async () => {
-  const { thread, requestId } = threadAwaiting("approval", "approval-over-design");
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  const viewer = useInkViewerStore.getState();
-  viewer.setOpen(true);
-  try {
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    const approve = page.getByRole("button", { name: "Approve", exact: true });
-    await expect.element(approve).toBeVisible();
-    expect(approve.element().closest("[inert]")).toBeNull();
-    await userEvent.click(approve);
-    await vi.waitFor(() =>
-      expect(dispatchedCommands()).toContainEqual(
-        expect.objectContaining({ type: "runtime-request.respond", requestId }),
-      ),
+it.each(["approval", "question"] as const)(
+  "keeps the design open while answering a pending %s",
+  async (kind) => {
+    await using _viewport = await chatViewport();
+    const { thread, requestId } = threadAwaiting(kind, `pending-${kind}-over-design`);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
     );
-  } finally {
-    viewer.setOpen(viewer.open);
-  }
+    await router.load();
+    const viewer = useInkViewerStore.getState();
+    viewer.setOpen(true);
+    try {
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      const control =
+        kind === "approval"
+          ? page.getByRole("button", { name: "Approve", exact: true })
+          : page.getByTestId("composer-editor");
+      await expect.element(control).toBeVisible();
+      expect(control.element().closest("[inert]")).toBeNull();
+      expect(control.element().closest("[data-ink-dock]")).not.toBeNull();
+      expect(useInkViewerStore.getState().open).toBe(true);
+      await userEvent.click(control);
+      if (kind === "question") {
+        await expect.element(page.getByText("Which lid should tidy have?")).toBeVisible();
+        await insertText("Sliding");
+        await userEvent.keyboard("{Enter}");
+      }
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({ type: "runtime-request.respond", requestId }),
+        ),
+      );
+      expect(useInkViewerStore.getState().open).toBe(true);
+    } finally {
+      viewer.setOpen(viewer.open);
+    }
+  },
+);
+
+it("keeps typing out of hidden chat and reveals a new approval without leaving the viewer", async () => {
+  await using _viewport = await chatViewport();
+  const { thread, requestId } = threadAwaiting("approval", "collapsed-chat");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([threadWithHistory(thread.id, 1)], {
+    acceptCommands: true,
+  });
+  using _viewer = restoreViewer();
+  useInkViewerStore.getState().setOpen(true);
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect.poll(() => editor.element().closest("[inert]")).not.toBeNull();
+  (document.activeElement as HTMLElement)?.blur();
+  await userEvent.keyboard("x");
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
+  await expect.element(editor).not.toHaveFocus();
+
+  await act(() => publishThread(thread));
+  const approve = page.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeVisible();
+  expect(approve.element().closest("[inert]")).toBeNull();
+  expect(useInkViewerStore.getState().open).toBe(true);
+  await approve.click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "runtime-request.respond", requestId }),
+    ),
+  );
 });
 
 it("opens the first model even after the user clicked, scrolled and typed in chat", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("first-model", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installCenteredChat([thread]);
   using _viewer = restoreViewer();
   const { app } = await renderApp(thread.id);
   await using _app = app;
@@ -318,47 +390,58 @@ it("opens the first model even after the user clicked, scrolled and typed in cha
   const answer = page.getByText(`Answer 0 for ${thread.id}.`);
   await answer.click();
   answer.element().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
-  await page.getByTestId("composer-editor").click();
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
   await userEvent.keyboard("about an inch long");
   expect(useInkViewerStore.getState().waitingForDesign).toBe(threadKey);
 
-  useInkViewerStore.getState().setSceneVisible(true);
-  await expect
-    .poll(() => document.querySelector("[data-ink-chat-shade]")?.getAttribute("data-ink-chat-shade"))
-    .toBe("closed");
+  await act(() => useInkViewerStore.getState().setSceneVisible(true));
+  expect(useInkViewerStore.getState().open).toBe(true);
+  expect(editor.element().closest('[data-ink-dock-conversation="side"]')).not.toBeNull();
+  await expect.element(editor).toBeVisible();
+  await expect.element(editor).toHaveTextContent("about an inch long");
+});
+
+it("lets typing after a click on a docked message start a reply", async () => {
+  await using _viewport = await chatViewport();
+  const thread = threadWithHistory("docked-reply", 1);
+  using _environment = installCenteredChat([thread]);
+  useInkViewerStore.getState().setOpen(true);
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await answer.click();
+  expect(document.activeElement?.closest("[data-ink-dock]")).not.toBeNull();
+  await userEvent.keyboard("see if it fits");
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("see if it fits");
 });
 
 it("New bot opens chat and focuses both a fresh draft and the same empty draft", async () => {
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  await page.viewport(1400, 900);
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("primary-bot", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installCenteredChat([thread]);
   using _viewer = restoreViewer();
   useInkViewerStore.getState().setOpen(true);
   const { router, app } = await renderApp(thread.id);
   await using _app = app;
   const newBot = page.getByRole("button", { name: "New bot", exact: true });
   const editor = page.getByTestId("composer-editor");
-  const shade = () =>
-    document.querySelector("[data-ink-chat-shade]")?.getAttribute("data-ink-chat-shade");
-  await expect.poll(shade).toBe("closed");
+  const placement = () =>
+    editor
+      .element()
+      .closest("[data-ink-dock-conversation]")
+      ?.getAttribute("data-ink-dock-conversation");
+  await expect.poll(placement).toBe("side");
   await newBot.click();
   await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
   const draftPath = router.state.location.pathname;
-  await expect.poll(shade).toBe("open");
+  await expect.poll(placement).toBe("center");
   await expect.element(editor).toHaveFocus();
 
   await page.getByRole("button", { name: "Show 3D viewer", exact: true }).click();
-  await expect.poll(shade).toBe("closed");
+  await expect.poll(placement).toBe("side");
   await newBot.click();
-  await expect.poll(shade).toBe("open");
+  await expect.poll(placement).toBe("center");
   await expect.element(editor).toHaveFocus();
   await newBot.click();
   await expect.element(editor).toHaveFocus();
@@ -374,7 +457,7 @@ it("New bot opens chat and focuses both a fresh draft and the same empty draft",
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installCenteredChat([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -412,7 +495,7 @@ function attachMarkup(contextLine: string) {
 }
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installCenteredChat([]);
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
     Effect.succeed({
       refs: [],
@@ -467,7 +550,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
 it.each(["image only", "text with an image", "markup only"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
   async (kind) => {
-    using _environment = installFakeEnvironment([]);
+    using _environment = installCenteredChat([]);
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -557,10 +640,11 @@ it.each(["image only", "text with an image", "markup only"] as const)(
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
   async (kind) => {
+    await using _viewport = await chatViewport();
     const thread = threadWithHistory(`upload-wait-${kind}`, 1);
     const other = threadWithHistory(`upload-wait-other-${kind}`, 1);
     const sent = Promise.withResolvers<void>();
-    using _environment = installFakeEnvironment(kind === "existing" ? [thread, other] : [other], {
+    using _environment = installCenteredChat(kind === "existing" ? [thread, other] : [other], {
       acceptCommands: true,
       holdCommand: (command) => {
         if (command.type === "message.dispatch") sent.resolve();
@@ -650,8 +734,8 @@ it.each(["new", "existing"] as const)(
 
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
-  using _environment = installFakeEnvironment([thread]);
-  await page.viewport(390, 844);
+  using _environment = installCenteredChat([thread]);
+  await using _viewport = await chatViewport(390, 844);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -667,7 +751,8 @@ it("a file picked after the phone composer collapses still attaches", async () =
   using _uploads = acceptAttachmentUploads();
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await userEvent.click(editor);
+  await page.getByRole("button", { name: "Expand composer" }).click();
+  await expect.element(editor).toHaveFocus();
   await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
@@ -682,11 +767,13 @@ it("a file picked after the phone composer collapses still attaches", async () =
   input!.files = files.files;
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
+  await expect.element(page.getByRole("button", { name: "Preview picked.png" })).toBeVisible();
+  await page.getByRole("button", { name: "Expand composer" }).click();
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installCenteredChat([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -721,7 +808,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
 
 // regression: #52584 "Ask a question" left the caret before the pull request chip, so `/` opened no menu
 it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installCenteredChat([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -766,8 +853,9 @@ it("a draft opened with a pull request chip starts with the caret after the chip
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("rejected-send", 1);
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
@@ -802,10 +890,11 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
+  await using _viewport = await chatViewport();
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -831,10 +920,11 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
 });
 
 it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+  await using _viewport = await chatViewport();
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -864,11 +954,36 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
     .toBeDisabled();
 });
 
+it("/side names the part selected in the viewer once, after stripping the command", async () => {
+  await using _viewport = await chatViewport();
+  const thread = threadWithHistory("side-selection", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const viewer = useInkViewerStore.getState();
+  using _restore = { [Symbol.dispose]: () => useInkViewerStore.setState(viewer) };
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await act(() => {
+    viewer.setOpen(true);
+    viewer.setSelectedPart({ part: "root/gimbal/pedestal" });
+  });
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/side make this thicker");
+  await userEvent.keyboard("{Enter}");
+  const sideChat = page.getByRole("button", { name: "Side chat", exact: true });
+  await expect.element(sideChat).toHaveLength(1);
+  const messages = dispatchedCommands().filter((c) => c.type === "message.dispatch");
+  expect(messages.map((c) => c.text)).toEqual([
+    '[Selected in 3D: part "root/gimbal/pedestal"]\nmake this thicker',
+  ]);
+});
+
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
-  await page.viewport(1400, 900);
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("side-attachments", 1);
   let holdFork = false;
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     acceptCommands: true,
     holdCommand: (command) => holdFork && command.type === "thread.fork",
   });
@@ -961,12 +1076,8 @@ it("/side sends the draft's attachments and context, and keeps them when it does
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
   const thread = threadWithHistory("thread-desktop-suggestion", 1);
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     settings: { promptSuggestionsEnabled: true },
   });
   using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
@@ -974,7 +1085,7 @@ it("accepts a suggested prompt when clicking the Tab hint", async () => {
       Stream.concat(Stream.never),
     ),
   );
-  await page.viewport(1280, 800);
+  await using _viewport = await chatViewport(1280, 800);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -994,13 +1105,9 @@ it("accepts a suggested prompt when clicking the Tab hint", async () => {
 });
 
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
   const thread = threadWithHistory("thread-touch-suggestion", 1);
   const runId = thread.runs[0]!.id;
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     settings: { promptSuggestionsEnabled: true },
   });
   using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
@@ -1024,7 +1131,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
     }
     return realMatchMedia(query);
   });
-  await page.viewport(390, 844);
+  await using _viewport = await chatViewport(390, 844);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1059,8 +1166,9 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("oversized-local-paste", 1);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1206,13 +1314,13 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 });
 
 it("opening the right panel keeps the chat on screen", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("thread-panel", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installCenteredChat([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1400, 900);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -1233,13 +1341,13 @@ it("opening the right panel keeps the chat on screen", async () => {
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  await using _viewport = await chatViewport();
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
-  using _environment = installFakeEnvironment([deleted]);
+  using _environment = installCenteredChat([deleted]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1400, 900);
   const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
   await router.load();
@@ -1259,6 +1367,7 @@ it("leaves a deleted thread's link when the environment has no other threads", a
 });
 
 it("a delegated thread names its source by the environment's current name in both places", async () => {
+  await using _viewport = await chatViewport();
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
     ...threadWithHistory("thread-delegated", 1),
@@ -1269,12 +1378,11 @@ it("a delegated thread names its source by the environment's current name in bot
       title: "Parent",
     },
   } as const;
-  using _environment = installFakeEnvironment([delegated]);
+  using _environment = installCenteredChat([delegated]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await page.viewport(1400, 900);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${delegated.id}`] }),
   );
@@ -1291,9 +1399,10 @@ it("a delegated thread names its source by the environment's current name in bot
 });
 
 it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("thread-56383", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1364,7 +1473,10 @@ async function renderBanner(detail: string) {
       onRetryError={() => {}}
     />
   );
-  const view = await render(banner(buildError(detail)), { router: false });
+  // Keep the standalone viewer banner above the workspace, clear of the sidebar and editor.
+  const container = document.body.appendChild(document.createElement("div"));
+  container.className = "fixed top-16 right-4 z-50";
+  const view = await render(banner(buildError(detail)), { container, router: false });
   const expand = () => view.getByRole("button", { name: "Model unavailable" }).click();
   await expand();
   return {
@@ -1378,9 +1490,10 @@ async function renderBanner(detail: string) {
 }
 
 function restoreViewer(): Disposable {
-  const { open } = useInkViewerStore.getState();
+  const { open, sceneVisible, waitingForDesign } = useInkViewerStore.getState();
   return {
-    [Symbol.dispose]: () => useInkViewerStore.setState({ open, pendingChatPrompt: null }),
+    [Symbol.dispose]: () =>
+      useInkViewerStore.setState({ open, sceneVisible, waitingForDesign, pendingChatPrompt: null }),
   };
 }
 
@@ -1397,12 +1510,73 @@ async function renderApp(threadId: string) {
   return { router, app };
 }
 
+it("identifies a docked conversation by its title without renaming its bot", async () => {
+  await using _viewport = await chatViewport();
+  const thread = { ...threadWithHistory("avatar", 1), title: "Launch Check" };
+  using _environment = installFakeEnvironment([thread]);
+  using _viewer = restoreViewer();
+  useInkViewerStore.getState().setOpen(true);
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+
+  const bot = page.getByRole("button", { name: "Nib", exact: true });
+  await expect.element(bot).toHaveAccessibleDescription(thread.title);
+  const tooltip = page.getByText("Nib · Launch Check");
+  await userEvent.hover(bot);
+  await expect.element(tooltip).toBeVisible();
+  await userEvent.unhover(bot);
+  await expect.element(tooltip).not.toBeInTheDocument();
+
+  (bot.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
+  await expect.element(bot).toHaveFocus();
+  await expect.element(tooltip).toBeVisible();
+});
+
+it("keeps the first docked question below Codex setup and reclaims the space on dismiss", async () => {
+  await using _viewport = await chatViewport(1100, 780);
+  const thread = threadWithHistory("sign-in", 1);
+  using _environment = installFakeEnvironment([thread], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        setup: { canInstall: false, canAuthenticate: true },
+      },
+    ],
+  });
+  using _viewer = restoreViewer();
+  useInkViewerStore.getState().setOpen(true);
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+
+  const setup = page.getByRole("button", { name: "Set up Codex", exact: true });
+  const question = page.getByText("sign-in: question 0", { exact: true });
+  await expect.element(setup).toBeVisible();
+  await expect.element(setup).toBeEnabled();
+  await expect.element(question).toBeVisible();
+  const banner = setup.element().closest('[role="status"]')!;
+  const dock = question.element().closest("[data-ink-dock]")!;
+  expect(dock.closest('[data-ink-dock-conversation="side"]')).not.toBeNull();
+  expect(question.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    banner.getBoundingClientRect().bottom,
+  );
+
+  await page.getByRole("button", { name: "Dismiss Codex setup" }).click();
+  await expect.element(setup).not.toBeInTheDocument();
+  expect(dock.querySelector("[data-ink-chat-shade]")!.getBoundingClientRect().top).toBe(
+    dock.getBoundingClientRect().top,
+  );
+});
+
 it.each([
   [true, "Set up a provider in Settings to send a message"],
   [false, "Enable a provider in Settings to send a message"],
 ] as const)("guides the composer when a missing CLI is enabled=%s", async (enabled, prompt) => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("missing-cli", 0);
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     settings: { providerInstances: { codex: { driver: "codex", enabled } } },
     providers: [
       {
@@ -1490,8 +1664,9 @@ function markupFrame() {
 }
 
 it("keeps marks when the same image is already attached and can send after removal", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("markup-duplicate", 1);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   using _uploads = acceptAttachmentUploads();
   const { app } = await renderApp(thread.id);
@@ -1530,9 +1705,10 @@ it("keeps marks when the same image is already attached and can send after remov
 });
 
 it("keeps edits made while a 3D image is being captured and waits for another send", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("markup-edit", 1);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   using _uploads = acceptAttachmentUploads();
   const { app } = await renderApp(thread.id);
@@ -1565,9 +1741,10 @@ it("keeps edits made while a 3D image is being captured and waits for another se
 });
 
 it("keeps markup context out of a refused draft and sends it once on retry", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("markup-retry", 1);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
@@ -1610,9 +1787,10 @@ it("keeps markup context out of a refused draft and sends it once on retry", asy
 });
 
 it("keeps the raw check report in one removable attachment, even after the model changes", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("check-repair", 1);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   using _uploads = acceptAttachmentUploads();
   const { app } = await renderApp(thread.id);
@@ -1653,11 +1831,12 @@ it("keeps the raw check report in one removable attachment, even after the model
 });
 
 it("keeps a typed draft and its image apart from Ask bot to fix through a new error, a thread switch, a cancelled and a failed send", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("ask-fix", 1);
   const other = threadWithHistory("ask-fix-other", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const otherRef = scopeThreadRef(ENVIRONMENT_ID, other.id);
-  using _environment = installFakeEnvironment([thread, other], {
+  using _environment = installCenteredChat([thread, other], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
@@ -1755,10 +1934,11 @@ it("keeps a typed draft and its image apart from Ask bot to fix through a new er
 });
 
 it("replaces a repair after returning to a chat with a saved screenshot", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("ask-saved", 1);
   const other = threadWithHistory("ask-saved-other", 1);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread, other]);
+  using _environment = installCenteredChat([thread, other]);
   using _viewer = restoreViewer();
   const { router, app } = await renderApp(thread.id);
   await using _app = app;
@@ -1849,9 +2029,10 @@ function threadAwaiting(kind: "question" | "approval", id = `ask-fix-${kind}`) {
 }
 
 it("never writes Ask bot to fix into the answer to the bot's open question", async () => {
+  await using _viewport = await chatViewport();
   const { thread, requestId } = threadAwaiting("question");
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   const { app } = await renderApp(thread.id);
   await using _app = app;
@@ -1883,9 +2064,10 @@ it("never writes Ask bot to fix into the answer to the bot's open question", asy
 });
 
 it("keeps Ask bot to fix out of an approval response and explains what Send will do", async () => {
+  await using _viewport = await chatViewport();
   const { thread } = threadAwaiting("approval");
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   const { app } = await renderApp(thread.id);
   await using _app = app;
@@ -1928,9 +2110,10 @@ it("keeps Ask bot to fix out of an approval response and explains what Send will
 });
 
 it("keeps quoted diagnostics when a later repair request follows a cleared draft", async () => {
+  await using _viewport = await chatViewport();
   const thread = threadWithHistory("repair-quote", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installCenteredChat([thread], { acceptCommands: true });
   using _viewer = restoreViewer();
   const { app } = await renderApp(thread.id);
   await using _app = app;
@@ -1957,47 +2140,50 @@ it.each([
     "long",
     "Design a desk organizer tray with a phone stand on the back edge and a pen slot along the front",
   ],
-])("keeps the centered 3D viewer button clear of a %s project title", async (name, title) => {
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+])("keeps the viewer switch clear of a %s project title", async (name, title) => {
+  await using _viewport = await chatViewport();
   // Ink Build titles the bar with the project (the model) alone.
   const thread = threadWithHistory(`fit-${name}`, 1);
-  using _environment = installFakeEnvironment([thread], {
+  using _environment = installCenteredChat([thread], {
     acceptCommands: true,
     projectTitle: title,
   });
   using _viewer = restoreViewer();
   const { app } = await renderApp(thread.id);
   await using _app = app;
-  const { innerWidth, innerHeight } = window;
   const root = document.documentElement;
   const fontSize = root.style.fontSize;
-  await using _restore = {
-    [Symbol.asyncDispose]: async () => {
+  using _restore = {
+    [Symbol.dispose]: () => {
       root.style.fontSize = fontSize;
-      await page.viewport(innerWidth, innerHeight);
     },
   };
 
   const measure = async (open: boolean, previousWidth?: number) => {
+    const docked = window.innerWidth >= 768;
     await act(() => useInkViewerStore.setState({ open }));
     const header = document.querySelector("[data-chat-header]")!;
     const pill = document.querySelector("[data-ink-chat-toggle]")!;
     expect(header.querySelector("[data-ink-viewer-toggle]")).toBeNull();
     const nav = header.querySelector("nav")!;
-    const checkGap = (element: Element) => {
-      const toggle = pill.getBoundingClientRect();
+    const checkGap = (element: Element, button: Element) => {
+      const controls = docked ? button.closest("[data-panel-layout-controls]")! : button;
+      const toggle = controls.getBoundingClientRect();
       const box = element.getBoundingClientRect();
-      if (getComputedStyle(header).direction === "rtl") {
-        expect(box.left).toBeGreaterThanOrEqual(toggle.right + 10);
-      } else {
-        expect(box.right).toBeLessThanOrEqual(toggle.left - 10);
-      }
+      const gap =
+        !docked && getComputedStyle(header).direction === "rtl"
+          ? box.left - toggle.right
+          : toggle.left - box.right;
+      expect(gap).toBeGreaterThanOrEqual(10);
+      return gap;
     };
     if (open && pill.getBoundingClientRect().top < header.getBoundingClientRect().bottom)
-      checkGap(nav);
+      checkGap(nav, pill);
+    // After checking the first frame, compare the title widths at the end of the slide.
+    const slider = docked
+      ? document.querySelector('[data-slot="sidebar-gap"]')
+      : pill.closest(".chat-composer-lane")?.parentElement;
+    await Promise.allSettled(slider!.getAnimations().map((animation) => animation.finished));
     return vi.waitFor(() => {
       const button = document.querySelector(
         open ? '[data-ink-chat-toggle="minimized"]' : '[data-ink-chat-toggle="open"]',
@@ -2007,7 +2193,13 @@ it.each([
       const text = heading.querySelector('[data-slot="workspace-breadcrumb-text"]') ?? heading;
       const label = heading.closest("button") ?? heading;
       expect(heading.textContent).toBe(title);
-      if (!open) {
+      if (docked) {
+        expect(button.closest("[data-panel-layout-controls]")).not.toBeNull();
+        const toggle = button.getBoundingClientRect();
+        const bar = header.getBoundingClientRect();
+        expect(toggle.top).toBeGreaterThanOrEqual(bar.top);
+        expect(toggle.bottom).toBeLessThanOrEqual(bar.bottom);
+      } else if (!open) {
         const toggle = button.getBoundingClientRect();
         const lane = button.closest(".chat-composer-lane")!;
         const padding = getComputedStyle(lane);
@@ -2019,14 +2211,18 @@ it.each([
             Number.parseFloat(padding.paddingRight)) /
           2;
         expect(Math.abs((toggle.left + toggle.right) / 2 - center)).toBeLessThan(1.5);
-        checkGap(nav);
-        checkGap(label);
+      }
+      if (docked || !open) {
+        // After a resize, the breadcrumb should reclaim all but the toolbar's 0.75rem gap.
+        const space = Number.parseFloat(getComputedStyle(root).fontSize) * 0.75;
+        expect(checkGap(nav, button)).toBeCloseTo(space, 0);
+        checkGap(label, button);
         expect(heading.getBoundingClientRect().right).toBeLessThanOrEqual(
           header.getBoundingClientRect().right,
         );
         if (name === "short") expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth + 1);
       }
-      if (previousWidth !== undefined && name === "long" && window.innerWidth <= 1280) {
+      if (!docked && previousWidth !== undefined && name === "long") {
         expect(text.clientWidth).toBeGreaterThan(previousWidth);
       }
       return text.clientWidth;
@@ -2039,21 +2235,29 @@ it.each([
   column.style.setProperty("--panel-animation-duration", "200ms");
   for (const [width, size] of [
     [700, 16],
+    [720, 16],
     [1024, 16],
     [1280, 16],
     [1920, 16],
     [1280, 20],
     [1280, 24],
   ] as const) {
-    column.dir = width === 1024 ? "rtl" : "ltr";
+    column.dir = width === 720 || width === 1024 ? "rtl" : "ltr";
     await page.viewport(width, 800);
     root.style.fontSize = `${size}px`;
+    await expect.poll(() => column.hasAttribute("data-ink-workspace")).toBe(width >= 768);
     // Finish any sidebar inset animation caused by crossing a breakpoint before
-    // checking the first frame of the view switch's own vertical transition.
+    // checking the first frame of the view switch's own transition.
     const header = document.querySelector("[data-chat-header]")!;
     await Promise.allSettled(header.getAnimations().map((animation) => animation.finished));
     const chat = await measure(false);
-    expect((await measure(true, chat)) + 1).toBeGreaterThanOrEqual(chat);
-    await measure(false);
+    const viewer = await measure(true, chat);
+    // On phones the toggle moves out of the bar. On desktop side chat takes a wider sidebar.
+    if (width < 768) expect(viewer + 1).toBeGreaterThanOrEqual(chat);
+    else {
+      expect(viewer).toBeGreaterThan(0);
+      if (name === "long" && width <= 1280) expect(viewer).toBeLessThan(chat);
+    }
+    expect(await measure(false), `${width}px at ${size}px`).toBe(chat);
   }
 });

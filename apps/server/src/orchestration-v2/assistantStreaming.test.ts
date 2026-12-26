@@ -1,4 +1,4 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
@@ -198,5 +198,39 @@ it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ 
         shown(filter.filter(snapshot("id" in step ? step.id : "m", step.text, true), step.at)),
         step.shows,
       );
+  }
+});
+
+it("delivers thinking the moment it starts, before it has any text", () => {
+  const thinking = (text: string) =>
+    ({
+      type: "turn_item.updated",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      turnItem: {
+        id: TurnItemId.make("thinking"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        title: "Thinking",
+        type: "reasoning",
+        status: "running",
+        text,
+        streaming: true,
+        startedAt: createdAt,
+        completedAt: null,
+        updatedAt: createdAt,
+      },
+    }) satisfies ProviderAdapter.ProviderAdapterEvent;
+  for (const mode of ["paragraph", "turn"] as const) {
+    const streaming = makeAssistantStreamingFilter(mode);
+    const started = thinking("");
+    assert.equal(streaming.filter(started, 0), started);
+    assert.isNull(streaming.filter(started, 10));
+    assert.isNull(streaming.filter(thinking("Half a para"), 20));
   }
 });

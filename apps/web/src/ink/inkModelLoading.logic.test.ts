@@ -165,6 +165,60 @@ describe("resolveStageLoadingPresentation", () => {
     ).toMatchObject({ mode: "refining", stage: "refining", determinate: false, fraction: null });
   });
 
+  it("shows no full count while there is still more to do", () => {
+    const all = input({
+      building: true,
+      hasVisibleScene: true,
+      buildProgress: progress("compiling", 32, 32),
+    });
+    const shown = { mode: "refining", determinate: false, done: null, total: null };
+    expect(resolveStageLoadingPresentation({ ...all, refining: true })).toMatchObject({
+      ...shown,
+      stage: "refining",
+    });
+    expect(resolveStageLoadingPresentation(all)).toMatchObject({ ...shown, stage: "rebuilding" });
+  });
+
+  it("counts the wires that have settled, then refines", () => {
+    const settling = (done: number, total = 63) =>
+      resolveStageLoadingPresentation(
+        input({
+          refining: true,
+          building: true,
+          hasVisibleScene: true,
+          buildProgress: progress("settling", done, total),
+        }),
+      );
+    expect(stabilizeStageLoadingPresentation(settling(0), settling(0, 0))).toMatchObject({
+      stage: "settling",
+      determinate: false,
+      done: null,
+    });
+    expect(settling(41)).toMatchObject({
+      mode: "refining",
+      stage: "settling",
+      done: 41,
+      total: 63,
+    });
+    expect(settling(63)).toMatchObject({ mode: "refining", stage: "refining", determinate: false });
+    // As many parts as wires, all compiled: the wires start from none all the same.
+    const parts = resolveStageLoadingPresentation(
+      input({
+        refining: true,
+        building: true,
+        hasVisibleScene: true,
+        buildProgress: progress("compiling", 63, 63),
+      }),
+    );
+    expect(stabilizeStageLoadingPresentation(parts, settling(0))).toMatchObject({ done: 0 });
+    // A page opened meanwhile waits for the picture there is, not for them.
+    expect(
+      resolveStageLoadingPresentation(
+        input({ refining: true, building: true, buildProgress: progress("settling", 41, 63) }),
+      ),
+    ).toMatchObject({ mode: "blocking", stage: "preparing", determinate: false });
+  });
+
   it("shows a quiet pill, never the blocking card, while a visible model rebuilds", () => {
     // The last good version stays on screen while the new one builds.
     expect(

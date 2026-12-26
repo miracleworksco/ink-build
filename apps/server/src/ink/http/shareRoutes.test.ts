@@ -445,6 +445,24 @@ describe("POST /api/ink/share and DELETE /api/ink/share/:id", () => {
         expect(unauthRes.status).toBe(401);
         expect(unauthRes.body?.code).toBe("unauthorized");
 
+        const timeoutRes = yield* runCreate(
+          makeFakeDeps(true),
+          makeFakeHandle({ project, fileAbs: model }),
+          makeRequest({ headers: { [INK_CLOUD_TOKEN_HEADER]: "workos_tok_slow" } }),
+          {
+            runCli: okShareCli,
+            fetch: vi.fn<typeof globalThis.fetch>(async () =>
+              Response.json({ error: "timed out reading share upload body" }, { status: 408 }),
+            ),
+            resolveCloud: () =>
+              resolveInkCloudConfig({ INK_CLOUD_API_URL: "https://inkbuild.com" }),
+            env: {},
+          },
+        );
+        expect(timeoutRes.status).toBe(504);
+        expect(timeoutRes.body?.code).toBe("upload-timeout");
+        expect(String(timeoutRes.body?.error)).toContain("timed out");
+
         // DELETE /api/ink/share/:id forwards DELETE to Ink Cloud and validates share ids.
         const badIdRes = yield* runDelete(
           makeFakeDeps(true),

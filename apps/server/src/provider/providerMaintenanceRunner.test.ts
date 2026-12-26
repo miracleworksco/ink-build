@@ -618,9 +618,11 @@ describe("providerMaintenanceRunner", () => {
   it.effect.each([
     { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
     { name: "fails", failure: "Download failed.", status: "failed", message: "Download failed." },
+    { name: "disabled during refresh", failure: undefined, status: undefined, message: undefined },
   ] as const)("runs a managed runtime update without a command: $name", (testCase) => {
     const spawned: Array<string> = [];
     let managedRuns = 0;
+    let refreshed = false;
     return Effect.gen(function* () {
       const { registry, updateStatesRef } = yield* makeRegistry(
         { ...baseProvider, version: "1.0.0" },
@@ -628,6 +630,10 @@ describe("providerMaintenanceRunner", () => {
       );
       const updater = yield* makeTestRunner({
         ...registry,
+        refreshInstance: (id) => {
+          refreshed = true;
+          return registry.refreshInstance(id);
+        },
         getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
           Effect.succeed({
             ...makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null }),
@@ -651,9 +657,20 @@ describe("providerMaintenanceRunner", () => {
       yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
 
-      const result = yield* updater.updateProvider(CODEX_DRIVER);
-      assert.strictEqual(managedRuns, 1);
+      const disabledDuringRefresh = testCase.status === undefined;
+      const result = yield* updater.updateProvider(
+        disabledDuringRefresh
+          ? { provider: CODEX_DRIVER, canStart: () => Effect.succeed(!refreshed) }
+          : CODEX_DRIVER,
+      );
       assert.deepStrictEqual(spawned, []);
+      if (disabledDuringRefresh) {
+        assert.isTrue(refreshed);
+        assert.strictEqual(managedRuns, 0);
+        assert.isUndefined(result.providers[0]?.updateState);
+        return;
+      }
+      assert.strictEqual(managedRuns, 1);
       assert.strictEqual(result.providers[0]?.updateState?.status, testCase.status);
       assert.strictEqual(result.providers[0]?.updateState?.message, testCase.message);
       assert.include(
@@ -1277,6 +1294,12 @@ it.effect.each([
         assert.strictEqual(
           provider.updateState?.message,
           "OpenCode CLI updated. Restart the configured local OpenCode server to use the new version.",
+        );
+      }
+      if (mode === "unknown") {
+        assert.strictEqual(
+          provider.updateState?.message,
+          "Installer finished. Could not verify the version.",
         );
       }
       assert.strictEqual(provider.version, version);

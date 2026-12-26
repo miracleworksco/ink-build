@@ -26,6 +26,13 @@ import { cliRun, createTempDirTracker } from "./testHelpers.ts";
 const { makeTempDir, cleanup } = createTempDirTracker("ink-export-");
 afterEach(cleanup);
 
+/** What `ink drawing --out DIR/STEM.pdf` writes: the sheet three ways, or those of them named. */
+function writeDrawing(args: readonly string[], text = "sheet", kinds = ["pdf", "svg", "dxf"]) {
+  const pdf = args[args.indexOf("--out") + 1]!;
+  expect(NodePath.extname(pdf)).toBe(".pdf");
+  for (const kind of kinds) NodeFS.writeFileSync(pdf.replace(/pdf$/, kind), text);
+}
+
 describe("ink export bridge", () => {
   it("parses valid export kinds and rejects unknown values", () => {
     expect(parseExportKind({ kind: "step" })).toBe("step");
@@ -69,7 +76,7 @@ describe("ink export bridge", () => {
     const printer = detectBenchPrinter(benchPath);
     expect(printer).toMatchObject({
       name: "Bambu Lab X2D",
-      machine: "bambu",
+      machine: "x2d",
       model: "X2D",
     });
 
@@ -271,7 +278,10 @@ describe("ink export bridge", () => {
       const found = detectBenchPrinter(benchPath);
       return [found?.machine, found?.model];
     };
-    expect(detect("Bambu Lab A1 Mini")).toEqual(["bambu", "A1 Mini"]);
+    expect(detect("Bambu Lab A1 Mini")).toEqual(["a1mini", "A1 Mini"]);
+    expect(detect("Bambu Lab P1S")).toEqual(["p1s", "P1S"]);
+    // No machine of its own in Ink Slicer: never sliced as a printer with another bed.
+    expect(detect("Bambu Lab H2D")).toEqual(["generic", "H2D"]);
     expect(detect("Prusa MK4S")).toEqual(["mk4s", "MK4S"]);
     expect(detect("Prusa CORE One")).toEqual(["coreone", "CORE One"]);
     expect(detect("Original Prusa MINI+")).toEqual(["mini", "Prusa MINI"]);
@@ -288,6 +298,14 @@ describe("ink export bridge", () => {
     const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { benchPath });
     const options = (await bridge.options(ctx)).body as InkExportOptionsResponse;
     expect(options.options.find((o) => o.id === "gcode-3mf")?.format).toBe(".gcode");
+    // With no printer there is no machine to write G-code for, so the row says what to add.
+    const unset = modelCtx(NodePath.join(dir, "bracket.ink"));
+    const rows = ((await bridge.options(unset)).body as InkExportOptionsResponse).options;
+    expect(rows.find((o) => o.id === "gcode-3mf")).toMatchObject({
+      available: false,
+      unavailableHint: "Add your printer in Settings, Shop",
+    });
+    expect((await bridge.run(unset, "gcode-3mf")).status).toBe(422);
     const answer = await bridge.run(ctx, "gcode-3mf");
     expect((answer.body as InkExportRunResponse).files.map((f) => f.name)).toEqual([
       "bracket.gcode",
@@ -296,24 +314,83 @@ describe("ink export bridge", () => {
     expect(calls.at(-1)).not.toContain("--gcode-3mf");
   });
 
+  it("reads the printer a person named past the generic one its preset starts with", () => {
+    const benchPath = NodePath.join(makeTempDir(), "home.md");
+    NodeFS.writeFileSync(
+      benchPath,
+      `---
+name: Home maker
+capabilities: [3d-printer]
+---
+- Desktop FDM 3D printer (256 mm)
+- Bambu Lab P1S: 0.4 mm nozzle
+`,
+    );
+    expect(detectBenchPrinter(benchPath)).toMatchObject({ name: "Bambu Lab P1S", machine: "p1s" });
+  });
+
+  it("exports a tapped part to STEP at tap-drill size and says so", async () => {
+    const model = NodePath.join(makeTempDir(), "plate.ink");
+    const threads = [{ op: "thread-iso", nominal_diameter_mm: 4, mode: "tap-drill" }];
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        if (args[0] === "help") return cliRun("{}");
+        expect(args.slice(args.indexOf("--threads")).slice(0, 2)).toEqual([
+          "--threads",
+          "tap-drill",
+        ]);
+        NodeFS.writeFileSync(args[3]!, "ISO-10303-21;");
+        return cliRun(JSON.stringify({ ok: true, threads }));
+      },
+    });
+    const answer = await bridge.run(modelCtx(model), "step");
+    expect((answer.body as InkExportRunResponse).warnings).toEqual([
+      "Threads are smooth in this file, at tap-drill size. Tell the shop which holes to tap.",
+    ]);
+  });
+
+  it("fits the surfaces STEP has no exact shape for, and only then", async () => {
+    const model = NodePath.join(makeTempDir(), "gear.ink");
+    const refusal = { ok: false, status: "refused_unsupported_geometry", message: "gear teeth" };
+    const runs: boolean[] = [];
+    let fits = true;
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        if (args[0] === "help") return cliRun("{}");
+        const fitted = args.includes("--freeform");
+        runs.push(fitted);
+        if (!fitted || !fits) return cliRun(JSON.stringify(refusal), 1);
+        NodeFS.writeFileSync(args[3]!, "ISO-10303-21;");
+        return cliRun(JSON.stringify({ ok: true, fitted: { max_mm: 0.0002 } }));
+      },
+    });
+    const answer = await bridge.run(modelCtx(model), "step");
+    expect(runs).toEqual([false, true]);
+    expect((answer.body as InkExportRunResponse).warnings).toEqual([
+      "Some surfaces are fitted curves, checked to 0.01 mm of the design: STEP has no exact shape for gear teeth or a knurl.",
+    ]);
+    fits = false;
+    const refused = await bridge.run(modelCtx(model), "step");
+    expect(refused.body).toMatchObject({ error: "gear teeth" });
+  });
+
   it("exports the displayed body across formats without overwriting the root files", async () => {
     const dir = makeTempDir();
-    const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { target: "case/panel" });
+    const benchPath = NodePath.join(dir, "bench.json");
+    const x2d = { id: "x2d", name: "Bambu Lab X2D", category: "printer", summary: "" };
+    NodeFS.writeFileSync(benchPath, JSON.stringify({ schema_version: "1.0.0", items: [x2d] }));
+    const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { target: "case/panel", benchPath });
     const calls: string[][] = [];
     const bridge = makeExportBridge({
       runCli: async (_, args) => {
         if (args[0] !== "help") {
           calls.push([...args]);
-          const files =
-            args[0] === "drawing"
-              ? ["--svg", "--dxf"].map((flag) => args[args.indexOf(flag) + 1])
-              : [
-                  args[0] === "step"
-                    ? args[3]
-                    : args[args.indexOf(args[0] === "slicer" ? "--gcode-3mf" : "--out") + 1],
-                ];
-          for (const file of files)
-            if (file && NodePath.isAbsolute(file)) NodeFS.writeFileSync(file, "selected body");
+          const file =
+            args[0] === "step"
+              ? args[3]
+              : args[args.indexOf(args[0] === "slicer" ? "--gcode-3mf" : "--out") + 1];
+          if (args[0] === "drawing") writeDrawing(args);
+          else if (file && NodePath.isAbsolute(file)) NodeFS.writeFileSync(file, "selected body");
         }
         return cliRun("{}");
       },
@@ -335,7 +412,7 @@ describe("ink export bridge", () => {
       expect(`${stem}.step`).not.toBe(simpleName);
       expect(stem).toMatch(/^bracket-case-panel~[0-9a-f]{12}$/);
       expect(names).toEqual(
-        kind === "drawing" ? [`${stem}.svg`, `${stem}.dxf`] : [`${stem}.${suffix}`],
+        kind === "drawing" ? [`${stem}.pdf`, `${stem}.svg`, `${stem}.dxf`] : [`${stem}.${suffix}`],
       );
     }
   });
@@ -382,16 +459,14 @@ describe("ink export bridge", () => {
     const bridge = makeExportBridge({
       runCli: async (_, args, { signal }) => {
         if (args[0] === "help") return ok;
-        const out = args[args.indexOf("--out") + 1]!;
         if (++draws === 1) {
           started.resolve(signal);
           await finish.promise;
           // The CLI can finish writing just as cancellation arrives.
-          NodeFS.writeFileSync(NodePath.join(out, "bracket.svg"), "abandoned");
+          writeDrawing(args, "abandoned", ["svg"]);
         } else {
           expect(NodeFS.existsSync(NodePath.join(dir, "exports", "bracket.svg"))).toBe(false);
-          NodeFS.writeFileSync(NodePath.join(out, "bracket.svg"), "retry");
-          NodeFS.writeFileSync(NodePath.join(out, "bracket.dxf"), "0\nEOF\n");
+          writeDrawing(args, "retry");
         }
         return ok;
       },
@@ -986,7 +1061,7 @@ describe("ink export bridge", () => {
     }
   });
 
-  it("never replaces a previous sheet with half of a drawing pair", async () => {
+  it("never replaces a previous sheet with part of a drawing", async () => {
     const dir = makeTempDir();
     const out = NodePath.join(dir, "exports");
     NodeFS.mkdirSync(out);
@@ -996,9 +1071,7 @@ describe("ink export bridge", () => {
     const bridge = makeExportBridge({
       runCli: async (_, args) => {
         if (args[0] === "drawing") {
-          const folder = args[args.indexOf("--out") + 1]!;
-          NodeFS.writeFileSync(NodePath.join(folder, "bracket.svg"), "next");
-          if (writeDxf) NodeFS.writeFileSync(NodePath.join(folder, "bracket.dxf"), "0\nEOF\n");
+          writeDrawing(args, "next", writeDxf ? undefined : ["pdf", "svg"]);
         }
         return cliRun("{}");
       },
@@ -1018,7 +1091,12 @@ describe("ink export bridge", () => {
     NodeFS.writeFileSync(sheet, "previous");
     expect((await bridge.run(ctx, "drawing")).status).toBe(200);
     expect(NodeFS.readFileSync(sheet, "utf8")).toBe("next");
-    expect(NodeFS.readdirSync(out).toSorted()).toEqual([".runs", "bracket.dxf", "bracket.svg"]);
+    expect(NodeFS.readdirSync(out).toSorted()).toEqual([
+      ".runs",
+      "bracket.dxf",
+      "bracket.pdf",
+      "bracket.svg",
+    ]);
   });
 
   it("falls back to the unified `ink draw` when `ink help drawing` fails", async () => {
@@ -1033,9 +1111,7 @@ describe("ink export bridge", () => {
         return args[1] === "draw" ? cliRun("draw help") : cliRun("", 1, "unknown command");
       }
       if (args[0] === "draw") {
-        const outDir = args[args.indexOf("--out") + 1]!;
-        NodeFS.writeFileSync(NodePath.join(outDir, "bracket.svg"), "<svg/>", "utf8");
-        NodeFS.writeFileSync(NodePath.join(outDir, "bracket.dxf"), "0\nEOF\n", "utf8");
+        writeDrawing(args, "<svg/>");
         return {
           code: 0,
           stdout: JSON.stringify({
@@ -1074,7 +1150,12 @@ describe("ink export bridge", () => {
     expect(res.status).toBe(200);
     const body = res.body as InkExportRunResponse;
     expect(body.ok).toBe(true);
-    expect(body.files.map((f) => f.name).toSorted()).toEqual(["bracket.dxf", "bracket.svg"]);
+    // The PDF first: it is the one to open and send.
+    expect(body.files.map((f) => [f.name, f.openInline])).toEqual([
+      ["bracket.pdf", true],
+      ["bracket.svg", true],
+      ["bracket.dxf", false],
+    ]);
     expect(body.drawing).toEqual({
       sheet: "A3",
       scale: "2:1",
@@ -1085,7 +1166,9 @@ describe("ink export bridge", () => {
     const draw = calls.find((args) => args[0] === "draw")!;
     expect(draw.toSpliced(3, 1)).toEqual(["draw", modelFile, "--out", "--json"]);
     // The run writes into its own folder, then publishes into `exports/`.
-    expect(NodePath.dirname(draw[3]!)).toBe(NodePath.join(dir, "exports", ".runs"));
+    expect(NodePath.dirname(NodePath.dirname(draw[3]!))).toBe(
+      NodePath.join(dir, "exports", ".runs"),
+    );
     expect(NodeFS.readFileSync(NodePath.join(dir, "exports", "bracket.svg"), "utf8")).toBe(
       "<svg/>",
     );

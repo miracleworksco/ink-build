@@ -4,6 +4,7 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  containsClaudeLoginToken,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -190,6 +191,9 @@ const make = Effect.gen(function* () {
           : (answerValues(item, input.answer) ??
             (yield* new SecretRequestError({ reason: "fields_mismatch" })));
     if (values !== undefined) {
+      if (values.some(([, value]) => containsClaudeLoginToken(value))) {
+        return yield* new SecretRequestError({ reason: "store_failed" });
+      }
       const savedAt = yield* Clock.currentTimeMillis;
       // Cleared when interrupted too, or a retry would keep these values beside its own.
       yield* Effect.forEach(values, ([field, value]) =>
@@ -394,7 +398,9 @@ const make = Effect.gen(function* () {
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
     "SecretRequests.savePasted",
   )(function* (input) {
-    if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
+    if (filesDir === undefined || containsClaudeLoginToken(input.value)) {
+      return yield* new SecretRequestError({ reason: "store_failed" });
+    }
     const ref = yield* refFor(
       input.threadId,
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,

@@ -1,7 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import {
+  Agent,
+  createAgentPlatform,
+  JsonlLocalAgentStore,
+  type InteractionUpdate,
+} from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -1517,18 +1522,87 @@ describe("CursorAdapter", () => {
         );
         yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
       }
+      const send = Effect.fnUntraced(function* (runtimeMode: "full-access" | "approval-required") {
+        let text = "";
+        const { thread } = yield* openCursorHarness({
+          cwd: workspace,
+          runtimePolicy: { runtimeMode },
+          onSend: ({ input, agentId, runId }) => {
+            text = String(input.message);
+            return Effect.succeed({
+              agentId,
+              runId,
+              wait: Effect.succeed(cursorRunResult()),
+              cancel: Effect.void,
+            });
+          },
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        yield* thread.turn("What is 17 + 25?");
+        return text;
+      });
+      const restricted = yield* send("approval-required");
+      assert.isFalse(restricted.includes("Ancestor"));
+      const prompt = yield* send("full-access");
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
           Agent.create(liveAgentOptions("composer-2", workspace, "cursor-ancestor-rules-thread")),
         ),
         (agent) => Effect.sync(() => agent.close()),
       );
-      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
+      yield* Effect.promise(() => agent.send(prompt));
 
-      const context = yield* Deferred.await(backend.requestContext);
+      yield* Deferred.await(backend.requestContext);
+      const context = Buffer.concat(backend.requests);
       assert.isTrue(context.includes("Ancestor markdown fixture."));
       assert.isTrue(context.includes("Ancestor Cursor fixture."));
       assert.isFalse(context.includes("Unrelated fixture."));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.live("keeps a legacy conversation intact and sends only a new user-directed follow-up", () =>
+    Effect.gen(function* () {
+      const { home, backend } = yield* liveCursorEnv("cursor-legacy-");
+      const store = new JsonlLocalAgentStore(home);
+      const platform = yield* Effect.promise(() =>
+        createAgentPlatform({ localStore: store, workspaceRef: home }),
+      );
+      const agentId = "legacy-session";
+      const { run } = yield* Effect.promise(() =>
+        platform.store.createAgent({ agentId, workspaceRef: home }),
+      );
+      yield* Effect.promise(() => platform.store.markRunStarting(agentId, run.runId));
+      yield* Effect.promise(() =>
+        platform.store.markRunTerminal(agentId, run.runId, { status: "CANCELLED" }),
+      );
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const options = liveAgentOptions("composer-2", home, agentId);
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "resume",
+          agentId,
+          storeCwd: home,
+          options: { ...options, local: { ...options.local, store, cwd: home } },
+          threadId: ThreadId.make(agentId),
+          providerSessionId: ProviderSessionId.make(agentId),
+        }),
+        (opened) => Effect.ignore(opened.close),
+      );
+      const before = yield* Effect.promise(() => platform.store.getAgent(agentId));
+      const refusal = yield* session.send({ message: "", resume: true }).pipe(Effect.flip);
+      assert.match(CursorAgentSdk.cursorSdkFailureMessage(refusal), /No request was replayed/);
+      assert.deepStrictEqual(yield* Effect.promise(() => platform.store.getAgent(agentId)), before);
+      assert.equal(backend.runCount(), 0);
+
+      const text = "Check the current state before making further edits.";
+      const next = yield* session.send({ message: text });
+      yield* Deferred.await(backend.requestContext);
+      assert.equal(next.agentId, agentId);
+      assert.equal(backend.runCount(), 1);
+      assert.isTrue(Buffer.concat(backend.requests).includes(text));
+      yield* next.cancel;
+      yield* Effect.ignore(next.wait);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -2058,6 +2132,8 @@ const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
 
 // Loopback stand-in for Cursor's backend: asks the SDK runtime for its RequestContext over RunSSE.
 const fakeCursorBackend = Effect.gen(function* () {
+  const requests: Buffer[] = [];
+  let runs = 0;
   const requestContext = yield* Deferred.make<Buffer>();
   const requestContextExec = protoField(
     2,
@@ -2071,6 +2147,7 @@ const fakeCursorBackend = Effect.gen(function* () {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      requests.push(Buffer.concat(chunks));
       switch (request.url) {
         case "/auth/exchange_user_api_key":
           response.setHeader("content-type", "application/json");
@@ -2081,12 +2158,15 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
           return;
         case "/agent.v1.AgentService/RunSSE":
+          runs += 1;
           response.writeHead(200, { "content-type": "application/connect+proto" });
           response.write(runFrame);
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
-          const success = protoPath(Buffer.from(appended?.toString() ?? "", "hex"), [2, 10, 1]);
+          const bytes = Buffer.from(appended?.toString() ?? "", "hex");
+          requests.push(bytes);
+          const success = protoPath(bytes, [2, 10, 1]);
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
@@ -2116,7 +2196,7 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
-  return { requestContext, models };
+  return { requestContext, models, requests, runCount: () => runs };
 });
 
 function protoVarint(value: number): Buffer {

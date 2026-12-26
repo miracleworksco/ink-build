@@ -16,6 +16,8 @@ export interface ViewportOptions {
     maxDpr?: number;
     /** Bind default keyboard shortcuts (H/F home, S studio, Space play, M connect SpaceMouse). Default: true. */
     keyboard?: boolean;
+    /** Advance host animation before each frame, even while a previous step or capture is in progress. */
+    onFrame?: FrameRequestCallback;
     /** Called whenever a user clicks a part (or null on background). */
     onPick?: (hit: PickResult | null) => void;
     /** Called when studio preset changes (useful for syncing host theme). */
@@ -48,6 +50,8 @@ export interface ViewportOptions {
     onSpaceMouseInput?: (phase: 'move' | 'end' | 'action') => void;
     /** Called on uncaptured WebGPU validation errors or device loss. */
     onError?: (message: string) => void;
+    /** Called with the paths of the parts that could not be drawn whole in the view at rest, and with none once a view is whole. */
+    onUndrawn?: (paths: string[]) => void;
 }
 export interface SnapshotCaptureOptions {
     view?: ViewPresetName;
@@ -84,6 +88,8 @@ export interface ViewportHandle {
      * URL's `base`, as the whole bundle.
      */
     load(source: string | ArrayBuffer | SceneBundle | PendingBundle | SceneDelta, options?: LoadBundleOptions): Promise<void>;
+    /** What a response's body sends, to be loaded (`receiveBundle`): `heard` is called as each piece of it comes. */
+    receive(body: ReadableStream<Uint8Array>, heard?: () => void): Promise<ArrayBuffer | PendingBundle>;
     /** The revision of the scene shown, if known: ask for `?base=<it>` to be sent a delta. */
     readonly bundleRevision: number | null;
     setStudio(preset: number | StudioPresetName): void;
@@ -131,4 +137,6 @@ export interface ViewportHandle {
     connectSpaceMouse(): Promise<boolean>;
     destroy(): void;
 }
+/** Makes the next viewport's device and shaders ahead (`WebGpuPlayer.prepare`). */
+export declare function prepareViewport(): Promise<void>;
 export declare function createViewport(canvas: HTMLCanvasElement, options?: ViewportOptions): Promise<ViewportHandle>;

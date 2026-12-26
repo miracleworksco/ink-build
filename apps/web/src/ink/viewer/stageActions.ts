@@ -1,5 +1,5 @@
 import { playerFrame } from "./viewportPlayer";
-import { msg } from "gt-react";
+import { msg, part as gtPart, plural } from "gt-react";
 import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 
@@ -101,30 +101,62 @@ interface StageActionsContext {
 interface InkStageActionsHandle extends InkStageActions {
   /** Takes back the offer to undo what a check put away: its parts are another revision's now. */
   readonly dismissUndo: () => void;
+  /** Names the parts the view at rest could not be drawn whole for; none takes the note back. */
+  readonly noteUndrawn: (paths: readonly string[]) => void;
   /** Manual navigation cancels any focus still waiting for a check or overlay. */
   readonly cancelPendingFocus: () => void;
   readonly consumeWitnessEcho: (command: InkSseEventPayload) => boolean;
 }
 
-/**
- * One calm note at a time about a part the scene has no shape for: a second miss replaces the
- * first, a hit closes it, and so does the scene or the session it was about going away.
- */
-function createMissingPartNote() {
+/** One calm note at a time: the next one replaces it, and so does the scene or the session it was about going away. */
+function createSceneNote() {
   let toastId: string | null = null;
   const dismiss = () => {
     if (toastId !== null) toastManager.close(toastId);
     toastId = null;
   };
-  const show = (part: string) => {
+  const show = (title: string, description: string) => {
     dismiss();
-    toastId = toastManager.add({
-      type: "info",
-      title: m(msg`${{ part: shortPartName(part) }} isn't in the viewer`),
-      description: m(msg("It's on the parts list, but this model has no shape for it.")),
-    });
+    toastId = toastManager.add({ type: "info", title, description });
   };
   return { show, dismiss };
+}
+
+/** About a part the scene has no shape for: a second miss replaces the first, a hit closes it. */
+function createMissingPartNote() {
+  const note = createSceneNote();
+  const show = (part: string) =>
+    note.show(
+      m(msg`${{ part: shortPartName(part) }} isn't in the viewer`),
+      m(msg("It's on the parts list, but this model has no shape for it.")),
+    );
+  return { show, dismiss: note.dismiss };
+}
+
+/** About the parts the view at rest could not be drawn whole for: none closes it. */
+function createUndrawnNote() {
+  const note = createSceneNote();
+  const show = (paths: readonly string[]) => {
+    const [first] = paths;
+    if (first === undefined) return note.dismiss();
+    const part = shortPartName(first);
+    const count = paths.length - 1;
+    note.show(
+      count === 0
+        ? m(msg`${{ part }} isn't fully drawn`)
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: gtPart`${{ part }} and ${{ count }} more part aren't fully drawn`,
+                other: gtPart`${{ part }} and ${{ count }} more parts aren't fully drawn`,
+              },
+            )}`,
+          ),
+      m(msg("The picture has a gap from this view. The model itself is not changed.")),
+    );
+  };
+  return { show, dismiss: note.dismiss };
 }
 
 /** What showing a check put away, each as it was before, so Undo can bring it back. */
@@ -136,7 +168,7 @@ interface PutAway {
   isolated?: readonly InkSelectionSummary[];
   /** The part open in Parts. */
   inspected?: string;
-  cut?: Pick<InkSectionCutState, "axis" | "position" | "flipped" | "bounds">;
+  cut?: Pick<InkSectionCutState, "axis" | "position" | "chosen" | "flipped" | "bounds">;
 }
 
 /** One note at a time about what showing a check put away, with the way to undo it. */
@@ -223,6 +255,7 @@ export function engineModelName(
 export function createInkStageActions(ctx: StageActionsContext): InkStageActionsHandle {
   const { refs } = ctx;
   const missingPartNote = createMissingPartNote();
+  const undrawnNote = createUndrawnNote();
   const putAwayNote = createPutAwayNote();
   const target = () => refs.activeTargetRef.current;
   // Every camera request takes a number; async work that finishes after a newer one moves nothing.
@@ -291,8 +324,8 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     if (cut) {
       const side = cut.normal.reduce((sum, n, i) => sum + n * (spot[i]! - cut.origin[i]!), 0);
       if (side < 0) {
-        const { axis, position, flipped, bounds, close } = useInkSectionCutStore.getState();
-        away.cut = { axis, position, flipped, bounds };
+        const { axis, position, chosen, flipped, bounds, close } = useInkSectionCutStore.getState();
+        away.cut = { axis, position, chosen, flipped, bounds };
         close();
       }
     }
@@ -825,9 +858,11 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       frameParts(selectedParts.length > 1 ? selectedParts : selectedPart ? [selectedPart] : []);
     },
     frameParts,
+    noteUndrawn: undrawnNote.show,
     dismissUndo: putAwayNote.dismiss,
     dismissSceneNotes: () => {
       missingPartNote.dismiss();
+      undrawnNote.dismiss();
       putAwayNote.dismiss();
     },
   };

@@ -60,6 +60,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  containsClaudeLoginToken,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -3937,7 +3938,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     data: DataTransfer,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
+    const plainText = readPastedPlainText(data);
+    if (containsClaudeLoginToken(plainText) || containsClaudeLoginToken(clipboard.text)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Claude login tokens cannot be pasted here. Run claude auth login in a terminal.`,
+      });
+      return true;
+    }
+    const paste = detectPastedSecrets(plainText, clipboard.text);
     if (!paste) return false;
     const [first] = paste.secrets;
     if (

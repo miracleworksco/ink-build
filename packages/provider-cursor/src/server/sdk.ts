@@ -1,7 +1,11 @@
-import * as NodeModule from "node:module";
+import { cursorInstallation, CURSOR_INSTALL_MESSAGE } from "./installation.ts";
 
 // createRequire preserves adjacent Webpack chunks and native modules in bundled/SEA builds.
-const requireCursorSdk = NodeModule.createRequire(import.meta.url);
+function requireCursorSdk(name: string): unknown {
+  const load = cursorInstallation();
+  if (!load) throw new Error(CURSOR_INSTALL_MESSAGE);
+  return load(name);
+}
 let sdk: typeof import("@cursor/sdk") | undefined;
 let sqlite: typeof import("@cursor/sdk/sqlite") | undefined;
 

@@ -1,19 +1,18 @@
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
-import { useAtomValue } from "@effect/atom-react";
-import type { ServerProvider } from "@t3tools/contracts";
-import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import { CircleCheckIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { useGT, useMessages } from "gt-react";
+import { use, useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import {
   primaryServerProvidersAtom,
   primaryServerProvidersIgnoringCheckedAtAtom,
 } from "../../state/server";
-import {
-  getProviderUpdateSidebarPillView,
-  type ProviderUpdateSidebarPillView,
-} from "../ProviderUpdateLaunchNotification.logic";
+import { getProviderUpdateSidebarPillView } from "../ProviderUpdateLaunchNotification.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Matches the pill's `duration-180` class.
@@ -24,16 +23,8 @@ const PROVIDER_UPDATE_PILL_STYLES = {
     "bg-sidebar-control-surface text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
   success:
     "bg-sidebar-control-surface text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
-  warning:
-    "bg-warning/12 text-warning group-has-[button[data-provider-update-main]:hover]/provider-update:bg-warning/18",
   error:
     "bg-destructive/12 text-destructive group-has-[button[data-provider-update-main]:hover]/provider-update:bg-destructive/18",
-} as const;
-
-const PROVIDER_UPDATE_PILL_PROGRESS_STYLES = {
-  success: "bg-foreground/8",
-  warning: "bg-warning/14",
-  error: "bg-destructive/14",
 } as const;
 
 function latestProviderCheckedAt(
@@ -46,15 +37,19 @@ function latestProviderCheckedAt(
   );
 }
 
+// A sidebar remount must not replay a result the user already closed.
+const dismissedUpdates = Atom.family((_environmentId: EnvironmentId | null) =>
+  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive),
+);
+
 export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
-  const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
-  const [exitingKey, setExitingKey] = useState<string | null>(null);
-  const [dismissAfterExitKeys, setDismissAfterExitKeys] = useState<ReadonlyArray<string>>([]);
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const registry = use(RegistryContext);
+  const dismissedAtom = dismissedUpdates(environmentId);
+  const dismissedKeys = useAtomValue(dismissedAtom);
   const [visibleAfterIso, setVisibleAfterIso] = useState<string | undefined>();
   // Read live check times once to seed the visibility cutoff, then ignore check-time-only pushes.
   const providers = useAtomValue(
@@ -81,52 +76,24 @@ export function SidebarProviderUpdatePill() {
   const openProviderSettings = () => {
     void navigate({ to: "/settings/providers" });
   };
-  const displayedView = renderedView?.key === view?.key ? view : (renderedView ?? view);
+  // Keep only the outgoing view during its animation. The next result can change mid-exit.
+  const [renderedView, setRenderedView] = useState(view);
+  if (!renderedView && view) setRenderedView(view);
+  const exiting = renderedView !== null && renderedView.key !== view?.key;
+  const displayedView = exiting ? renderedView : view;
+  const exitingKey = exiting ? renderedView.key : null;
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;
   const viewKey = displayedView?.key ?? null;
-  const showDismissProgress =
-    dismissAfterVisibleMs !== undefined &&
-    displayedView?.tone !== "loading" &&
-    exitingKey !== viewKey;
+  const showDismissProgress = dismissAfterVisibleMs !== undefined && !exiting;
 
-  const startExit = (
-    key: string,
-    nextView: ProviderUpdateSidebarPillView | null,
-    dismissKeys: ReadonlyArray<string> = [],
-  ) => {
-    if (exitingKey === key) {
-      return;
-    }
-    setPendingView(nextView);
-    setExitingKey(key);
-    setDismissAfterExitKeys(dismissKeys);
+  const dismiss = () => {
+    const keys = displayedView?.dismissKeys;
+    if (keys?.length) registry.update(dismissedAtom, (previous) => new Set([...previous, ...keys]));
   };
-
-  if (exitingKey === null) {
-    if (!renderedView) {
-      if (view) {
-        setRenderedView(view);
-      }
-    } else if (!view) {
-      startExit(renderedView.key, null);
-    } else if (view.key !== renderedView.key) {
-      startExit(renderedView.key, view);
-    }
-  }
-
-  const exitAfterVisible = useEffectEvent((key: string) =>
-    startExit(key, null, displayedView?.dismissKeys),
-  );
-
-  const finishExit = useEffectEvent(() => {
-    if (dismissAfterExitKeys.length > 0) {
-      setDismissedKeys((previous) => new Set([...previous, ...dismissAfterExitKeys]));
-    }
-    setRenderedView(pendingView);
-    setPendingView(null);
-    setExitingKey(null);
-    setDismissAfterExitKeys([]);
+  const exitAfterVisible = useEffectEvent((key: string) => {
+    if (!exiting && viewKey === key) dismiss();
   });
+  const finishExit = useEffectEvent(() => setRenderedView(view));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fallback timer that finishes the exit if the CSS transition never ends
   useEffect(() => {
@@ -169,9 +136,7 @@ export function SidebarProviderUpdatePill() {
         <div
           key={displayedView.key}
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 left-0 w-full origin-left scale-x-0 transition-transform duration-(--provider-update-pill-dismiss-ms) ease-linear starting:scale-x-100 border-r border-current/15 inset-shadow-2xs inset-shadow-white/8 ${
-            PROVIDER_UPDATE_PILL_PROGRESS_STYLES[displayedView.tone]
-          }`}
+          className="pointer-events-none absolute inset-y-0 left-0 w-full origin-left scale-x-0 border-r border-current/15 bg-foreground/8 inset-shadow-2xs inset-shadow-white/8 transition-transform duration-(--provider-update-pill-dismiss-ms) ease-linear starting:scale-x-100"
           style={
             {
               "--provider-update-pill-dismiss-ms": `${dismissAfterVisibleMs}ms`,
@@ -193,10 +158,8 @@ export function SidebarProviderUpdatePill() {
               <Spinner size="sm" className="shrink-0" />
             ) : displayedView.tone === "success" ? (
               <CircleCheckIcon className="size-3.5 shrink-0" />
-            ) : displayedView.tone === "error" ? (
-              <TriangleAlertIcon className="size-3.5 shrink-0" />
             ) : (
-              <DownloadIcon className="size-3.5 shrink-0" />
+              <TriangleAlertIcon className="size-3.5 shrink-0" />
             )}
             <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
           </button>
@@ -210,16 +173,12 @@ export function SidebarProviderUpdatePill() {
               type="button"
               aria-label={gt`Dismiss provider update notice`}
               className="relative z-[1] mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
+              onClick={dismiss}
             >
               <XIcon className="size-3.5 shrink-0" />
             </button>
           }
-          label={
-            <>
-              <T>Dismiss until provider status changes</T>
-            </>
-          }
+          label={gt`Dismiss`}
         />
       )}
     </div>

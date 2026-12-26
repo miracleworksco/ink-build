@@ -115,7 +115,7 @@ export function AddUsageLimitSourceDialog({
               </T>
             ) : (
               <T>
-                Show usage limits for pooled Codex, Claude, and Grok accounts on{" "}
+                Show usage limits for pooled Codex and Grok accounts on{" "}
                 <Var>{environmentLabel}</Var>. The key stays on that server.
               </T>
             )}

@@ -65,8 +65,29 @@ export declare class AutoQuality {
     survival: boolean;
     /** A new quality drawn: its moves counted afresh (a move down's hold kept). */
     restart(): void;
-    /** One moving frame's say, at `tier`, by the scale `s` and smoothed time `ms` it left: the quality to move to, if any. */
-    judge(tier: ResolvedQualityTier, s: number, ms: number): ResolvedQualityTier | null;
+    /** One moving frame's say, at `tier`, by the scale `s` and smoothed time `ms` it left: the quality to move to, if any (`coarse`: none up, as only its ghosts traced coarser made room: `GhostGrain`). */
+    judge(tier: ResolvedQualityTier, s: number, ms: number, coarse?: boolean): ResolvedQualityTier | null;
+}
+/**
+ * How much coarser than its solid parts a moving picture's ghosts are traced: a pixel in each block of 1, 2 or 4 a side,
+ * the others filled in from those (lit/veil_fill.wgsl; the window's: viewer/view/pace.rs `with_ghosts`). Parts looked at
+ * among ghosts cost next to nothing and the ghosts, a faint film, nearly all: 71 of 75 ms of a robot close by on an M4.
+ */
+export declare class GhostGrain {
+    /** A block's side, its logarithm: a pixel each, till that has cost too much. */
+    log: number;
+    private slow;
+    private roomy;
+    /** How many times less ghosts cost so than traced a pixel each (an M4: 5.5 to 7.2 at the coarsest). */
+    static readonly CHEAPER: readonly number[];
+    /** The most of its pixels each way such a picture may be drawn at: what is traced is put by in the veil's room past them. */
+    static readonly MOST: readonly number[];
+    /**
+     * A moving picture's say, drawn at `log` and quality `q`: the moving scale `s` it left, the milliseconds `ms` it is taken
+     * to cost at that and its ghosts' `part` of them. Returns the scale to go on at where the blocks get finer.
+     * Coarser where the solid parts are at under GRAIN_FINE_SCALE for the ghosts' sake; finer where they would still be above it.
+     */
+    judge(q: QualitySpec, s: number, ms: number, part: number): number | null;
 }
 /** A moving scale and the smoothed frame time it is fitted by (`fitMovingScale`). */
 export interface MovingFit {

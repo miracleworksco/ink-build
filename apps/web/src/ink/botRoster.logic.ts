@@ -8,6 +8,8 @@ import type { ProjectBotRoster } from "./botRosterStore";
 export type BotActivity = "working" | "waiting" | "idle";
 
 export interface ResolvedBotRoster {
+  /** Default portrait belongs to the original bot, even if it moves or is hidden. */
+  readonly first: EnvironmentThreadShell | null;
   readonly primary: EnvironmentThreadShell | null;
   readonly owners: readonly EnvironmentThreadShell[];
   /** Only bots the user hid. */
@@ -50,12 +52,17 @@ export function resolveBotRoster(input: {
     }
   }
   listed.sort(byCreatedAt);
+  hidden.sort(byCreatedAt);
   const primary =
     listed.find((thread) => thread.id === input.roster.primaryThreadId) ?? listed[0] ?? null;
   return {
+    first:
+      hidden[0] && (!listed[0] || byCreatedAt(hidden[0], listed[0]) < 0)
+        ? hidden[0]
+        : (listed[0] ?? null),
     primary,
     owners: listed.filter((thread) => thread !== primary),
-    hidden: hidden.sort(byCreatedAt),
+    hidden,
   };
 }
 
@@ -68,44 +75,4 @@ export function resolveBotActivity(thread: EnvironmentThreadShell): BotActivity 
     return "waiting";
   }
   return isThreadWorking(thread) ? "working" : "idle";
-}
-
-/** The latest visible message as one plain line, without Markdown syntax. */
-export function botMessagePreview(thread: EnvironmentThreadShell): string | null {
-  const text = thread.source.latestVisibleMessage?.text;
-  if (!text) return null;
-  const plain = text
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/[`*_~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return plain.length > 0 ? plain.slice(0, 160) : null;
-}
-
-export type PendingBotName =
-  | { readonly kind: "rename"; readonly thread: EnvironmentThreadShell; readonly name: string }
-  | { readonly kind: "settled"; readonly threadId: string };
-
-/**
- * What to do with names picked before a bot's thread existed. A name waits while the server is
- * generating a title, since a generated title would replace it; it is renamed in afterwards and
- * settled once the thread carries it. Threads without a pending name are left alone.
- */
-export function resolvePendingBotNames(
-  threads: readonly EnvironmentThreadShell[],
-  pendingNames: Readonly<Record<string, string>>,
-): PendingBotName[] {
-  const result: PendingBotName[] = [];
-  for (const thread of threads) {
-    const name = pendingNames[thread.id];
-    if (name === undefined || thread.titleRegeneration != null) continue;
-    result.push(
-      thread.title.trim() === name.trim()
-        ? { kind: "settled", threadId: thread.id }
-        : { kind: "rename", thread, name },
-    );
-  }
-  return result;
 }

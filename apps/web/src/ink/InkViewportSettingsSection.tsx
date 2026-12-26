@@ -10,12 +10,16 @@ import {
   type InkViewportQuality,
 } from "./viewer/viewerStore";
 
-/** The 3D viewer's quality and scrolling, saved on this device and applied live. */
+/** Viewer preferences are saved on this device and applied live. */
 export function InkViewportSettingsSection() {
   const gt = useGT();
   const quality = useInkViewerStore((state) => state.quality);
   const resolved = useInkViewerStore((state) => state.resolvedQuality);
   const setQuality = useInkViewerStore((state) => state.setQuality);
+  const projection = useInkViewerStore((state) =>
+    state.orthographic ? "orthographic" : "perspective",
+  );
+  const toggleProjection = useInkViewerStore((state) => state.toggleProjection);
   const trackpadPan = useInkViewerStore((state) => state.trackpadPan);
   const setTrackpadPan = useInkViewerStore((state) => state.setTrackpadPan);
 
@@ -59,6 +63,25 @@ export function InkViewportSettingsSection() {
                 {labels[tier]}
               </Toggle>
             ))}
+          </ToggleGroup>
+        }
+      />
+      <SettingsRow
+        title={gt`Projection`}
+        description={gt`Press P in the viewer to switch.`}
+        devicePreference
+        control={
+          <ToggleGroup
+            aria-label={gt`Projection`}
+            variant="segmented"
+            size="sm"
+            value={[projection]}
+            onValueChange={([next]) => {
+              if (next && next !== projection) toggleProjection();
+            }}
+          >
+            <Toggle value="perspective">{gt`Perspective`}</Toggle>
+            <Toggle value="orthographic">{gt`Orthographic`}</Toggle>
           </ToggleGroup>
         }
       />

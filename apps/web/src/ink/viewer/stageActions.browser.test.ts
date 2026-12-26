@@ -321,6 +321,22 @@ describe("stage actions: Show in 3D and framing", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("names the parts a view could not be drawn whole for, until a view is whole", () => {
+    using add = vi.spyOn(toastManager, "add").mockImplementation(() => "note");
+    using close = vi.spyOn(toastManager, "close").mockImplementation(() => undefined);
+    const { actions } = stage({ knows: [], loaded: true });
+    actions.noteUndrawn(["root/cover/hinge"]);
+    actions.noteUndrawn(["root/cover/hinge", "root/lid", "root/foot"]);
+    expect(add.mock.calls.map(([{ title }]) => title)).toEqual([
+      "hinge isn't fully drawn",
+      "hinge and 2 more parts aren't fully drawn",
+    ]);
+    close.mockClear();
+    actions.noteUndrawn([]);
+    expect(close).toHaveBeenCalledExactlyOnceWith("note");
+    expect(add).toHaveBeenCalledTimes(2);
+  });
+
   it("stays quiet while the scene is still on its way", () => {
     using add = vi.spyOn(toastManager, "add").mockImplementation(() => "note");
     const { actions, viewport } = stage({ knows: [], loaded: false });
@@ -439,11 +455,29 @@ describe("stage actions: showing a check", () => {
       });
       expect(useInkSectionCutStore.getState().active).toBe(false);
 
+      // Undo brings the cut back knowing where it was put, though a hidden part had pulled it in.
+      cut.toggle();
+      cut.setAxis(2);
+      cut.place(box, null);
+      cut.setPosition(8);
+      cut.refit([box[0], [10, 10, 2]]);
+      expect(useInkSectionCutStore.getState().position).toBe(2);
+      using note = vi.spyOn(toastManager, "add");
+      actions.focusWitness(VERIFY.id, "wall-arm");
+      await vi.waitFor(() => expect(viewport.focusWitness).toHaveBeenCalledTimes(2));
+      expect(useInkSectionCutStore.getState().active).toBe(false);
+      const undo = note.mock.lastCall?.[0]?.actionProps?.onClick as (() => void) | undefined;
+      undo!();
+      expect(useInkSectionCutStore.getState()).toMatchObject({ active: true, position: 2 });
+      cut.refit(box);
+      expect(useInkSectionCutStore.getState().position).toBe(8);
+      cut.close();
+
       // A cut that shows the spot stays.
       cut.toggle();
       useInkSectionCutStore.setState({ axis: 2, position: -5, flipped: false });
       actions.focusWitness(VERIFY.id, "wall-arm");
-      await vi.waitFor(() => expect(viewport.focusWitness).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(viewport.focusWitness).toHaveBeenCalledTimes(3));
       expect(useInkSectionCutStore.getState().active).toBe(true);
     } finally {
       cut.close();

@@ -2,24 +2,27 @@ import { useGT } from "gt-react";
 import { ArrowLeftRightIcon, PauseIcon, PlayIcon, RepeatIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
+import { Spinner } from "../components/ui/spinner";
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { useInkMarkupStore } from "./inkMarkupStore";
 import { formatMotionReadout, motionKeyStep, motionProgress, motionStep } from "./inkMotion.logic";
 import { InkJointControlsPanel } from "./viewer/InkJointControlsPanel";
-import { selectManualJointsActive, useInkViewerStore } from "./viewer/viewerStore";
+import {
+  selectManualJointsActive,
+  selectShowControls,
+  useInkViewerStore,
+} from "./viewer/viewerStore";
 
 export function InkMotionSection() {
   const gt = useGT();
   const span = useInkViewerStore((state) => state.motion.span);
-  const showJoints = useInkViewerStore(
-    (state) => state.sceneVisible && (state.joints.length > 0 || state.params.length > 0),
-  );
+  const showJoints = useInkViewerStore(selectShowControls);
   const markup = useInkMarkupStore((state) => state.active);
   if (markup || (!span && !showJoints)) return null;
   return (
-    <ThreadDetailsSection headingId="ink-motion-heading" title={gt`Motion`}>
+    <ThreadDetailsSection headingId="ink-motion-heading" title={gt`Motion`} showHeading={false}>
       {span ? <InkMotionBar span={span} /> : null}
       {showJoints ? <InkJointControlsPanel /> : null}
     </ThreadDetailsSection>
@@ -30,6 +33,7 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
   const gt = useGT();
   const time = useInkViewerStore((state) => state.motion.time);
   const playing = useInkViewerStore((state) => state.motion.playing);
+  const waits = useInkViewerStore((state) => state.motionWaits);
   const mode = useInkViewerStore((state) => state.motion.mode);
   const setMotionTime = useInkViewerStore((state) => state.setMotionTime);
   const toggleMotionPlaying = useInkViewerStore((state) => state.toggleMotionPlaying);
@@ -108,7 +112,9 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
         }
         side="top"
       >
-        {playing ? (
+        {waits ? (
+          <Spinner className="size-3.5" />
+        ) : playing ? (
           <PauseIcon className="size-3.5 fill-current text-foreground" />
         ) : (
           <PlayIcon className="size-3.5 translate-x-px fill-current text-foreground" />
@@ -145,9 +151,9 @@ function InkMotionBar({ span }: { readonly span: readonly [number, number] }) {
       />
       <span
         data-ink-motion-readout=""
-        className="text-center text-xs text-foreground tabular-nums @max-[17rem]/motion:order-last @max-[17rem]/motion:basis-full"
+        className="shrink-0 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums @max-[17rem]/motion:order-last @max-[17rem]/motion:basis-full"
       >
-        {readout}
+        {waits ? gt`Starting…` : readout}
       </span>
       <ViewerToolButton
         variant="ghost-muted"

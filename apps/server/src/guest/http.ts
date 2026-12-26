@@ -30,6 +30,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 
 import { eventStreamResponse } from "../eventStreamResponse.ts";
+import { chatImagePreview } from "../ink/chatImagePreview.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
 import { GuestShareAccessError, GuestShareService } from "./GuestShareService.ts";
@@ -329,22 +330,33 @@ const attachmentRoute = HttpRouter.add(
   GUEST_ATTACHMENT_ROUTE,
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const attachmentId = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("id");
+    const query = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
+    const attachmentId = query.get("id");
     if (!attachmentId) return yield* badRequest;
     const guestShares = yield* GuestShareService;
     return yield* guestShares.attachment(yield* sessionToken, attachmentId).pipe(
       Effect.flatMap(({ path, attachment }) =>
-        HttpServerResponse.file(path, {
-          headers: {
-            ...FILE_HEADERS,
-            ...(attachment.type === "image" &&
-            isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
-              ? { "content-type": attachment.mimeType }
-              : {
-                  "content-type": "application/octet-stream",
-                  "content-disposition": downloadContentDisposition(attachment.name),
-                }),
-          },
+        Effect.gen(function* () {
+          const image =
+            attachment.type === "image" &&
+            isProviderSendTurnSupportedImageMimeType(attachment.mimeType);
+          const bytes = image ? yield* chatImagePreview(path, query.get("inkPreview")) : null;
+          if (bytes)
+            return HttpServerResponse.uint8Array(bytes, {
+              headers: FILE_HEADERS,
+              contentType: "image/webp",
+            });
+          return yield* HttpServerResponse.file(path, {
+            headers: {
+              ...FILE_HEADERS,
+              ...(image
+                ? { "content-type": attachment.mimeType }
+                : {
+                    "content-type": "application/octet-stream",
+                    "content-disposition": downloadContentDisposition(attachment.name),
+                  }),
+            },
+          });
         }),
       ),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),

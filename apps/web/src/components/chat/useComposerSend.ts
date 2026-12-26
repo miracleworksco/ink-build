@@ -699,6 +699,9 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
+    // Format the outgoing body after stripping any side command, leaving the retry draft intact.
+    const formatMessageText = (text: string, images: readonly ComposerImageAttachment[]) =>
+      detachedOverride?.formatMessageText?.(text, images) ?? text;
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -772,7 +775,9 @@ export function useComposerSend(input: ComposerSendInput) {
         return onSideChat({
           attachments,
           ...withMessageContext({
-            text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+            text:
+              formatMessageText(snapshot.messageText, snapshot.images) ||
+              ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
               attachments: snapshot.attachments.map((attachment, index) => ({
@@ -1076,9 +1081,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContexts,
       replyTo,
     });
-    const formatMessageText = (text: string) =>
-      detachedOverride?.formatMessageText?.(text, sendSnapshot.images) ?? text;
-    sendSnapshot.messageText = formatMessageText(sendSnapshot.messageText);
+    sendSnapshot.messageText = formatMessageText(sendSnapshot.messageText, sendSnapshot.images);
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,
@@ -1862,7 +1865,7 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const copyText = formatMessageText(sendSnapshot.draftText);
+        const copyText = formatMessageText(sendSnapshot.draftText, sendSnapshot.images);
         const hasText = copyText.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
         const inlineContextIds = new Set(collectInlineContextIds(copyText));

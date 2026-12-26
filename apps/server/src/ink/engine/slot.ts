@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Supervises local loopback ink-engine child processes.
 // oxlint-disable effecttsgo/global-fetch -- Proxies loopback HTTP and SSE streams to ink-engine child processes.
 import type * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as DateTime from "effect/DateTime";
@@ -8,7 +9,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { canonicalizePath, formatInkError, isFile, isPathInsideDir, isRecord } from "../inkUtil.ts";
+import {
+  canonicalizePath,
+  formatInkError,
+  isFile,
+  isPathInsideDir,
+  isRecord,
+  readSourceBytes,
+} from "../inkUtil.ts";
 import type { InkToolbeltEnv } from "../toolbelt.ts";
 import { ENGINE_NOT_FOUND_REASON, buildMcpServers, classifyEngineFailureHint } from "./spawn.ts";
 import {
@@ -41,6 +49,8 @@ export interface SlotState {
   resumeModel: string | null | undefined;
   /** Highest state revision seen in this engine process only. */
   resumeRevision: number | undefined;
+  failedDesign: string | undefined;
+  refinedAt: number | undefined;
   retryRequired: boolean;
   child: NodeChildProcess.ChildProcess | null;
   stopCustom: (() => void) | null;
@@ -62,7 +72,7 @@ export interface SlotState {
   lastUsedAt: number;
   activeSseCount: number;
   activeJobs: number;
-  readonly serverListeners: Set<(chunk: Uint8Array) => void>;
+  readonly serverListeners: Set<(frame: EventFrame) => void>;
   /** The running process's `nextEngineInstance()` number; null while none runs. */
   engineInstance: number | null;
   /**
@@ -108,6 +118,8 @@ export function createSlot(
     isDefault,
     resumeModel: undefined,
     resumeRevision: undefined,
+    failedDesign: undefined,
+    refinedAt: undefined,
     retryRequired: false,
     child: null,
     stopCustom: null,
@@ -136,10 +148,11 @@ export function createSlot(
   };
 }
 
-function stopEngineChild(child: NodeChildProcess.ChildProcess, platform: NodeJS.Platform): void {
+function stopEngineChild(child: NodeChildProcess.ChildProcess): void {
   if (child.killed || child.exitCode !== null || child.signalCode !== null) return;
-  // Windows implements kill() via TerminateProcess. Let --exit-on-stdin-eof shut down first.
-  if (platform !== "win32" || !child.stdin?.writable) {
+  // A signal ends the engine before it can stop the checks and mass it started, which then run on
+  // for minutes. --exit-on-stdin-eof stops them first, also where this process is itself exiting.
+  if (!child.stdin?.writable) {
     child.kill();
     return;
   }
@@ -149,7 +162,7 @@ function stopEngineChild(child: NodeChildProcess.ChildProcess, platform: NodeJS.
   child.stdin.end();
 }
 
-export function stopSlotProcess(slot: SlotState, platform: NodeJS.Platform): void {
+export function stopSlotProcess(slot: SlotState): void {
   if (slot.restartTimer !== null) {
     clearTimeout(slot.restartTimer);
     slot.restartTimer = null;
@@ -173,7 +186,7 @@ export function stopSlotProcess(slot: SlotState, platform: NodeJS.Platform): voi
       // Ignore custom teardown failures.
     }
   }
-  if (child) stopEngineChild(child, platform);
+  if (child) stopEngineChild(child);
 }
 
 function scheduleRestart(runtime: SlotRuntime, slot: SlotState, failedResume: boolean): void {
@@ -216,9 +229,22 @@ function recordFailure(runtime: SlotRuntime, slot: SlotState, message: string, h
   slot.unavailableReason = message;
 }
 
+// A large design can take minutes to exhaust memory, long after startup succeeded.
+function designVersion(slot: SlotState): string | undefined {
+  const file = slot.resumeModel;
+  if (!file || !isPathInsideDir(slot.canonicalRoot, file)) return undefined;
+  const bytes = readSourceBytes(file);
+  return bytes ? NodeCrypto.createHash("sha256").update(bytes).digest("hex") : undefined;
+}
+
 /** Starts the slot's engine once; concurrent callers share the same in-flight start. */
 export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false): Promise<void> {
-  if (runtime.isDisposed() || (slot.retryRequired && !retry)) return Promise.resolve();
+  if (runtime.isDisposed()) return Promise.resolve();
+  if (slot.retryRequired && slot.failedDesign && designVersion(slot) !== slot.failedDesign) {
+    slot.retryRequired = false;
+    slot.failedDesign = undefined;
+  }
+  if (slot.retryRequired && !retry) return Promise.resolve();
   if (slot.endpoint) return Promise.resolve();
   if (slot.startPromise) return slot.startPromise;
   const spawn = runtime.spawnEngine();
@@ -246,12 +272,16 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
     slot.resumeModel = undefined;
   }
   const resumeModel = slot.resumeModel;
+  const startingVersion = designVersion(slot);
   const retrying = slot.retryRequired;
-  slot.retryRequired = false;
+  slot.refinedAt = undefined;
   const recover = (failedResume: boolean) => {
     // One explicit retry can recover a transient failure. If the same file brings
     // down that retry too, leave the next engine empty so another file can open.
-    if (failedResume && retrying) slot.resumeModel = null;
+    if (failedResume && retrying) {
+      slot.resumeModel = null;
+      slot.failedDesign = undefined;
+    }
     scheduleRestart(runtime, slot, failedResume);
   };
   const run = spawn(
@@ -264,9 +294,10 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
     .then((started) => {
       if (runtime.isDisposed() || !runtime.isLive(slot) || slot.startGeneration !== generation) {
         if (started.stop) started.stop();
-        if (started.child) stopEngineChild(started.child, runtime.platform);
+        if (started.child) stopEngineChild(started.child);
         return;
       }
+      slot.retryRequired = false;
       slot.child = started.child;
       slot.stopCustom = started.stop ?? null;
       slot.endpoint = started.endpoint;
@@ -303,7 +334,22 @@ export function startSlot(runtime: SlotRuntime, slot: SlotState, retry = false):
           } else {
             slot.consecutiveFailures += 1;
           }
-          recover(!stable && typeof resumeModel === "string" && slot.resumeModel === resumeModel);
+          const crash = code !== 0 && signal !== "SIGTERM" && signal !== "SIGINT";
+          const resumed = typeof resumeModel === "string" && slot.resumeModel === resumeModel;
+          const current = crash ? designVersion(slot) : undefined;
+          // A save during startup belongs to the next attempt, not this one.
+          const unchanged = !resumed || current === startingVersion;
+          const healthy =
+            slot.refinedAt !== undefined && runtime.now() - slot.refinedAt >= 10 * 60_000;
+          const repeated =
+            unchanged && !healthy && current !== undefined && current === slot.failedDesign;
+          slot.failedDesign = unchanged ? current : undefined;
+          if (repeated && signal === "SIGKILL") {
+            slot.lastErrorHint = retrying
+              ? "This design may need more memory than this computer has free. Retry to open the viewer without a design."
+              : "This design stopped the viewer twice. It may need more memory than this computer has free. Close other apps or edit the design, then choose Retry.";
+          }
+          recover(repeated || (crash && unchanged && !stable && resumed));
         });
       }
     })
@@ -341,7 +387,7 @@ function encodeSseEvent(payload: Record<string, unknown>): Uint8Array {
 // Bound the extra work for both HTTP and the engine's single-line SSE data records.
 const STATE_PREFIX_BYTES = 16 * 1024;
 
-function rememberModel(slot: SlotState, text: string, event: boolean): void {
+function rememberModel(slot: SlotState, text: string, event: boolean, now: () => number): void {
   const end = text.search(/,\s*"(?:sourceFingerprint|parts)"\s*:/u);
   let state: unknown;
   try {
@@ -366,18 +412,58 @@ function rememberModel(slot: SlotState, text: string, event: boolean): void {
     if (slot.resumeRevision !== undefined && revision <= slot.resumeRevision) return;
     slot.resumeRevision = revision;
   } else if (slot.resumeRevision !== undefined) return;
-  slot.resumeModel = fileAbs?.endsWith(".ink") && NodePath.isAbsolute(fileAbs) ? fileAbs : null;
+  const model = fileAbs?.endsWith(".ink") && NodePath.isAbsolute(fileAbs) ? fileAbs : null;
+  if (model !== slot.resumeModel) slot.failedDesign = undefined;
+  slot.resumeModel = model;
+  if (
+    slot.failedDesign &&
+    isRecord(state.build) &&
+    state.build.state === "ok" &&
+    state.refining === false
+  ) {
+    slot.refinedAt ??= now();
+  } else {
+    slot.refinedAt = undefined;
+  }
 }
 
-function observeEngineEvents(slot: SlotState, engineInstance: number | null) {
+/** One whole server-sent event, blank line included, in the pieces it arrived in. */
+interface EventFrame {
+  readonly pieces: readonly Uint8Array[];
+  readonly bytes: number;
+  readonly isComment: boolean;
+  /** The engine state's revision; null for any other event. */
+  readonly revision: number | null;
+}
+
+/** A viewer with more than this waiting, or four of its states if they are larger, starts over. */
+const MAX_WAITING_BYTES = 16 * 1024 * 1024;
+
+const STATE_REVISION = /^data: ?\{"type":"state","state":\{[^{[]*?"revision":(\d+)/u;
+
+/** Cuts the engine's `/events` bytes into frames, and notes the model each state names. */
+function readEngineEvents(
+  slot: SlotState,
+  engineInstance: number | null,
+  emit: (frame: EventFrame) => void,
+  now: () => number,
+) {
   // Network chunks can split even a UTF-8 path or contain several events. Keep only
   // each line's prefix, skipping the rest in bytes without changing what Ink Build sees.
   const prefix = Buffer.alloc(STATE_PREFIX_BYTES);
   let size = 0;
   let ink = false;
+  let isComment = true;
+  let revision: number | null = null;
+  let pieces: Uint8Array[] = [];
+  let bytes = 0;
+  const keep = (piece: Uint8Array) => {
+    pieces.push(piece);
+    bytes += piece.length;
+  };
   return (chunk: Uint8Array) => {
-    if (slot.engineInstance !== engineInstance) return;
     let start = 0;
+    let frameStart = 0;
     while (start < chunk.length) {
       const lf = chunk.indexOf(10, start);
       const end = lf < 0 ? chunk.length : lf;
@@ -386,12 +472,28 @@ function observeEngineEvents(slot: SlotState, engineInstance: number | null) {
       size += count;
       if (lf < 0) break;
       const line = prefix.toString("utf8", 0, size);
-      if (line === "" || line === "\r") ink = false;
-      else if (line.startsWith("event:")) ink = line.slice(6).trim() === "ink";
-      else if (ink && line.startsWith("data:")) rememberModel(slot, line.slice(5), true);
       size = 0;
       start = lf + 1;
+      if (line === "" || line === "\r") {
+        keep(chunk.subarray(frameStart, start));
+        emit({ pieces, bytes, isComment, revision });
+        pieces = [];
+        bytes = 0;
+        frameStart = start;
+        ink = false;
+        isComment = true;
+        revision = null;
+      } else if (!line.startsWith(":")) {
+        isComment = false;
+        if (line.startsWith("event:")) ink = line.slice(6).trim() === "ink";
+        else if (ink && line.startsWith("data:")) {
+          const stated = STATE_REVISION.exec(line)?.[1];
+          if (stated !== undefined) revision = Number(stated);
+          if (slot.engineInstance === engineInstance) rememberModel(slot, line.slice(5), true, now);
+        }
+      }
     }
+    if (frameStart < chunk.length) keep(chunk.subarray(frameStart));
   };
 }
 
@@ -411,7 +513,7 @@ function isTimeoutError(cause: unknown): boolean {
 async function fetchProxy(
   endpoint: InkEngineEndpoint | null,
   unavailableReason: string | null,
-  { method, subpath, body, contentType, accept }: InkProxyRequest,
+  { method, subpath, body, contentType, accept, streamed }: InkProxyRequest,
   timeoutMs: number,
 ): Promise<InkProxyResult> {
   if (!endpoint) {
@@ -431,12 +533,14 @@ async function fetchProxy(
     ...(body !== undefined ? { body } : {}),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const buf = new Uint8Array(await res.arrayBuffer());
+  const stream = streamed && res.status === 200 ? res.body : null;
+  const buf = stream ? new Uint8Array() : new Uint8Array(await res.arrayBuffer());
   const bundleRevision = res.headers.get(BUNDLE_REVISION_HEADER);
   return {
     status: res.status,
     contentType: res.headers.get("content-type") ?? "application/json",
     body: buf,
+    ...(stream ? { stream } : {}),
     ...(bundleRevision !== null ? { bundleRevision } : {}),
   };
 }
@@ -466,7 +570,9 @@ async function fetchEngineProbeJson(
 
 /**
  * Merges the upstream engine's `/events` SSE stream with any server-originated `publishEvent`
- * chunks for this project slot, tracking `activeSseCount` for idle reaping.
+ * events for this project slot, tracking `activeSseCount` for idle reaping. Events never
+ * interleave. A viewer that reads slower than the engine writes skips to the newest state. One that
+ * still falls too far behind has its stream ended: it reconnects and starts from a fresh state.
  */
 async function openMergedEventsStream(
   slot: SlotState,
@@ -498,15 +604,35 @@ async function openMergedEventsStream(
     return null;
   }
 
-  const observe = observeEngineEvents(slot, engineInstance);
   const reader = res.body.getReader();
-  const queue: Uint8Array[] = [];
+  let queue: EventFrame[] = [];
+  let waitingBytes = 0;
+  let largestState = 0;
+  let sending: Iterator<Uint8Array> = [].values();
   let notify: (() => void) | null = null;
   let closed = false;
 
-  const enqueue = (chunk: Uint8Array) => {
+  const enqueue = (frame: EventFrame) => {
     if (closed) return;
-    queue.push(chunk);
+    // Each state is whole, so a waiting one is stale once the next arrives. Commands keep their
+    // place among states, and a waiting event makes a keep-alive comment pointless.
+    if (frame.isComment && queue.length > 0) return;
+    const last = queue.at(-1);
+    if (frame.revision !== null) {
+      largestState = Math.max(largestState, frame.bytes);
+      if (last && last.revision !== null && last.revision < frame.revision) {
+        queue.pop();
+        waitingBytes -= last.bytes;
+      }
+    }
+    queue.push(frame);
+    waitingBytes += frame.bytes;
+    if (waitingBytes > Math.max(MAX_WAITING_BYTES, 4 * largestState)) {
+      // Commands dropped here time out where they were asked, as for a viewer that went away.
+      queue = [];
+      cleanup();
+      return;
+    }
     const wake = notify;
     notify = null;
     wake?.();
@@ -529,13 +655,13 @@ async function openMergedEventsStream(
   slot.lastUsedAt = now();
   slot.serverListeners.add(enqueue);
 
+  const read = readEngineEvents(slot, engineInstance, enqueue, now);
   void (async () => {
     try {
       while (!closed) {
         const chunk = await reader.read();
         if (chunk.done) break;
-        observe(chunk.value);
-        enqueue(chunk.value);
+        read(chunk.value);
       }
     } catch {
       // Upstream stream closed or aborted.
@@ -547,16 +673,20 @@ async function openMergedEventsStream(
   const iterable: AsyncIterable<Uint8Array> = {
     [Symbol.asyncIterator]: () => ({
       async next(): Promise<IteratorResult<Uint8Array, undefined>> {
-        while (queue.length === 0 && !closed) {
-          await new Promise<void>((resolve) => {
-            notify = resolve;
-          });
+        for (;;) {
+          const piece = sending.next();
+          if (!piece.done) return { done: false, value: piece.value };
+          const frame = queue.shift();
+          if (frame) {
+            waitingBytes -= frame.bytes;
+            sending = frame.pieces.values();
+          } else if (closed) return { done: true, value: undefined };
+          else {
+            await new Promise<void>((resolve) => {
+              notify = resolve;
+            });
+          }
         }
-        const value = queue.shift();
-        if (value !== undefined) {
-          return { done: false, value };
-        }
-        return { done: true, value: undefined };
       },
       async return(): Promise<IteratorResult<Uint8Array, undefined>> {
         cleanup();
@@ -603,6 +733,7 @@ export function makeSlotHandle(
         slot,
         new TextDecoder().decode(result.body.subarray(0, STATE_PREFIX_BYTES)),
         false,
+        runtime.now,
       );
     }
     return {
@@ -619,7 +750,7 @@ export function makeSlotHandle(
       pendingReads.clear();
       return send(request).finally(() => pendingReads.clear());
     }
-    if (request.fresh) return send(request);
+    if (request.fresh || request.streamed) return send(request);
     const key = `${request.subpath}\0${request.accept ?? ""}`;
     const pending = pendingReads.get(key);
     if (pending) return pending;
@@ -683,7 +814,7 @@ export function makeSlotHandle(
     restart: () =>
       Effect.promise(async () => {
         const slot = runtime.getOrCreateSlot(canonicalRoot);
-        stopSlotProcess(slot, runtime.platform);
+        stopSlotProcess(slot);
         slot.consecutiveFailures = 0;
         slot.restartDelayMs = 1000;
         runtime.rediscoverBinary();
@@ -718,8 +849,14 @@ export function makeSlotHandle(
       const slot = runtime.getSlot(canonicalRoot);
       if (!slot || slot.serverListeners.size === 0) return 0;
       const encoded = encodeSseEvent(payload);
+      const frame: EventFrame = {
+        pieces: [encoded],
+        bytes: encoded.length,
+        isComment: false,
+        revision: null,
+      };
       for (const listener of slot.serverListeners) {
-        listener(encoded);
+        listener(frame);
       }
       return slot.serverListeners.size;
     },

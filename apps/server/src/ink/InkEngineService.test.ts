@@ -5,7 +5,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -25,6 +27,7 @@ import { EMPTY_TOOLBELT, resolveStartupTimeoutMs, viewerEngineMissing } from "./
 import type { SpawnInkEngineFn } from "./engine/types.ts";
 import { makeInkHttpLayer } from "./http.ts";
 import { liveProcurementContext, parseProjectScopedInkPath } from "./http/shared.ts";
+import { sendViewerControl } from "./viewerControl.ts";
 import {
   BUNDLE_REVISION_HEADER,
   InkEngineService,
@@ -435,6 +438,172 @@ describe("engine recovery", () => {
       yield* engine.restart();
       expect(starts.at(-1)?.model).toBe(main);
       expect(fetch).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  effectIt.live(
+    "skips a slow viewer to the newest state and keeps every command in its place",
+    () =>
+      Effect.gen(function* () {
+        const { engine } = recoveryPool();
+        const event = (payload: unknown) => `event: ink\ndata: ${JSON.stringify(payload)}\n\n`;
+        const state = (revision: number) =>
+          event({ type: "state", state: { revision, parts: ["x".repeat(20_000)] } });
+        const command = event({ type: "camera_command", request_id: "1" });
+        const upstream = new TransformStream<Uint8Array>();
+        using _fetch = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(new Response(upstream.readable));
+        yield* engine.restart();
+        const stream = yield* engine.openEventsStream();
+        const writer = upstream.writable.getWriter();
+        const half = state(3).length / 2;
+        yield* Effect.promise(async () => {
+          await writer.write(Buffer.from(state(1) + state(2) + state(3).slice(0, half)));
+          // An event of the server's own must not land inside a state still arriving.
+          engine.publishEvent({ type: "overlay_progress", jobId: "a" });
+          await writer.write(Buffer.from(state(3).slice(half) + command + ": \n\n"));
+          await writer.write(Buffer.from(state(4) + state(5) + state(6).slice(0, half)));
+          await writer.close();
+        });
+        const chunks = yield* Stream.runCollect(stream!);
+        expect(Buffer.concat(chunks).toString()).toBe(
+          [
+            state(2),
+            event({ type: "overlay_progress", jobId: "a" }),
+            state(3),
+            command,
+            state(5),
+          ].join(""),
+        );
+      }),
+  );
+
+  effectIt.live(
+    "ends a sleeping viewer's stream once too much waits, without stranding what was asked",
+    () =>
+      Effect.gen(function* () {
+        const { engine } = recoveryPool();
+        const event = (payload: unknown) =>
+          Buffer.from(`event: ink\ndata: ${JSON.stringify(payload)}\n\n`);
+        const upstream = new TransformStream<Uint8Array>();
+        using _fetch = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(new Response(upstream.readable));
+        yield* engine.restart();
+        const stream = yield* engine.openEventsStream();
+        const scene = { bundleRevision: 1, instanceId: "1", build: { state: "ok" } };
+        const ask = () =>
+          Effect.promise(() =>
+            sendViewerControl(engine, null, { kind: "explode", factor: 0 }, scene, 300),
+          );
+        const asked = yield* Effect.forkChild(ask());
+        const writer = upstream.writable.getWriter();
+        const parts = "x".repeat(1024 * 1024);
+        // One command between states holds each of them. The viewer reads nothing.
+        yield* Effect.promise(async () => {
+          for (let revision = 1; revision <= 20; revision++) {
+            await writer
+              .write(event({ type: "state", state: { revision, parts } }))
+              .catch(() => {});
+            await writer.write(event({ type: "camera_command" })).catch(() => {});
+          }
+        });
+        // It is gone at once for a new question, and the earlier one is answered at its deadline.
+        expect(yield* ask()).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("No Ink Build window"),
+        });
+        expect((yield* Fiber.join(asked)).ok).toBe(false);
+        expect(yield* Stream.runCollect(stream!)).toEqual([]);
+      }),
+  );
+
+  effectIt.live("retries startup but keeps a failed resume paused on viewer reconnect", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      cleanupFns.push(() => {
+        vi.useRealTimers();
+      });
+      const { engine, main, starts, spawnEngine } = recoveryPool();
+      spawnEngine.mockRejectedValueOnce(new Error("failed to start"));
+      expect((yield* engine.restart()).available).toBe(false);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1000));
+      expect(engine.status().available).toBe(true);
+      using fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json({ revision: 1, fileAbs: main }));
+      yield* engine.proxyJson("POST", "/open", JSON.stringify({ file: main }));
+      spawnEngine.mockRejectedValueOnce(new Error("killed while opening"));
+      starts[0]!.child.emit("exit", null, "SIGKILL");
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5000));
+      expect(spawnEngine.mock.calls[2]?.[4]).toBe(main);
+      for (const delay of [300, 600, 900]) {
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(delay));
+        expect(yield* engine.openEventsStream()).toBeNull();
+        expect((yield* engine.proxyJson("GET", "/state")).status).toBe(503);
+      }
+      expect(spawnEngine).toHaveBeenCalledTimes(3);
+      expect(engine.status().reason).toContain("Retry");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  effectIt.live("stops reopening the same design after two slow kills until an edit", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      cleanupFns.push(() => {
+        vi.useRealTimers();
+      });
+      const { engine, main, starts } = recoveryPool();
+      using fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ revision: 1, fileAbs: main }));
+      yield* engine.proxyJson("POST", "/open", JSON.stringify({ file: main }));
+      for (const index of [0, 1]) {
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(703_000));
+        starts[index]!.child.emit("exit", null, "SIGKILL");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60_000));
+      }
+      expect(starts[1]?.model).toBe(main);
+      expect(starts).toHaveLength(2);
+      NodeFS.writeFileSync(main, NodeFS.readFileSync(main));
+      expect((yield* engine.proxyJson("GET", "/state")).status).toBe(503);
+      expect(engine.status().lastErrorHint).toContain("memory");
+      expect(engine.status().reason).toContain("Retry");
+      NodeFS.appendFileSync(main, "\n; smaller design");
+      fetch.mockResolvedValueOnce(Response.json({ revision: 1, fileAbs: main }));
+      expect((yield* engine.proxyJson("GET", "/state")).status).toBe(200);
+      expect(starts[2]?.model).toBe(main);
+    }),
+  );
+
+  effectIt.live("counts healthy time only after the design finished refining", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      cleanupFns.push(() => {
+        vi.useRealTimers();
+      });
+      const { engine, main, starts } = recoveryPool();
+      using fetch = vi.spyOn(globalThis, "fetch");
+      for (const [index, after] of [0, 600_000, 599_000].entries()) {
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(703_000));
+        fetch.mockResolvedValueOnce(
+          Response.json({
+            revision: 1,
+            fileAbs: main,
+            refining: false,
+            build: { state: "ok" },
+            sourceFingerprint: "same",
+          }),
+        );
+        yield* engine.proxyJson("GET", "/state");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(after));
+        starts[index]!.child.emit("exit", null, "SIGKILL");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60_000));
+      }
+      expect(starts).toHaveLength(3);
+      expect(engine.status().reason).toContain("Retry");
     }),
   );
 
@@ -1088,6 +1257,10 @@ describe("InkEngineService", () => {
       NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
     });
 
+    const inkCli = NodePath.join(tmpRoot, "ink");
+    const inkRuns = NodePath.join(tmpRoot, "ink-runs");
+    NodeFS.writeFileSync(inkCli, `#!/bin/sh\necho "$@" >> '${inkRuns}'\n`, { mode: 0o755 });
+
     const mocks = new Map<string, MockEngineServer>();
     const resumedModels = new Map<string, string | null | undefined>();
     let seq = 0;
@@ -1106,7 +1279,7 @@ describe("InkEngineService", () => {
             apiToken: mock.token,
             mcpUrl: `http://127.0.0.1:888${seq}/mcp`,
             mcpToken: `mcp-${seq}`,
-            inkCli: null,
+            inkCli,
             project: projectRoot,
             instanceId: `http-inst-${seq}`,
           },
@@ -1376,6 +1549,11 @@ describe("InkEngineService", () => {
     NodeFS.unlinkSync(lid);
     await authed("/api/ink/p/proj-a/restart", { method: "POST" });
     expect(resumedModels.get(realA)).toBeUndefined();
+
+    // All that asked which scene is open priced no parts for it.
+    expect(NodeFS.existsSync(inkRuns) ? NodeFS.readFileSync(inkRuns, "utf8") : "").not.toMatch(
+      /^bom /m,
+    );
 
     // 4) Inspect, snapshot-reply, async 202 solve, cancel, and CORS-safe POST overlay delete/clear.
     const inspectRes = await authed("/api/ink/p/proj-a/inspect", {
@@ -1707,6 +1885,20 @@ describe("InkEngineService", () => {
     expect(missing.stderr).toContain("ENOENT");
   });
 
+  // (macOS leaves the priority and clamps its quality of service, which Node cannot read.)
+  const niced = HostProcess.Platform.defaultValue() !== "darwin";
+  it.runIf(niced)("runs what nobody waits for at the lowest priority", async () => {
+    // (Read after it was set: it is set once the process is there, not as it starts.)
+    const script = "setTimeout(() => console.log(require('node:os').getPriority()), 300)";
+    const priority = async (background: boolean) => {
+      const options = { cwd: process.cwd(), timeoutMs: 10_000, background };
+      return Number((await runInkCli(process.execPath, ["-e", script], options)).stdout);
+    };
+    const [usual, low] = await Promise.all([priority(false), priority(true)]);
+    expect(usual).toBe(NodeOS.getPriority());
+    expect(low).toBe(NodeOS.constants.priority.PRIORITY_LOW);
+  });
+
   // `ink` runs plugins as child processes. The stand-in is Node itself, so the same test runs on
   // every OS: Windows refuses to spawn a `.cmd` without a shell, and `ink.exe` never needs one.
   describe("stops a plugin the ink CLI launched", () => {
@@ -1770,6 +1962,24 @@ describe("InkEngineService", () => {
       // The plugin inherits ink's stdout, so only its exit lets the run settle.
       await expect.poll(() => settled, { timeout: 5_000 }).toBe(true);
       expect((await running).timedOut).toBe(false);
+      await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
+    });
+
+    it("when the app quits, however long its timeout", async () => {
+      const { args, cli, dir, pluginPid, alive } = startWithPlugin("setInterval(() => {}, 1000);");
+      const app = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const { runInkCli } = await import(${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "inkUtil.ts")).href)});
+           process.once("SIGTERM", () => process.exit(0));
+           void runInkCli(${JSON.stringify(cli)}, ${JSON.stringify(args)}, { cwd: ${JSON.stringify(dir)}, timeoutMs: 600_000 });`,
+        ],
+        { stdio: ["ignore", "ignore", "inherit"] },
+      );
+      await expect.poll(pluginPid, { timeout: 10_000 }).toBeGreaterThan(0);
+      app.kill();
       await expect.poll(() => alive(pluginPid()), { timeout: 5_000 }).toBe(false);
     });
 
@@ -2004,7 +2214,8 @@ describe("unified ink runtime launch", () => {
     expect(resolveInkEngineLaunch(makeTempDir("ink-dev-empty-"), "linux", { PATH: "" })).toBeNull();
   });
 
-  it("shuts down a Windows engine by closing stdin after the ready line", async () => {
+  // A signal would end it before it can stop the checks it started, which then run on for minutes.
+  it("shuts down an engine by closing stdin after the ready line", async () => {
     const project = makeTempDir("Ink Project ");
     const script = NodePath.join(project, "test engine.cjs");
     NodeFS.writeFileSync(
@@ -2015,13 +2226,14 @@ describe("unified ink runtime launch", () => {
         "setTimeout(() => process.exit(1), 5000);",
       ].join("\n"),
     );
+    const platform = HostProcess.Platform.defaultValue();
     const started = await spawnInkEngine(process.execPath, project, {
-      platform: "win32",
+      platform,
       extraArgs: [script],
     });
     const pool = createInkEnginePool({
       defaultProject: project,
-      platform: "win32",
+      platform,
       spawnEngine: async () => started,
     });
     const exit = new Promise<number | null>((resolve) => started.child.once("exit", resolve));

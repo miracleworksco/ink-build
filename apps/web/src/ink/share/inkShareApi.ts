@@ -13,8 +13,8 @@ import {
 import { isRecord } from "../inkUtil";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-// Exceeds server worst-case (120 s CLI share export + 60 s cloud upload).
-const SHARE_TIMEOUT_MS = 210_000;
+// Exceeds server worst-case (120 s CLI share export + 135 s slow cloud upload + margin).
+const SHARE_TIMEOUT_MS = 270_000;
 const DELETE_TIMEOUT_MS = 35_000;
 
 export interface InkShareResult {

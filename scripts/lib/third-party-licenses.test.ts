@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
+import { generateThirdPartyLicenseManifest, mergeDesktopNotices } from "./third-party-licenses.js";
 
 const tempDirectories: string[] = [];
 
@@ -68,6 +68,36 @@ afterEach(async () => {
 });
 
 describe("third-party license generation", () => {
+  it("keeps the web notice and adds a different installed desktop version once", async () => {
+    const fixture = await createFixture();
+    const file = NodePath.join(fixture.root, "apps/server/dist/client/third-party-licenses.json");
+    await writeJson(
+      file,
+      await generateThirdPartyLicenseManifest({
+        configFile: fixture.configFile,
+        packageManifests: [{ bundle: "web", path: fixture.appManifest }],
+      }),
+    );
+    await writeJson(NodePath.join(fixture.dependencyRoot, "package.json"), {
+      name: "demo-dependency",
+      version: "1.2.4",
+      license: "MIT",
+    });
+    await mergeDesktopNotices(fixture.root, fixture.configFile);
+    await mergeDesktopNotices(fixture.root, fixture.configFile);
+    const manifest = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+    expect(manifest.entries).toMatchObject([
+      { name: "demo-asset" },
+      { name: "demo-dependency", version: "1.2.3", bundles: ["web"] },
+      {
+        name: "demo-dependency",
+        version: "1.2.4",
+        bundles: ["desktop"],
+        noticeText: "Demo MIT license text",
+      },
+    ]);
+  });
+
   it("collects production packages and custom asset notices", async () => {
     const fixture = await createFixture();
     const manifest = await generateThirdPartyLicenseManifest({

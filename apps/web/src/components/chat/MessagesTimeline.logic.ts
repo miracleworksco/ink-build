@@ -2213,6 +2213,14 @@ export function deriveMessagesTimelineRows(
   const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
     workEntryIsActiveTurnActivity(entry.entry),
   );
+  // A provider that withholds its thinking still says when it thinks, so a finished tool is not
+  // what the agent is doing now.
+  const tailEntry = activeToolEntries.at(-1);
+  const silentThoughtEntry =
+    tailEntry?.entry.itemType === "reasoning" &&
+    tailEntry.entry.toolLifecycleStatus === "inProgress"
+      ? tailEntry
+      : undefined;
   const latestToolKeepsActivityLive =
     latestRunningToolEntry !== undefined ||
     (latestVisibleToolEntry !== undefined &&
@@ -2238,7 +2246,7 @@ export function deriveMessagesTimelineRows(
               ? LIVE_ACTIVITY_ROW_ID
               : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
-            entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
+            entry: (latestRunningToolEntry ?? silentThoughtEntry ?? latestVisibleToolEntry).entry,
             groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,

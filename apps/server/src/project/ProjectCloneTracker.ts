@@ -44,10 +44,10 @@ export class ProjectCloneTracker extends Context.Service<
       ProjectCloneStartResult,
       SourceControlRepositoryError | OrchestrationDispatchCommandError
     >;
-    /** Interrupts a running clone and deletes the partial checkout. */
+    /** Interrupts a running clone. Its partial checkout goes with it; the user's files stay. */
     readonly cancel: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
-    /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
+    /** Stops tracking and interrupts any running clone, whose partial checkout goes with it. */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
@@ -220,6 +220,7 @@ export const make = Effect.gen(function* () {
   const cloneWatchingForStall = Effect.fn("ProjectCloneTracker.cloneWatchingForStall")(function* (
     projectId: ProjectId,
     tracked: TrackedClone,
+    onPlaced: Effect.Effect<void>,
   ) {
     const pulses = yield* Queue.sliding<void>(1);
     yield* watchForStall(projectId, pulses).pipe(Effect.forkScoped);
@@ -233,37 +234,42 @@ export const make = Effect.gen(function* () {
         onProgress: (update) =>
           Queue.offer(pulses, undefined).pipe(Effect.andThen(progress(projectId, update))),
         timeoutMs: null,
+        onPlaced,
       },
     );
   }, Effect.scoped);
 
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
-   * project's folder before "done" is published, and a late Cancel waits, sees
+   * Once the checkout is in place the rest is uninterruptible: the post-clone hook settles
+   * the project's folder before "done" is published, and a late Cancel waits, sees
    * "done" and keeps the checkout.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(cloneWatchingForStall(projectId, tracked)).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : Cause.hasInterruptsOnly(exit.cause)
-              ? finish(projectId, "cancelled", null)
-              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
-        ),
-        Effect.flatMap(() =>
-          tracked.hooks
-            .onCloned({
-              projectId,
-              workspaceRoot: tracked.input.destinationPath,
-              subdirectory: tracked.input.subdirectory,
-            })
-            .pipe(Effect.ignoreCause({ log: true })),
-        ),
-        Effect.andThen(finish(projectId, "done", null)),
-      ),
+      Effect.gen(function* () {
+        let placed = false;
+        const onPlaced = Effect.sync(() => {
+          placed = true;
+        });
+        const exit = yield* Effect.exit(
+          restore(cloneWatchingForStall(projectId, tracked, onPlaced)),
+        );
+        // A clone in place is done, even if it was cancelled in the instant after.
+        if (Exit.isFailure(exit) && !placed) {
+          return yield* Cause.hasInterruptsOnly(exit.cause)
+            ? finish(projectId, "cancelled", null)
+            : finish(projectId, "failed", describeCloneFailure(exit.cause));
+        }
+        yield* tracked.hooks
+          .onCloned({
+            projectId,
+            workspaceRoot: tracked.input.destinationPath,
+            subdirectory: tracked.input.subdirectory,
+          })
+          .pipe(Effect.ignoreCause({ log: true }));
+        yield* finish(projectId, "done", null);
+      }),
     ).pipe(Effect.ignoreCause());
 
   const launch = Effect.fn("ProjectCloneTracker.launch")(function* (projectId: ProjectId) {

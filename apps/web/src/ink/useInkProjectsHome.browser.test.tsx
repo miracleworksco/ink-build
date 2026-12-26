@@ -3,8 +3,10 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { createContext, use } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentHttpBaseUrl } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -32,6 +34,7 @@ vi.mock(import("../state/primaryEnvironment"), async (original) => {
 });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("./botRoster.logic", { spy: true });
 
 interface HeldRequest {
@@ -395,6 +398,9 @@ it("lands on a project's bot without waiting for its engine, and drops a replace
       body: { project: "/work/arm", model: "/work/arm/arm.ink" },
     });
 
+    const previous = [innerWidth, innerHeight] as const;
+    await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(...previous) };
+    await page.viewport(390, 844);
     await screen.getByRole("button", { name: "Open gimbal" }).click();
     await vi.waitFor(() =>
       expect(navigate).toHaveBeenLastCalledWith({
@@ -403,7 +409,7 @@ it("lands on a project's bot without waiting for its engine, and drops a replace
       }),
     );
 
-    // A pending approval takes priority over showing the model.
+    // On a phone the pending approval needs the full screen.
     expect(useInkViewerStore.getState().open).toBe(false);
     // An engine that predates `model` on `/project` gets a follow-up `/open`, but only for the
     // latest open: the replaced arm open is aborted and never sends a follow-up.
@@ -426,10 +432,57 @@ it("lands on a project's bot without waiting for its engine, and drops a replace
     // A project card can be clicked before its primary model is known.
     await screen.getByRole("button", { name: "Open before summary" }).click();
     expect(useInkViewerStore.getState().open).toBe(true);
+
+    // A desktop can keep the sketch visible beside the pending request.
+    await page.viewport(1280, 800);
+    await screen.getByRole("button", { name: "Open gimbal" }).click();
+    expect(useInkViewerStore.getState().open).toBe(true);
   } finally {
     viewer.setOpen(viewer.open);
     requests.drain();
     vi.mocked(inkJsonRequest).mockReset();
+    vi.mocked(useVisibleThreadShells).mockReset();
+    vi.mocked(useDelegatedUnderParent).mockReset();
+    vi.mocked(resolveBotRoster).mockReset();
+  }
+});
+
+it("asks a project's engine for its model before it starts a bot there", async () => {
+  resetHomeTestState();
+  const requests = holdRequests();
+  const arm = homeProject(HOST_A, "arm");
+  vi.mocked(useVisibleThreadShells).mockReturnValue([]);
+  vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+  vi.mocked(resolveBotRoster).mockReturnValue({ primary: null, owners: [], hidden: [] } as never);
+  const bot = Promise.withResolvers<null>();
+  vi.mocked(useNewThreadHandler).mockReturnValue((() => bot.promise) as never);
+  let failed: unknown = null;
+  function Probe() {
+    const { openProject } = useInkProjectOpener();
+    const open = () => openProject(arm, "/work/arm/arm.ink").catch((error) => (failed = error));
+    return (
+      <button type="button" onClick={() => void open()}>
+        Open arm
+      </button>
+    );
+  }
+  const viewer = useInkViewerStore.getState();
+  try {
+    await using screen = await render(<Probe />);
+    await screen.getByRole("button", { name: "Open arm" }).click();
+    await vi.waitFor(() =>
+      expect(requests.seen).toEqual([
+        { environmentId: HOST_A, body: { project: "/work/arm", model: "/work/arm/arm.ink" } },
+      ]),
+    );
+    expect(failed).toBeNull();
+    bot.resolve(null);
+    await vi.waitFor(() => expect(failed).toBeInstanceOf(Error));
+  } finally {
+    viewer.setOpen(viewer.open);
+    requests.drain();
+    vi.mocked(inkJsonRequest).mockReset();
+    vi.mocked(useNewThreadHandler).mockReset();
     vi.mocked(useVisibleThreadShells).mockReset();
     vi.mocked(useDelegatedUnderParent).mockReset();
     vi.mocked(resolveBotRoster).mockReset();

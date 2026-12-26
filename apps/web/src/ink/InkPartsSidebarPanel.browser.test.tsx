@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 
 import { render, stubGlobal } from "../../test/render";
+import { PanelLayoutControls } from "../components/chat/PanelLayoutControls";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { PanelTabCloseButton } from "../components/ui/panel-tab-close-button";
 import { RightPanelSheet } from "../components/RightPanelSheet";
@@ -12,7 +13,7 @@ import { enclosureCutParts, oshCutPackets } from "./fixtures/oshcutOrderPackets"
 import { InkModelDetailsSections, type InkCheckSummary } from "./InkModelCard";
 import { InkPartsSidebarPanel } from "./InkPartsSidebarPanel";
 import { InkPartsSurface } from "./InkPartsSurface";
-import { decodeOrderPacket } from "./inkProcurement.decode";
+import { decodeBomReport, decodeOrderPacket } from "./inkProcurement.decode";
 import type { BomReport } from "./inkProcurement.types";
 import { makeBomReport, makeBuyItem, seedProcurementStore } from "./testHelpers";
 import { useInkProcurementStore, type InkOrderLayout } from "./useInkProcurement";
@@ -142,6 +143,27 @@ function partRowNames(container: HTMLElement): string[] {
 }
 
 describe("Parts surface in the right panel", () => {
+  it("withholds the total until the first count and dims it while recounting", async () => {
+    using _offline = seed();
+    const update = useInkProcurementStore.setState;
+    update({ bom: { status: "loading", previous: null } });
+    await using screen = await render(<Surface />);
+    const total = screen.getByText("Total", { exact: true });
+    expect(total.query()).toBeNull();
+    update({ bom: { status: "ready", value: REPORT } });
+    await expect.element(total).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Buy (2)" })).toBeVisible();
+    expect(screen.container.querySelector("[data-ink-parts-stale]")).toBeNull();
+    update({ bom: { status: "loading", previous: REPORT } });
+    await expect
+      .poll(() => screen.container.querySelector("[data-ink-parts-stale]"))
+      .not.toBeNull();
+    const stale = screen.container.querySelector<HTMLElement>("[data-ink-parts-stale]")!;
+    expect(stale.contains(total.element())).toBe(true);
+    expect(stale.textContent).toContain("$13.12");
+    expect(getComputedStyle(stale).opacity).toBe("0.6");
+  });
+
   it("clears chat while the narrow Parts sheet is open and shows its close action", async () => {
     using _offline = seed(
       "vendor",
@@ -183,7 +205,7 @@ describe("Parts surface in the right panel", () => {
       const composer = screen.container.querySelector("[data-chat-composer-overlay]")!;
       const toggle = screen.container.querySelector("[data-ink-chat-toggle]")!;
       expect(getComputedStyle(composer).visibility).toBe("hidden");
-      await screen.getByRole("button", { name: "Spreadsheet" }).click();
+      await screen.getByRole("button", { name: "Parts list" }).click();
       expect(getComputedStyle(toggle).visibility).toBe("hidden");
       expect(
         document.querySelector("[data-ink-parts-sheet] [data-part-id]")?.textContent,
@@ -205,6 +227,129 @@ describe("Parts surface in the right panel", () => {
     }
   });
 
+  it("says which wires must not be cut for as long as the order naming them can be saved", async () => {
+    const why =
+      "too short: at t=1 it needs at least 150.0 mm and is 130.0 mm long, 20.0 mm too short";
+    const held = [
+      { wire: "root/loom/axis-lead", why },
+      { wire: "root/loom/sensor", why: "not laid" },
+    ];
+    const setState = (state: object) => useInkProcurementStore.setState(state);
+    const seed = (wires_not_cut: unknown, ordered = true) => {
+      const packet = oshCutPackets.catalog;
+      return seedProcurementStore({
+        setState,
+        report: decodeBomReport({ ...makeBomReport({}), wires_not_cut })!,
+        packet: ordered
+          ? decodeOrderPacket({ ...packet, summary: { ...packet.summary, wires_not_cut } })
+          : null,
+        stubGlobal,
+      });
+    };
+    // Nothing to order, so only the parts list has loaded.
+    using _parts = seed(held, false);
+    await using screen = await render(<Surface />);
+    const alert = screen.getByRole("alert");
+    await expect
+      .element(alert)
+      .toHaveTextContent(`Do not cut loom/axis-lead${why}Do not cut loom/sensornot laid`);
+
+    // The parts reload, or fail to, while the loaded order stays saveable.
+    using _ordered = seed(held);
+    const reload = () => {
+      const { bom } = useInkProcurementStore.getState();
+      setState({
+        bom: { status: "loading", previous: bom.status === "ready" ? bom.value : null },
+      });
+    };
+    for (const change of [
+      reload,
+      () => setState({ bom: { status: "error", error: "Ink stopped" } }),
+    ]) {
+      change();
+      await screen.getByRole("button", { name: "More for this order" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Save order packet" })).toBeEnabled();
+      await expect.element(screen.getByText("Do not cut loom/axis-lead")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+    }
+
+    // With no order, a vendor's list can still be copied from the parts being reloaded.
+    using _copyable = seedProcurementStore({
+      setState,
+      report: decodeBomReport({ ...BIG_REPORT, wires_not_cut: held })!,
+      stubGlobal,
+    });
+    reload();
+    await expect.element(screen.getByRole("button", { name: /Copy list/ }).first()).toBeEnabled();
+    await expect.element(screen.getByText("Do not cut loom/axis-lead")).toBeVisible();
+
+    using _repaired = seed([]);
+    await expect.poll(() => screen.container.textContent).not.toContain("Do not cut");
+    using _olderEngine = seed(undefined);
+    await expect.poll(() => screen.container.textContent).not.toContain("Do not cut");
+  });
+
+  it("lets nobody copy or buy an earlier revision's parts while the next ones load or fail to", async () => {
+    using _offline = seed("vendor", BIG_REPORT);
+    await using screen = await render(<Surface />);
+    const { vendor, items } = BIG_REPORT.buy_by_vendor[0]!;
+    const copy = screen.getByRole("button", { name: "Copy list" }).first();
+    const inSheet = screen.getByLabelText("Vendor actions").getByRole("button", { name: vendor });
+    await expect.element(copy).toBeEnabled();
+
+    // An edit: the order goes at once, and its parts stay in view until the next ones load.
+    useInkProcurementStore.getState().retireRevision({ keepParts: true });
+    await expect.element(copy).toBeDisabled();
+    await expect.element(screen.getByText(items[0]!.name).first()).toBeVisible();
+
+    // A part's page can be read, not copied or followed to a shop, and keeps the focus.
+    await screen.getByRole("button", { name: `Details for ${items[0]!.name}` }).click();
+    const number = screen.getByRole("button", { name: /^Copy part number/ });
+    const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    (number.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(written).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(number.element());
+    const shop = screen.getByRole("link", { name: /^View on/ });
+    await expect.element(shop).toBeVisible();
+    expect(shop.element().hasAttribute("href")).toBe(false);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(copy).toBeDisabled();
+    written.mockRestore();
+
+    await screen.getByRole("button", { name: "Parts list" }).click();
+    await expect.element(inSheet).toBeDisabled();
+
+    // The next parts fail to load.
+    useInkProcurementStore.setState({ bom: { status: "error", error: "Ink stopped" } });
+    await expect.poll(() => inSheet.elements().length).toBe(0);
+    expect(screen.getByText(items[0]!.name).elements()).toHaveLength(0);
+
+    // Or they arrive.
+    useInkProcurementStore.setState({
+      bom: { status: "ready", value: BIG_REPORT },
+      partsOutdated: false,
+    });
+    await expect.element(inSheet).toBeEnabled();
+    await screen.getByRole("button", { name: "By vendor" }).click();
+    await expect.element(copy).toBeEnabled();
+  });
+
+  it("refuses parts and orders whose wires not to cut cannot be read", () => {
+    const packet = oshCutPackets.catalog;
+    for (const wires_not_cut of [
+      null,
+      "axis-lead",
+      [{ wire: "root/loom/axis-lead", why: null }],
+      [{ wire: " ", why: "not laid" }],
+    ]) {
+      expect(decodeBomReport({ ...makeBomReport({}), wires_not_cut })).toBeNull();
+      expect(
+        decodeOrderPacket({ ...packet, summary: { ...packet.summary, wires_not_cut } }),
+      ).toBeNull();
+    }
+  });
+
   it("keeps stock and partial cart issues visible while filtering", async () => {
     const packet = oshCutPackets.catalog;
     const warning =
@@ -223,7 +368,22 @@ describe("Parts surface in the right panel", () => {
         ...packet,
         summary: { stock_warnings: [warning, warning] },
         custom_fabrication: [],
-        handoffs: [{ ...vendor, items, partial_coverage: true, credentials_required: true }],
+        handoffs: [
+          {
+            ...vendor,
+            items,
+            partial_coverage: true,
+            credentials_required: true,
+            preflight: {
+              ...vendor.preflight,
+              status: "warn",
+              warnings: [
+                `${vendor.vendor} needs credentials: Set CLIENT_ID and CLIENT_SECRET.`,
+                "Check stock before ordering.",
+              ],
+            },
+          },
+        ],
       }),
       stubGlobal,
     });
@@ -241,16 +401,54 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByText("1 hidden · Out of stock")).toBeVisible();
     await expect.element(screen.getByText("Whole order", { exact: true })).toBeVisible();
     await expect.element(screen.getByText(/Partial cart/)).toBeVisible();
-    await expect.element(screen.getByText(/key in Vendor accounts/)).toBeVisible();
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
-    await expect.element(screen.getByText(/key in Vendor accounts/)).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Add key" })).toBeVisible();
+    await expect.element(screen.getByText("Check stock before ordering.")).toBeVisible();
+    const keyLink = screen.getByRole("link", {
+      name: `Add a ${vendor.vendor} key in Vendor accounts.`,
+    });
+    for (const layout of ["By vendor", "Parts list"]) {
+      await screen.getByRole("button", { name: layout }).click();
+      await expect.element(keyLink).toBeVisible();
+      expect(screen.getByText(/key in Vendor accounts/).elements()).toHaveLength(1);
+      expect(screen.container.textContent).not.toMatch(/CLIENT_ID|CLIENT_SECRET/);
+    }
     await screen.getByRole("button", { name: "By vendor" }).click();
-    // The vendor's section links straight to where its key is added.
-    await screen.getByRole("button", { name: "Add key" }).click();
+    await keyLink.click();
     await expect
       .poll(() => screen.router!.state.location.href)
       .toBe("/settings/shop#vendor-accounts");
+  });
+
+  it("keeps catalog descriptions searchable and separates units needed from packs bought", async () => {
+    const vendor = BIG_REPORT.buy_by_vendor[0]!;
+    const name =
+      "JST AGHGH28K203 GH pre-crimped lead, 28 AWG UL1571 black, SSHL-002T-P0.2 contact both ends, 203.2 mm inside length";
+    const lead = makeBuyItem({
+      id: "lead",
+      name,
+      quantity: 12,
+      price: { currency: "USD", basis: "pack", pack_qty: 10, pack_price: 10 },
+      order_cost: 20,
+    });
+    using _offline = seed("vendor", {
+      ...BIG_REPORT,
+      buy_by_vendor: [{ ...vendor, items: [lead, ...vendor.items] }],
+    });
+    await using screen = await render(<Surface />);
+    await screen.getByRole("searchbox").fill("SSHL");
+    await expect.element(screen.getByText("12 needed", { exact: false })).toBeVisible();
+    for (const layout of ["By vendor", "Parts list"]) {
+      await screen.getByRole("button", { name: layout }).click();
+      const row = screen.container.querySelector<HTMLElement>("[data-part-open]")!;
+      expect(row.textContent).toContain("Buy 2 packs of 10");
+      expect(row.textContent).toContain("$20.00");
+      const label = screen.getByText(name, { exact: true }).element();
+      expect(label.clientHeight).toBeLessThanOrEqual(
+        2 * parseFloat(getComputedStyle(label).lineHeight),
+      );
+    }
+    await screen.getByText(name, { exact: true }).click();
+    await expect.element(screen.getByRole("heading", { name })).toBeVisible();
+    await expect.element(screen.getByText("Buy 2 packs of 10")).toBeVisible();
   });
 
   it("keeps sheet review and repeated advisories off ten healthy rows", async () => {
@@ -295,8 +493,12 @@ describe("Parts surface in the right panel", () => {
     expect(card.element().textContent).not.toMatch(/warning|panel-0,|aluminum-5052/i);
     expect(card.getByText("Check tapping and countersinks").elements()).toHaveLength(1);
     expect(card.getByText("Check finish.").elements()).toHaveLength(1);
-    const row = card.getByRole("button", { name: "Details for panel-0" });
-    expect(row.element().textContent).toContain("5052-H32 Aluminum · 1.6 mm");
+    const row = card.getByRole("button", { name: "Details for Panel 0" });
+    await expect.element(row).toBeVisible();
+    await expect
+      .element(card.getByRole("heading", { name: /5052-H32 Aluminum · 1.6 mm/ }))
+      .toBeVisible();
+    expect(row.element().textContent).not.toContain("5052-H32 Aluminum · 1.6 mm");
     await row.click();
     const review = screen.getByText(/other secondary operations/);
     await expect.element(review).toBeVisible();
@@ -361,7 +563,7 @@ describe("Parts surface in the right panel", () => {
     expect(card.element().textContent).not.toMatch(/VAT|Missing prices|line\(s\)/);
     expect(card.getByText("1 unpriced").elements()).toHaveLength(1);
     expect(card.getByRole("button", { name: "Details for Idler" }).element().textContent).toBe(
-      "Idler-Qty 1·I",
+      "Idler",
     );
     await card.getByRole("button", { name: "Details for Pulley" }).click();
     await expect.element(screen.getByText(terms)).toBeVisible();
@@ -481,10 +683,10 @@ describe("Parts surface in the right panel", () => {
     expect(screen.getByText("€37.14").all()).toHaveLength(2);
     await expect.element(screen.getByText("Subtotal", { exact: true })).toBeVisible();
     await screen.getByRole("button", { name: "Details for Wheel" }).click();
-    await expect.element(screen.getByText("2026-12-11")).toBeVisible();
+    await expect.element(screen.getByText("Catalog estimate · 2026-12-11")).toBeVisible();
     await expect.element(screen.getByText(note)).toBeVisible();
     await screen.getByRole("button", { name: "Parts", exact: true }).click();
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     expect(screen.getByText(note).query()).toBeNull();
   });
 
@@ -514,38 +716,43 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByText("Subtotal", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("$717.00").first()).toBeVisible();
     await screen.getByRole("button", { name: "Details for Spring", exact: true }).click();
+    await screen.getByText("Technical details").click();
     await expect.element(screen.getByText("$0.717")).toBeVisible();
-    await expect.element(screen.getByText("2026-11-10")).toBeVisible();
+    await expect.element(screen.getByText("Catalog estimate · 2026-11-10")).toBeVisible();
     await screen.getByRole("button", { name: "Parts", exact: true }).click();
     await screen.getByRole("button", { name: "Details for Return spring" }).click();
+    await screen.getByText("Technical details").click();
     await expect.element(screen.getByText("no published rate for 1001 units")).toBeVisible();
-    expect(screen.getByText("Catalog date").query()).toBeNull();
+    expect(screen.getByText(/Catalog estimate ·/).query()).toBeNull();
   });
 
-  it("groups Buy vs Make clearly, surfaces Shop prep and purchase/Specs links, and switches to a sortable spreadsheet", async () => {
+  it("groups Buy vs Make clearly, surfaces Shop prep and purchase/Specs links, and switches to a sortable parts list", async () => {
     using _offline = seed();
     await using screen = await render(<Surface />);
     expect(screen.container.querySelector('[data-ink-parts-category="buy"]')).not.toBeNull();
     expect(screen.container.querySelector('[data-ink-parts-category="make"]')).not.toBeNull();
     await expect.element(screen.getByRole("region", { name: "McMaster-Carr" })).toBeVisible();
     await expect.element(screen.getByRole("region", { name: "Needs a source" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "M3 × 8 socket head screw" }).query()).toBeNull();
+    expect(screen.getByRole("link", { name: "View on McMaster-Carr" }).query()).toBeNull();
     await screen.getByText("M3 × 8 socket head screw", { exact: true }).click();
     await expect
-      .element(screen.getByRole("link", { name: "M3 × 8 socket head screw" }))
+      .element(screen.getByRole("link", { name: "View on McMaster-Carr" }))
       .toHaveAttribute("href", "https://www.mcmaster.com/91292A112/");
     expect(
       screen.container.querySelectorAll('a[href="https://www.mcmaster.com/91292A112/"]'),
     ).toHaveLength(1);
-    expect(screen.getByText("Shop prep").elements()).toHaveLength(1);
-    await expect.element(screen.getByText("Trim 2 mm off tip")).toBeVisible();
+    expect(screen.getByText(/^Shop prep/).elements()).toHaveLength(1);
+    await expect.element(screen.getByText("Shop prep · Trim 2 mm off tip")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     expect(screen.container.querySelector("[data-ink-shop-prep]")).not.toBeNull();
+    await expect
+      .element(screen.getByRole("button", { name: /Details for M3 × 8/ }).getByText("8×"))
+      .toBeVisible();
     await expect.element(screen.getByText("Total")).toBeVisible();
     await expect.element(screen.getByText("Catalog estimates")).toBeVisible();
     await expect.element(screen.getByText("$13.12").first()).toBeVisible();
 
-    // Filter tabs let buyers isolate Buy vs Make in both vendor and spreadsheet views.
+    // Filter tabs let buyers isolate Buy vs Make in both vendor and parts list views.
     await screen.getByRole("button", { name: "Make (1)" }).click();
     expect(screen.container.querySelector('[data-ink-parts-category="buy"]')).toBeNull();
     expect(screen.container.querySelector('[data-ink-parts-category="make"]')).not.toBeNull();
@@ -554,7 +761,7 @@ describe("Parts surface in the right panel", () => {
     expect(screen.container.querySelector('[data-ink-parts-category="make"]')).toBeNull();
     await screen.getByRole("button", { name: "All" }).click();
 
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     expect(useInkProcurementStore.getState().layout).toBe("sheet");
     await expect.element(screen.getByRole("button", { name: "Price" })).toBeVisible();
     expect(partRowNames(screen.container)).toEqual([
@@ -563,7 +770,7 @@ describe("Parts surface in the right panel", () => {
       "print:Arm mount",
     ]);
 
-    await screen.getByRole("button", { name: "Part" }).click();
+    await screen.getByRole("button", { name: "Part", exact: true }).click();
     expect(partRowNames(screen.container)).toEqual([
       "print:Arm mount",
       "bom:McMaster-Carr:bearing",
@@ -641,9 +848,12 @@ describe("Parts surface in the right panel", () => {
       .element(screen.getByRole("heading", { name: "M3 × 8 socket head screw" }))
       .toBeVisible();
     await expect.element(screen.getByText("2 in model")).toBeVisible();
+    await screen.getByText("Technical details").click();
     await expect.element(screen.getByText("1.2–1.3 g · Not converged")).toBeVisible();
 
-    expect(screen.getByRole("button", { name: "Show in 3D" }).elements()).toHaveLength(0);
+    expect(onFocusPart).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
+    await expect.element(screen.getByRole("button", { name: "Back to assembly" })).toBeVisible();
     expect(onFocusPart).toHaveBeenCalledWith(SCREW_PATHS[0]);
     await expect
       .element(screen.getByRole("heading", { name: "M3 × 8 socket head screw" }))
@@ -651,7 +861,7 @@ describe("Parts surface in the right panel", () => {
 
     await screen.getByRole("button", { name: "Parts" }).click();
     expect(useInkProcurementStore.getState().partKey).toBeNull();
-    await expect.element(screen.getByRole("button", { name: "Spreadsheet" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Parts list" })).toBeVisible();
   });
 
   it("finds a part by name, part number or size, and says so when nothing matches", async () => {
@@ -685,8 +895,8 @@ describe("Parts surface in the right panel", () => {
     await expect.element(search).toHaveValue("");
     await expect.element(screen.getByText("Ball bearing 608")).toBeVisible();
 
-    // The spreadsheet narrows the same way, and Escape clears the field.
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    // The parts list narrows the same way, and Escape clears the field.
+    await screen.getByRole("button", { name: "Parts list" }).click();
     await search.fill("pulley");
     expect(partRowNames(screen.container)).toEqual(["bom:McMaster-Carr:extra-3"]);
     await search.click();
@@ -704,7 +914,7 @@ describe("Parts surface in the right panel", () => {
     await using screen = await render(<Surface width="14rem" />);
     const search = screen.getByRole("searchbox");
     await search.fill("shoulder");
-    for (const layout of ["By vendor", "Spreadsheet"]) {
+    for (const layout of ["By vendor", "Parts list"]) {
       await screen.getByRole("button", { name: layout }).click();
       const label = screen.getByText(name, { exact: true }).element();
       expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
@@ -719,7 +929,7 @@ describe("Parts surface in the right panel", () => {
     await expect.element(search).toHaveValue("");
   });
 
-  it("shows readable model names in search, details and the spreadsheet", async () => {
+  it("shows readable model names in search, details and the parts list", async () => {
     using _offline = seed("vendor", {
       ...BIG_REPORT,
       print_3d: [{ ...REPORT.print_3d[0]!, name: "rear_motor_mount" }],
@@ -729,7 +939,7 @@ describe("Parts surface in the right panel", () => {
     await screen.getByRole("button", { name: "Details for Rear motor mount" }).click();
     await expect.element(screen.getByRole("heading", { name: "Rear motor mount" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     await expect.element(screen.getByText("Rear motor mount")).toBeVisible();
   });
 
@@ -753,7 +963,7 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByRole("button", { name: "Parts" })).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByRole("button", { name: "Spreadsheet" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Parts list" })).toBeVisible();
     expect(useInkProcurementStore.getState().partKey).toBeNull();
     expect(document.activeElement?.getAttribute("data-part-key")).toBe("bom:McMaster-Carr:bearing");
 
@@ -873,7 +1083,9 @@ describe("Parts surface in the right panel", () => {
     await using screen = await render(<Surface onFocusPart={onFocusPart} />);
     await screen.getByRole("button", { name: /M3 × 8 socket head screw/ }).click();
 
-    expect(screen.getByRole("button", { name: "Show in 3D" }).elements()).toHaveLength(0);
+    expect(onFocusPart).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
+    await expect.element(screen.getByRole("button", { name: "Back to assembly" })).toBeVisible();
     expect(onFocusPart).toHaveBeenLastCalledWith(SCREW_PATHS[0]);
     const next = screen.getByRole("button", { name: /Show next in 3D/ });
     await expect.element(next).toBeVisible();
@@ -884,6 +1096,9 @@ describe("Parts surface in the right panel", () => {
     await expect.poll(() => next.element().textContent).toContain("2 of 2");
     await next.click();
     expect(onFocusPart).toHaveBeenLastCalledWith(SCREW_PATHS[0]);
+    await screen.getByRole("button", { name: "Back to assembly" }).click();
+    expect(next.query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Show in 3D" })).toBeVisible();
   });
 
   it("leaves the BOM usable when a vendor plan fails", async () => {
@@ -912,7 +1127,7 @@ describe("Parts surface in the right panel", () => {
       )
       .toBeVisible();
 
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     const panel = screen.container.querySelector<HTMLElement>("[data-ink-parts-panel]");
     expect(panel).not.toBeNull();
     expect(panel!.scrollWidth).toBeLessThanOrEqual(panel!.clientWidth);
@@ -975,7 +1190,8 @@ describe("Parts surface in the right panel", () => {
 
     // Open the screw from BOM, focus it, then let a catalog handoff arrive for the same part.
     await screen.getByRole("button", { name: "Details for M3 × 8 socket head screw" }).click();
-    expect(screen.getByRole("button", { name: "Show in 3D" }).elements()).toHaveLength(0);
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
+    await expect.element(screen.getByRole("button", { name: "Back to assembly" })).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Show next in 3D 1 of 2" }))
       .toBeVisible();
@@ -1090,11 +1306,12 @@ describe("Parts surface in the right panel", () => {
     await using screen = await render(<Surface />);
     const local = screen.getByRole("region", { name: "SendCutSend" });
     await expect.element(local.getByText(/Laser-cut \(assumed\)/)).toBeVisible();
-    await local.getByRole("button", { name: "Details for front" }).click();
+    await local.getByRole("button", { name: "Details for Front" }).click();
+    await screen.getByText("Technical details").click();
     await expect.element(screen.getByText("Laser-cut (assumed)", { exact: true })).toBeVisible();
   });
 
-  it("leaves zero placeholders out of vendor and spreadsheet prices", async () => {
+  it("leaves zero placeholders out of vendor and parts list prices", async () => {
     const packet = oshCutPackets.catalog;
     using _offline = seedProcurementStore({
       setState: (state) => useInkProcurementStore.setState(state),
@@ -1119,7 +1336,7 @@ describe("Parts surface in the right panel", () => {
     await using screen = await render(<Surface />);
     expect(screen.getByText("5 quotes").query()).toBeNull();
     expect(screen.container.textContent).not.toContain("$0.00");
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    await screen.getByRole("button", { name: "Parts list" }).click();
     expect(screen.getByText("Quote", { exact: true }).all()).toHaveLength(0);
     expect(screen.getByRole("button", { name: "Price" }).query()).toBeNull();
     expect(screen.container.textContent).not.toContain("$0.00");
@@ -1160,7 +1377,7 @@ describe("Parts surface in the right panel", () => {
     await using screen = await render(<Surface />);
     await useInkProcurementStore.getState().runLive();
     const shop = screen.getByRole("region", { name: "OSH Cut" });
-    await expect.element(shop.getByText("front", { exact: true })).toBeVisible();
+    await expect.element(shop.getByText("Front", { exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Get quote" }).elements()).toHaveLength(1);
     await expect.element(shop.getByRole("button", { name: "Get quote" })).toBeVisible();
     // The quote button sits in the header across from the vendor's name.
@@ -1213,8 +1430,8 @@ describe("Parts surface in the right panel", () => {
     );
     const sendCutSend = screen.getByRole("region", { name: "SendCutSend" });
     const oshCut = screen.getByRole("region", { name: "OSH Cut" });
-    await expect.element(oshCut.getByText("front", { exact: true })).toBeVisible();
-    await expect.element(sendCutSend.getByText("window", { exact: true })).toBeVisible();
+    await expect.element(oshCut.getByText("Front", { exact: true })).toBeVisible();
+    await expect.element(sendCutSend.getByText("Window", { exact: true })).toBeVisible();
     expect(oshCut.getByRole("link").elements()).toHaveLength(0);
 
     // OSH Cut's own Get quote says what it does on hover, and asks without a dialog.
@@ -1240,7 +1457,7 @@ describe("Parts surface in the right panel", () => {
     await expect.element(oshCut.getByText("Live quote")).toBeVisible();
     expect(oshCut.element().querySelectorAll("[data-part-key]")).toHaveLength(4);
     expect(oshCut.getByRole("button", { name: "Get quote" }).query()).toBeNull();
-    // The live total sits across from the logo, and the draft cart is one click away.
+    // The live total sits across from the supplier name, and the draft cart is one click away.
     expect(oshCut.element().querySelector("header")?.textContent).toContain("$92.14");
     await expect
       .element(oshCut.getByRole("link", { name: "Open cart" }))
@@ -1413,7 +1630,7 @@ describe("Parts surface in the right panel", () => {
         stubGlobal,
       });
       await using screen = await render(<Surface width="288px" />);
-      const row = screen.getByRole("button", { name: "Details for front" });
+      const row = screen.getByRole("button", { name: "Details for Front" });
       await expect.element(row).toBeVisible();
       const panel = screen.container.querySelector<HTMLElement>(
         "[data-right-panel-surface-content]",
@@ -1423,10 +1640,13 @@ describe("Parts surface in the right panel", () => {
         for (const header of panel.querySelectorAll("section > header")) {
           expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
         }
-        const quantity = row.getByText("Qty 1").element().getBoundingClientRect();
-        const spec = row.getByText(/Laser-cut/).element();
-        expect(spec.getBoundingClientRect().top).toBe(quantity.top);
-        if (width === 288) expect(spec.scrollWidth).toBeGreaterThan(spec.clientWidth);
+        const vendor = row.element().closest("section")!;
+        const spec = vendor.querySelector("h3") ?? row.getByText(/Laser-cut/).element();
+        expect(spec.textContent).toContain("Laser-cut");
+        expect(spec.scrollWidth).toBeLessThanOrEqual(spec.clientWidth);
+        expect(spec.scrollHeight).toBeLessThanOrEqual(spec.clientHeight);
+        expect(row.element().scrollWidth).toBeLessThanOrEqual(row.element().clientWidth);
+        expect(row.element().textContent).not.toContain("Qty 1");
       }
     },
   );
@@ -1545,8 +1765,8 @@ describe("Parts surface in the right panel", () => {
     await screen.getByRole("button", { name: "All" }).click();
     await expect.poll(() => rows().length).toBe(130);
 
-    // The spreadsheet narrows the same way and opens a part deep in the list.
-    await screen.getByRole("button", { name: "Spreadsheet" }).click();
+    // The parts list narrows the same way and opens a part deep in the list.
+    await screen.getByRole("button", { name: "Parts list" }).click();
     await search.fill("BIG0117");
     await expect.poll(() => partRowNames(screen.container)).toEqual(["bom:Misumi:big-117"]);
     await search.fill("");
@@ -1587,12 +1807,10 @@ const FAIL: InkCheckSummary = {
 
 function Card({
   checks,
-  onOpenParts = () => undefined,
   onFocusCheck = () => undefined,
   onAskBot = () => undefined,
 }: {
   readonly checks: readonly InkCheckSummary[];
-  readonly onOpenParts?: () => void;
   readonly onFocusCheck?: (check: InkCheckSummary) => void;
   readonly onAskBot?: (prompt: string) => void;
 }) {
@@ -1602,7 +1820,6 @@ function Card({
         modelName="Gimbal"
         checks={checks}
         mass={null}
-        onOpenParts={onOpenParts}
         onFocusCheck={onFocusCheck}
         onAskBot={onAskBot}
       />
@@ -1611,21 +1828,46 @@ function Card({
 }
 
 describe("model card", () => {
-  it("sums up Parts in one row that opens the Parts tab", async () => {
+  it("opens Parts directly from the header and keeps the order out of model details", async () => {
     const onOpenParts = vi.fn();
     using _offline = seed();
-    await using screen = await render(<Card checks={[PASS]} onOpenParts={onOpenParts} />);
-    const row = screen.getByRole("button", { name: "2 to order · $13.12" });
+    await using screen = await render(
+      <>
+        <PanelLayoutControls
+          showThreadPanelControl={false}
+          showTerminalControl={false}
+          terminalAvailable={false}
+          terminalOpen={false}
+          terminalShortcutLabel={null}
+          threadPanelOpen={false}
+          threadPanelPresentation="inline"
+          threadPanelShortcutLabel={null}
+          rightPanelAvailable
+          rightPanelOpen={false}
+          rightPanelShortcutLabel={null}
+          onToggleTerminal={vi.fn()}
+          onToggleThreadPanel={vi.fn()}
+          onToggleRightPanel={vi.fn()}
+          onOpenParts={onOpenParts}
+        />
+        <Card checks={[PASS]} />
+      </>,
+    );
+    const row = screen.getByRole("button", { name: "Open Parts" });
     await expect.element(row).toBeVisible();
     await row.click();
     expect(onOpenParts).toHaveBeenCalledOnce();
     expect(screen.container.querySelectorAll("[data-part-key]")).toHaveLength(0);
+    expect(screen.getByRole("heading", { name: "Parts" }).query()).toBeNull();
+    expect(screen.container.textContent).not.toContain("Counting parts");
+    expect(screen.container.textContent).not.toContain("to order");
   });
 
-  it("says the model checks pass on one quiet line, with no Ask bot", async () => {
+  it("says the quick checks pass on one quiet line, with no Ask bot", async () => {
     using _offline = seed();
     await using screen = await render(<Card checks={[PASS, PASS]} />);
-    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+    expect(screen.getByRole("button", { name: /to order/ }).query()).toBeNull();
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
     await expect.element(screen.getByText("2/2")).toBeVisible();
     expect(page.getByRole("button", { name: "Ask bot" }).elements()).toHaveLength(0);
   });

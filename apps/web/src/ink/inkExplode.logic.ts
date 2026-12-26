@@ -76,6 +76,39 @@ function push(from: Vec3, to: Vec3, spread: number, floor: number, tiny: number)
   return [d[0] * scale, d[1] * scale, d[2] * scale];
 }
 
+/** An off-center accessory can send a stack of aligned plates sideways. Keep the
+ * axial component of each move when three distinct levels share a centerline and
+ * a short axis. The geometry alone cannot establish a disassembly order. */
+function alignStacks(groups: Map<string, Box>, moves: Map<string, MutableVec3>, tiny: number) {
+  const stacks = new Map<
+    string,
+    { u: number; v: number; levels: Set<number>; moves: MutableVec3[] }
+  >();
+  for (const [key, box] of groups) {
+    const size = box.hi.map((v, i) => v - box.lo[i]!);
+    const axis = size.indexOf(Math.min(...size));
+    const u = (axis + 1) % 3;
+    const v = (axis + 2) % 3;
+    if (size[axis]! * 1.5 > Math.min(size[u]!, size[v]!) || size[axis]! <= tiny) continue;
+    const c = center(box).map((x) => Math.round(x / tiny));
+    const id = `${axis}/${c[u]}/${c[v]}`;
+    let stack = stacks.get(id);
+    if (!stack) {
+      stack = { u, v, levels: new Set(), moves: [] };
+      stacks.set(id, stack);
+    }
+    stack.levels.add(c[axis]!);
+    stack.moves.push(moves.get(key)!);
+  }
+  for (const { u, v, levels, moves: stackMoves } of stacks.values()) {
+    if (levels.size < 3) continue;
+    for (const move of stackMoves) {
+      move[u] = 0;
+      move[v] = 0;
+    }
+  }
+}
+
 /**
  * Each instance's offset at a full explosion (factor 1), in the same order; multiply by the factor
  * shown. The grouping strips the path prefix every part shares (`root/`, or the one sub-assembly
@@ -140,6 +173,7 @@ export function explodeVectors(instances: readonly ExplodeInstance[]): Vec3[] {
       key,
       push(modelCenter, center(box), GROUP_SPREAD, GROUP_FLOOR * modelRadius, tiny),
     );
+  alignStacks(groups, groupMove, tiny);
   const unitMove = new Map<string, MutableVec3>();
   for (const [i] of instances.entries()) {
     if (!usable[i]) continue;

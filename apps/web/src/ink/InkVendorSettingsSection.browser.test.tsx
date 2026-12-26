@@ -59,7 +59,7 @@ it("adds a two-part DigiKey key, shows only its last four, and removes it", asyn
   using server = stubVendorServer();
   await using screen = await render(<InkVendorSettingsSection />);
   await expect.element(screen.getByText("Ready · No key needed")).toBeVisible();
-  await expect.element(screen.getByRole("img", { name: "OSH Cut" })).toBeVisible();
+  await expect.element(screen.getByText("OSH Cut", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("From host environment")).toBeVisible();
 
   await screen.getByRole("button", { name: "Add DigiKey key" }).click();

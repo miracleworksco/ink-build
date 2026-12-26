@@ -216,6 +216,11 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /** The repository registered this checkout at this path on the expected branch. */
+    readonly matchesCheckout: (
+      checkout: TaskFolderCheckout,
+      branch: string,
+    ) => Effect.Effect<boolean>;
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
@@ -2077,6 +2082,9 @@ const make = Effect.gen(function* () {
     createForProjectFolder,
     addRepository,
     find: store.findContaining,
+    matchesCheckout: Effect.fn("TaskFolders.matchesCheckout")((checkout, branch) =>
+      unadoptable(checkout, branch).pipe(Effect.map((reason) => reason === null)),
+    ),
     remove,
     removeWorktree,
     worktreeThreadIds,

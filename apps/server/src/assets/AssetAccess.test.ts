@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
+import { checkChatImagePreviews } from "../ink/chatImagePreview.testHelper.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -1493,6 +1494,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
       ).toMatchObject({ kind: "file", path: attachmentPath, download: true });
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("previews follow the original image capability, expiry and removal", () =>
+    checkChatImagePreviews.pipe(Effect.provide(layerTest)),
   );
 
   it.effect("ignores a client-named document type for image attachments", () =>

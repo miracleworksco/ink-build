@@ -430,6 +430,11 @@ describe("buildOrderView", () => {
           item({
             id: "screw",
             name: "Socket head screw, M4 × 16",
+            notes: "Estimated from volume",
+            alternate_suppliers: [
+              { vendor: "Alternative", url: "https://example.org/screw" },
+              { vendor: "Unknown" },
+            ],
             sku: "91292A120",
             instance_paths: ["root/gimbal/deck-screw-0"],
             thumbnail_url: "data:image/png;base64,AAAA",
@@ -480,6 +485,7 @@ describe("buildOrderView", () => {
             items: [
               line("screw", {
                 name: "Socket head screw, M4 × 16",
+                notes: ["Estimated from volume", "Black oxide"],
                 sku: "91292A120",
                 quantity: 12,
                 pack_qty: 25,
@@ -518,7 +524,13 @@ describe("buildOrderView", () => {
       url: null,
       quote: false,
       usedIn: ["root/gimbal/deck-screw-0"],
+      alternateSuppliers: [{ vendor: "Alternative", url: "https://example.org/screw" }],
     });
+    expect(
+      view.groups[0]?.lines[0]?.details
+        .filter((fact) => fact.label === "Notes")
+        .map((fact) => fact.value),
+    ).toEqual(["Estimated from volume", "Black oxide"]);
     // A made part shows its material, never the vendor's internal SKU, and asks for a Quote.
     expect(view.groups[1]?.lines[0]).toMatchObject({
       partNumber: null,
@@ -874,6 +886,118 @@ describe("part pictures", () => {
   });
 });
 
+it("slices the exact printed body even if the short name also names an assembly", () => {
+  const body = {
+    id: "custom:fixture.arm.part",
+    name: "arm",
+    quantity: 1,
+    material: "PETG",
+    material_inferred: false,
+    envelope_mm: [60, 20, 10] as const,
+    estimation_assumptions: "",
+    classification_reason: "print material",
+  };
+  const target = (id: string) =>
+    buildOrderView(report({ print_3d: [{ ...body, id }] }), null, null).unsourced?.lines[0]
+      ?.printTarget;
+  expect(target(body.id)).toBe("fixture.arm.part");
+  expect(target("mirror:fixture.arm.part")).toBeUndefined();
+  expect(target("arm")).toBeUndefined();
+  for (const invalid of ["", " ", " arm", "arm ", "a rm", "arm\0", "mirror:arm", "a".repeat(513)])
+    expect(target("custom:" + invalid)).toBeUndefined();
+
+  const part = { ...body, line_id: "print-1" };
+  const other = { ...body, line_id: "print-2", id: "custom:other.arm" };
+  const fromPacket = (id: string, line_id?: string, parts = [part, other]) =>
+    buildOrderView(
+      report({ print_3d: parts }),
+      packetOf(
+        [],
+        [handoff(upload, { items: [line(id, { name: body.name, ...(line_id && { line_id }) })] })],
+      ),
+    ).groups[0]!.lines[0]!;
+  expect(fromPacket("vendor-id", part.line_id).printTarget).toBe("fixture.arm.part");
+  expect(fromPacket(other.id, "packet-only").printTarget).toBe("other.arm");
+  expect(fromPacket(body.name).printTarget).toBeUndefined();
+  expect(fromPacket(other.id, part.line_id).printTarget).toBeUndefined();
+  for (const id of ["custom:wrong", "mirror:fixture.arm.part"]) {
+    const unknown = fromPacket(id, undefined, [part]);
+    expect(unknown.printTarget).toBeUndefined();
+    expect(unknown.spec).toBeNull();
+  }
+});
+
+it("retains a board's checklist identity when the plan adds its source path", () => {
+  const board = {
+    name: "Controller",
+    source_file: "boards/ctl.tsx",
+    quantity: 1,
+    width_mm: 42,
+    height_mm: 32,
+    thickness_mm: 1.6,
+    layers: 2,
+    component_count: 3,
+    unique_components: 2,
+    suggested_fab: "JLCPCB",
+    fab_url: "",
+  };
+  const bom = report({ pcb_fab: [board] });
+  const item = line("pcb:m/boards/ctl.tsx:Controller", { name: board.name });
+  const plan = packetOf([], [handoff(upload, { items: [item] })]);
+  const before = buildOrderView(bom, null).unsourced!.lines[0]!;
+  expect(before.partId).toBe(board.name);
+  expect(buildOrderView(bom, plan).groups[0]!.lines[0]!.partId).toBe(before.partId);
+});
+
+it("only carries supplier links and evidence across an unambiguous BOM identity", () => {
+  const supplier = { vendor: "Alternative", url: "https://example.org/screw" };
+  const screw = item({
+    id: "catalog-1",
+    line_id: "order-1",
+    name: "Screw",
+    purchase_url: "https://example.com/screw",
+    alternate_suppliers: [supplier],
+    trust: {
+      score: 5,
+      provenance: {
+        points: 3,
+        best_source: "drawing",
+        estimates: false,
+        conflicts: false,
+        fields: {},
+      },
+      coverage: {
+        points: 2,
+        geometry: "has-dimension-citation",
+        supplier: true,
+        price: "unknown",
+        mass: "missing",
+        frames: false,
+        rating_rules: false,
+        step_comparison: false,
+      },
+    },
+  });
+  const ordered = (line_id: string, items = [screw]) =>
+    buildOrderView(
+      report({ buy_by_vendor: [group(items)] }),
+      packetOf([handoff(pad, { items: [line("vendor-1", { line_id, name: screw.name })] })]),
+    ).groups[0]!.lines[0]!;
+  expect(ordered("order-1")).toMatchObject({
+    alternateSuppliers: [supplier],
+    purchaseUrl: screw.purchase_url,
+    trust: { score: 5 },
+  });
+  for (const unmatched of [
+    ordered("Screw"),
+    ordered("order-1", [screw, { ...screw, id: "different" }]),
+  ]) {
+    expect(unmatched.alternateSuppliers).toBeUndefined();
+    expect(unmatched.trust).toBeNull();
+    expect(unmatched.purchaseUrl).toBeNull();
+  }
+});
+
 describe("partQueryMatcher", () => {
   const view = buildOrderView(
     report({
@@ -1029,6 +1153,187 @@ describe("partQueryMatcher", () => {
 });
 
 describe("orderPadText", () => {
+  const screw = item({
+    id: "screw",
+    sku: "91290A111",
+    quantity: 101,
+    price: { currency: "USD", basis: "pack", pack_qty: 100, pack_price: 4.2 },
+    order_cost: 4.2,
+  });
+
+  it("recounts an old bill from the remaining pieces, through to the copied order and total", () => {
+    for (const remaining of [
+      screw,
+      { ...screw, packs_to_order: 1 },
+      { ...screw, packs_to_order: 2, order_cost: 8.4 },
+    ]) {
+      const screws = group([
+        {
+          ...screw,
+          quantity: 301,
+          packs_to_order: 4,
+          order_cost: 16.8,
+          on_bench: { bench_id: "a", bench_name: "Shop", match_kind: "sku", remaining },
+        },
+      ]);
+      const bom = report({
+        buy_by_vendor: [screws],
+        bench: {
+          matched_qty: 200,
+          matched_lines: 1,
+          need_to_order_lines: 1,
+          need_to_order_qty: 101,
+          need_to_order_cost_usd: 4.2,
+          saved_order_cost_usd: 12.6,
+          unpriced_lines: 0,
+        } as NonNullable<BomReport["bench"]>,
+      });
+      expect(summarizeBom(bom).onBench.savedUsd).toBeNull();
+      const view = buildOrderView(bom, null);
+      expect(view).toMatchObject({
+        total: 8.4,
+        groups: [
+          { listText: "91290A111\t2", subtotal: 8.4, lines: [{ cost: 8.4, quantity: 101 }] },
+        ],
+      });
+      expect(view.groups[0]?.lines[0]?.details).toContainEqual({
+        label: "Order",
+        value: "2 packs of 100",
+      });
+    }
+  });
+
+  it("checks a saved total even when the pack count and line amount already agree", () => {
+    const bom = report({
+      buy_by_vendor: [group([{ ...screw, packs_to_order: 2, order_cost: 8.4 }])],
+      summary: { known_cots_order_cost_usd: 4.2, cots_missing_price: 0 } as BomReport["summary"],
+    });
+    expect(buildOrderView(bom, null)).toMatchObject({
+      total: 8.4,
+      groups: [{ subtotal: 8.4, listText: "91290A111\t2" }],
+    });
+  });
+
+  it("keeps a disputed pack size out of the cart and the old amount out of totals", () => {
+    for (const pack_qty of [200, 50]) {
+      const bom = report({
+        buy_by_vendor: [group([{ ...screw, pack_qty }])],
+        summary: { known_cots_order_cost_usd: 4.2, cots_missing_price: 0 } as BomReport["summary"],
+      });
+      const view = buildOrderView(bom, null);
+      expect(view).toMatchObject({
+        total: null,
+        partialTotal: true,
+        groups: [
+          {
+            listText: null,
+            subtotal: null,
+            lines: [{ notInCart: true, cost: null, packQty: null }],
+          },
+        ],
+      });
+      expect(view.groups[0]?.lines[0]?.problems[0]?.text).toContain("100");
+    }
+  });
+
+  it("holds a pack price with no size even when an old count or cost survives", () => {
+    for (const packs_to_order of [undefined, 1]) {
+      const price = {
+        basis: "pack" as const,
+        currency: "USD",
+        ...(packs_to_order ? { unit_price: 0.042 } : { pack_price: 4.2 }),
+      };
+      const view = buildOrderView(
+        report({
+          buy_by_vendor: [
+            group([{ ...screw, price, ...(packs_to_order ? { packs_to_order } : {}) }]),
+          ],
+          summary: {
+            known_cots_order_cost_usd: 4.2,
+            cots_missing_price: 0,
+          } as BomReport["summary"],
+        }),
+        null,
+      );
+      expect(view).toMatchObject({
+        total: null,
+        partialTotal: true,
+        groups: [{ listText: null, subtotal: null, lines: [{ notInCart: true, cost: null }] }],
+      });
+      expect(view.groups[0]?.lines[0]?.problems[0]?.text).toContain("pieces per pack");
+      expect(view.groups[0]?.lines[0]?.details.some((fact) => fact.label === "Each")).toBe(false);
+    }
+  });
+
+  it("keeps the reason on the unsourced line when the buying plan arrives", () => {
+    const purchase_hold = "priced per pack without a pack size: confirm the pieces per pack";
+    const plan = packetOf([
+      handoff(pad, {
+        vendor: "Unmatched Vendor",
+        items: [line("screw", { quantity: 101, order_quantity: 0, purchase_hold })],
+      }),
+    ]);
+    const view = buildOrderView(report({ buy_by_vendor: [group([screw])] }), plan);
+    expect(view.buyGroups[0]).toMatchObject({
+      vendor: null,
+      listText: null,
+      problems: [{ text: purchase_hold }],
+      lines: [{ notInCart: true, problems: [{ text: purchase_hold }] }],
+    });
+  });
+
+  it("offers no other seller and no total for a held line", () => {
+    const alternate_suppliers = [{ vendor: "Alternative", url: "https://example.org/screw" }];
+    const lineOf = (over: Partial<typeof screw>) =>
+      buildOrderView(
+        report({ buy_by_vendor: [group([{ ...screw, alternate_suppliers, ...over }])] }),
+        null,
+      ).groups[0]!.lines[0]!;
+    expect(lineOf({}).alternateSuppliers).toHaveLength(1);
+    expect(lineOf({ purchase_hold: "Check size" })).toMatchObject({
+      alternateSuppliers: [],
+      cost: null,
+    });
+    expect(lineOf({ pack_qty: 200 }).alternateSuppliers).toEqual([]);
+    const cuts = lineOf({ cuts_mm: [2100, 400] });
+    expect(cuts).toMatchObject({ alternateSuppliers: [], cost: null, notInCart: true });
+    expect(cuts.problems[0]?.text).toContain("2100 mm + 400 mm");
+  });
+
+  it("holds what stock leaves to buy when only the whole line says why", () => {
+    const remaining = { ...screw, quantity: 101 };
+    const on_bench = { bench_id: "k", bench_name: "Kit", match_kind: "sku", remaining };
+    const whole = { ...screw, quantity: 150, on_bench };
+    expect(orderPadText(group([whole]))).not.toBe("");
+    for (const why of [{ pack_qty: 200 }, { purchase_hold: "Check size" }]) {
+      const parts = group([{ ...whole, ...why }]);
+      expect(orderPadText(parts)).toBe("");
+      const line = buildOrderView(report({ buy_by_vendor: [parts] }), null).groups[0]!.lines[0]!;
+      expect(line).toMatchObject({ quantity: 101, notInCart: true });
+      expect(line.problems).toHaveLength(1);
+    }
+    const both = { ...on_bench, remaining: { ...remaining, purchase_hold: "Check finish" } };
+    const parts = group([{ ...whole, purchase_hold: "Check size", on_bench: both }]);
+    const line = buildOrderView(report({ buy_by_vendor: [parts] }), null).groups[0]!.lines[0]!;
+    expect(line.problems[0]?.text).toMatch(/Check size.*Check finish/);
+  });
+
+  it("copies supplier minima and piece-count uploads without copying held lines or cuts", () => {
+    const parts = group([
+      { ...screw, vendor: "LCSC", packs_to_order: 3 },
+      item({ id: "wire", sku: "WIRE", cuts_mm: [10, 20] }),
+      item({ id: "hold", sku: "HOLD", purchase_hold: "Check size" }),
+      item({ id: "bolt", sku: "BOLT", quantity: 12, min_order_qty: 5 }),
+    ]);
+    expect(orderPadText(parts)).toBe("91290A111\t300\nBOLT\t12");
+    const view = buildOrderView(report({ buy_by_vendor: [parts] }), null);
+    expect(view.total).toBe(12.6);
+    expect(view.groups[0]?.lines.filter((line) => line.notInCart)).toHaveLength(2);
+    const old = JSON.parse('{"packs_to_order":null}');
+    const each = item({ id: "part", sku: "PART", quantity: 4, ...old });
+    expect(orderPadText(group([each, { ...each, vendor: "LCSC" }]))).toBe("PART\t4\nPART\t4");
+  });
+
   it("uses packs, then the vendor minimum, then the design quantity, skipping bench and SKU-less lines", () => {
     expect(
       orderPadText(

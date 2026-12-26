@@ -7,6 +7,8 @@ import type { CameraPosePayload, InkStageRefs } from "./types";
  */
 export interface PartTrip {
   readonly home: CameraPosePayload;
+  /** Home is the whole model, however much room there is for it by then. */
+  readonly whole: boolean;
   /** The model the home view belongs to; a rebuild keeps it, another model drops the trip. */
   readonly model: string | null;
   landed: CameraPosePayload | null;

@@ -21,6 +21,27 @@ const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const length = (a: Vec3) => Math.hypot(...a);
 
 describe("explodeVectors", () => {
+  it("keeps the motor and its deck aligned despite an off-axis accessory", () => {
+    const plate = (path: string, z: number): ExplodeInstance => ({
+      path,
+      lo: [-20, -20, z - 2],
+      hi: [20, 20, z + 2],
+    });
+    const parts = [
+      plate("base", 0),
+      plate("deck", 10),
+      plate("motor/stator", 20),
+      plate("motor/rotor", 25),
+      box("accessory", [0, 40, 20]),
+    ];
+    const moves = explodeVectors(parts);
+    for (const move of moves.slice(0, 4)) expect(move.slice(0, 2)).toEqual([0, 0]);
+    expect(moves[3]![2]).toBeGreaterThan(moves[2]![2]);
+    expect(moves[2]![2]).toBeGreaterThan(moves[1]![2]);
+    expect(moves[4]![1]).toBeGreaterThan(0);
+    expect(explodeVectors([...parts].reverse()).reverse()).toEqual(moves);
+  });
+
   it("moves parts straight out from the model's center", () => {
     const parts = [
       box("root/base", [0, 0, 0]),

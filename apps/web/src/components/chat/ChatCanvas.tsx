@@ -10,6 +10,7 @@ import {
   type ChatCanvasStore,
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { INK_UI_FEATURES } from "../../ink/features";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
@@ -151,7 +152,10 @@ export function ChatCanvas({
           maxChatWidth: Number.parseFloat(styles.width),
           maxHtmlPreviewWidth: Number.parseFloat(getComputedStyle(htmlPreviewProbe).width),
           minChatWidth: Number.parseFloat(styles.minWidth),
-          detailsCardWidth: Number.parseFloat(getComputedStyle(detailsCardProbe).width),
+          // Ink Build opens details in a popover, leaving the whole canvas for the viewer.
+          detailsCardWidth: INK_UI_FEATURES.stageBackdrop
+            ? 0
+            : Number.parseFloat(getComputedStyle(detailsCardProbe).width),
           composerHeight: composerOverlayElement?.getBoundingClientRect().height ?? 0,
           timelineGutter: timelineElement
             ? (timelineElement.offsetWidth - timelineElement.clientWidth) / 2

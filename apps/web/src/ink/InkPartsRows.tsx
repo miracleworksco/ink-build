@@ -3,7 +3,6 @@ import { useGT } from "gt-react";
 import { ChevronDownIcon, WrenchIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { partDisplayName } from "./inkProcurement.facts";
 import { cn } from "../lib/utils";
 import { InlineButton } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -23,9 +22,13 @@ import { InkPartThumbnail } from "./InkPartThumbnail";
 import { ProblemList } from "./InkProblemList";
 import type { OrderGroup, OrderLine } from "./inkProcurement.logic";
 import { formatMoney, formatUsd } from "./inkProcurement.money";
-import { needsCredentials } from "./inkProcurement.quote";
-import { InkVendorLogo } from "./InkVendorLogo";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
+import { partLabel, printHeading } from "./inkPartLabels";
+
+/** Fabricated lines can share a display name, and vendor lines can share a part. */
+export function partRowKey(line: OrderLine) {
+  return `${line.key}\0${line.partId}`;
+}
 
 /** A pick in the viewer highlights the row without covering its keyboard focus ring. */
 export const ROW_SURFACE = cn(
@@ -38,19 +41,19 @@ export const ROW_SURFACE = cn(
 /** Matches `ThreadDetailsSection`: 8px gutters, a hairline only between sections. */
 const SECTION = "px-2 pt-2 pb-2.5 not-first:border-t not-first:border-border/60";
 
-/** A part's stock or vendor-check warning, after a dot when it follows other details. */
+/** A part's stock or vendor-check warning. */
 export function PartFlag({
   line,
-  lead = true,
+  groupedSku = false,
 }: {
   readonly line: OrderLine;
-  readonly lead?: boolean;
+  readonly groupedSku?: boolean;
 }) {
   const gt = useGT();
   const blocked = line.problems.some((problem) => problem.tone === "error");
   const flag = line.outOfStock
     ? gt`Out of stock`
-    : line.missingSku
+    : line.missingSku && !groupedSku
       ? gt`Missing SKU`
       : line.notInCart
         ? gt`Not in cart`
@@ -59,18 +62,15 @@ export function PartFlag({
           : null;
   if (!flag) return null;
   return (
-    <>
-      {lead ? <span aria-hidden>·</span> : null}
-      <span
-        data-ink-part-flag={blocked ? "error" : "warning"}
-        className={cn(
-          "shrink-0",
-          blocked ? "text-destructive-foreground" : "text-warning-foreground",
-        )}
-      >
-        {flag}
-      </span>
-    </>
+    <span
+      data-ink-part-flag={blocked ? "error" : "warning"}
+      className={cn(
+        "shrink-0",
+        blocked ? "text-destructive-foreground" : "text-warning-foreground",
+      )}
+    >
+      {flag}
+    </span>
   );
 }
 
@@ -94,22 +94,47 @@ function ShopPrep({ shopPrep }: { readonly shopPrep: string | null }) {
   );
 }
 
+function fabricationHeading(group: OrderGroup, gt: ReturnType<typeof useGT>) {
+  const [first] = group.lines;
+  if (!first || group.category !== "make" || !group.vendor) return null;
+  const sameSpec = group.lines.every(
+    (line) => line.source === first.source && line.spec === first.spec,
+  );
+  if (group.lines.every((line) => line.source === "print")) {
+    const title = sameSpec ? printHeading(first, gt) : null;
+    return { title: title ?? gt`3D print`, shared: Boolean(title) };
+  }
+  if (first.source === "machined" && sameSpec && first.spec) {
+    return { title: first.spec, shared: true };
+  }
+  if (group.lines.every((line) => line.process === "cnc_mill" || line.process === "cnc_turn")) {
+    return { title: gt`CNC machining`, shared: false };
+  }
+  return null;
+}
+
+/** The same order quantity the detail shows, alongside the units the design needs. */
+export function packPurchase(line: OrderLine, gt: ReturnType<typeof useGT>) {
+  if (!line.packQty) return null;
+  const pack = line.details.find((fact) => fact.label === gt`Order`)?.value;
+  return pack ? gt`Buy ${{ pack }}` : null;
+}
+
 function PartRow({
   line,
   onOpenPart,
+  sharedSpec,
+  groupedSku,
 }: {
   readonly line: OrderLine;
   readonly onOpenPart: (line: OrderLine) => void;
+  readonly sharedSpec: boolean;
+  readonly groupedSku: boolean;
 }) {
   const gt = useGT();
   const price = linePrice(line);
-  const sub = line.partNumber === line.name ? null : (line.partNumber ?? line.spec);
-  const onOpen = () => onOpenPart(line);
-  // A made part's spec fills the line, so its flag takes the next one instead of trailing a dot.
-  const flagBelow = line.partNumber === null && line.spec !== null;
-  // With nothing after it, a long spec shortens beside the quantity instead of wrapping under it
-  // behind a stray dot.
-  const subFills = flagBelow && !line.shopPrep;
+  const name = partLabel(line);
+  const pack = packPurchase(line, gt);
   return (
     <li className="ink-part-row min-w-0">
       <button
@@ -117,47 +142,47 @@ function PartRow({
         data-part-open
         data-part-key={line.key}
         data-part-id={line.partId}
-        aria-label={gt`Details for ${{ name: partDisplayName(line) }}`}
-        onClick={onOpen}
+        aria-label={gt`Details for ${{ name }}`}
+        onClick={() => onOpenPart(line)}
         className={cn(
           ROW_SURFACE,
           "group flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors",
         )}
       >
-        <InkPartThumbnail
-          kind={line.kind}
-          src={line.thumbnailUrl}
-          className="size-9 rounded-md [&_svg]:size-6"
-        />
+        <span className="relative shrink-0">
+          <InkPartThumbnail
+            kind={line.kind}
+            src={line.thumbnailUrl}
+            className="size-12 rounded-lg [&_svg]:size-8"
+          />
+          {line.quantity > 1 && !pack ? (
+            <span className="absolute -end-1 -bottom-0.5 rounded-md border border-border bg-popover px-1 text-2xs font-medium text-foreground tabular-nums">
+              {line.quantity}×
+            </span>
+          ) : null}
+        </span>
         <div className="flex min-w-0 flex-1 flex-col text-start">
           <div className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere text-foreground/90">
-              {partDisplayName(line)}
+            <span
+              className={cn(
+                "min-w-0 flex-1 text-base leading-5 font-medium wrap-anywhere text-foreground/90",
+                line.category === "buy" && "line-clamp-2",
+              )}
+            >
+              {name}
             </span>
-            {price ? (
-              <span className="shrink-0 text-xs tabular-nums">{price}</span>
-            ) : line.category === "buy" ? (
-              <span className="text-xs text-muted-foreground">-</span>
-            ) : null}
+            {price ? <span className="shrink-0 text-xs tabular-nums">{price}</span> : null}
           </div>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-            <span className="shrink-0">{gt`Qty ${{ quantity: line.quantity }}`}</span>
-            {sub ? (
-              <span className={cn("min-w-0 truncate", subFills && "flex-1")}>
-                <span aria-hidden className="me-1.5">
-                  ·
-                </span>
-                {sub}
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
+            {pack ? (
+              <span>
+                {gt`${{ count: line.quantity }} needed`} · {pack}
               </span>
             ) : null}
+            {!sharedSpec && line.spec ? <span>{line.spec}</span> : null}
             <ShopPrep shopPrep={line.shopPrep} />
-            {flagBelow ? null : <PartFlag line={line} />}
+            <PartFlag line={line} groupedSku={groupedSku} />
           </div>
-          {flagBelow ? (
-            <div className="mt-0.5 flex min-w-0 text-xs empty:hidden">
-              <PartFlag line={line} lead={false} />
-            </div>
-          ) : null}
         </div>
       </button>
     </li>
@@ -200,6 +225,11 @@ export function VendorGroupSection({
 }) {
   const gt = useGT();
   const { primary, menu, shown } = vendorCheckout(group, actions.live);
+  const fabrication = fabricationHeading(group, gt);
+  const groupedSku =
+    group.key === "unsourced:buy" &&
+    group.lines.length > 1 &&
+    group.lines.every((line) => line.missingSku);
   const fallbackTitle =
     group.category === "buy"
       ? gt`Unsourced`
@@ -214,8 +244,13 @@ export function VendorGroupSection({
     <section aria-label={group.vendor ?? fallbackTitle} className={SECTION}>
       {/* On a narrow panel, a busy header moves its price under the name, still on the right. */}
       <header className="flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
-        {group.vendor ? (
-          <InkVendorLogo vendor={group.vendor} className="min-w-0" />
+        {fabrication ? (
+          <div className="min-w-0 py-1">
+            <h3 className="text-sm font-semibold">{fabrication.title}</h3>
+            <div className="text-xs text-muted-foreground">{group.vendor}</div>
+          </div>
+        ) : group.vendor ? (
+          <span className="min-w-0 truncate text-sm font-semibold">{group.vendor}</span>
         ) : (
           <h3 className="min-w-0 truncate text-xs font-semibold text-foreground/80">
             {fallbackTitle}
@@ -242,11 +277,20 @@ export function VendorGroupSection({
           <VendorGetQuote group={group} ctx={actions} />
         </div>
       </header>
+      {groupedSku ? (
+        <p className="px-2 text-xs text-warning-foreground">{gt`${{ count: group.lines.length }} parts missing SKUs`}</p>
+      ) : null}
       {/* Right under the Get quote that was clicked, not below a long list of parts. */}
       <VendorQuoteFailure group={group} ctx={actions} />
       <ul className="mt-0.5 flex flex-col">
         {group.lines.map((line) => (
-          <PartRow key={line.key} line={line} onOpenPart={onOpenPart} />
+          <PartRow
+            key={partRowKey(line)}
+            line={line}
+            onOpenPart={onOpenPart}
+            sharedSpec={fabrication?.shared ?? false}
+            groupedSku={groupedSku}
+          />
         ))}
       </ul>
       {live === null || live.status === "failed" || quoteState === "expired" ? (
@@ -271,11 +315,6 @@ export function VendorGroupSection({
         </p>
       ) : null}
       <ProblemList problems={group.problems} className="mt-2 px-2" />
-      {group.handoffs.some((handoff) => needsCredentials(handoff)) ? (
-        <p className="mt-1 px-2 text-xs">
-          <AddVendorKeyLink />
-        </p>
-      ) : null}
       {shown ? (
         <footer className="mt-1.5 flex min-h-7 min-w-0 items-center justify-end gap-1 px-2">
           <VendorMenu group={group} actions={menu} ctx={actions} />
@@ -292,20 +331,6 @@ export function EditShopProfileLink() {
   return (
     <InlineButton tone="muted" onClick={() => void navigate({ to: "/settings/shop" })}>
       {gt`Edit Shop Profile`}
-    </InlineButton>
-  );
-}
-
-/** Opens Settings → Shop at Vendor accounts, where a key-gated vendor's key is added. */
-function AddVendorKeyLink() {
-  const gt = useGT();
-  const navigate = useNavigate();
-  return (
-    <InlineButton
-      tone="muted"
-      onClick={() => void navigate({ to: "/settings/shop", hash: "vendor-accounts" })}
-    >
-      {gt`Add key`}
     </InlineButton>
   );
 }
@@ -358,7 +383,7 @@ export function BenchSection({
         <>
           <ul className="flex flex-col">
             {lines.map((line) => (
-              <li key={line.key} className="ink-part-row min-w-0">
+              <li key={partRowKey(line)} className="ink-part-row min-w-0">
                 <button
                   type="button"
                   data-part-key={line.key}
@@ -376,8 +401,8 @@ export function BenchSection({
                     className="size-9 rounded-md [&_svg]:size-6"
                   />
                   <span className="flex min-w-0 flex-1 flex-col text-start">
-                    <span className="text-sm font-medium wrap-anywhere text-foreground/85">
-                      {partDisplayName(line)}
+                    <span className="line-clamp-2 text-sm font-medium wrap-anywhere text-foreground/85">
+                      {partLabel(line)}
                     </span>
                     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <span className="truncate">{line.benchName}</span>

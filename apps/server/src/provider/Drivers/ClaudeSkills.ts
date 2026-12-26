@@ -12,7 +12,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
-import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
+import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeAccount.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
 
@@ -488,7 +488,7 @@ const resolveSyncedPluginBucket = Effect.fn("resolveSyncedPluginBucket")(functio
   // A stored claude.ai login names its own account; an injected token uses the env account.
   const environmentAccountId = environment.CLAUDE_CODE_ACCOUNT_UUID;
   const accountId =
-    account !== undefined && !environment.CLAUDE_CODE_OAUTH_TOKEN
+    account !== undefined && !("CLAUDE_CODE_OAUTH_TOKEN" in environment)
       ? typeof account.accountUuid === "string"
         ? account.accountUuid
         : undefined

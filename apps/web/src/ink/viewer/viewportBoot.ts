@@ -1,7 +1,12 @@
 import { useGT } from "gt-react";
 
 import { isElectron } from "../../env";
-import { createViewport, type PickResult, type ViewportHandle } from "../vendor/ink-viewport.js";
+import {
+  createViewport,
+  prepareViewport,
+  type PickResult,
+  type ViewportHandle,
+} from "../vendor/ink-viewport.js";
 import { inkViewportQualityOptions } from "./inkViewportQuality";
 import type { InkEngineStatusReply, ViewportRecoveryNotice } from "./types";
 
@@ -10,8 +15,10 @@ export const ENGINE_BOOT_NOTICE_MS = 3_500;
 /** A start that runs past this stops reading as normal and offers Retry and diagnostics. */
 export const ENGINE_START_TIMEOUT_MS = 30_000;
 export const DEVICE_LOST_PREFIX = "WebGPU device lost";
-/** Automatic reboots after device losses with no scene loaded in between; then Retry is the user's. */
+/** Automatic reboots after device losses with no scene that stayed up in between; then Retry is the user's. */
 export const MAX_DEVICE_LOSS_REBOOTS = 3;
+/** A scene up this long proves the GPU healthy again. */
+export const SCENE_PROVES_GPU_MS = 10_000;
 
 /** Localized copy the long-lived viewport effect reads without tearing WebGPU down. */
 export function useViewportCopy() {
@@ -111,10 +118,26 @@ export function clearTimer(timer: number | null): null {
   return null;
 }
 
+/** Makes the shaders nearly every model is drawn with once the page is idle, so that one opened next waits for none. */
+export function prepareInkViewport(): () => void {
+  const prepare = () => {
+    // (What keeps it from being made here, the viewer meets again as it opens, and says.)
+    if (navigator.gpu) prepareViewport().catch(() => undefined);
+  };
+  if (!("requestIdleCallback" in window)) {
+    prepare();
+    return () => undefined;
+  }
+  const idle = window.requestIdleCallback(prepare);
+  return () => window.cancelIdleCallback(idle);
+}
+
 interface BootInkViewportInput {
   readonly theme: string;
+  readonly onFrame: FrameRequestCallback;
   readonly onPick: (hit: PickResult | null) => void;
   readonly onError: (message: string) => void;
+  readonly onUndrawn: (paths: readonly string[]) => void;
   readonly onSpaceMouseInput?: (phase: "move" | "end" | "action") => void;
 }
 
@@ -137,8 +160,10 @@ export async function bootInkViewport(
       lowPowerMode: "auto",
       ...inkViewportQualityOptions(),
       keyboard: false,
+      onFrame: input.onFrame,
       onPick: input.onPick,
       onError: input.onError,
+      onUndrawn: input.onUndrawn,
       ...(input.onSpaceMouseInput ? { onSpaceMouseInput: input.onSpaceMouseInput } : {}),
     });
     const handleOrTimeout = await Promise.race([

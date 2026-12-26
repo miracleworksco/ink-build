@@ -30,6 +30,8 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  onOpenParts?: () => void;
+  inkChatControl?: ReactNode;
   /** Hosts Ink Build's viewer tools just before the thread panel toggle, wherever that shows. */
   inkViewerTools?: boolean;
   terminalAvailable: boolean;
@@ -52,6 +54,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  onOpenParts,
+  inkChatControl,
   inkViewerTools = false,
   terminalAvailable,
   terminalOpen,
@@ -119,6 +123,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
+      {showThreadPanelControl && inkChatControl}
       {inkViewerTools && showThreadPanelControl && hasInkStage ? <InkTopbarToolsSlot /> : null}
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
@@ -152,11 +157,13 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
           label={
-            rightPanelAvailable
-              ? rightPanelShortcutLabel
-                ? gt`Toggle right panel (${{ shortcut: rightPanelShortcutLabel }})`
-                : gt`Toggle right panel`
-              : (rightPanelUnavailableLabel ?? gt`Right panel is unavailable`)
+            onOpenParts
+              ? gt`Open Parts`
+              : rightPanelAvailable
+                ? rightPanelShortcutLabel
+                  ? gt`Toggle right panel (${{ shortcut: rightPanelShortcutLabel }})`
+                  : gt`Toggle right panel`
+                : (rightPanelUnavailableLabel ?? gt`Right panel is unavailable`)
           }
           side="bottom"
         >
@@ -175,15 +182,17 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 "detail" in event && typeof event.detail === "number" && event.detail > 0;
               const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
-              onToggleRightPanel();
+              if (onOpenParts) onOpenParts();
+              else onToggleRightPanel();
               if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
-            aria-label={gt`Toggle right panel`}
+            aria-label={onOpenParts ? gt`Open Parts` : gt`Toggle right panel`}
             data-right-panel-toggle
             variant="ghost"
             size="sm"
             disabled={!rightPanelAvailable}
           >
+            {onOpenParts && <span className="text-xs font-medium">{gt`Parts`}</span>}
             <PanelRightIcon className="size-4" />
           </Toggle>
         </SharedTooltipTrigger>

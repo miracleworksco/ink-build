@@ -302,3 +302,17 @@ it("opens a folder from search and explains an invalid path without submitting i
   await userEvent.keyboard("{Escape}");
   await expect.element(input).toHaveValue("open folder");
 });
+
+it("backs out of the folder picker and closes Add Project without revealing a global launcher", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const folder = page.getByText("Open folder", { exact: true });
+  await folder.click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(folder).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+  expect(scopes.addProject).not.toHaveBeenCalled();
+});

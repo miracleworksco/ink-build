@@ -28,6 +28,21 @@ it("keeps playing on a secondary press and commits keyboard scrubs", async () =>
   }
 });
 
+it("says that Play is starting while the scene has no motion yet", async () => {
+  const initial = useInkViewerStore.getState();
+  try {
+    initial.setMotionScene("test", [0, 8], 2);
+    await using view = await render(<InkMotionSection />);
+    await page.getByRole("button", { name: "Play" }).click();
+    useInkViewerStore.getState().setMotionWaits(true);
+    await expect.element(view.getByText("Starting…")).toBeVisible();
+    useInkViewerStore.getState().setMotionWaits(false);
+    await expect.element(view.getByText("2.00 / 8.00 s")).toBeVisible();
+  } finally {
+    useInkViewerStore.setState(initial);
+  }
+});
+
 it("keeps a usable keyboard timeline beside a long duration in a narrow inspector", async () => {
   const initial = useInkViewerStore.getState();
   try {

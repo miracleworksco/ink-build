@@ -5,8 +5,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../test/render";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import "../../index.css";
+import { InkMotionDock } from "../InkMotionDock";
 import { InkMotionSection } from "../InkMotionSection";
-import { InkModelDetailsSections } from "../InkModelCard";
 import { InkJointControlsPanel } from "./InkJointControlsPanel";
 import type { PartOverride, PartOverrideMap } from "../vendor/ink-viewport.js";
 import type { InkJointDescriptor, InkStageRefs } from "./types";
@@ -58,6 +58,7 @@ function loadScene(joints: readonly InkJointDescriptor[]): Disposable {
     [Symbol.dispose]: () => {
       const latest = useInkViewerStore.getState();
       latest.setControlsOpen(false);
+      useInkViewerStore.setState({ motionDockOpen: false });
       latest.setJointsForScene(null, []);
       latest.setMotionScene(null, null, 0);
       latest.setMotionPlaying(false);
@@ -71,6 +72,7 @@ function loadScene(joints: readonly InkJointDescriptor[]): Disposable {
 
 const STAGE_REFS = {
   viewportRef: { current: null },
+  motionFrameRef: { current: null },
   playbackReplyRef: { current: null },
   motionStopsRef: { current: null },
 } as unknown as InkStageRefs;
@@ -109,7 +111,8 @@ describe("InkJointControlsPanel", () => {
     await screen.getByRole("button", { name: "Controls" }).click();
     const drawer = page.getByRole("region", { name: "Joint controls" });
     await expect.element(drawer).toBeVisible();
-    await expect.element(page.getByText("2 joints")).toBeVisible();
+    await expect.element(drawer.getByRole("slider", { name: "Hood" })).toBeVisible();
+    await expect.element(drawer.getByRole("button", { name: "Run Flywheel" })).toBeVisible();
     expect(drawer.getByRole("heading").elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "Reset all" }).elements()).toHaveLength(0);
 
@@ -118,7 +121,7 @@ describe("InkJointControlsPanel", () => {
     await userEvent.keyboard("{End}");
     await expect.element(hood).toHaveAttribute("aria-valuetext", "60.0°");
     expect(useInkViewerStore.getState().motion.playing).toBe(false);
-    await expect.element(page.getByText("Preview pose")).toBeVisible();
+    await expect.element(page.getByText("Preview")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Run Flywheel" }).click();
@@ -134,6 +137,68 @@ describe("InkJointControlsPanel", () => {
     expect(state.jointSpins).toEqual({});
     await expect.element(hood).toHaveAttribute("aria-valuetext", "0.0°");
     await expect.element(page.getByRole("button", { name: "Run Flywheel" })).toBeVisible();
+  });
+
+  it("tells no value of a joint the routine is moving, and poses it from rest once touched", async () => {
+    const deploy = { ...HOOD, id: "deploy", label: "Deploy", defaultValue: 130, readsT: true };
+    using _scene = loadScene([
+      { ...deploy, limits: [-12, 130] },
+      { ...FLYWHEEL, readsT: true },
+      HOOD,
+    ]);
+    const store = useInkViewerStore.getState();
+    store.setSceneVisible(true);
+    store.setControlsOpen(true);
+    await using screen = await render(<InkMotionSection />);
+    const readouts = () =>
+      [...document.querySelectorAll("[data-ink-joint-readout]")].map((e) => e.textContent);
+    const atRest = readouts();
+    expect(atRest).toEqual(["130°", "0.0°", "3,000 RPM"]);
+
+    // Playing, and paused on the way: only the joint the routine leaves alone still tells its own.
+    await act(() => useInkViewerStore.getState().setMotionPlaying(true));
+    expect(readouts()).toEqual(["Routine", "0.0°", "Routine"]);
+    await act(() => {
+      useInkViewerStore.getState().setMotionTime(2.5);
+      useInkViewerStore.getState().setMotionPlaying(false);
+    });
+    expect(readouts()).toEqual(["Routine", "0.0°", "Routine"]);
+    const slider = screen.getByLabelText("Deploy", { exact: true });
+    await expect.element(slider).toHaveAttribute("aria-valuetext", "Moved by the routine");
+
+    await slider.fill("90");
+    const { motion, jointValues } = useInkViewerStore.getState();
+    expect(motion).toMatchObject({ playing: false, time: 0 });
+    expect(jointValues).toEqual({ deploy: 90 });
+    expect(readouts()).toEqual(["90°", "0.0°", "3,000 RPM"]);
+
+    // A moment asked for from elsewhere is the routine's again, not the pose on top of it.
+    await act(() => useInkViewerStore.getState().setMotionPlaying(false, 2.5));
+    expect(useInkViewerStore.getState().jointValues).toEqual({});
+    expect(readouts()).toEqual(["Routine", "0.0°", "Routine"]);
+
+    // So is one the engine names, or another tab: nothing set by hand stays on top of it.
+    await slider.fill("90");
+    await act(() => useInkViewerStore.getState().setMotionTime(2.5));
+    expect(useInkViewerStore.getState().jointValues).toEqual({});
+    expect(readouts()).toEqual(["Routine", "0.0°", "Routine"]);
+
+    // A key or a click takes it too where it leaves the value as it was.
+    const handle = slider.element() as HTMLInputElement;
+    handle.focus();
+    await userEvent.keyboard("{End}");
+    expect(useInkViewerStore.getState().motion.time).toBe(0);
+    expect(readouts()).toEqual(atRest);
+    await act(() => useInkViewerStore.getState().setMotionTime(2.5));
+    await act(() => handle.click());
+    expect(useInkViewerStore.getState().motion.time).toBe(0);
+    expect(readouts()).toEqual(atRest);
+    await act(() => useInkViewerStore.getState().setMotionTime(2.5));
+
+    // Its drive is the same: run by hand, it runs from rest.
+    await act(() => useInkViewerStore.getState().toggleJointSpin("flywheel"));
+    expect(useInkViewerStore.getState().motion.time).toBe(0);
+    expect(readouts()).toEqual(atRest);
   });
 
   it("keeps drives beside their subsystem sliders and fits a narrow Inspector while running", async () => {
@@ -157,7 +222,7 @@ describe("InkJointControlsPanel", () => {
     await expect.element(shooter.getByRole("slider", { name: label + " speed" })).toBeVisible();
     const floor = screen.getByRole("group", { name: "Roller Floor" });
     await expect.element(floor.getByRole("button", { name: "Run Hopper" })).toBeVisible();
-    for (const text of ["Controls", "Preview pose", label]) {
+    for (const text of ["Controls", "Preview", label]) {
       const element = screen.getByText(text, { exact: true }).element();
       expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
     }
@@ -282,7 +347,7 @@ describe("InkJointControlsPanel", () => {
       .not.toBeNull();
   });
 
-  it("keeps playback and a long joint list inside the Inspector, including joint-only models", async () => {
+  it("keeps playback and a long joint list inside the motion dock, including joint-only models", async () => {
     using _scene = loadScene(
       Array.from({ length: 32 }, (_, i) => ({ ...HOOD, id: String(i), label: "Arm " + i })),
     );
@@ -291,9 +356,10 @@ describe("InkJointControlsPanel", () => {
     store.setJointRotationLive(true);
     await using screen = await render(
       <div style={{ width: "17.5rem" }}>
-        <InkModelDetailsSections modelName={null} mass={null} checks={[]} showMotionControls />
+        <InkMotionDock />
       </div>,
     );
+    await screen.getByRole("button", { name: "Motion", exact: true }).click();
     const section = screen.getByRole("region", { name: "Motion", exact: true });
     await expect.element(section.getByRole("slider", { name: "Motion time" })).toBeVisible();
     const mode = section.getByRole("button", { name: /Playback mode/ });
@@ -341,14 +407,14 @@ describe("InkJointControlsPanel", () => {
     expect(previewBadge()).toBeNull();
 
     useInkViewerStore.getState().setJointValue("hood", 30);
-    const disclosure = page.getByRole("button", { name: /^Controls · preview pose/ });
+    const disclosure = page.getByRole("button", { name: "Controls · unchecked preview" });
     await expect.element(disclosure).toHaveAttribute("data-ink-controls-toggle", "active");
     await expect.poll(previewBadge).not.toBeNull();
 
     await disclosure.click();
-    await expect.element(page.getByText("Preview pose")).toBeVisible();
+    await expect.element(page.getByText("Preview")).toBeVisible();
     await page.getByRole("button", { name: "Reset all" }).click();
-    await expect.element(page.getByText("1 joint")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Controls", exact: true })).toBeVisible();
     expect(previewBadge()).toBeNull();
 
     const hood = page.getByRole("slider", { name: "Hood" });
@@ -356,7 +422,7 @@ describe("InkJointControlsPanel", () => {
     await userEvent.keyboard("{End}");
     await expect.poll(previewBadge).not.toBeNull();
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect.element(page.getByText("1 joint")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Controls", exact: true })).toBeVisible();
     expect(previewBadge()).toBeNull();
   });
 });
@@ -621,6 +687,26 @@ describe("joint poses in a transform-capable viewport", () => {
 });
 
 describe("stage keys with joint controls", () => {
+  it("opens Motion with Space without playing or losing the manual pose", async () => {
+    using _scene = loadScene([HOOD]);
+    await using screen = await render(
+      <div data-ink-stage-bounds="">
+        <StageKeys />
+        <InkMotionDock />
+      </div>,
+    );
+    useInkViewerStore.getState().setJointValue("hood", 30);
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      "[data-ink-motion-dock] > button",
+    )!;
+    toggle.focus();
+    await userEvent.keyboard(" ");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const state = useInkViewerStore.getState();
+    expect(state.motion.playing).toBe(false);
+    expect(state.jointValues.hood).toBe(30);
+  });
+
   it.each(["stage", "popover"] as const)(
     "stops drives on Space in the %s before playing the routine",
     async (location) => {
@@ -766,7 +852,7 @@ describe("stage keys with joint controls", () => {
     expect(useInkViewerStore.getState().controlsOpen).toBe(true);
     expect(useInkViewerStore.getState().open).toBe(true);
 
-    // A running drive renames the disclosure "Controls · preview pose…".
+    // A running drive renames the disclosure "Controls · unchecked preview".
     const controls = screen.getByRole("button", { name: /^Controls/ });
     await screen.getByRole("button", { name: "Run Flywheel" }).click();
     await userEvent.keyboard("{Escape}");

@@ -56,6 +56,7 @@ import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
+import { chatImagePreview, chatGridPreview } from "../../ink/chatImagePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
@@ -142,7 +143,7 @@ function LoneMessageImage({
       ref={measure}
       name={name}
       mimeType={mimeType}
-      src={src}
+      src={chatImagePreview(src, "single")}
       alt={name}
       decoding="async"
       loading="lazy"
@@ -600,12 +601,7 @@ export function FoldedMessageHeader(props: {
       className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
-        className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
-        )}
-      >
+      <span className={cn("shrink-0", props.fitLabel !== true && "max-w-1/2 truncate")}>
         {props.label}
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
@@ -1018,7 +1014,11 @@ function UserTimelineRow({
                   <AttachmentImage
                     name={image.name}
                     mimeType={image.mimeType}
-                    src={image.previewUrl}
+                    src={chatGridPreview(
+                      image.previewUrl,
+                      collage ? regularImages.length : 0,
+                      index,
+                    )}
                     alt={image.name}
                     decoding="async"
                     loading="lazy"

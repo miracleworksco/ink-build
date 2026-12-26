@@ -13515,44 +13515,6 @@
       }
     ]
   ],
-  "f5e82c05eb031bff": [
-    [
-      "provider"
-    ],
-    " ainda precisa de uma atualização"
-  ],
-  "b3ed76a98fa8e927": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " provedor ainda precisa de atualização"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " provedores ainda precisam de atualização"
-        ]
-      }
-    ]
-  ],
-  "c7dc53543ebb1c74": [
-    [
-      "providers"
-    ],
-    " ainda parece desatualizado. Veja os detalhes nas configurações de provedores."
-  ],
-  "91bfb9996047cceb": [
-    [
-      "providers"
-    ],
-    " ainda parecem desatualizados. Veja os detalhes nas configurações de provedores."
-  ],
   "ba9fd08b4b063516": [
     "Falha ao atualizar ",
     [
@@ -16306,8 +16268,6 @@
   "857a6077cf0a45f9": "A pasta e os bots são mantidos.",
   "2ea0cdf3d9cbd8e4": "Chicote da câmera Kestrel",
   "4cbd6bad2ef143a0": "Seis controles deslizantes dobram três cabos de comprimento padrão",
-  "6d06a11e7e86fcea": "Robô FRC Limestone",
-  "57e05841fac5e401": "Abre o intake, arremessa e escala",
   "f81ab54aa199d8d9": "Gimbal pan-tilt",
   "87e88d75799d44f0": "Uma câmera de profundidade em dois eixos de acionamento direto",
   "c4291a7821832106": "Braço de inspeção basculante",
@@ -16806,6 +16766,7 @@
   "bbe74fb72b580e54": "Não foi possível adicionar a pasta",
   "3d8f1885a3a44cc6": "Só é possível referenciar pastas em um servidor rodando neste computador",
   "06b27eebdd3f33be": "Não foi possível abrir o seletor de pastas",
+  "ab7ae4e8ec12d294": "Não é possível colar tokens de login do Claude aqui. Execute claude auth login em um terminal.",
   "107939c6a1f8b95e": "Esta resposta exige uma seleção. Confira as chaves coladas no rascunho depois de responder.",
   "ceb38970ff933095": "Não foi possível proteger todas as chaves. Tente novamente.",
   "e09777ac514010b6": "Carregando o contexto da thread…",
@@ -18215,6 +18176,7 @@
   ],
   "9d058a18b3bf4322": "Alternar gaveta do terminal",
   "69605e01d600b453": "A gaveta do terminal não está disponível",
+  "496954352b8c38d9": "Abrir o painel de peças",
   "c8931991393ed6ef": [
     "Alternar painel direito (",
     [
@@ -19525,7 +19487,6 @@
   "72f23df92af9c44f": "Unhide bot",
   "0b61ae4eafdd98f7": "Escolha um visual ou digite",
   "a9d8005796f165f9": "Hidden bots",
-  "59a4d876d64b05f4": "Failed to rename bot",
   "1bf751b0e3c5eca1": [
     [
       "bot"
@@ -19624,6 +19585,15 @@
   "98221e86b713e652": "Verificando…",
   "19f5400af7eb10ec": "Parcial",
   "5267754fe354b9af": "Ask bot",
+  "3befbad64b6e6abb": "Nenhum resultado em dois minutos. Execute ink check neste arquivo para concluir.",
+  "1e3847340fa726e7": [
+    "O Ink retornou ",
+    [
+      "count"
+    ],
+    " resultados. Execute ink check neste arquivo para concluir."
+  ],
+  "f343f532646390e8": "Pedir ao bot para verificar",
   "11d1bcee559817f3": "A verificação falhou",
   "e8f151154157e35f": "Aviso do modelo",
   "031093b0c9ad2b17": [
@@ -21325,6 +21295,13 @@
       "name"
     ]
   ],
+  "7bf0359b831f65f9": [
+    "O Ink não consegue transformar ",
+    [
+      "name"
+    ],
+    " sozinho em um modelo editável. Peça ao bot para trabalhar a partir dele."
+  ],
   "c85769280573010d": [
     "Iniciar ",
     [
@@ -21557,6 +21534,7 @@
   "cdc5f3a8c021def0": "Verificação de movimento inconclusiva",
   "1337b57ad684493c": "Colisão em movimento",
   "d873e19e30ebcf93": "Sem colisões em todo o trajeto",
+  "a375dcd0b23c850d": "Pré-visualização",
   "4c34950054e6bfaf": "Escala de cinza",
   "4616108b82f69568": "Vermelho / verde (protanopia)",
   "1d1ad81fc523bcc6": "Verde / vermelho (deuteranopia)",
@@ -21574,6 +21552,7 @@
   "52cc637aba4cf9bd": "Avisos",
   "3d08eca2d7d43f67": "Incompleto",
   "f99eb69afbf42648": "Não executado",
+  "72d159e00916b028": "Não é uma prova completa",
   "90ccec40604a0e75": "Aprovado",
   "d58ec8d40403e916": "Não se aplica",
   "35b1105fc77744c5": "Interrompidas antes do fim",
@@ -21600,6 +21579,16 @@
   "9f45fd02231b4bd1": "Verifique todos os requisitos do arquivo aberto com um limite de tempo maior.",
   "bb6eafba2395d0cb": "Executando requisitos…",
   "f53b20e0e6001389": "Os requisitos não terminaram",
+  "67743f62ea8afe03": "O tempo acabou.",
+  "63180702bd1a88af": "A verificação automática foi interrompida.",
+  "aa8ad5687e7cb565": "1 requisito pendente.",
+  "7ec5a26f8cbbacd4": [
+    [
+      "count"
+    ],
+    " requisitos pendentes."
+  ],
+  "770852b4fd9187bb": "Verificar tudo neste arquivo",
   "7ae14576d906cf23": "Verificação de requisitos incompleta",
   "8d67c6c6f2d6afcd": "Requisitos não executados",
   "ffc8dfb7eba474c9": "Executar",
@@ -21902,7 +21891,8 @@
     ]
   ],
   "34c95cee5ceb5dd1": "Reconstruindo…",
-  "f12b7d5eeda3ad33": "Refining detail…",
+  "20e3238745564d74": "Assentando os fios…",
+  "5208c4bb8b1f0656": "Carregando o modelo completo…",
   "1184794ca9e3c285": [
     [
       "done"
@@ -22064,30 +22054,8 @@
   ],
   "e3af66b424fa1653": "Shop prep",
   "810fa2da10eb498c": "Maker",
-  "3db9c9fdfdc6b727": "Quantity",
   "53ec2088013f6e6c": "Price",
-  "62bcce297960bf30": "Condições de preço",
   "5d70d8f4b4a9f151": "Notes",
-  "9322c34558254a86": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " in model"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " in model"
-        ]
-      }
-    ]
-  ],
   "1ed55b2155bb9770": "Make",
   "5a6573011e8b9f41": "Buy",
   "9563ef9b241fea2f": [
@@ -22096,7 +22064,6 @@
       "partNumber"
     ]
   ],
-  "35c3172513ded75b": "Specs / Datasheet",
   "e2999ac23686e4ca": "CAD do fornecedor",
   "389b2d00b4e1b435": "Tabela do fabricante",
   "da8bd88d16c6e986": "Biblioteca de mídia",
@@ -22143,17 +22110,12 @@
   "ced2e7500031b5ef": "Out of stock",
   "ddf8e572d9dd3edc": "SKU ausente",
   "54819e016941b19d": "Not in cart",
+  "8acd76ae6ab463b9": "Voltar à montagem",
   "e03456dd83ffb56f": "Precisa de correção",
   "c208fde5e4604579": [
     "Details for ",
     [
       "name"
-    ]
-  ],
-  "034c59dc4fe9713d": [
-    "Qty ",
-    [
-      "quantity"
     ]
   ],
   "84dd2c7db7fba555": "Unsourced",
@@ -22165,7 +22127,25 @@
     ],
     " sem preço"
   ],
+  "2a6609aa66a599a3": [
+    [
+      "count"
+    ],
+    " peças sem SKU"
+  ],
   "22567afcd73f191f": "Estimativa de custo",
+  "c158ee9527f85de4": [
+    "Ver em ",
+    [
+      "vendor"
+    ]
+  ],
+  "9e9a2b10473bce32": "Ver produto",
+  "916f02408bb0d429": "Especificações",
+  "ef25c4c1dbd59338": "Outros fornecedores",
+  "6403b5a69ae9f395": "Peça modelada neste projeto. Nenhum fornecedor encontrado até agora.",
+  "bddfa905c87cbdd3": "Nenhum fornecedor encontrado até agora.",
+  "cdc79f89cc7f2c36": "Detalhes técnicos",
   "ed9ba6026ec82503": [
     [
       "count"
@@ -22192,12 +22172,8 @@
     ],
     " already on hand"
   ],
-  "d1ce546995df687f": [
-    "pack of ",
-    [
-      "size"
-    ]
-  ],
+  "8efccaf2bff0ea75": "Impressão 3D",
+  "748135b390e462b9": "Usinagem CNC",
   "0e604ca6977c5bad": "Part",
   "3eebfb2afd54de32": "Vendor",
   "83c287cb5f3f6352": "Qty",
@@ -22364,6 +22340,7 @@
   "6a24596e79466025": "Abrir",
   "9e0ea764ca48884b": "Copy and open",
   "609f36c98b56c302": "Create project",
+  "a959d634705a5dc5": "Nova conversa",
   "e09fbba3e35c8115": [
     [
       "count",
@@ -22402,14 +22379,6 @@
   "a3f413b27c21941f": "Attach",
   "3d40f1207387d428": "Exit drawing",
   "e2a58a61903917c0": "Exit drawing (Esc)",
-  "bfebbc736a182964": "Anotar",
-  "7635806ecb9cecdf": [
-    "Anotar no visualizador 3D (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
   "44c17a142e4f5085": "Edit",
   "9ca3d332732faa8d": "Clear",
   "f41a0287a137cfc5": [
@@ -22592,31 +22561,10 @@
   "3e7ac644de5ef747": "Pesquisar arquivos",
   "fa7de5b27d4622aa": "Abrir em uma nova aba",
   "b17a32de8685a693": "Open Ink engine settings",
-  "1b26380f0da0341f": [
-    [
-      "count"
-    ],
-    " to order · ",
-    [
-      "cost"
-    ]
-  ],
-  "b7cd93936e7e48cb": [
-    [
-      "count"
-    ],
-    " to order"
-  ],
   "c2f944a332d48f9a": "All on hand",
-  "fb9b1e88ffa4ac8e": [
-    [
-      "count"
-    ],
-    " to make"
-  ],
   "1598a560cc211cb8": "Plugin Ink BOM necessário",
   "3aaf8b1b2537ad1a": "CLI do Ink ausente",
-  "6f6d30ae14e278cd": "Couldn't count parts",
+  "03027d58fe8e299a": "Bots",
   "22bce906cfb793b2": "New bot",
   "4b3d142967cbcbcb": "Specialist bots",
   "a069b8e067b76254": "Waiting for you",
@@ -22879,6 +22827,7 @@
     ]
   ],
   "26d7347b2c4ebb6d": "Planilha anterior",
+  "26d84ad8f00302ff": "An earlier picture. Rebuilding…",
   "824833fb91b7bd13": "Página anterior",
   "469b418f19575d8e": "Slide anterior",
   "7b5d16b083976c01": "Próxima planilha",
@@ -23530,6 +23479,13 @@
     [
       "frames"
     ]
+  ],
+  "bbc63a806685a687": [
+    "Detalhes mais finos que esta malha se perdem em ",
+    [
+      "parts"
+    ],
+    ". Verifique paredes finas e folgas pequenas antes de imprimir."
   ],
   "6fdfc503be488101": [
     "Falta ",
@@ -24876,7 +24832,7 @@
   "2e27dde274c005b2": "Nenhuma verificação informada",
   "82af0c6466ca6982": "O modelo passou nas verificações",
   "0571cc26c7aad938": "Verificações rápidas aprovadas",
-  "498208a6513cb1dc": "Apenas verificações rápidas do modelo, não um relatório completo do Verify",
+  "ad58d03bfba1e5dc": "Isto não resolve colisões, encaixe, resistência nem fabricação. Peça uma prova completa antes de construir.",
   "3f0916d8b927f5ff": [
     "Abrir verificações: ",
     [
@@ -27648,8 +27604,8 @@
     },
     "."
   ],
-  "aad73c74d8d1ef12": [
-    "Mostra a cota de cada conta do Codex, Claude e Grok agrupada pelo hub, ao lado dos provedores em",
+  "2b3ef1370e1b5bea": [
+    "Mostra a cota de cada conta do Codex e Grok agrupada pelo hub, ao lado dos provedores em",
     " ",
     {
       "i": 1,
@@ -30987,8 +30943,8 @@
   ],
   "480ba9b2b3f37e32": "Partial mass: some parts are not weighed yet",
   "400332c710cab6ac": "Checks",
-  "a729693d64a0bda4": "Os checks descrevem os valores do arquivo. Redefina os valores da prévia para verificá-los.",
-  "37e270689596f9e8": "Posição de prévia não verificada",
+  "0e907610e329bf22": "Redefina a pré-visualização para verificar o modelo salvo.",
+  "6191d284d1f283ff": "Verificação e simulação",
   "53d069fe088cbecd": "1 warning",
   "e7e7291e3f2f029d": [
     [
@@ -30996,6 +30952,7 @@
     ],
     " warnings"
   ],
+  "76b6a0aff5783506": "Tempo de verificação do modelo esgotado",
   "90ffe58983460e22": "As verificações do modelo não terminaram",
   "a9eb8c2e3368de4b": [
     [
@@ -31257,6 +31214,14 @@
   "cc8c5e3a366f708b": "Inverter",
   "cbc62c9c0102f237": "Redefinir corte",
   "b784607411696678": "Fechar vista em corte",
+  "be1232a7353dfdf0": "Apenas uma suposição: este fio não cabe",
+  "072a6a132931cac0": [
+    "Apenas uma suposição: ",
+    [
+      "part"
+    ],
+    " não cabe"
+  ],
   "067beea7d8f6e2c9": "Mostrar todos os ambientes",
   "eb576a5feda7b535": "Abrir",
   "e134599f9e75ef5e": "Matiz da cor de destaque",
@@ -32248,6 +32213,12 @@
     ]
   ],
   "33c887ca526da5fa": "Material",
+  "e4dd102ed0d25fae": [
+    "Impressão 3D · ",
+    [
+      "material"
+    ]
+  ],
   "7c4bc288cfb8e392": "Size",
   "a5478e97d70e08d9": "Filament",
   "d20206a9965021f5": "Print time",
@@ -32267,6 +32238,30 @@
   ],
   "fb8161b95b014827": "Process",
   "722953b2bd7d6f20": "Stock",
+  "5ea0c07ae0347cdf": [
+    [
+      "count"
+    ],
+    " para a montagem"
+  ],
+  "83d2d90d731f8c3b": [
+    [
+      "count"
+    ],
+    " no modelo"
+  ],
+  "53c524307bed6974": [
+    "Comprar ",
+    [
+      "pack"
+    ]
+  ],
+  "adcd89405a54e76b": [
+    "Estimativa do catálogo · ",
+    [
+      "date"
+    ]
+  ],
   "bcd84f2d35a06acf": "Material do fornecedor",
   "a82d980c156d077a": [
     [
@@ -33127,7 +33122,16 @@
   "bc1c0732cdf71880": "Abrir SVG",
   "32b02146685a0e6a": "DXF de referência",
   "1435332acb76f538": "Avisos de exportação",
+  "b06c68a05e31f624": "Notas da malha",
   "1968ffa7f4041c9f": "Anotações do desenho",
+  "a55ecce158cec649": [
+    "O STEP não consegue representar com exatidão uma forma de ",
+    [
+      "part"
+    ],
+    ". Exporte uma malha ou peça ao bot para simplificá-la."
+  ],
+  "49f5d7f1a1e71c7f": "O STEP não consegue representar esta forma com exatidão. Exporte uma malha ou peça ao bot para simplificá-la.",
   "3f6cd27c17336051": "Falha na exportação",
   "ab487a4f23ece47a": "Pedir ao bot para corrigir",
   "94d52f613ce3916b": "Para peças dobradas, use um STEP com as dobras. Para peças planas, use um DXF em escala 1:1 apenas com os contornos de corte.",
@@ -33167,6 +33171,13 @@
   ],
   "dc78c0a14d29618c": "Folder not found",
   "e8c09d78e74dfc4e": "No models yet",
+  "5ab17d4cb2ceb212": "1 arquivo STEP",
+  "60400bd7d83e43be": [
+    [
+      "count"
+    ],
+    " arquivos STEP"
+  ],
   "9eac86ba8c2d0827": "1 model",
   "b2fa95657153aa6a": [
     [
@@ -35191,6 +35202,13 @@
   "f370c46f73ef391a": "Cancelar inspeção das cores do app",
   "35a275b83e5d5e80": "Inspecionar cores do app",
   "0635b2d5968758f7": "Inspecionar",
+  "bd2be9136e118056": [
+    "Abrindo ",
+    [
+      "name"
+    ],
+    "…"
+  ],
   "862c497474e9f675": [
     [
       "count"
@@ -35995,9 +36013,12 @@
   "9bca8740a3f77439": "Oclusão de ambiente em tempo real e sombras em resolução máxima",
   "68988f2797beec94": "Quality",
   "1b2a12d47dc6cae3": "Qualidade do visualizador 3D",
+  "5a39691cf287ce15": "Projeção",
+  "b99aa81ed9d46700": "Pressione P no visualizador para mudar a projeção.",
+  "bc1f1612988da387": "Perspectiva",
+  "c1df0ed7ac8b57b2": "Ortográfica",
   "1d177d47329f4be6": "Trackpad: mover com dois dedos",
   "a9e014d32c0e01bc": "Dois dedos movem o modelo e o gesto de pinça dá zoom. Desativado, a rolagem dá zoom.",
-  "5332a32ffa97cc3b": "Não foi possível abrir o projeto inicial",
   "5c46bffea2df776d": "GPU selecionada",
   "41672160686ac197": "Descarregar modelo",
   "df473787d3255703": "Libera a memória do modelo no ambiente depois que ele fica ocioso.",
@@ -36541,6 +36562,7 @@
   "72710f5a2462e0da": "cores bordas interface",
   "b6ed2aab885b4c44": "transparente transparência sólido menus caixas de diálogo editor de mensagens",
   "0c60ba7d0a454e8c": "webgpu render modelo gpu auto desempenho padrão ink build nítido suave taxa de quadros sombras vidro oclusão ambiente 4k",
+  "0212fdcf7ec75a28": "Visualizador 3D câmera perspectiva ortográfica",
   "621bd3cfb98d4ac9": "vermelho verde azul laranja adições exclusões alterações contagens paleta daltonismo",
   "a85e5014889a9732": "largo largura total coluna layout mensagens editor de mensagens monitor",
   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
@@ -36993,7 +37015,6 @@
   "d65c42826207b5ea": ", pronto",
   "ed6d7d499e49f776": ", trabalhando",
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
-  "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
   "0d3c18666db35887": [
     "Ações do grupo ",
     [
@@ -38719,6 +38740,7 @@
       "size"
     ]
   ],
+  "130a85bcf0c52c12": "Confirme o número de peças por pacote antes de fazer o pedido.",
   "2cea4a5343e6f697": "Data do catálogo",
   "b3ad91498e3d2321": "Antes de pedir",
   "f5cc75176128470f": "Verifique roscas, escareados e outras operações secundárias.",
@@ -39363,6 +39385,12 @@
   "dfcb9eed3c9bad22": "Direito",
   "9f90483c234c66f5": "Bico",
   "b6ebae671bbd12ab": "Mesa",
+  "165fc262d2002868": "Não foi possível carregar as peças deste modelo.",
+  "c69f4f526721f685": "Aguardando as peças do modelo atual.",
+  "27d459712f5a49d6": "Peça indisponível",
+  "a80491a13442a6c1": "Modelo inteiro",
+  "badd6c8335f21a98": "O Ink Slicer requer PLA, PETG ou ABS para esta peça.",
+  "8e33f91a104fa7e0": "Não foi possível identificar um único corpo imprimível para esta peça no modelo.",
   "ac28db6401dfc56d": "Verificando tamanho…",
   "1ef8e4df4f201e56": "Cabe na mesa",
   "fd863cab5f9efbd1": "Não cabe",
@@ -39509,12 +39537,16 @@
   "f8b741002af9472a": "No new printers in that file. Check it’s a printer export.",
   "7cac8bdea8194d4f": "Couldn’t add the printer. Check its details, or whether it’s already added.",
   "d3a9e6ade3c69f77": "Importar do PancakeSlicer",
+  "b51f0779e619d329": "Abra o modelo para fatiar esta peça.",
+  "6c114c7babf67686": "Ink Slicer",
   "cde0eb08a9da18cf": "Pedido",
   "221c46b8dd4366fe": "Impresso",
   "8ce73e70881a157a": "Em mãos",
   "e92396ef06bfccfb": "Lista de montagem",
   "4a28dae458bbcc13": "Imprimir",
   "84a81dce91c872e9": "Lista indisponível",
+  "4abd39e7a41ecd29": "Voltar para esta peça",
+  "4eaa55443fcb8eea": "Imprimir um arquivo do projeto…",
   "ed33f4d14cd450f8": "Download failed. Try again.",
   "340fa267f4c96af2": "Verifique o arquivo do projeto e as configurações do fatiador.",
   "1824424a701e3a61": "Couldn’t load printers. Retrying…",
@@ -39533,6 +39565,7 @@
   "479dba7802ffae95": "Enviar para a fila",
   "33ce108043b150dd": "Usar ajustes da impressora",
   "aae8cb2668d0cb74": "Imprimir",
+  "08d2cae8dc87b255": "Fila de impressão",
   "6856c4b238c0f46b": "Fechar painel de impressão",
   "4b8abcb94df80e9e": "O Klipper ainda está pausado desde uma impressão anterior. Execute CLEAR_PAUSE no Mainsail ou no Fluidd.",
   "dd57c13dae423d67": "Chave de API recusada",
@@ -39820,98 +39853,28 @@
   "2cc75f8aa823326c": "Baixar G-code",
   "6554aa17e9978fb3": "Impressoras e fila",
   "6bd07987f24eee95": "Buscar",
-  "457399e706d4d0da": "Mudar para perspectiva",
-  "0e74f413e1da4ee4": "Mudar para projeção ortográfica",
   "30fd8ef17cdb7e8c": "Imagem do visualizador copiada",
   "38c6143242b23c52": "Não foi possível salvar a imagem do visualizador",
   "4590cb804cd203e5": "Não foi possível copiar a imagem. Tente Salvar PNG.",
-  "c571cbf6759823e3": [
-    [
-      "label"
-    ],
-    " (P)"
-  ],
-  "64e9726f7b3c129f": "Orto",
-  "5bd7f2766e47b982": "Persp",
   "061b56343e043868": "Opções de captura",
   "5a5c0662cd6f453e": "Salvar PNG…",
   "026637adddc58146": "Enquadrar",
   "84603d094cb7a172": "Abrir em Parts",
   "32b3821e19da749e": "Enquadrar tudo",
   "addc7f3b72bc48c6": "Redefinir vista",
-  "8852bcbfcb8c2cf7": "Controles · pose de pré-visualização, não verificada em relação ao movimento escrito",
   "460ba0c7b1f41c76": "Controls",
-  "38cb0fda41cbfc95": "Os controles deslizantes pré-visualizam a geometria ao vivo. Esta pose não é verificada em relação ao movimento escrito nem aos seus requisitos.",
+  "148db98eaa5c1827": "As alterações aparecem apenas na pré-visualização. As verificações se aplicam ao modelo salvo.",
   "cd4cae4e0e831da2": "Move the model's joints by hand",
   "99d34af497ff2726": "Experimente as dimensões do modelo com outros valores",
   "a384d9991e5e2b1c": "Pose de pré-visualização",
   "ec2e2957158189d9": "Valores de pré-visualização",
-  "399c036b467962a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " joint"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " joints"
-        ]
-      }
-    ]
-  ],
-  "b975bc0a91810483": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " dimensão"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " dimensões"
-        ]
-      }
-    ]
-  ],
+  "09427f5fe797b387": "Controles · Pré-visualização não verificada",
   "35de383f3250c4a2": "Joint controls",
   "1b10ace45b8a1eb8": "Prévia de rotação indisponível",
   "eead6498552ea7cb": "Dimensões",
-  "977104c7aba17649": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Pré-visualizando ",
-          [
-            "count"
-          ],
-          " valor alterado, ainda não verificado"
-        ],
-        "other": [
-          "Pré-visualizando ",
-          [
-            "count"
-          ],
-          " valores alterados, ainda não verificados"
-        ]
-      }
-    ]
-  ],
   "da8adf725f0788ed": "Não foi possível acessar o mecanismo do modelo. Os controles deslizantes mostram os valores dele.",
+  "13f930975ee929bd": "Rotina",
+  "7f7a11af3aa6aa30": "Movido pela rotina",
   "6e3b297a692f3658": "Joints",
   "feb5987e3b4d33e9": "Drives",
   "572643d588a26fbf": [
@@ -39939,6 +39902,12 @@
     " speed"
   ],
   "1cfe32d757d5da2a": "Reset (or double-click)",
+  "5286703759bf0e56": [
+    "Mostrar ",
+    [
+      "part"
+    ]
+  ],
   "6a6c69f620b10d51": "Ativo no visualizador",
   "df7bf6058e996efb": [
     "Mostrar controles: ",
@@ -39969,6 +39938,7 @@
   ],
   "7f3e5dff6c93e8de": "Show chat",
   "d934a28b302f29b6": "Mostrar o visualizador 3D",
+  "7530bec2c4cc13fe": "Visualizador",
   "ee76f6019c76d9d7": [
     "Mostrar chat (",
     [
@@ -39986,20 +39956,14 @@
   "63e278724be339b0": "Corrija os problemas detectados, gere o modelo novamente e repita a verificação.",
   "78c4ba233b1b5997": "Exibindo a última versão válida",
   "de533f3b7a625f7b": "Modelo indisponível",
+  "b163d9d1b6f85b43": "Contato com o motor perdido, tentando novamente",
+  "00be4a52595f7e44": "Esta imagem pode estar desatualizada.",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "2a5e6141d57e5d7d": "Dismiss status",
   "0a7d82f39ced7b34": "Reinstalar o Ink Build",
   "b5fb6288ac95bf8e": "Obter o Ink Build",
-  "a309d533bcc3f0ae": "Measure",
   "9780700be108a3f6": [
     "Parar de medir (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "a38f63a0698d7698": [
-    "Medir (",
     [
       "shortcut"
     ],
@@ -40034,6 +39998,41 @@
     " não está no visualizador"
   ],
   "b0e43d470e136748": "Está na lista de peças, mas este modelo não tem forma para ela.",
+  "7b894886655a6eba": [
+    [
+      "part"
+    ],
+    " não foi desenhada por completo"
+  ],
+  "2cb3cd26901a475d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "part"
+          ],
+          " e mais ",
+          [
+            "count"
+          ],
+          " peça não foram desenhadas por completo"
+        ],
+        "other": [
+          [
+            "part"
+          ],
+          " e mais ",
+          [
+            "count"
+          ],
+          " peças não foram desenhadas por completo"
+        ]
+      }
+    ]
+  ],
+  "08c4de4382629a52": "A imagem tem uma falha nesta vista. O modelo em si não muda.",
   "c2dd490745246cc3": "A vista explodida está desativada",
   "18ee679e7877ae50": "As peças ocultas estão visíveis",
   "8ff49bf9c45bbb4f": "Isolate está desativado",
@@ -41204,7 +41203,7 @@
   "4e0067ad7ef4c4c8": "Nothing to order",
   "c68cec0232ee1b47": "Layout",
   "90962c1727f274b8": "By vendor",
-  "3e26c7c9bd662394": "Spreadsheet",
+  "7f5e20e437c2c345": "Lista de peças",
   "c7b5dc22703fba55": "Filter parts",
   "cc61c0e08d01bcfe": "All",
   "5bab6305ab29feb9": [
@@ -41223,6 +41222,12 @@
   ],
   "a0ac2eebbe07656a": "Pedidos indisponíveis",
   "a6fcfbb61335f6bf": "Não foi possível carregar o pedido",
+  "67baddbace513876": [
+    "Não corte ",
+    [
+      "wire"
+    ]
+  ],
   "95f7539460ac740f": "Aviso de estoque",
   "34a1dd54a2a13e79": "Totais e ações incluem todas as peças",
   "e33e4b06e8c1ec71": "Pedido inteiro",
@@ -41599,8 +41604,6 @@
   "d474542c17ada902": "Adicionar substituição",
   "d0e177b4d1695b6d": "Inclua pelo menos uma letra (A–Z) ou um número.",
   "a11739d39297b6f8": "Ir para a configuração de agentes",
-  "54029d9185363902": "Abrindo um projeto inicial…",
-  "77060198389218c7": "Dar uma olhada primeiro",
   "d84e402a7b7d8209": "Link de compartilhamento copiado",
   "52b51907a193d565": "Não foi possível copiar o link. Permita o acesso à área de transferência e tente novamente.",
   "919d86abe3011b15": "Link de compartilhamento removido",
@@ -41619,6 +41622,13 @@
   "db7cdbfb5e112ae5": "Criando link de compartilhamento…",
   "c1ccc1af2163aa75": "Criar link de compartilhamento",
   "4ccfe91c57ca0489": "Ink Cloud retornou um link de compartilhamento inválido.",
+  "50730e6bfe338fd6": [
+    "Desenhado por estimativa, entre peças movidas à mão: ",
+    [
+      "wires"
+    ],
+    "."
+  ],
   "75b1e7b6fc043595": [
     [
       "organization"

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { makeStageRefs } from "./stageTestHelpers";
-import type { LoadedViewportScene } from "../inkProjectsHome.logic";
 import type { SlicePlane, ViewportHandle } from "../vendor/ink-viewport.js";
 import type { InkEngineStateSummary, InkSseEventPayload, InkStageRefs } from "./types";
 import { useInkViewerStore } from "./viewerStore";
@@ -24,6 +23,7 @@ function makeViewport(
     get bundleRevision() {
       return rev;
     },
+    receive,
     load: vi.fn(async (_buf: ArrayBuffer, opts?: { revision?: number }) => {
       if (typeof opts?.revision === "number") rev = opts.revision;
     }),
@@ -63,9 +63,19 @@ function bundleResponse(revision: number) {
   return new Response("INKB", { headers: { "x-ink-bundle-revision": String(revision) } });
 }
 
+/** `response`, `read` called once all of it is. */
+function whenRead(response: Response, read: () => void) {
+  const flush = () => queueMicrotask(read);
+  const body = response.body?.pipeThrough(new TransformStream({ flush })) ?? null;
+  return new Response(body, response);
+}
+
+/** `ViewportHandle.receive`, all it is sent whole. */
+const receive = (body: ReadableStream<Uint8Array>) => new Response(body).arrayBuffer();
+
 function testLoader(
   refs: InkStageRefs,
-  setLoadedScene: (scene: LoadedViewportScene) => void = vi.fn(),
+  setLoadedScene: Parameters<typeof createBundleLoader>[0]["setLoadedScene"] = vi.fn(),
   setLoadingBundle: (loading: boolean) => void = vi.fn(),
 ) {
   return createBundleLoader({
@@ -77,6 +87,8 @@ function testLoader(
     bumpSceneRevision: vi.fn(),
     onLoadFailed: vi.fn(),
     onSceneShown: vi.fn(),
+    onNewModel: vi.fn(),
+    cameraMoved: () => false,
   });
 }
 
@@ -132,13 +144,7 @@ function isolatedScene(viewport = makeViewport(), target = () => bundleResponse(
     }
     const alternate = String(url).endsWith("/snapshot-bundle/a1");
     const response = alternate ? target() : bundleResponse(2);
-    const read = response.arrayBuffer.bind(response);
-    response.arrayBuffer = async () => {
-      const bytes = await read();
-      queueMicrotask(() => (alternate ? targetDownloaded : editDownloaded).resolve());
-      return bytes;
-    };
-    return response;
+    return whenRead(response, (alternate ? targetDownloaded : editDownloaded).resolve);
   });
   const capture = (options: Pick<InkSseEventPayload, "slice" | "only" | "hide"> = {}) => {
     respond({
@@ -376,15 +382,7 @@ describe("viewportBundles and viewportSnapshot", () => {
     let revision = 0;
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       const response = bundleResponse(++revision);
-      if (revision === 3) {
-        const read = response.arrayBuffer.bind(response);
-        response.arrayBuffer = async () => {
-          const bytes = await read();
-          queueMicrotask(() => downloaded.resolve());
-          return bytes;
-        };
-      }
-      return response;
+      return revision === 3 ? whenRead(response, downloaded.resolve) : response;
     });
     await loader.loadEngineScene(scene(1));
     const small = loader.loadEngineScene(scene(2, "small.ink"));
@@ -408,6 +406,68 @@ describe("viewportBundles and viewportSnapshot", () => {
     expect(String(fetch.mock.calls[3]?.[0])).toContain("?base=3");
   });
 
+  it.each([
+    ["an addition", "base=1&keep_motion=1"],
+    ["the whole scene", "whole"],
+  ])("draws %s coming in, then in one all that came after it", async (_, next) => {
+    const asked: string[] = [];
+    const arrives = Promise.withResolvers<void>();
+    const asks = Promise.withResolvers<void>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      asked.push(String(url).split("?")[1] ?? "whole");
+      if (asked.length === 2) {
+        asks.resolve();
+        await arrives.promise;
+        init?.signal?.throwIfAborted();
+      }
+      return bundleResponse([1, 2, 4][asked.length - 1]!);
+    });
+    const viewport = makeViewport();
+    const loader = testLoader(makeStageRefs(viewport));
+    await loader.loadEngineScene(scene(1));
+    if (next === "whole") loader.distrustDelta();
+    const second = loader.loadEngineScene(scene(2));
+    await asks.promise;
+    const later = [loader.loadEngineScene(scene(3)), loader.loadEngineScene(scene(4))];
+    arrives.resolve();
+    await Promise.all([second, ...later]);
+    const drawn = vi.mocked(viewport.load).mock.calls.map(([, options]) => options?.revision);
+    expect(drawn).toEqual([1, 2, 4]);
+    expect(asked).toEqual(["whole", next, "base=2&keep_motion=1"]);
+  });
+
+  it("asks again for a scene of which nothing comes, then draws what was made meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const asked: string[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        asked.push(String(url).split("?")[1] ?? "whole");
+        if (asked.length === 2) {
+          const dead = Promise.withResolvers<Response>();
+          init!.signal!.addEventListener("abort", () => dead.reject(init!.signal!.reason));
+          return dead.promise;
+        }
+        return bundleResponse([1, 0, 2, 3][asked.length - 1]!);
+      });
+      const viewport = makeViewport();
+      const loader = testLoader(makeStageRefs(viewport));
+      await loader.loadEngineScene(scene(1));
+      const loads = [loader.loadEngineScene(scene(2)), loader.loadEngineScene(scene(3))];
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(asked).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all(loads);
+      expect(asked.slice(1)).toEqual(
+        ["base=1", "base=1", "base=2"].map((b) => `${b}&keep_motion=1`),
+      );
+      const drawn = vi.mocked(viewport.load).mock.calls.map(([, options]) => options?.revision);
+      expect(drawn).toEqual([1, 2, 3]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not give an ahead-of-stream bundle the requested file's framing or identity", async () => {
     const viewport = makeViewport();
     const shown = vi.fn();
@@ -428,6 +488,8 @@ describe("viewportBundles and viewportSnapshot", () => {
       bundleKey: "inst-1:3",
       file: TEST_PROJECT + "/small.ink",
       project: TEST_PROJECT,
+      partial: false,
+      bare: false,
     });
     expect(vi.mocked(viewport.load).mock.calls[1]?.[1]).toEqual({
       revision: 3,
@@ -677,6 +739,7 @@ describe("viewportBundles and viewportSnapshot", () => {
       get bundleRevision() {
         return rev;
       },
+      receive,
       load: vi.fn(async (_buf: ArrayBuffer, opts?: { revision?: number }) => {
         if (typeof opts?.revision === "number") rev = opts.revision;
       }),
@@ -741,6 +804,8 @@ describe("viewportBundles and viewportSnapshot", () => {
         callOrder.push("bumpSceneRevision");
       },
       onSceneShown: vi.fn(),
+      onNewModel: vi.fn(),
+      cameraMoved: () => false,
       onLoadFailed: vi.fn(),
     });
 

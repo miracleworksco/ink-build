@@ -26,16 +26,63 @@ export function formatMoney(
   }
 }
 
-/** Minimum purchase cost, in the currency attached to the line. */
-export function lineOrderCost(item: BuyItem): number | null {
-  if (!item.price?.currency) return null;
-  const cost = item.order_cost ?? item.extended_cost;
-  return typeof cost === "number" && Number.isFinite(cost) ? cost : null;
+/** Match Ink BOM's effective pack size, including catalog-only package sizes. */
+export function packOf(item: Pick<BuyItem, "pack_qty" | "price">): number | null {
+  const qty = item.pack_qty;
+  if (qty && qty > 1) return qty;
+  const catalog = item.price?.pack_qty;
+  return catalog && catalog > 1 ? catalog : null;
 }
 
-/** The engine reprices partial stock at the remaining quantity's tier and pack minimum. */
-export function toOrder(item: BuyItem) {
-  return item.on_bench ? item.on_bench.remaining : item;
+/** A pack price needs a known, undisputed number of pieces per pack before copying. */
+export function packSizeProblem(item: BuyItem): "conflict" | "cuts" | "unknown" | null {
+  const price = item.price;
+  if (item.pack_qty != null && price?.pack_qty != null && item.pack_qty !== price.pack_qty)
+    return "conflict";
+  if (item.cuts_mm?.length && packOf(item) !== null) return "cuts";
+  return price?.basis === "pack" && !(item.pack_qty ?? price.pack_qty) ? "unknown" : null;
+}
+
+/** Extra packs can be a vendor minimum. Preserve them, but never copy fewer than the pieces need. */
+export function packsToOrder(item: BuyItem): number | undefined {
+  const size = packOf(item);
+  if (size === null) return item.packs_to_order ?? undefined;
+  const pieces = Math.max(item.quantity, item.min_order_qty ?? 1);
+  return Math.max(item.packs_to_order ?? 1, Math.ceil(pieces / size));
+}
+
+/** A pack price and the actual number of packs take precedence over a saved line total. */
+export function lineOrderCost(item: BuyItem): number | null {
+  const price = item.price;
+  // A held line is no part of what an order comes to, before the buying plan arrives as after.
+  if (!price?.currency || packSizeProblem(item) || item.purchase_hold) return null;
+  const packs = packsToOrder(item);
+  if (packs !== undefined) {
+    if (price.basis === "pack" && price.pack_price != null && packOf(item) !== null) {
+      const cost = roundMoney(price.pack_price * packs);
+      return price.pack_price >= 0 && Number.isFinite(cost) ? cost : null;
+    }
+    if (packs !== item.packs_to_order || item.order_cost == null) return null;
+  }
+  const cost = item.order_cost ?? item.extended_cost;
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
+}
+
+/** The engine reprices partial stock at the remaining quantity's tier and pack minimum. A hold or
+ * pack dispute on the whole line still applies to what is left of it. */
+export function toOrder(item: BuyItem): BuyItem | undefined {
+  if (!item.on_bench) return item;
+  const left = item.on_bench.remaining;
+  const { purchase_hold, pack_qty, price, cuts_mm } = item;
+  if (!left) return left;
+  const holds = [...new Set([purchase_hold, left.purchase_hold].filter(Boolean))];
+  const disputed = packSizeProblem(item) !== null && packSizeProblem(left) === null;
+  if (!holds.length && !disputed) return left;
+  return {
+    ...left,
+    ...(holds.length > 0 && { purchase_hold: holds.join("; ") }),
+    ...(disputed && { pack_qty, price, cuts_mm }),
+  } as BuyItem;
 }
 
 /** Bench amounts are net. Never fall back to a gross cost for a stocked order. */
@@ -49,30 +96,43 @@ export function summarizeBom(report: BomReport) {
   const amount = bench
     ? (bench.need_to_order_cost_usd ?? bench.known_order_subtotal_usd)
     : summary?.known_cots_order_cost_usd;
-  const missingAmount = amount === undefined && bench?.need_to_order_cost_usd !== null;
-  const legacy =
-    count == null || units == null || missing == null || missingAmount
-      ? report.buy_by_vendor.flatMap((group) => group.items.flatMap((item) => toOrder(item) ?? []))
-      : [];
-  const lines = count ?? legacy.length;
-  const qty = units ?? legacy.reduce((n, item) => n + item.quantity, 0);
+  const orders = report.buy_by_vendor.flatMap((group) =>
+    group.items.flatMap((item) => toOrder(item) ?? []),
+  );
+  const corrected = orders.some(
+    (item) =>
+      packSizeProblem(item) ||
+      item.purchase_hold ||
+      (packsToOrder(item) !== undefined &&
+        (packsToOrder(item) !== item.packs_to_order ||
+          lineOrderCost(item) !== (item.order_cost ?? item.extended_cost ?? null))),
+  );
+  const lines = count ?? orders.length;
+  const qty = units ?? orders.reduce((n, item) => n + item.quantity, 0);
+  // A saved total can still be for one pack when every individual row already says two.
+  const checkPacks =
+    corrected ||
+    (amount != null && orders.length === lines && orders.some((item) => packOf(item) !== null));
   const unpriced =
-    missing ??
-    legacy.filter((item) => item.price?.currency !== "USD" || lineOrderCost(item) === null).length;
+    (checkPacks ? undefined : missing) ??
+    orders.filter((item) => item.price?.currency !== "USD" || lineOrderCost(item) === null).length;
   const partial =
     unpriced > 0 ||
     (bench
       ? Boolean(bench.non_usd_lines)
       : Boolean(Object.keys(summary?.known_cots_non_usd ?? {}).length));
-  const cost =
-    missingAmount && lines > unpriced
-      ? roundMoney(
-          legacy.reduce(
+  const recalculate =
+    checkPacks || (amount === undefined && bench?.need_to_order_cost_usd !== null);
+  const cost = !recalculate
+    ? amount
+    : orders.length === unpriced
+      ? null
+      : roundMoney(
+          orders.reduce(
             (n, item) => n + (item.price?.currency === "USD" ? (lineOrderCost(item) ?? 0) : 0),
             0,
           ),
-        )
-      : amount;
+        );
   const made = report.pcb_fab;
   const toMake = {
     lines:
@@ -89,7 +149,11 @@ export function summarizeBom(report: BomReport) {
   const onBench = {
     lines: bench?.matched_lines ?? 0,
     qty: bench?.matched_qty ?? 0,
-    savedUsd: bench ? bench.saved_order_cost_usd : 0,
+    savedUsd: bench
+      ? corrected || (checkPacks && cost !== amount)
+        ? null
+        : bench.saved_order_cost_usd
+      : 0,
   };
   return {
     toOrder: {

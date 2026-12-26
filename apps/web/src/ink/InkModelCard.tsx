@@ -4,11 +4,9 @@ import {
   ChevronDownIcon,
   CircleDotIcon,
   MessageSquareIcon,
-  MoveIcon,
   PlayIcon,
   RotateCcwIcon,
   ScanSearchIcon,
-  SlidersHorizontalIcon,
   XCircleIcon,
 } from "lucide-react";
 import { part as gtPart, plural, useGT } from "gt-react";
@@ -25,10 +23,9 @@ import {
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "../components/chat/threadDetailsPanelStyles";
 import { formatGrams, type InkModelMass } from "./inkMass";
-import { InkMotionSection } from "./InkMotionSection";
+import { readablePartName } from "./inkPartLabels";
 import { InkMotionCheck } from "./InkMotionCheck";
 import { type InkMotionSpan, withinMotionSpan } from "./inkMotion.logic";
-import { InkBomSection } from "./InkBomSection";
 import { InkExportControl } from "./InkExportMenu";
 import { isSamePath } from "./inkProjectsHome.logic";
 import { InkModelOverlaysSection } from "./InkModelOverlaysSection";
@@ -79,47 +76,34 @@ export interface InkCatalogEntry {
   readonly path: string;
 }
 
-/** What the card last showed as the model's checks, and for which model. */
-interface SettledChecks {
-  readonly key: string;
-  readonly checks: readonly InkCheckSummary[];
-  readonly checksState: InkEvidenceState | undefined;
-  readonly checksMeta: InkChecksMeta | null;
-  readonly declaredRequirements: readonly InkDeclaredRequirement[] | undefined;
-}
-
-/**
- * The model's last settled checks, kept on screen (and marked `rechecking`) while an edit rebuilds
- * and re-checks the same model, so the card does not collapse and regrow on every save. Another
- * model, target, engine or project starts clean, and a failed build drops them.
- */
+/** Keep the last problems visible during an edit, but never carry a pass into a new build. */
 function useSteadyChecks(
-  live: Omit<SettledChecks, "key">,
+  checks: readonly InkCheckSummary[],
+  checksState: InkEvidenceState | undefined,
   modelKey: string | null,
   modelBuilding: boolean,
-): Omit<SettledChecks, "key"> & { readonly rechecking: boolean } {
+) {
   const key = `${useInkViewerStore(selectSteadyModelKey)}\0${modelKey ?? ""}`;
-  const [kept, setKept] = useState<SettledChecks | null>(null);
-  if (modelBuilding || live.checksState === "pending") {
-    // A problem this revision has already found is real; it shows over the last answer.
-    const found = problemChecks(live.checks).length > 0;
-    return kept?.key === key && !found
-      ? { ...kept, rechecking: true }
-      : { ...live, rechecking: false };
-  }
-  const settled = live.checksState === "ready" || live.checksState === "failed";
-  if (!settled) {
+  const [kept, setKept] = useState<{ key: string; checks: readonly InkCheckSummary[] } | null>(
+    null,
+  );
+  const settled = checksState === "ready" || checksState === "failed";
+  if (modelBuilding || checksState === "pending") {
+    // Show any new problem immediately, even before the rest of the checks finish.
+    if (kept?.key === key && problemChecks(checks).length === 0) {
+      const previous = problemChecks(kept.checks);
+      return {
+        checks: previous.length ? previous : checks,
+        checksState: "pending" as const,
+        rechecking: previous.length > 0,
+      };
+    }
+  } else if (!settled) {
     if (kept !== null) setKept(null);
-  } else if (
-    kept?.key !== key ||
-    kept.checks !== live.checks ||
-    kept.checksState !== live.checksState ||
-    kept.checksMeta !== live.checksMeta ||
-    kept.declaredRequirements !== live.declaredRequirements
-  ) {
-    setKept({ key, ...live });
+  } else if (kept?.key !== key || kept.checks !== checks) {
+    setKept({ key, checks });
   }
-  return { ...live, rechecking: false };
+  return { checks, checksState, rechecking: false };
 }
 
 /** Every problem, worst first: failures, then warnings, each in the engine's order. */
@@ -163,11 +147,8 @@ interface InkModelCardProps {
    * check run now describe the file's own values, so none is offered or shown for the preview.
    */
   readonly previewingValues?: boolean;
-  readonly showMotionControls?: boolean;
   readonly motionRange?: InkMotionSpan | null;
   readonly mass: InkModelMass | null;
-  /** Opens the Parts tab in the right panel; without it the card shows no Parts row. */
-  readonly onOpenParts?: () => void;
   /** Flies to the check's witness in 3D (running Ink Verify on demand), else to its part. */
   readonly onFocusCheck?: (check: InkCheckSummary) => void;
   /** Puts a prompt in the chat composer, ready to send. */
@@ -270,7 +251,7 @@ function InkModelPicker({
     if (modelName) {
       return (
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground/85">
-          {modelName}
+          {readablePartName(modelName)}
         </span>
       );
     }
@@ -293,7 +274,7 @@ function InkModelPicker({
         }
       >
         <span className={cn("min-w-0 wrap-anywhere", !displayLabel && "text-muted-foreground")}>
-          {displayLabel ?? gt`Choose a model`}
+          {displayLabel ? readablePartName(displayLabel) : gt`Choose a model`}
         </span>
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
@@ -304,7 +285,7 @@ function InkModelPicker({
           return (
             <MenuItem key={entry.path} onClick={() => onOpenModel(entry.path)}>
               <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                <MenuItemLabel>{entry.name}</MenuItemLabel>
+                <MenuItemLabel>{readablePartName(entry.name)}</MenuItemLabel>
                 {folder ? (
                   <SharedTooltipTrigger
                     label={folder.text}
@@ -335,10 +316,7 @@ function InkModelPicker({
   );
 }
 
-/**
- * The model card inside T3's native ThreadDetailsCard: the model, a one-row Parts summary that
- * opens the Parts tab, a calm Checks summary, and live simulation overlays.
- */
+/** On-demand model details, checks, overlays and export. */
 export function InkModelDetailsSections({
   modelName,
   activeModelPath = null,
@@ -347,17 +325,15 @@ export function InkModelDetailsSections({
   checks: liveChecks,
   checksState: liveChecksState,
   modelBuilding = false,
-  checksMeta: liveChecksMeta = null,
-  declaredRequirements: liveDeclaredRequirements,
+  checksMeta = null,
+  declaredRequirements,
   requirements = IDLE_REQUIREMENTS,
   onRunRequirements,
   onFocusRequirement,
   manualJointPoseActive = false,
   previewingValues = false,
-  showMotionControls = false,
   motionRange = null,
   mass,
-  onOpenParts,
   onFocusCheck,
   onAskBot,
   overlays = [],
@@ -371,19 +347,16 @@ export function InkModelDetailsSections({
   density = "full",
 }: InkModelCardProps) {
   const gt = useGT();
-  const { checks, checksState, checksMeta, declaredRequirements, rechecking } = useSteadyChecks(
-    {
-      checks: liveChecks,
-      checksState: liveChecksState,
-      checksMeta: liveChecksMeta,
-      declaredRequirements: liveDeclaredRequirements,
-    },
+  const showSavedChecks = !previewingValues && !manualJointPoseActive;
+  const { checks, checksState, rechecking } = useSteadyChecks(
+    liveChecks,
+    liveChecksState,
     activeModelPath ?? modelName,
     modelBuilding,
   );
   const massStale = useInkViewerStore((state) => state.displayMassStale);
   const unweighed = mass?.unweighed ?? 0;
-  const weight = formatGrams(mass?.grams);
+  const weight = previewingValues ? null : formatGrams(mass?.grams);
   const requirementsSummary =
     requirements.status === "ready" && requirements.report
       ? summarizeRequirements(requirements.report)
@@ -406,7 +379,9 @@ export function InkModelDetailsSections({
       (r) => !r.own || !attempted.has(`require:${r.name}`),
     ),
     requirementsTone: requirementsSummary?.tone ?? null,
-    unfinished: quickChecks.some((c) => c.id?.startsWith("require:") && c.status === "warn"),
+    unfinished:
+      Boolean(checksMeta?.unfinishedRequirements) ||
+      quickChecks.some((c) => c.id?.startsWith("require:") && c.status === "warn"),
   });
   const showQuickChecks =
     quickChecks.some((check) => check.status === "fail" || !isCheckDiagnostic(check)) ||
@@ -424,12 +399,13 @@ export function InkModelDetailsSections({
     density !== "essential";
   const showRequirements =
     requirements.status !== "idle" ||
-    (checksState !== "pending" &&
+    (!rechecking &&
+      checksState !== "pending" &&
       (scope.requirementsNotRun > 0 ||
         scope.requirementsIncomplete ||
         canRunOlderEngineRequirements));
   const showChecks =
-    showQuickChecks || showRequirements || motionRange !== null || previewingValues;
+    showQuickChecks || showRequirements || motionRange !== null || !showSavedChecks;
 
   return (
     <div>
@@ -462,20 +438,14 @@ export function InkModelDetailsSections({
             </span>
           ) : null}
         </div>
-        {modelName ? (
-          <div className="mt-1">
-            <InkExportControl />
-          </div>
-        ) : null}
       </ThreadDetailsSection>
-
-      {showMotionControls ? <InkMotionSection /> : null}
-
-      {onOpenParts ? <InkBomSection onOpen={onOpenParts} /> : null}
 
       {showChecks ? (
         <ThreadDetailsSection headingId="ink-model-checks-heading" title={gt`Checks`}>
-          {showQuickChecks ? (
+          {!showSavedChecks ? (
+            <p className="px-2.5 py-1 text-xs text-muted-foreground">{gt`Reset the preview to check the saved model.`}</p>
+          ) : null}
+          {showSavedChecks && showQuickChecks ? (
             <InkChecksSummary
               modelKey={activeModelPath ?? modelName}
               checks={quickChecks}
@@ -485,55 +455,60 @@ export function InkModelDetailsSections({
               rechecking={rechecking}
               scope={scope}
               busyOverlayKey={busyOverlayKey}
-              onFocusCheck={onFocusCheck}
-              onAskBot={onAskBot}
+              onFocusCheck={rechecking ? undefined : onFocusCheck}
+              onAskBot={rechecking ? undefined : onAskBot}
             />
           ) : null}
-          {showRequirements ? (
+          {showSavedChecks && showRequirements ? (
             <InkRequirementsSummary
+              unfinished={checksMeta?.unfinishedRequirements ?? 0}
               modelKey={activeModelPath ?? modelName}
               motionRange={motionRange}
               requirements={requirements}
               scope={scope}
+              alone={!showQuickChecks}
               overlays={overlays}
-              onRun={previewingValues ? undefined : onRunRequirements}
+              onRun={onRunRequirements}
               onFocus={onFocusRequirement}
             />
           ) : null}
-          {motionRange && !previewingValues ? <InkMotionCheck range={motionRange} /> : null}
-          {previewingValues ? (
-            <p
-              data-ink-preview-values-note=""
-              className="mx-2.5 mt-0.5 mb-1 flex items-start gap-1.5 text-xs text-muted-foreground"
-            >
-              <SlidersHorizontalIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
-              <span>{gt`Checks describe the file's values. Reset the previewed values to check them.`}</span>
-            </p>
-          ) : null}
-          {manualJointPoseActive ? (
-            <p
-              data-ink-preview-pose-note=""
-              className="mx-2.5 mt-0.5 mb-1 flex items-start gap-1.5 text-xs text-muted-foreground"
-            >
-              <MoveIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
-              <span>{gt`Preview pose unchecked`}</span>
-            </p>
-          ) : null}
+          {showSavedChecks && motionRange ? <InkMotionCheck range={motionRange} /> : null}
         </ThreadDetailsSection>
       ) : null}
 
-      {onSelectOverlay && (modelName || overlays.length > 0 || studies.length > 0) ? (
-        <InkModelOverlaysSection
-          modelOpen={Boolean(modelName)}
-          overlays={overlays}
-          studies={studies}
-          activeOverlayIds={activeOverlayIds}
-          busyOverlayKey={busyOverlayKey}
-          flowPresentationByOverlay={flowPresentationByOverlay}
-          onSelectOverlay={onSelectOverlay}
-          {...(onSetFlowPresentation ? { onSetFlowPresentation } : {})}
-          {...(onFocusWitness ? { onFocusWitness } : {})}
-        />
+      {showSavedChecks &&
+      onSelectOverlay &&
+      (modelName || overlays.length > 0 || studies.length > 0) ? (
+        <details className="group/overlays border-t border-border/65 p-2">
+          <summary
+            className={cn(
+              INK_INSET_FOCUS_RING,
+              "flex cursor-pointer list-none items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-accent/60",
+            )}
+          >
+            {gt`Verification and simulation`}
+            <ChevronDownIcon
+              aria-hidden
+              className="size-3.5 text-muted-foreground group-open/overlays:rotate-180"
+            />
+          </summary>
+          <InkModelOverlaysSection
+            modelOpen={Boolean(modelName)}
+            overlays={overlays}
+            studies={studies}
+            activeOverlayIds={activeOverlayIds}
+            busyOverlayKey={busyOverlayKey}
+            flowPresentationByOverlay={flowPresentationByOverlay}
+            onSelectOverlay={onSelectOverlay}
+            {...(onSetFlowPresentation ? { onSetFlowPresentation } : {})}
+            {...(onFocusWitness ? { onFocusWitness } : {})}
+          />
+        </details>
+      ) : null}
+      {modelName ? (
+        <div className="border-t border-border/65 p-2">
+          <InkExportControl />
+        </div>
       ) : null}
     </div>
   );
@@ -579,6 +554,7 @@ function InkChecksSummary({
   const gt = useGT();
   const summarized = summarizeChecks(checks, checksState, scope.coverage);
   const { pass, warn, fail, pending, failedToRun, total } = summarized;
+  const timedOut = failedToRun && checks.some((check) => check.id === "check-timeout");
   // A clean run that stopped early, skipped a kind of check or left requirements unrun is scoped,
   // never a green pass.
   const coversEverything = quickChecksCoverEverything(scope);
@@ -607,7 +583,8 @@ function InkChecksSummary({
   const expandable = problems.length > 0 || partial || scope.coverage !== null;
   const warnings = warn === 1 ? gt`1 warning` : gt`${{ count: warn }} warnings`;
   let label: string;
-  if (failedToRun) label = gt`Model checks didn't finish`;
+  if (timedOut) label = gt`Model checks timed out`;
+  else if (failedToRun) label = gt`Model checks didn't finish`;
   else if (fail > 0 && warn > 0) label = gt`${{ count: fail }} failed · ${{ warnings }}`;
   else if (fail > 0) label = fail === 1 ? gt`1 check failed` : gt`${{ count: fail }} checks failed`;
   else if (tone === "fail") label = gt`Checks failed`;
@@ -624,7 +601,9 @@ function InkChecksSummary({
     <span className="flex flex-col gap-1">
       <span>{label}</span>
       {breakdown}
-      <span className="opacity-75">{gt`Quick model checks only, not a full Verify report`}</span>
+      {scope.coverage === null ? (
+        <span className="opacity-75">{gt`These do not settle collisions, fit, strength or how it is made. Ask for a full proof before you build it.`}</span>
+      ) : null}
     </span>
   );
 
@@ -644,8 +623,9 @@ function InkChecksSummary({
     );
 
   const showCoverage = showSummary && pass === total && total > 0 && summarized.notRunGroups > 0;
+  // Problems show as soon as they are found, so say that more may still come.
   const meta =
-    rechecking || focusing ? (
+    rechecking || focusing || (pending && problems.length > 0) ? (
       <span className="flex items-center gap-1 text-xs font-normal whitespace-normal text-foreground/70">
         <Spinner size="xs" />
         {gt`Checking…`}
@@ -655,8 +635,11 @@ function InkChecksSummary({
         {gt`Passed`} {pass} · {gt`Not run`} {summarized.notRunGroups}
       </span>
     ) : showSummary && total > 0 && problems.length === 0 ? (
-      <span className="shrink-0 text-xs font-normal text-foreground/70 tabular-nums">
-        {pass}/{total}
+      <span className="text-xs font-normal whitespace-normal text-foreground/70 tabular-nums">
+        <span>
+          {pass}/{total}
+        </span>
+        {tone === "scoped" && !partial ? <> · {gt`Not a full proof`}</> : null}
       </span>
     ) : null;
 
@@ -664,6 +647,7 @@ function InkChecksSummary({
     <>
       {icon}
       <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1">
+        {rechecking ? <span className="text-xs text-muted-foreground">{gt`Last run`}</span> : null}
         <span
           className={cn(
             "whitespace-normal tabular-nums wrap-anywhere",
@@ -741,6 +725,28 @@ function InkChecksSummary({
           </ThreadDetailsControl>
         ) : null}
       </div>
+      {timedOut && !rechecking ? (
+        <div className="mx-2.5 mb-1 text-xs text-muted-foreground">
+          {total === 0
+            ? gt`No results came back in two minutes. Run ink check on this file to finish.`
+            : gt`Ink returned ${{ count: total }} results. Run ink check on this file to finish.`}
+          {onAskBot ? (
+            <ThreadDetailsControl
+              part="meta"
+              variant="ghost"
+              onClick={() =>
+                useInkViewerStore
+                  .getState()
+                  .askInChat(
+                    `Run ink check on ${modelKey ?? "the open model"} and report the results. Do not edit the design.`,
+                  )
+              }
+            >
+              {gt`Ask bot to run check`}
+            </ThreadDetailsControl>
+          ) : null}
+        </div>
+      ) : null}
       {expanded ? (
         <div id={listId} className="mx-2.5 my-1 flex flex-col gap-2 text-xs">
           {breakdown}
@@ -798,6 +804,16 @@ function InkChecksSummary({
       ) : null}
     </>
   );
+}
+
+function notRunLabel(count: number, gt: ReturnType<typeof useGT>) {
+  return gt`${plural(
+    { count },
+    {
+      one: gtPart`${{ count }} requirement not run`,
+      other: gtPart`${{ count }} requirements not run`,
+    },
+  )}`;
 }
 
 function importedRequirementsLabel(count: number, gt: ReturnType<typeof useGT>) {
@@ -936,18 +952,23 @@ function RowMeta({ children }: { readonly children: ReactNode }) {
  * says what it did not cover, and only a run that proved everything reads green.
  */
 function InkRequirementsSummary({
+  unfinished,
   modelKey,
   motionRange,
   requirements,
   scope,
+  alone,
   overlays,
   onRun,
   onFocus,
 }: {
+  readonly unfinished: number;
   readonly modelKey: string | null;
   readonly motionRange: InkMotionSpan | null;
   readonly requirements: InkRequirementsState;
   readonly scope: InkQuickChecksScope;
+  /** No quick-checks row is shown beside this one, so it must carry the caveat. */
+  readonly alone: boolean;
   readonly overlays: readonly InkOverlaySummary[];
   readonly onRun: (() => void) | undefined;
   readonly onFocus: ((requirement: InkRequirementItem) => void) | undefined;
@@ -976,6 +997,7 @@ function InkRequirementsSummary({
   if (requirements.status === "ready" && requirements.report) {
     return (
       <InkRequirementsAnswer
+        caveat={alone && scope.coverage === null}
         modelKey={modelKey}
         motionRange={motionRange}
         report={requirements.report}
@@ -987,6 +1009,8 @@ function InkRequirementsSummary({
 
   let row: ReactNode;
   let action: ReactNode = null;
+  /** The message is a sentence or two, so it takes the width and pushes its button below. */
+  let wraps = false;
   if (requirements.status === "running") {
     row = <EvidenceRowContent icon={<Spinner tone="muted" />} label={gt`Running requirements…`} />;
   } else if (requirements.status === "error") {
@@ -997,6 +1021,20 @@ function InkRequirementsSummary({
       />
     );
     action = runControl(gt`Retry`, <RotateCcwIcon className="size-3.5" />);
+  } else if (unfinished > 0) {
+    wraps = true;
+    row = (
+      <span className="whitespace-normal text-xs text-muted-foreground">
+        {scope.stopped ? gt`Time ran out.` : gt`Automatic check stopped.`}{" "}
+        {unfinished === 1
+          ? gt`1 requirement unfinished.`
+          : gt`${{ count: unfinished }} requirements unfinished.`}
+        {scope.ownRequirementsNotRun > unfinished
+          ? ` ${notRunLabel(scope.ownRequirementsNotRun - unfinished, gt)}`
+          : null}
+      </span>
+    );
+    action = runControl(gt`Run all in this file`, <PlayIcon className="size-3 fill-current" />);
   } else if (scope.requirementsIncomplete || !scope.declaredKnown) {
     row = (
       <EvidenceRowContent
@@ -1022,13 +1060,7 @@ function InkRequirementsSummary({
     row = (
       <EvidenceRowContent
         icon={<CircleDotIcon className="text-muted-foreground/60" />}
-        label={gt`${plural(
-          { count: scope.ownRequirementsNotRun },
-          {
-            one: gtPart`${{ count: scope.ownRequirementsNotRun }} requirement not run`,
-            other: gtPart`${{ count: scope.ownRequirementsNotRun }} requirements not run`,
-          },
-        )}`}
+        label={notRunLabel(scope.ownRequirementsNotRun, gt)}
       />
     );
     action = runControl(
@@ -1038,7 +1070,7 @@ function InkRequirementsSummary({
   }
   return (
     <div
-      className="flex min-w-0 items-center gap-1"
+      className={cn("flex min-w-0 items-center gap-1", wraps && "flex-wrap justify-end")}
       data-ink-requirements={requirements.status === "idle" ? "not-run" : requirements.status}
     >
       {requirements.status === "error" && requirements.error ? (
@@ -1050,7 +1082,9 @@ function InkRequirementsSummary({
           {row}
         </SharedTooltipTrigger>
       ) : (
-        <div className={lockedEvidenceRowClass}>{row}</div>
+        <div className={cn(lockedEvidenceRowClass, wraps && "h-auto min-h-8 py-1 sm:h-auto")}>
+          {row}
+        </div>
       )}
       {action}
     </div>
@@ -1126,12 +1160,15 @@ function gapPhrase(gap: InkRequirementsGap, gt: ReturnType<typeof useGT>): strin
 const capitalize = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 function InkRequirementsAnswer({
+  caveat,
   modelKey,
   motionRange,
   report,
   overlays,
   onFocus,
 }: {
+  /** Say beside a pass that this is not a full proof; nothing else on the card does. */
+  readonly caveat: boolean;
   readonly modelKey: string | null;
   readonly motionRange: InkMotionSpan | null;
   readonly report: InkRequirementsReport;
@@ -1306,6 +1343,7 @@ function InkRequirementsAnswer({
   ].filter((part): part is string => Boolean(part));
 
   if (tone === "pass") {
+    const notes = caveat ? [gt`Not a full proof`, ...readout] : readout;
     return (
       <>
         <div className="flex min-w-0 items-center gap-1" data-ink-requirements="pass">
@@ -1313,7 +1351,7 @@ function InkRequirementsAnswer({
             render={
               <div tabIndex={0} className={cn(lockedEvidenceRowClass, INK_INSET_FOCUS_RING)} />
             }
-            label={<TooltipLines lines={[gt`Every requirement proven`, ...readout]} />}
+            label={<TooltipLines lines={[gt`Every requirement proven`, ...notes]} />}
             side="left"
           >
             <EvidenceRowContent
@@ -1323,12 +1361,12 @@ function InkRequirementsAnswer({
             />
           </SharedTooltipTrigger>
         </div>
-        {readout.length > 0 ? (
+        {notes.length > 0 ? (
           <p
             data-ink-requirements-detail=""
             className="ms-9 me-2.5 mb-1 text-xs text-muted-foreground tabular-nums"
           >
-            {readout.join(" · ")}
+            {notes.join(" · ")}
           </p>
         ) : null}
       </>

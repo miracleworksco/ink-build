@@ -11,10 +11,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -301,6 +303,61 @@ it.effect("leaves a managed non-Git directory with user files intact", () =>
     yield* restore.restore(thread);
     assert.equal(yield* fs.readFileString(notes), "keep me");
     assert.isFalse(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.isUndefined(yield* restore.pendingSetup(thread));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["notes.md", "node_modules/notes.md", ".next", ".git"])(
+  "preserves %s saved during missing worktree recovery",
+  (filename) =>
+    Effect.gen(function* () {
+      const { fs, path, worktreePath, restore, thread } = yield* fixture;
+      yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
+      const sibling = path.join(worktreePath, ".next");
+      if (filename === "node_modules/notes.md") yield* fs.makeDirectory(sibling);
+      const notes = path.join(worktreePath, filename);
+      const projects = yield* ProjectService.ProjectService;
+      // The project lookup runs after the folder was recognized as leftover.
+      const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree(
+        restore.markSetupPending,
+      ).pipe(
+        Effect.provideService(ProjectService.ProjectService, {
+          ...projects,
+          getById: (id) =>
+            projects
+              .getById(id)
+              .pipe(Effect.tap(() => fs.writeFileString(notes, "keep me").pipe(Effect.orDie))),
+        }),
+      );
+      const result = yield* Effect.result(recreate(thread));
+      assert.equal(yield* fs.readFileString(notes), "keep me");
+      assert.isTrue(result._tag === "Failure" && result.failure._tag === "WorktreeRestoreConflict");
+      if (filename === "node_modules/notes.md") assert.isTrue(yield* fs.exists(sibling));
+      if (filename !== ".git") assert.isFalse(yield* fs.exists(path.join(worktreePath, ".git")));
+      assert.isUndefined(yield* restore.pendingSetup(thread));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not schedule setup for another checkout that arrived during recovery", () =>
+  Effect.gen(function* () {
+    const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const workflow = yield* GitWorkflowService.GitWorkflowService;
+    const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree(
+      restore.markSetupPending,
+    ).pipe(
+      Effect.provideService(GitWorkflowService.GitWorkflowService, {
+        ...workflow,
+        createWorktree: (input, options) =>
+          git(workspaceRoot, ["worktree", "add", "-b", "other", worktreePath]).pipe(
+            Effect.orDie,
+            Effect.andThen(workflow.createWorktree(input, options)),
+          ),
+      }),
+    );
+    yield* Effect.flip(recreate(thread));
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "other");
+    const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+    assert.isFalse(yield* fs.exists(path.join(admin, "t3-submodules-pending")));
     assert.isUndefined(yield* restore.pendingSetup(thread));
   }).pipe(Effect.provide(layerTest)),
 );

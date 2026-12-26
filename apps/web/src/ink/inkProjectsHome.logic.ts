@@ -8,6 +8,8 @@ export interface InkProjectSummary {
   readonly primaryModelPath: string | null;
   readonly primaryModelName: string | null;
   readonly modelCount: number;
+  /** STEP files the project holds, counted only while it has no model of its own. */
+  readonly stepCount?: number;
   readonly lastModifiedMs: number | null;
   /** A package of Ink Build's own source, such as `apps/server` registered by an older dev boot. */
   readonly inkBuildSource?: true;
@@ -127,6 +129,10 @@ export interface LoadedViewportScene {
   readonly bundleKey: string | null;
   readonly file: string | null;
   readonly project: string | null;
+  /** It is a first picture, of what was ready: the whole model is to follow. */
+  readonly partial?: boolean;
+  /** Nothing of the model was ready for it. */
+  readonly bare?: boolean;
 }
 
 export const EMPTY_LOADED_VIEWPORT_SCENE: LoadedViewportScene = {
@@ -338,13 +344,14 @@ function modelFields(
   entry: Record<string, unknown>,
 ): Pick<
   InkProjectSummary,
-  "primaryModelPath" | "primaryModelName" | "modelCount" | "lastModifiedMs"
+  "primaryModelPath" | "primaryModelName" | "modelCount" | "stepCount" | "lastModifiedMs"
 > {
   const text = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     primaryModelPath: text(entry.primaryModelPath),
     primaryModelName: text(entry.primaryModelName),
     modelCount: typeof entry.modelCount === "number" ? entry.modelCount : 0,
+    ...(typeof entry.stepCount === "number" ? { stepCount: entry.stepCount } : {}),
     lastModifiedMs: typeof entry.lastModifiedMs === "number" ? entry.lastModifiedMs : null,
   };
 }

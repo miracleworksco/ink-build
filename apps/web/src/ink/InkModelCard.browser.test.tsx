@@ -26,9 +26,7 @@ import { InkExportControl, InkExportList } from "./InkExportMenu";
 import { decodeExportOptions, decodeExportResult } from "./inkExport.logic";
 import { useInkExportStore } from "./useInkExport";
 import { modelMass } from "./inkMass";
-import { useInkProcurementStore } from "./useInkProcurement";
 import { useInkViewerStore } from "./viewer/viewerStore";
-import { makeBomReport, makeBuyItem } from "./testHelpers";
 
 const tooltipText = () =>
   document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent;
@@ -62,6 +60,56 @@ function Card(props: Partial<ComponentProps<typeof InkModelDetailsSections>>) {
 }
 
 describe("model card checks", () => {
+  it("keeps findings above one count of unfinished requirements and offers a full run", async () => {
+    const onRunRequirements = vi.fn();
+    await using screen = await render(
+      <Card
+        checks={[PASS, OVERHANG, FAIL]}
+        checksState="ready"
+        checksMeta={{ stopped: true, unfinishedRequirements: 1, notChecked: [] }}
+        declaredRequirements={[
+          { name: "gap", claim: "(disjoint a b)", own: true },
+          { name: "rating", claim: "(within-ratings root)", own: true },
+        ]}
+        onRunRequirements={onRunRequirements}
+      />,
+    );
+    await screen.getByRole("button", { name: /1 failed · 1 warning/ }).click();
+    await expect.element(screen.getByText("Overhang · 58° unsupported")).toBeVisible();
+    const unfinished = screen.getByText(
+      /Time ran out. 1 requirement unfinished. 1 requirement not run/,
+    );
+    await expect.element(unfinished).toBeVisible();
+    const row = unfinished.element().closest("[data-ink-requirements]")!.getBoundingClientRect();
+    expect(unfinished.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(row.bottom);
+    await screen.getByRole("button", { name: "Run all in this file" }).click();
+    expect(onRunRequirements).toHaveBeenCalledOnce();
+    await screen.rerender(<Card checksState="pending" onRunRequirements={onRunRequirements} />);
+    expect(screen.container.textContent).not.toContain("unfinished");
+    expect(screen.container.textContent).not.toContain("Run all");
+  });
+
+  it("explains a timed out model check without treating it as a design warning", async () => {
+    await using screen = await render(
+      <Card
+        modelName="plate.ink"
+        checks={[{ id: "check-timeout", name: "Model check", status: "warn", detail: "timeout" }]}
+        checksState="failed"
+        onAskBot={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByText("Model checks timed out")).toBeVisible();
+    await expect.element(screen.getByText(/No results came back in two minutes/)).toBeVisible();
+    expect(page.getByText("1 warning").elements()).toHaveLength(0);
+    await screen.getByRole("button", { name: "Ask bot to run check" }).click();
+    expect(useInkViewerStore.getState().pendingChatPrompt?.text).toBe(
+      "Run ink check on plate.ink and report the results. Do not edit the design.",
+    );
+    await screen.rerender(<Card modelName="plate.ink" checksState="pending" onAskBot={vi.fn()} />);
+    expect(screen.container.textContent).not.toContain("No results came back");
+    expect(screen.container.textContent).not.toContain("Ask bot to run check");
+  });
+
   it("opens the list without moving the camera and focuses any problem directly, worst first", async () => {
     const onFocusCheck = vi.fn();
     await using screen = await render(
@@ -276,22 +324,66 @@ describe("model card freshness", () => {
     expect(screen.container.querySelector(".text-success, .text-success-foreground")).toBeNull();
 
     // Problems already found for this scene are real, so they show while the rest run.
-    await screen.rerender(<Card checks={[PASS, FAIL]} checksState="pending" />);
-    await expect.element(screen.getByText("1 check failed")).toBeVisible();
+    for (const [checks, label] of [
+      [[PASS, THIN_WALL], "1 warning"],
+      [[PASS, FAIL], "1 check failed"],
+    ] as const) {
+      await screen.rerender(<Card checks={checks} checksState="pending" />);
+      await expect.element(screen.getByText(label)).toBeVisible();
+      await expect.element(screen.getByText("Checking…")).toBeVisible();
+      await screen.rerender(<Card checks={checks} checksState="ready" />);
+      await expect.element(screen.getByText(label)).toBeVisible();
+      expect(screen.getByText("Checking…").query()).toBeNull();
+    }
   });
 
-  it("names a pass as the model checks, not a full Verify report, with a keyboard-reachable tooltip", async () => {
-    await using screen = await render(<Card checks={[PASS, PASS]} checksState="ready" />);
-    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
-    await expect.element(screen.getByText("2/2")).toBeVisible();
-    expect(summary()?.dataset.inkChecksSummary).toBe("pass");
-    expect(textContrast(summary()!.querySelector("svg")!)).toBeGreaterThanOrEqual(4.5);
+  it("never approves a design the quick checks alone looked at, and says so without a hover", async () => {
+    // The engine's answer for two blocks that overlap by 2 mm. It was the same once they were clear.
+    await using screen = await render(
+      <Card
+        checks={[
+          {
+            id: "require:wide-enough",
+            name: "wide-enough",
+            status: "pass",
+            detail: "proven\n(value pitch >= 5)",
+          },
+        ]}
+        checksState="ready"
+        checksMeta={{ stopped: false, notChecked: [] }}
+        declaredRequirements={[{ name: "wide-enough", claim: "(value pitch >= 5)", own: true }]}
+      />,
+    );
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
+    await expect.element(screen.getByText(/Not a full proof/)).toBeVisible();
     expect(page.getByText("All checks pass").elements()).toHaveLength(0);
+    expect(summary()?.dataset.inkChecksSummary).toBe("scoped");
+    expect(screen.container.querySelector(".text-success, .text-success-foreground")).toBeNull();
+    expect(textContrast(summary()!.querySelector("svg")!)).toBeGreaterThanOrEqual(4.5);
+    expect(summary()!.scrollWidth).toBeLessThanOrEqual(summary()!.clientWidth);
     const trigger = summary()?.querySelector<HTMLElement>('[tabindex="0"]');
     expect(trigger).not.toBeNull();
     await userEvent.tab();
     expect(document.activeElement).toBe(trigger);
-    await expect.element(page.getByText(/not a full Verify report/)).toBeVisible();
+    await expect.element(page.getByText(/do not settle collisions/)).toBeVisible();
+  });
+
+  it("passes the model only once every kind of check reports a pass", async () => {
+    await using screen = await render(
+      <Card
+        checks={[PASS, PASS]}
+        checksState="ready"
+        checksMeta={{
+          stopped: false,
+          notChecked: [],
+          coverageLine: "passed: clearance, contacts, attachments, manufacturing, sourcing",
+        }}
+      />,
+    );
+    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+    await expect.element(screen.getByText("2/2")).toBeVisible();
+    expect(summary()?.dataset.inkChecksSummary).toBe("pass");
+    expect(page.getByText("Not a full proof").elements()).toHaveLength(0);
   });
 
   it("says when the checks did not finish instead of passing what ran or showing a synthetic warning", async () => {
@@ -318,8 +410,8 @@ describe("model card freshness", () => {
 
   it("keeps an older engine that reports no freshness working as before", async () => {
     await using screen = await render(<Card checks={[PASS]} />);
-    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
-    expect(summary()?.dataset.inkChecksSummary).toBe("pass");
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
+    expect(summary()?.dataset.inkChecksSummary).toBe("scoped");
     expect(summary()?.dataset.inkChecksState).toBeUndefined();
     await screen.rerender(<Card checks={[]} />);
     expect(summary()).toBeNull();
@@ -327,15 +419,6 @@ describe("model card freshness", () => {
       <Card modelName="Gimbal" checks={[]} mass={modelMass({ total_g: 1250 })} />,
     );
     await expect.element(screen.getByText("1.25 kg")).toBeVisible();
-  });
-
-  it("collapses Parts until the first count arrives", async () => {
-    const { bom } = useInkProcurementStore.getState();
-    using _restore = { [Symbol.dispose]: () => useInkProcurementStore.setState({ bom }) };
-    useInkProcurementStore.setState({ bom: { status: "loading", previous: null } });
-    await using screen = await render(<Card onOpenParts={vi.fn()} />);
-    expect(screen.getByRole("heading", { name: "Parts" }).query()).toBeNull();
-    expect(screen.container.textContent).not.toContain("Counting parts");
   });
 
   it("reads the engine's partial weight without mistaking it for a total", async () => {
@@ -362,6 +445,35 @@ describe("model card across edits", () => {
   const summary = () => document.querySelector<HTMLElement>("[data-ink-checks-summary]");
   const A = { modelName: "Gimbal", activeModelPath: "/work/gimbal/gimbal.ink" } as const;
 
+  it("withdraws a pass on save, even across a second edit before checks finish", async () => {
+    await using screen = await render(<Card {...A} checks={[PASS]} checksState="ready" />);
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
+
+    for (const modelBuilding of [true, false, true, false]) {
+      await screen.rerender(
+        <Card
+          {...A}
+          checks={[]}
+          checksState={modelBuilding ? "unavailable" : "pending"}
+          modelBuilding={modelBuilding}
+        />,
+      );
+      expect(summary()?.textContent).toBe(modelBuilding ? "Building model…" : "Checking model…");
+      expect(summary()?.dataset.inkChecksSummary).toBe("idle");
+      expect(summary()?.querySelector(".text-success-foreground")).toBeNull();
+    }
+
+    const actions = { onAskBot: vi.fn(), onFocusCheck: vi.fn() };
+    await screen.rerender(<Card {...A} {...actions} checks={[FAIL]} checksState="ready" />);
+    await screen.getByRole("button", { name: /1 check failed/ }).click();
+    await expect.element(screen.getByRole("button", { name: "Ask bot" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Show in 3D/ })).toBeVisible();
+
+    await screen.rerender(<Card {...A} {...actions} checks={[]} checksState="pending" />);
+    await expect.element(screen.getByText("Last run")).toBeVisible();
+    expect(page.getByRole("button", { name: /Ask bot|Show in 3D/ }).elements()).toHaveLength(0);
+  });
+
   it("keeps the last checks, dimmed, while an edit rebuilds and re-checks the same model", async () => {
     await using screen = await render(<Card {...A} checks={[PASS, FAIL]} checksState="ready" />);
     await expect.element(screen.getByText("1 check failed")).toBeVisible();
@@ -387,7 +499,7 @@ describe("model card across edits", () => {
 
     // The new answer replaces them.
     await screen.rerender(<Card {...A} checks={[PASS, PASS]} checksState="ready" />);
-    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
     expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
     expect(page.getByText("1 check failed").elements()).toHaveLength(0);
   });
@@ -430,57 +542,25 @@ describe("model card across edits", () => {
     expect(summary()).toBeNull();
   });
 
-  it("dims the last weight and parts count while they are recounted", async () => {
-    const { bom } = useInkProcurementStore.getState();
+  it("dims the last weight while the model is being weighed again", async () => {
     using _restore = {
-      [Symbol.dispose]: () => {
-        useInkProcurementStore.setState({ bom });
-        useInkViewerStore.setState({ displayMassStale: false });
-      },
+      [Symbol.dispose]: () => useInkViewerStore.setState({ displayMassStale: false }),
     };
-    const report = makeBomReport({
-      buy_by_vendor: [
-        {
-          vendor: "McMaster-Carr",
-          matched_vendor: true,
-          line_count: 1,
-          total_quantity: 8,
-          priced_subtotal_usd: 4.12,
-          order_subtotal_usd: 4.12,
-          priced_lines: 1,
-          unpriced_lines: 0,
-          items: [
-            makeBuyItem({
-              id: "screw",
-              name: "M3 × 8 socket head screw",
-              quantity: 8,
-              price: { currency: "USD", basis: "each", unit_price: 0.515 },
-              order_cost: 4.12,
-            }),
-          ],
-        },
-      ],
-    });
-    useInkProcurementStore.setState({ bom: { status: "ready", value: report } });
     const mass = modelMass({ total_g: 1250 });
-    await using screen = await render(<Card {...A} mass={mass} onOpenParts={vi.fn()} />);
-    const row = screen.getByRole("button", { name: /1 to order/ });
-    await expect.element(row).toBeVisible();
-    expect(document.querySelector("[data-ink-parts-stale]")).toBeNull();
+    await using screen = await render(<Card {...A} mass={mass} />);
     expect(document.querySelector("[data-ink-mass-stale]")).toBeNull();
-
-    useInkProcurementStore.setState({ bom: { status: "loading", previous: report } });
     useInkViewerStore.setState({ displayMassStale: true });
-    await expect.element(row).toBeVisible();
-    await expect.poll(() => document.querySelector("[data-ink-parts-stale]")).not.toBeNull();
-    const parts = document.querySelector<HTMLElement>("[data-ink-parts-stale]")!;
-    expect(parts.contains(row.element())).toBe(true);
-    expect(getComputedStyle(parts).opacity).toBe("0.6");
     await expect.element(screen.getByText("1.25 kg")).toBeVisible();
     const weight = document.querySelector<HTMLElement>("[data-ink-mass-stale]");
     expect(weight && getComputedStyle(weight).opacity).toBe("0.6");
   });
 });
+
+async function openOverlays() {
+  expect(page.getByRole("toolbar", { name: "Overlays" }).query()).toBeNull();
+  await page.getByText("Verification and simulation", { exact: true }).click();
+  await expect.element(page.getByRole("toolbar", { name: "Overlays" })).toBeVisible();
+}
 
 describe("model card overlays", () => {
   const STUDIES = [
@@ -495,6 +575,7 @@ describe("model card overlays", () => {
   it("is one tab stop whose arrows move between rows without starting a solve", async () => {
     const onSelectOverlay = vi.fn();
     await using screen = await render(<Card studies={STUDIES} onSelectOverlay={onSelectOverlay} />);
+    await openOverlays();
     await expect.element(screen.getByRole("toolbar", { name: "Overlays" })).toBeVisible();
     const [none, heat, load] = rows();
     expect(rows()).toHaveLength(3);
@@ -556,6 +637,7 @@ describe("model card overlays", () => {
         onFocusWitness={() => undefined}
       />,
     );
+    await openOverlays();
     const pressed = rows().filter((row) => row.getAttribute("aria-pressed") === "true");
     expect(pressed).toHaveLength(2);
     expect(tabStops()).toEqual([pressed[0]]);
@@ -569,6 +651,7 @@ describe("model card overlays", () => {
   it("keeps focus on a study's row when its solve replaces it with the overlay", async () => {
     const onSelectOverlay = vi.fn();
     await using screen = await render(<Card studies={STUDIES} onSelectOverlay={onSelectOverlay} />);
+    await openOverlays();
     rows()[1]!.focus();
     await userEvent.keyboard("{Enter}");
     expect(onSelectOverlay).toHaveBeenCalledWith({ kind: "study", name: "heat" });
@@ -634,6 +717,7 @@ describe("model card overlays", () => {
       />
     );
     await using screen = await render(card(stress.id));
+    await openOverlays();
     const stressRow = screen.getByRole("button", { name: /Stress/ });
     await expect.element(stressRow).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByText("0–12 MPa")).toBeVisible();
@@ -679,6 +763,7 @@ describe("model card overlays", () => {
         onSelectOverlay={() => undefined}
       />,
     );
+    await openOverlays();
     expect(tabStops()).toHaveLength(1);
   });
 });
@@ -717,14 +802,14 @@ describe("model card model picker", () => {
         onOpenModel={onOpenModel}
       />,
     );
-    await screen.getByRole("button", { name: "frame" }).click();
+    await screen.getByRole("button", { name: "Frame" }).click();
     const items = page.getByRole("menuitem");
     await expect.element(items.first()).toBeVisible();
     expect(
       items.elements().map((item) => item.querySelector(".sr-only")?.textContent ?? ""),
     ).toEqual(["", "arm", "base", "a/mount", "b/mount"]);
 
-    await page.getByRole("menuitem", { name: "frame arm" }).click();
+    await page.getByRole("menuitem", { name: "Frame arm" }).click();
     expect(onOpenModel).toHaveBeenCalledWith("/proj/arm/frame.ink");
   });
 
@@ -752,7 +837,7 @@ describe("model card model picker", () => {
     }
     // The full folder still names each row for assistive tech, even when clipped on screen.
     await expect
-      .element(page.getByRole("menuitem", { name: `frame ${folder}-b` }))
+      .element(page.getByRole("menuitem", { name: `Frame ${folder}-b` }))
       .toBeInTheDocument();
   });
 
@@ -765,12 +850,12 @@ describe("model card model picker", () => {
       <Card modelName={null} catalog={catalog} onOpenModel={() => undefined} />,
     );
     await screen.getByRole("button", { name: "Choose a model" }).click();
-    await expect.element(page.getByRole("menuitem", { name: "part-01" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Part 01" })).toBeVisible();
     const popup = document.querySelector<HTMLElement>("[data-slot='menu-popup']");
     const list = popup?.firstElementChild as HTMLElement | null | undefined;
     expect(popup?.getBoundingClientRect().height).toBeLessThanOrEqual(20 * 16 + 1);
     expect(list?.scrollHeight).toBeGreaterThan(list?.clientHeight ?? Infinity);
-    const last = page.getByRole("menuitem", { name: "part-30" });
+    const last = page.getByRole("menuitem", { name: "Part 30" });
     last.element().scrollIntoView({ block: "nearest" });
     await expect.element(last).toBeInViewport();
   });
@@ -904,7 +989,7 @@ describe("model card export", () => {
           ...OPTIONS.options[0],
           id: "drawing",
           label: "Annotated drawing",
-          format: ".svg / .dxf",
+          format: ".pdf / .svg / .dxf",
           detail: "DXF for reference only",
         },
       ],
@@ -1737,6 +1822,7 @@ describe("model card evidence", () => {
     );
     await expect.element(screen.getByText("Requirements not run")).toBeVisible();
     const runBtn = screen.getByRole("button", { name: "Run", exact: true });
+    await openOverlays();
     const verifyBtn = screen.getByRole("button", { name: "Run Verify", exact: true });
     expect(runBtn.element().className).toContain("forced-colors:focus-visible:outline-solid");
     expect(verifyBtn.element().className).toContain("forced-colors:focus-visible:outline-solid");
@@ -1923,6 +2009,14 @@ describe("model card evidence", () => {
     await expect
       .element(screen.container.querySelector<HTMLElement>("[data-ink-requirements-detail]"))
       .toHaveTextContent("out 0–1 · ±0.05");
+
+    // The run answered the only quick check, so its row and the caveat on it are gone.
+    const only = { ...PASS, id: "require:a", name: "a" };
+    const proven = answered({ counts: { yes: 1 }, requirements: [requirement({ name: "a" })] });
+    await screen.rerender(<Card checks={[only]} checksState="ready" requirements={proven} />);
+    await expect.element(screen.getByText("All requirements proven")).toBeVisible();
+    expect(screen.getByText("Quick checks pass").query()).toBeNull();
+    await expect.element(screen.getByText("Not a full proof")).toBeVisible();
   });
 
   it("offers None while the first Verify report is pending", async () => {
@@ -1930,6 +2024,7 @@ describe("model card evidence", () => {
     await using screen = await render(
       <Card modelName="Ornament" busyOverlayKey="verify" onSelectOverlay={onSelectOverlay} />,
     );
+    await openOverlays();
     await screen.getByRole("button", { name: "None", exact: true }).click();
     expect(onSelectOverlay).toHaveBeenCalledWith({ kind: "none" });
   });
@@ -1960,6 +2055,7 @@ describe("model card evidence", () => {
         onSelectOverlay={onSelectOverlay}
       />,
     );
+    await openOverlays();
     expect(screen.getByText("No 3D Verify report").query()).toBeNull();
     const toolbar = screen.getByRole("toolbar", { name: "Overlays" });
     expect(toolbar.getByRole("button").elements()).toHaveLength(1);
@@ -1993,13 +2089,42 @@ describe("model card evidence", () => {
     expect(screen.getByText("0 witnesses").query()).not.toBeNull();
     expect(screen.getByText("Clearance not verified · 1 undecided pair").query()).not.toBeNull();
     expect(onSelectOverlay).toHaveBeenLastCalledWith({ kind: "overlay", id: "verify:report" });
-    await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+    await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
   });
 
-  it("notes when the viewer shows a hand-set preview pose", async () => {
-    await using screen = await render(<Card checks={[PASS]} checksState="ready" />);
-    expect(screen.container.querySelector("[data-ink-preview-pose-note]")).toBeNull();
-    await screen.rerender(<Card checks={[PASS]} checksState="ready" manualJointPoseActive />);
-    await expect.element(screen.getByText("Preview pose unchecked")).toBeVisible();
-  });
+  it.each(["manualJointPoseActive", "previewingValues"] as const)(
+    "shows saved checks and Verify only after resetting %s",
+    async (preview) => {
+      const card = (active: boolean) => (
+        <Card
+          modelName="Gimbal"
+          mass={modelMass({ total_g: 1250 })}
+          checks={[PASS]}
+          checksState="ready"
+          onRunRequirements={vi.fn()}
+          onSelectOverlay={vi.fn()}
+          {...{ [preview]: active }}
+        />
+      );
+      await using screen = await render(card(false));
+      const note = screen.getByText("Reset the preview to check the saved model.");
+      expect(note.query()).toBeNull();
+      const mass = screen.getByText("1.25 kg");
+      await expect.element(mass).toBeVisible();
+      const run = screen.getByRole("button", { name: "Run", exact: true });
+      await expect.element(run).toBeVisible();
+      await screen.rerender(card(true));
+      await expect.element(note).toBeVisible();
+      if (preview === "previewingValues") expect(mass.query()).toBeNull();
+      else await expect.element(mass).toBeVisible();
+      expect(screen.container.querySelector("[data-ink-checks-summary]")).toBeNull();
+      expect(run.query()).toBeNull();
+      expect(screen.getByText("Verification and simulation").query()).toBeNull();
+      await screen.rerender(card(false));
+      expect(note.query()).toBeNull();
+      await expect.element(run).toBeVisible();
+      await openOverlays();
+      await expect.element(screen.getByRole("button", { name: "Run Verify" })).toBeVisible();
+    },
+  );
 });

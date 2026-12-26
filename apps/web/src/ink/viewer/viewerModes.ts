@@ -14,8 +14,8 @@ import { agentHighlights, type OverrideLayers } from "./partOverrides";
 import { NO_OVERLAYS, type InkSelectionSummary } from "./types";
 import {
   CLEARED_MEASURE,
+  selectLocalParamPreview,
   selectManualJointsActive,
-  selectParamsPreviewing,
   useInkViewerStore,
   type InkMeasurement,
 } from "./viewerStore";
@@ -202,7 +202,7 @@ export const VIEWER_MODES: Readonly<Record<ViewerModeId, ViewerMode>> = {
     active: () =>
       selectManualJointsActive(viewer())
         ? "pose"
-        : selectParamsPreviewing(viewer())
+        : selectLocalParamPreview(viewer())
           ? "values"
           : null,
     label: (resolve, on) => resolve(on === "pose" ? msg("Preview pose") : msg("Preview values")),

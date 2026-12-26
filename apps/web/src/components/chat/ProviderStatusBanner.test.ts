@@ -36,6 +36,20 @@ function shownAfterDismissing(dismissed: ServerProvider, shown: ServerProvider):
   );
 }
 
+it("does not call an agent missing before anything has looked for it", () => {
+  const { compatibilityAdvisory: _, ...unchecked } = {
+    ...provider,
+    installed: false,
+    version: null,
+    status: "warning" as const,
+    auth: { status: "unknown" as const },
+    message: "Codex provider status has not been checked in this session yet.",
+  };
+  expect(getProviderStatusBannerKey(unchecked)).toBeNull();
+  // A check that found nothing still says so.
+  expect(getProviderStatusBannerKey({ ...unchecked, status: "error" })).not.toBeNull();
+});
+
 describe("compatibility banners", () => {
   it("shows and dismisses a warning on a healthy provider, then clears it after policy relaxation", () => {
     expect(shouldShowProviderStatusBanner(provider, false)).toBe(true);

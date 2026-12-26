@@ -13,9 +13,11 @@ interface InkSectionCutStore {
    * model's mid-plane, which happens on opening and on every axis change.
    */
   readonly position: number | null;
+  /** Where the cut was last put, which `position` returns to once a box that shrank past it grows back. */
+  readonly chosen: number | null;
   /** The plane keeps the half on the axis's negative side instead of its positive side. */
   readonly flipped: boolean;
-  /** The scene box the slider spans, read from the viewport as the cut opens and the scene changes. */
+  /** The scene box the slider spans, read from the viewport as the cut opens and whenever what is shown changes. */
   readonly bounds: SceneBox | null;
   readonly toggle: () => void;
   readonly close: () => void;
@@ -25,13 +27,33 @@ interface InkSectionCutStore {
   readonly reset: () => void;
   /** The stage's answer to a cut waiting for a place: the box, and which way the camera looks. */
   readonly place: (bounds: SceneBox, eyeDirection: readonly number[] | null) => void;
-  /** A rebuilt scene: keeps the cut where it was, inside the new box. */
+  /** What is shown changed: keeps the cut where it was put, inside the new box. */
   readonly refit: (bounds: SceneBox) => void;
 }
 
 export type InkSectionCutState = InkSectionCutStore;
 
-const CLOSED = { active: false, position: null, flipped: false, bounds: null } as const;
+const CLOSED = {
+  active: false,
+  position: null,
+  chosen: null,
+  flipped: false,
+  bounds: null,
+} as const;
+
+/** The box moves by float noise as the viewport refits it; less than this is no change. */
+const SAME_BOX_MM = 1e-3;
+
+function sameBox(a: SceneBox | null, b: SceneBox): boolean {
+  return (
+    a !== null &&
+    [0, 1, 2].every(
+      (axis) =>
+        Math.abs(a[0][axis]! - b[0][axis]!) < SAME_BOX_MM &&
+        Math.abs(a[1][axis]! - b[1][axis]!) < SAME_BOX_MM,
+    )
+  );
+}
 
 export const useInkSectionCutStore = create<InkSectionCutStore>((set, get) => ({
   ...CLOSED,
@@ -45,22 +67,26 @@ export const useInkSectionCutStore = create<InkSectionCutStore>((set, get) => ({
   },
   setPosition: (position) => {
     const { bounds, axis } = get();
-    set({ position: bounds ? clampToBox(position, bounds, axis) : position });
+    const chosen = bounds ? clampToBox(position, bounds, axis) : position;
+    set({ position: chosen, chosen });
   },
   flip: () => set({ flipped: !get().flipped }),
   // Ask the stage to re-center on this axis and choose the far half from the current view.
   reset: () => set({ position: null }),
   place: (bounds, eyeDirection) => {
     const { axis } = get();
+    const middle = midPlane(bounds, axis);
     set({
       bounds,
-      position: midPlane(bounds, axis),
+      position: middle,
+      chosen: middle,
       flipped: keepsFarSideFlipped(axis, eyeDirection),
     });
   },
   refit: (bounds) => {
-    const { axis, position } = get();
-    set({ bounds, position: position === null ? null : clampToBox(position, bounds, axis) });
+    const { axis, position, chosen, bounds: before } = get();
+    if (position === null || sameBox(before, bounds)) return;
+    set({ bounds, position: clampToBox(chosen ?? position, bounds, axis) });
   },
 }));
 

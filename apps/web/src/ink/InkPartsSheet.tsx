@@ -1,19 +1,16 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { useState } from "react";
 
-import { partDisplayName } from "./inkProcurement.facts";
-import { InlineButton } from "../components/ui/button";
+import { partLabel } from "./inkPartLabels";
 import { getActiveLocale } from "../i18n/messages";
-import { needsCredentials } from "./inkProcurement.quote";
+import { ProblemList } from "./InkProblemList";
 import { cn } from "../lib/utils";
 import { linePrice, vendorCheckout, VendorButton, type ActionContext } from "./InkOrderControls";
 import { InkPartThumbnail } from "./InkPartThumbnail";
-import { PartFlag, ROW_SURFACE } from "./InkPartsRows";
+import { packPurchase, PartFlag, partRowKey, ROW_SURFACE } from "./InkPartsRows";
 
 import type { OrderLine, OrderView } from "./inkProcurement.logic";
-import { InkVendorLogo } from "./InkVendorLogo";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 
 /** Keep part, quantity and price aligned. Add thumbnails, then vendors, as space allows. */
@@ -32,7 +29,7 @@ interface Sort {
 function compareLines(a: OrderLine, b: OrderLine, key: SortKey): number {
   switch (key) {
     case "part":
-      return a.name.localeCompare(b.name);
+      return partLabel(a).localeCompare(partLabel(b));
     case "vendor":
       // Unsourced parts sort last either way round.
       if (a.vendor === b.vendor) return 0;
@@ -110,10 +107,9 @@ function SheetRow({
   const gt = useGT();
   const price = linePrice(line);
   const sub = [
-    line.category === "make" ? gt`Make` : gt`Buy`,
+    packPurchase(line, gt) ?? (line.category === "make" ? gt`Make` : gt`Buy`),
     line.shopPrep ? gt`Shop prep` : null,
     line.partNumber === line.name ? null : (line.partNumber ?? line.spec),
-    line.packQty ? gt`pack of ${{ size: line.packQty }}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -139,17 +135,22 @@ function SheetRow({
         />
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="text-sm font-medium wrap-anywhere text-foreground/90">
-          {partDisplayName(line)}
+        <span
+          className={cn(
+            "text-sm font-medium wrap-anywhere text-foreground/90",
+            line.category === "buy" && "line-clamp-2",
+          )}
+        >
+          {partLabel(line)}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
           <span className="line-clamp-2 wrap-anywhere">{sub}</span>
-          <PartFlag line={line} lead={false} />
+          <PartFlag line={line} />
         </span>
       </span>
       <span className={SHEET_VENDOR_CELL}>
         {line.vendor ? (
-          <InkVendorLogo vendor={line.vendor} className="min-w-0 font-normal text-foreground/80" />
+          <span className="min-w-0 truncate text-sm text-foreground/80">{line.vendor}</span>
         ) : (
           <span className="text-sm text-muted-foreground">–</span>
         )}
@@ -177,7 +178,6 @@ export function OrderSheet({
   readonly onOpenPart: (line: OrderLine) => void;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const [sort, setSort] = useState<Sort | null>(null);
   const onSort = (key: SortKey) =>
     setSort((current) =>
@@ -222,31 +222,22 @@ export function OrderSheet({
         ) : null}
       </div>
       {sorted.map((line) => (
-        <SheetRow priced={priced} key={line.key} line={line} onOpenPart={onOpenPart} />
+        <SheetRow priced={priced} key={partRowKey(line)} line={line} onOpenPart={onOpenPart} />
       ))}
-      {view.groups.map((group) =>
-        group.vendor && group.handoffs.some(needsCredentials) ? (
-          <p
-            key={group.key}
-            className="mt-2 flex flex-wrap items-baseline gap-x-2 px-2 text-xs wrap-anywhere"
-          >
-            {gt`Add a ${{ vendor: group.vendor }} key in Vendor accounts.`}
-            <InlineButton
-              tone="muted"
-              onClick={() => void navigate({ to: "/settings/shop", hash: "vendor-accounts" })}
-            >
-              {gt`Add key`}
-            </InlineButton>
-          </p>
-        ) : null,
-      )}
+      {view.groups.map((group) => (
+        <ProblemList
+          key={group.key}
+          className="mt-2 px-2"
+          problems={group.problems.filter((problem) => problem.tone === "credentials")}
+        />
+      ))}
       {carts.length > 0 ? (
         <div
           aria-label={gt`Vendor actions`}
           className="mt-2 flex flex-wrap justify-end gap-1.5 border-t border-border/60 px-2 pt-2.5"
         >
           {carts.map(({ group, primary }) => (
-            <VendorButton key={group.key} group={group} action={primary} ctx={actions} asLogo />
+            <VendorButton key={group.key} group={group} action={primary} ctx={actions} showVendor />
           ))}
         </div>
       ) : null}

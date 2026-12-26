@@ -29,12 +29,15 @@ const encodeLegacySavedEnvironments = Schema.encodeEffect(
   ),
 );
 // `key` models Electron's os_crypt key: replacing it orphans everything encrypted before.
-function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = null) {
+function layerSafeStorageFor(
+  available: Effect.Effect<boolean>,
+  key: Ref.Ref<string> | null = null,
+) {
   const prefix = Effect.gen(function* () {
     return key === null ? "encrypted:" : `encrypted:${yield* Ref.get(key)}:`;
   });
   return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-    isEncryptionAvailable: Effect.succeed(available),
+    isEncryptionAvailable: available,
     encryptString: (value) =>
       prefix.pipe(Effect.map((current) => textEncoder.encode(`${current}${value}`))),
     decryptString: (value) => {
@@ -55,7 +58,7 @@ function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = n
 
 function layerFor(
   baseDir: string,
-  encryptionAvailable = true,
+  encryptionAvailable = Effect.succeed(true),
   key: Ref.Ref<string> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
 ) {
@@ -94,7 +97,7 @@ function layerFor(
 
 const withStore = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>,
-  encryptionAvailable = true,
+  encryptionAvailable = Effect.succeed(true),
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -107,6 +110,25 @@ const withStore = <A, E, R>(
 describe("DesktopConnectionCatalogStore", () => {
   const emptyCatalog =
     '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}';
+
+  it.effect("does not touch Keychain without saved connections to load or migrate", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        assert.deepStrictEqual(yield* store.get, Option.none());
+
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.savedEnvironmentRegistryPath,
+          yield* encodeLegacySavedEnvironments({ version: 1, records: [] }),
+        );
+        assert.deepStrictEqual(yield* store.get, Option.none());
+      }),
+      Effect.die("Checking encryption availability can prompt for Keychain access"),
+    ),
+  );
 
   it.effect("persists and reads an encrypted connection catalog", () =>
     withStore(
@@ -127,7 +149,7 @@ describe("DesktopConnectionCatalogStore", () => {
         assert.isFalse(yield* store.set("{}"));
         assert.deepStrictEqual(yield* store.get, Option.none());
       }),
-      false,
+      Effect.succeed(false),
     ),
   );
 
@@ -257,7 +279,7 @@ describe("DesktopConnectionCatalogStore", () => {
       });
       const key = yield* Ref.make("original-key");
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
-        Effect.provide(layerFor(baseDir, true, key)),
+        Effect.provide(layerFor(baseDir, Effect.succeed(true), key)),
       );
       const stateDir = path.join(baseDir, "userdata");
       const catalogPath = path.join(stateDir, "connection-catalog.json");

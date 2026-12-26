@@ -4,6 +4,29 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { InkModelLoadingBar } from "./InkModelLoadingBar";
 
+it("keeps the rebuild label still as saves reset the part count", async () => {
+  const rebuild = (total: number) => (
+    <InkModelLoadingBar
+      visible
+      modelName="Gimbal"
+      building
+      refining={false}
+      buildProgress={total ? { phase: "compiling", done: 39, total, elapsedMs: 140 } : null}
+      loadingBundle={false}
+      hasVisibleScene
+      graceDelayMs={0}
+    />
+  );
+  await using screen = await render(rebuild(0));
+  const pill = () => screen.getByText("Rebuilding…").element().parentElement!;
+  const width = pill().offsetWidth;
+  await screen.rerender(rebuild(41));
+  await expect
+    .element(screen.getByRole("progressbar"))
+    .toHaveAttribute("aria-valuetext", "39 / 41");
+  expect(pill().offsetWidth).toBe(width);
+});
+
 it("keeps the model name and count readable until the final part finishes", async () => {
   const modelName = "Pan-tilt gimbal mounting bracket assembly";
   const bar = (done: number) => (

@@ -545,16 +545,9 @@ function AppStep({
             type="button"
             aria-pressed={choice === app}
             onClick={() => onChoose(app)}
-            className="flex min-w-0 flex-col items-center gap-2 rounded-lg border border-transparent px-1 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/8"
+            className="min-w-0 rounded-lg border border-border px-1 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/8"
           >
-            <img
-              src={app.logo}
-              alt=""
-              className="size-10 rounded-lg ring-1 ring-black/10 dark:ring-white/12"
-            />
-            <span className="max-w-full truncate whitespace-nowrap text-xs font-medium">
-              {app.name}
-            </span>
+            <span className="block truncate text-sm font-medium">{app.name}</span>
           </button>
         ))}
       </div>

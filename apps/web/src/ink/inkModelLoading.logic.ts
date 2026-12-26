@@ -4,7 +4,7 @@
  * model still on screen, or nothing.
  */
 
-export type InkBuildProgressPhase = "parsing" | "compiling" | "refining";
+export type InkBuildProgressPhase = "parsing" | "compiling" | "refining" | "settling";
 
 export interface InkBuildProgress {
   readonly phase: InkBuildProgressPhase;
@@ -17,6 +17,7 @@ const PHASES: ReadonlySet<string> = new Set<InkBuildProgressPhase>([
   "parsing",
   "compiling",
   "refining",
+  "settling",
 ]);
 
 function isPhase(value: unknown): value is InkBuildProgressPhase {
@@ -44,6 +45,7 @@ export type InkStageLoadingMode = "idle" | "blocking" | "refining";
 
 export interface InkStageLoadingInput {
   readonly building: boolean;
+  /** Until the picture on screen is the whole model, not only till the engine has one. */
   readonly refining: boolean;
   readonly buildProgress: InkBuildProgress | null;
   readonly loadingBundle: boolean;
@@ -52,8 +54,11 @@ export interface InkStageLoadingInput {
 
 export interface InkStageLoadingPresentation {
   readonly mode: InkStageLoadingMode;
-  /** `rebuilding` is the quiet pill over a model whose new version is still building. */
-  readonly stage: "parsing" | "compiling" | "refining" | "preparing" | "rebuilding";
+  /**
+   * `rebuilding` is the quiet pill over a model whose new version is still building, `settling` over
+   * one whose wires are a guess till they come to rest.
+   */
+  readonly stage: InkBuildProgressPhase | "preparing" | "rebuilding";
   readonly determinate: boolean;
   readonly fraction: number | null;
   readonly done: number | null;
@@ -91,7 +96,8 @@ export function resolveStageLoadingPresentation(
   const { building, refining, buildProgress, loadingBundle, hasVisibleScene } = input;
 
   if (!hasVisibleScene && (building || loadingBundle || refining)) {
-    if (loadingBundle && (!building || !buildProgress)) {
+    // (Wires settle behind a picture there is: it is on its way to this page.)
+    if (buildProgress?.phase === "settling" || (loadingBundle && (!building || !buildProgress))) {
       return { ...IDLE, mode: "blocking", stage: "preparing" };
     }
     if (buildProgress && hasCounts(buildProgress)) {
@@ -112,8 +118,14 @@ export function resolveStageLoadingPresentation(
   // A visible model under a build is either the last good version (rebuilding) or the engine's
   // own coarse preview of the new one (refining).
   if (hasVisibleScene && (building || refining)) {
-    const stage = refining ? "refining" : "rebuilding";
-    if (buildProgress && hasCounts(buildProgress)) {
+    const settling = refining && buildProgress?.phase === "settling";
+    // (All counted, there is more to do: a full count would say the picture is done.)
+    const counted =
+      buildProgress !== null &&
+      hasCounts(buildProgress) &&
+      buildProgress.done >= buildProgress.total;
+    const stage = settling && !counted ? "settling" : refining ? "refining" : "rebuilding";
+    if (buildProgress && hasCounts(buildProgress) && !counted) {
       return { mode: "refining", stage, determinate: true, ...counts(buildProgress) };
     }
     return { ...IDLE, mode: "refining", stage };
@@ -126,8 +138,9 @@ const BLOCKING_STAGE_RANK: Readonly<Record<InkStageLoadingPresentation["stage"],
   parsing: 0,
   compiling: 1,
   refining: 2,
-  preparing: 3,
-  rebuilding: 4,
+  settling: 3,
+  preparing: 4,
+  rebuilding: 5,
 };
 
 /**
@@ -148,6 +161,7 @@ export function stabilizeStageLoadingPresentation(
     return prev;
   }
   if (
+    prev.stage === next.stage &&
     prev.determinate &&
     next.determinate &&
     prev.total !== null &&

@@ -174,6 +174,7 @@ function protectedRoutes(base: string, project: string): Route[] {
     "/checks/require",
     "/checks/motion",
     "/export/run",
+    "/step",
     "/buy/plan",
     "/buy/export",
     "/share",

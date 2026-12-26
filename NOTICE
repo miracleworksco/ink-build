@@ -3,14 +3,15 @@ Copyright (c) 2026 Miracle Works, PBC
 
 Miracle Works develops Ink Build as an independent fork of T3 Code
 (https://github.com/pingdotgg/t3code), Copyright (c) 2026 T3 Tools Inc.
+The generated viewer is from https://github.com/miracleworksco/ink.
 Both the original source and Miracle Works' changes are available under
 the MIT terms in LICENSE. T3 Tools, Inc. does not maintain or endorse Ink Build.
 
 Third-party materials retain their own licenses. Preserve the accompanying
 license files, third-party-licenses directory and attribution data in
 third-party-licenses.config.json. The web build generates dependency notices.
-These materials include dependencies, fonts, SDKs, Bambu Lab printer images
-and third-party code modified by patches/.
+These materials include dependencies, fonts, SDKs and third-party code
+modified by patches/.
 
 The MIT terms cover the source code in this repository. Prebuilt Ink Build
 desktop installers also bundle Miracle Works' proprietary plugins and the
@@ -21,3 +22,9 @@ in the catalog keep their own licenses.
 
 Product names and logos identify their respective owners' products and
 do not imply endorsement. See docs/TRADEMARKS.md.
+
+Desktop downloads use the Claude Agent SDK under Anthropic's terms
+(https://www.anthropic.com/legal/commercial-terms). Claude Code and the
+optional Cursor SDK are installed separately under their vendors' terms.
+See third-party-licenses/media-libraries.txt for media library credits,
+source availability and replacement rights.

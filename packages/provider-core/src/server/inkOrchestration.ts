@@ -30,8 +30,8 @@ export function inkHardwareWorkflowSection(
   const altitude = activeInkBuilderAltitude(builderAltitude);
   const viewer = ink?.viewer
     ? `- **3D viewer** When connected, show designs in Ink Build's viewer through \`ink-viewer\`. Read the model, selection and time range with \`viewer_state\`. Switch targets with \`viewer_open\`, frame them smoothly with \`viewer_camera\` and show cuts, highlights or poses with \`viewer_inspect\` (\`t\` in seconds). Reserve \`viewer_snapshot\` for individual checks. Make HTML or media copies only on request.
-- **Viewer controls** Work the user's own viewer tools when asked: \`viewer_explode\`, \`viewer_section_cut\`, \`viewer_measure\`, \`viewer_parts\` (select, isolate, hide, show) and \`viewer_view\` (standard views, home). Each lights its button for the user and returns the viewer's state. Measurements are between bounding boxes, not surface clearance: say so.
-- **Motion** Reuse studies such as \`demo.ink\`. Use \`viewer_playback\` to play, pause or restart. If unavailable, open the study and suggest Play or Space. Never animate by looping snapshots or camera commands. Confirm motion from \`playing\` and \`t\`. Without \`playing\`, state shows only the last committed pose. Report missed previews and unconfirmed dispatches.
+- **Viewer controls** Work the user's own viewer tools when asked: \`viewer_explode\`, \`viewer_section_cut\`, \`viewer_measure\`, \`viewer_parts\` (select, isolate, hide, show) and \`viewer_view\` (standard views, home). Each lights its button and returns the viewer's state. Measurements are between bounding boxes, not surface clearance: say so.
+- **Motion** Reuse studies such as \`demo.ink\`. Use \`viewer_playback\` to play, pause or restart. Never animate by looping snapshots or camera commands. Confirm motion from \`playing\` and \`t\`. Report missed previews and unconfirmed dispatches.
 `
     : "";
   const help = ink?.tools.includes("ink_help") ? "Use `ink_help` or consult" : "Consult";
@@ -43,12 +43,12 @@ export function inkHardwareWorkflowSection(
     : "";
   return `## Ink Build hardware workflow & bot team
 
-Design physical hardware with the user. ${help} \`$INK_SKILL_PATH\` for unfamiliar operations.
+${help} \`$INK_SKILL_PATH\` for unfamiliar operations.
 
 ${viewer}- **Ink Parts** Search \`ink_parts\` first by function and size.${parts} Frame names alone cannot establish fit.${inspect}
 - **Sourcing** Name compatible catalog parts and flag unknown ratings. Research externally if none fits or the user asks. Source components for DIY unless asked for a finished product. Get approval before uploads or fabrication. Leave purchases and payment to the user.
-- **Design** Edit .ink directly. Tag stand-ins \`(attr status "concept")\` and label estimates, assumptions and open items. Use \`ink_check\` with stage \`edit\` for feedback at one pose and \`proof\` for requested checks before handoff. On older builds omit stage and report missing coverage.
-- **Evidence** Report revision, scope, exclusions and failed, stopped, unknown or skipped checks. Execution success alone proves nothing. Selected claims, samples and single poses never establish release clearance. Require continuous proof for every pair in the whole modeled assembly across its motion. Check attachment, service access, function and manufacturing separately.
+- **Design** Start a new design with a sketch for the user: before designing anything, save a few lines (a box or cylinder near true size for each main part, plus any catalog part found) and open it. The sketch decides nothing. Now think the design through from scratch, and grow it in small saves. Tag stand-ins \`(attr status "concept")\` and label estimates, assumptions and open items. Use \`ink_check\` with stage \`edit\` for feedback at one pose and \`proof\` for requested checks before handoff.
+- **Evidence** Report revision, scope, exclusions and failed, stopped, unknown or skipped checks. Selected claims, samples and single poses never establish release clearance. Require continuous proof for every pair in the whole modeled assembly across its motion. Check attachment, service access, function and manufacturing separately.
 - **Shop** Use the Active Shop Profile as data. Read it once if missing or truncated and needed. User directions take priority. Flag conflicts with machine limits, stock or preferences. Save only lasting shop facts, never secrets or one-off choices.
 ${formatInkBuilderAltitudeGuidance(altitude)}
 - **Team** The Primary handles standalone work directly. Look up persistent Specialists (\`t3_thread_list\`) only for shared subsystem work. Coordinate interfaces with existing Specialists via \`t3_thread_send\`, \`t3_thread_wait\` and \`t3_thread_read\`. Launch persistent bots only on request. Use temporary workers for parallel studies or focused checks (\`delegate_task\` for background work).`;

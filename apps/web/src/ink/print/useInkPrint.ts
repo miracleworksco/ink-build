@@ -60,6 +60,7 @@ export interface Model {
   model: string;
   revision: number;
   instanceId: string | null;
+  part?: string;
 }
 type Action = "upload" | "start" | "pause" | "resume" | "cancel";
 const base = "/api/ink/print/";
@@ -81,26 +82,15 @@ async function post<T>(
   return data;
 }
 
-export function useInkPrint(target: InkApiTarget | null, model: Model) {
+export function usePrintRegistry(target: InkApiTarget | null) {
   const [printers, setPrinters] = useState<Printer[]>();
   const [discovered, setDiscovered] = useState<Advert[]>([]);
   const [serviceError, setServiceError] = useState("");
   const [scan, setScan] = useState(0);
   const [scanning, setScanning] = useState(false);
   const [printerId, setPrinterId] = useState("");
-  const [machine, setMachine] = useState("prusa");
-  const [material, setMaterial] = useState("pla");
-  const [intent, setIntent] = useState("everyday");
-  const [fit, setFit] = useState<Fit>();
-  const [fitError, setFitError] = useState("");
-  const [slice, setSlice] = useState<Slice>();
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const [sent, setSent] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const printer = printers?.find((p) => p.id === printerId);
-  const { revision, instanceId, model: file } = model;
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the local registry on open. Only Scan requests LAN discovery.
   useEffect(() => {
     const controller = new AbortController();
@@ -124,13 +114,55 @@ export function useInkPrint(target: InkApiTarget | null, model: Model) {
     return () => controller.abort();
   }, [target, scan]);
 
+  return {
+    refresh,
+    refreshQueue: () => setRefresh((n) => n + 1),
+    printers,
+    printer,
+    choose: setPrinterId,
+    discovered,
+    serviceError,
+    scanning,
+    scan: () => {
+      setScanning(true);
+      setDiscovered([]);
+      setScan((v) => v + 1);
+    },
+  };
+}
+
+export function useInkPrint(
+  target: InkApiTarget | null,
+  model: Model,
+  {
+    initialMaterial,
+    printer,
+    refreshQueue,
+  }: {
+    initialMaterial: string | undefined;
+    printer: Printer | undefined;
+    refreshQueue: (() => void) | undefined;
+  },
+) {
+  const [machine, setMachine] = useState(printer?.machine ?? "prusa");
+  const [material, setMaterial] = useState(initialMaterial ?? printer?.material ?? "pla");
+  const [intent, setIntent] = useState("everyday");
+  const part = model.part;
+  const [fit, setFit] = useState<Fit>();
+  const [fitError, setFitError] = useState("");
+  const [slice, setSlice] = useState<Slice>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const { revision, instanceId, model: file } = model;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A new machine needs a new volume check even for the same model.
   useEffect(() => {
     const controller = new AbortController();
     void post<Fit>(
       target,
-      "fit",
-      { model: file, revision, instanceId, machine },
+      part === undefined ? "fit" : "fit-part",
+      { model: file, revision, instanceId, machine, part },
       controller.signal,
     ).then(
       (answer) => {
@@ -141,11 +173,11 @@ export function useInkPrint(target: InkApiTarget | null, model: Model) {
       },
     );
     return () => controller.abort();
-  }, [target, file, revision, instanceId, machine]);
+  }, [target, file, revision, instanceId, machine, part]);
 
   function configure(next: { machine?: string; material?: string; intent?: string }) {
+    if (next.machine) setMachine(next.machine);
     if (next.machine && next.machine !== machine) {
-      setMachine(next.machine);
       setFit(undefined);
       setFitError("");
     }
@@ -155,16 +187,6 @@ export function useInkPrint(target: InkApiTarget | null, model: Model) {
     setError("");
     setSent(false);
   }
-  function choose(id: string) {
-    const device = printers?.find((p) => p.id === id);
-    setPrinterId(id);
-    setSent(false);
-    if (
-      device &&
-      (device.machine !== machine || device.material !== material || intent !== "everyday")
-    )
-      configure({ ...device, intent: "everyday" });
-  }
   async function perform(name: string, run: () => Promise<void>) {
     setBusy(name);
     setError("");
@@ -173,42 +195,38 @@ export function useInkPrint(target: InkApiTarget | null, model: Model) {
     } catch (cause) {
       setError(formatInkError(cause));
     }
-    if (name === "submit") setRefresh((n) => n + 1);
+    if (name === "submit") refreshQueue?.();
     setBusy("");
   }
+  const matches =
+    printer &&
+    printer.machine === machine &&
+    printer.material === material &&
+    intent === "everyday";
   return {
     machine,
     material,
     intent,
     configure,
-    printers,
-    printer,
-    choose,
-    discovered,
-    serviceError,
-    scanning,
-    scan: () => {
-      setScanning(true);
-      setDiscovered([]);
-      setScan((v) => v + 1);
-    },
     fit,
     fitError,
     slice,
     error,
     busy,
     sent,
-    refresh,
-    matches:
-      printer &&
-      printer.machine === machine &&
-      printer.material === material &&
-      intent === "everyday",
+    matches,
     runSlice: () =>
       perform("slice", async () => {
         setSlice(undefined);
         setSent(false);
-        setSlice(await post<Slice>(target, "slice", { ...model, machine, material, intent }));
+        setSlice(
+          await post<Slice>(target, part === undefined ? "slice" : "slice-part", {
+            ...model,
+            machine,
+            material,
+            intent,
+          }),
+        );
       }),
     download: () =>
       perform("download", async () => {
@@ -222,7 +240,7 @@ export function useInkPrint(target: InkApiTarget | null, model: Model) {
       }),
     send: () =>
       perform("submit", async () => {
-        if (!printer || !slice) return;
+        if (!matches || !printer || !slice?.wholeModel || part !== undefined) return;
         await post(target, "submit", { ...model, id: slice.id, printer: printer.id });
         setSent(true);
       }),

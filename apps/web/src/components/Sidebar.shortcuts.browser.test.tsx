@@ -5,6 +5,8 @@ import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
@@ -18,10 +20,14 @@ import {
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
-// Search and thread shortcuts live in T3's thread sidebar, which Ink swaps for its bot roster.
+// Exercise T3's thread sidebar with its inline composer. Ink's viewer portals the
+// composer into the bot sidebar, which this fixture replaces with the thread list.
 vi.mock("~/ink/features", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/ink/features")>();
-  return { ...actual, INK_UI_FEATURES: { ...actual.INK_UI_FEATURES, botSidebar: false } };
+  return {
+    ...actual,
+    INK_UI_FEATURES: { ...actual.INK_UI_FEATURES, botSidebar: false, stageBackdrop: false },
+  };
 });
 
 // The socket is the only fake layer.

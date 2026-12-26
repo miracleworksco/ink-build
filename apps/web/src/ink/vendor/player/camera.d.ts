@@ -1,11 +1,26 @@
-import { type FitInsets, type V3 } from '../nav';
+import { type FitInsets, type Framing, type V3 } from '../nav';
 import { type SpaceMouseAction, type ViewPresetName } from '../spacemouse';
 import { Renderer, type ZoomAnchor } from '../renderer';
+export interface CameraState {
+    orthographic?: boolean;
+    eye: V3;
+    center: V3;
+    yaw: number;
+    pitch: number;
+    radius: number;
+    time: number;
+    /** It shows the whole model as fitted, or was on its way there (`showsWhole`). */
+    whole?: boolean;
+}
 /** The camera the user drives (`Renderer` glides it each frame: `glide`). */
 export declare abstract class PlayerCamera extends Renderer {
+    /** In close-ups, keep the surface just zoomed into still when the next orbit starts. */
+    orbitZoomSurface: boolean;
     private capRotate;
     private capActive;
     private lastView;
+    /** The whole model as last fitted. */
+    protected whole?: Framing;
     protected fitInsets: FitInsets;
     setOrthographic(enabled: boolean): void;
     getFitInsets(): FitInsets;
@@ -17,29 +32,19 @@ export declare abstract class PlayerCamera extends Renderer {
     private flyTo;
     private presetAngles;
     fitView(home?: boolean, animate?: boolean, view?: ViewPresetName): void;
+    /** Whether the camera is at the last fit of the whole model, or on its way there: anywhere else is someone's own view. */
+    showsWhole(): boolean;
     setView(preset: ViewPresetName | {
         yaw: number;
         pitch: number;
     }, animate?: boolean): void;
-    getCameraState(): {
-        orthographic?: boolean;
-        eye: V3;
-        center: V3;
-        yaw: number;
-        pitch: number;
-        radius: number;
-        time: number;
-    };
-    restoreCameraState(saved: {
-        eye: V3;
-        center: V3;
-        yaw: number;
-        pitch: number;
-        radius: number;
-        time: number;
-    }): void;
+    getCameraState(): CameraState;
+    protected placeCamera(at: CameraState): void;
+    restoreCameraState(saved: CameraState): void;
     setCameraPose(eye: V3, target: V3, animate?: boolean): void;
     focusInstances(indices: readonly number[], animate?: boolean, view?: ViewPresetName): boolean;
+    /** Whether the surface zoomed onto is still where it was read: not reloaded, moved, reshaped, hidden or cut anew since. */
+    private zoomSurfaceStays;
     orbit(dx: number, dy: number, pivot?: V3): void;
     pan(dx: number, dy: number): void;
     /**

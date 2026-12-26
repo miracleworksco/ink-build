@@ -251,6 +251,7 @@ export const IDLE_MOTION: InkMotionState = {
 export type { InkCoupledJointDescriptor, InkJointDescriptor } from "@t3tools/shared/inkJoints";
 
 export const NO_JOINTS: readonly InkJointDescriptor[] = [];
+export const NO_WIRES: readonly string[] = [];
 
 /** How a shown flow opens up the model: a see-through housing, or a slice of its own. */
 export interface FlowLayer {
@@ -274,6 +275,8 @@ export interface InkStageRefs {
   readonly overlayPushGenerationRef: RefObject<number>;
   /** Joint poses keyed by part path, parents before children so a child's pose wins. */
   readonly jointOverridesRef: RefObject<ReadonlyMap<string, PartOverride>>;
+  /** Advances the playhead on the current viewport's animation frames. */
+  readonly motionFrameRef: RefObject<FrameRequestCallback | null>;
   /** Observe a change in rendered time before confirming a demonstration. */
   readonly playbackReplyRef: RefObject<{
     after: number | null;

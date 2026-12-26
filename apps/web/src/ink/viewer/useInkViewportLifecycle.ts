@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   formatInkError,
   inkJsonRequest,
+  isBeforeInkHomeSwitch,
   openInkEventsStream,
   type InkApiTarget,
   type InkEventsStreamHandle,
@@ -28,7 +29,7 @@ import type { PartOverride, PickResult } from "../vendor/ink-viewport.js";
 import { viewportSupportsTransformOverrides } from "./inkJoints.logic";
 import { adoptInkViewportQuality, useInkViewportQualitySync } from "./inkViewportQuality";
 import type { PointAt } from "./InkPartPointer";
-import { adoptInkStageFraming, stopStageReframe } from "./stageFrame";
+import { adoptInkStageFraming, forgetSnapshotCamera, hasLiveFrame } from "./stageFrame";
 import {
   adoptAgentHighlight,
   mergeOverlaySummary,
@@ -63,6 +64,7 @@ import {
   ENGINE_BOOT_NOTICE_MS,
   ENGINE_START_TIMEOUT_MS,
   MAX_DEVICE_LOSS_REBOOTS,
+  SCENE_PROVES_GPU_MS,
   bootInkViewport,
   clearTimer,
   engineRecoveryNotice,
@@ -82,6 +84,12 @@ import {
 } from "./viewportCamera";
 import { createSnapshotResponder } from "./viewportSnapshot";
 
+/** The engine gives a sign of life every 15 s. A new stream starts from the scene it has now. */
+const EVENTS_SILENT_MS = 20_000;
+
+/** A connection is mostly back within a second of its end: only a longer loss is worth a word. */
+const CONTACT_LOST_NOTICE_MS = 3_000;
+
 const NO_JOINT_OVERRIDES: ReadonlyMap<string, PartOverride> = new Map();
 
 function createInkStageRefs(activeTarget: InkApiTarget | null): InkStageRefs {
@@ -94,6 +102,7 @@ function createInkStageRefs(activeTarget: InkApiTarget | null): InkStageRefs {
     decodedOverlaysRef: { current: new Map() },
     overlayPushGenerationRef: { current: 0 },
     jointOverridesRef: { current: NO_JOINT_OVERRIDES },
+    motionFrameRef: { current: null },
     playbackReplyRef: { current: null },
     motionStopsRef: { current: null },
   };
@@ -204,11 +213,14 @@ interface ViewportLifecycle {
   /** Bumps on every scene load, so overlays and joint poses re-push to the new scene. */
   readonly sceneRevision: number;
   readonly loadingBundle: boolean;
+  readonly awaitingFrame: boolean;
   readonly stageError: StageError | null;
   readonly dismissStageError: () => void;
   /** Reloads the scene, or re-boots the 3D viewer, after a retryable stage error. */
   readonly retryStageError: () => void;
   readonly recoveryNotice: ViewportRecoveryNotice | null;
+  /** The engine has not been heard since its last connection ended: what is shown may be old. */
+  readonly contactLost: boolean;
   readonly dismissRecoveryNotice: () => void;
   /** Re-boots WebGPU and the event stream after a failure. */
   readonly retryViewport: () => void;
@@ -250,8 +262,10 @@ export function useInkViewportLifecycle({
   const [sceneRevision, setSceneRevision] = useState(0);
   const [loadedScene, setLoadedScene] = useState<LoadedViewportScene>(EMPTY_LOADED_VIEWPORT_SCENE);
   const [loadingBundle, setLoadingBundle] = useState(false);
+  const [awaitingFrame, setAwaitingFrame] = useState(false);
   const [stageError, setStageError] = useState<StageError | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState<ViewportRecoveryNotice | null>(null);
+  const [contactLost, setContactLost] = useState(false);
 
   // A camera command may follow a rebuild in the same stream chunk. The old
   // viewport can still resolve the path, but to the previous part position.
@@ -336,27 +350,47 @@ export function useInkViewportLifecycle({
     requestProjectSync(lastRequestedProjectRef, sessionTarget, projectRoot);
     let disposed = false;
     let initialModelHandled = false;
+    /** The model the engine last had open, and which engine that was. */
+    let lastOpen: { readonly path: string; readonly instanceId: string } | null = null;
+    /** The engine was seen failed since then, so a model may be what brings it down. */
+    let engineFailed = false;
     let eventsStream: InkEventsStreamHandle | null = null;
     let rebootTimer: number | null = null;
     let bootNoticeTimer: number | null = null;
     let engineStallTimer: number | null = null;
+    let contactLostTimer: number | null = null;
     /** When the engine was last seen starting (mount counts); null once it is up. */
     let engineStartingSince: number | null = performance.now();
     /** Bumps whenever SSE proves the engine live or a newer check starts, dropping stale status replies. */
     let statusRequestGeneration = 0;
     let receivedEngineState = false;
-    /** Device losses since a scene last loaded; reset by a loaded scene or a manual Retry. */
+    /** Device losses since a scene last stayed up; reset by one that did or a manual Retry. */
     let deviceLossRetries = 0;
+    // Uploading a scene can finish well before the first frame that can answer a click.
+    // Track that separately so the next download and camera commands never wait on drawing.
+    let drawing = false;
+    const noteDrawing = (pending: boolean) => {
+      if (drawing === pending) return;
+      drawing = pending;
+      setAwaitingFrame(pending);
+    };
+    /** When this viewport's scene was last loaded; null before its first. */
+    let sceneShownAt: number | null = null;
     /** Bumps per boot and per teardown, so a superseded viewport's callbacks are ignored. */
     let bootGeneration = 0;
     let lastEngineTime: number | null = null;
     // Same-file reloads can preserve the camera even on engines without a stable instance ID.
     // Only identified engines can establish scene ownership beyond this stage.
-    let lastReady: {
-      instanceId: string | undefined;
-      target: string | null;
-      file: string | null;
-    } | null = null;
+    interface ShownModel {
+      readonly instanceId: string | undefined;
+      readonly target: string | null;
+      readonly file: string | null;
+    }
+    let lastReady: ShownModel | null = null;
+    /** The model whose previews are shown, until it is ready: its exact scene is theirs, refined. */
+    let previewed: ShownModel | null = null;
+    const sameFile = (a: ShownModel | null, b: ShownModel): a is ShownModel =>
+      a !== null && a.instanceId === b.instanceId && isSamePath(a.file, b.file);
     const isDisposed = () => disposed;
 
     // Only the tab displaying the requested scene can speak for a command. Old engines
@@ -421,12 +455,14 @@ export function useInkViewportLifecycle({
     // Remember the last box we actually framed, even if a later edit shrinks the model.
     // A deliberate camera move gives the user control for the rest of this model.
     let framedBounds: ReturnType<typeof readSceneBounds> = null;
+    let cameraMoved = false;
     const stopFollowing = () => {
+      cameraMoved = true;
       // An inspection retains its own camera until its capture settles.
       if (pendingFocus.current?.captures) pendingFocus.current = null;
       else discardCommand(pendingFocus);
       framedBounds = null;
-      if (viewportRef.current) stopStageReframe(viewportRef.current);
+      if (viewportRef.current) forgetSnapshotCamera(viewportRef.current);
     };
     const bundles = createBundleLoader({
       refs,
@@ -435,16 +471,20 @@ export function useInkViewportLifecycle({
       setLoadingBundle,
       setLoadedScene,
       bumpSceneRevision: () => setSceneRevision((revision) => revision + 1),
+      onNewModel: () => {
+        cameraMoved = false;
+      },
+      cameraMoved: () => cameraMoved,
       onSceneShown: (freshModel) => {
-        // A scene on screen is what proves the GPU is healthy again, not a booted handle.
-        deviceLossRetries = 0;
+        sceneShownAt = performance.now();
+        noteDrawing(true);
         setStageError(keepModelError);
         const viewport = viewportRef.current;
         if (freshModel) {
           stageActions.dismissSceneNotes();
           camera.cancel();
           camera.syncWhenSettled(true);
-          framedBounds = pendingFocus.current ? null : readSceneBounds(viewport);
+          framedBounds = pendingFocus.current || cameraMoved ? null : readSceneBounds(viewport);
         } else {
           stageActions.dismissUndo();
         }
@@ -459,6 +499,10 @@ export function useInkViewportLifecycle({
         }
       },
       onLoadFailed: (detail) => {
+        // Dismissing the error must not uncover an incomplete picture or wait for a failed upload.
+        noteDrawing(false);
+        const intact = loadedBundleKeyRef.current;
+        setLoadedScene((scene) => (intact && !scene.partial ? scene : EMPTY_LOADED_VIEWPORT_SCENE));
         discardCommand(pendingFocus);
         discardCommand(pendingPlayback);
         setStageError({ kind: "bundle", title: copyRef.current.bundleFailedTitle, detail });
@@ -472,6 +516,7 @@ export function useInkViewportLifecycle({
       loadedBundleKeyRef.current = null;
       adoptAgentHighlight(refs);
       pushedOverlayKeyRef.current = null;
+      noteDrawing(false);
       setLoadedScene(EMPTY_LOADED_VIEWPORT_SCENE);
       setLoadingBundle(false);
     };
@@ -510,7 +555,8 @@ export function useInkViewportLifecycle({
       const resolved = target === undefined ? activeTargetRef.current : target;
       statusRequestGeneration += 1;
       const requestGen = statusRequestGeneration;
-      void inkJsonRequest("/api/ink/status", undefined, resolved)
+      // (A dead connection gives no answer, and a browser has six to a server.)
+      void inkJsonRequest("/api/ink/status", undefined, resolved, { timeoutMs: 5_000 })
         .then((answer) => (answer.ok ? (answer.body as InkEngineStatusReply | null) : null))
         .then((status) => {
           if (
@@ -521,6 +567,7 @@ export function useInkViewportLifecycle({
           ) {
             return;
           }
+          if (status.bootState === "failed") engineFailed = true;
           const now = performance.now();
           let startingForMs = 0;
           if (status.bootState === "starting") {
@@ -589,18 +636,24 @@ export function useInkViewportLifecycle({
     };
 
     // An engine on this project with nothing open lands on the project's primary model, once per
-    // session so a model that will not open never loops.
+    // session so a model that will not open never loops. One Home has just opened is to come: Home
+    // names its model, and the first on the engine's list may be another.
     const autoOpenPrimaryModel = (state: InkEngineStateSummary, target: InkApiTarget | null) => {
       const buildState = state.build?.state;
       if (initialModelHandled || buildState === "building" || buildState === "failed") return;
+      if (isBeforeInkHomeSwitch(state, target)) return;
       const primary = scopeCatalogToProject(state.catalog ?? [], projectRoot)[0];
       if (!primary) return;
       initialModelHandled = true;
-      const ticket = useInkViewerStore.getState().beginModelOpen(primary.path);
+      openUnasked(primary.path, target);
+    };
+
+    const openUnasked = (file: string, target: InkApiTarget | null) => {
+      const ticket = useInkViewerStore.getState().beginModelOpen(file);
       const giveUp = () => {
         if (!disposed) useInkViewerStore.getState().failModelOpen(ticket);
       };
-      void inkJsonRequest("/api/ink/open", { file: primary.path }, target)
+      void inkJsonRequest("/api/ink/open", { file }, target)
         .then(({ ok }) => {
           if (!ok) giveUp();
           else if (!disposed) useInkViewerStore.getState().acceptModelOpen(ticket);
@@ -614,6 +667,8 @@ export function useInkViewportLifecycle({
       engineStartingSince = null;
       bootNoticeTimer = clearTimer(bootNoticeTimer);
       engineStallTimer = clearTimer(engineStallTimer);
+      contactLostTimer = clearTimer(contactLostTimer);
+      setContactLost(false);
       setRecoveryNotice((prev) =>
         prev && (prev.kind === "engine_starting" || prev.kind === "engine_error") ? null : prev,
       );
@@ -628,10 +683,20 @@ export function useInkViewportLifecycle({
         return;
       }
       store.settleModelOpen(state);
-      // An engine that already had a model can come back deliberately empty
-      // after repeated crashes. Let the user choose what to open next.
-      if (state.fileAbs || state.file || store.openingModelPath) initialModelHandled = true;
-      else autoOpenPrimaryModel(state, streamTarget);
+      const openPath = state.fileAbs || state.file;
+      if (openPath || store.openingModelPath) {
+        initialModelHandled = true;
+        if (openPath) {
+          engineFailed = false;
+          lastOpen = state.instanceId ? { path: openPath, instanceId: state.instanceId } : null;
+        }
+      } else if (lastOpen && state.instanceId && state.instanceId !== lastOpen.instanceId) {
+        // A restarted server starts its engine empty: bring back the model that was on the stage.
+        // One that comes back empty after failing did so deliberately, so the user chooses.
+        const { path } = lastOpen;
+        lastOpen = null;
+        if (!engineFailed) openUnasked(path, streamTarget);
+      } else autoOpenPrimaryModel(state, streamTarget);
       // Prune immediately on every SSE state frame so a same-chunk removal + re-add cannot
       // bypass React's effect diff and serve the removed overlay's stale payload.
       const overlaysPruned = pruneDecodedOverlays(
@@ -706,20 +771,21 @@ export function useInkViewportLifecycle({
       if (!renderable) return;
       // During a rebuild the engine reports the requested target (often null). Compare
       // resolved models only, including a switch superseded before its download finishes.
+      const model: ShownModel = {
+        instanceId: state.instanceId,
+        target: state.target ?? null,
+        file: stateModelPath,
+      };
       if (isInkBuildReady(state)) {
-        if (
-          !lastReady ||
-          lastReady.instanceId !== state.instanceId ||
-          lastReady.target !== (state.target ?? null) ||
-          !isSamePath(lastReady.file, stateModelPath)
-        ) {
-          bundles.forgetFile();
-        }
-        lastReady = {
-          instanceId: state.instanceId,
-          target: state.target ?? null,
-          file: stateModelPath,
-        };
+        // A model first seen by its previews keeps the camera and takes its exact scene as a patch.
+        // (They name only the target asked for: null for the file's own, which is resolved by now.)
+        const refined =
+          sameFile(previewed, model) &&
+          (previewed.target === null || previewed.target === model.target);
+        const shown = sameFile(lastReady, model) && lastReady.target === model.target;
+        if (!shown && !refined) bundles.forgetFile();
+        lastReady = model;
+        previewed = null;
         if (state.instanceId) {
           // Keep each recent project's last good revision, never the scenes themselves.
           builtByEngine.delete(state.instanceId);
@@ -742,6 +808,7 @@ export function useInkViewportLifecycle({
         // A preview of another target or engine frames afresh; one of the same file keeps the view.
         bundles.forgetFile();
       }
+      if (state.refining === true) previewed = model;
       void bundles.loadEngineScene(state);
     };
 
@@ -836,8 +903,17 @@ export function useInkViewportLifecycle({
       bundles.distrustDelta();
       const streamTarget = activeTargetRef.current;
       const stream = openInkEventsStream(streamTarget, {
-        onOpen: () => {
-          if (!disposed) setStageError(keepModelError);
+        silentMs: EVENTS_SILENT_MS,
+        onOpen: (doubtedAt) => {
+          if (disposed) return;
+          bundles.distrustDelta();
+          if (doubtedAt !== null) bundles.askAgain(doubtedAt);
+          setStageError(keepModelError);
+        },
+        onSilent: () => {
+          if (disposed || eventsStream !== stream) return;
+          inspectEngineStatusForRecovery(streamTarget);
+          setContactLost(true);
         },
         onMessage: (message) => {
           if (disposed || eventsStream !== stream) return;
@@ -985,7 +1061,7 @@ export function useInkViewportLifecycle({
                     return;
                   }
                   applied = true;
-                  if (viewportRef.current) stopStageReframe(viewportRef.current);
+                  if (viewportRef.current) forgetSnapshotCamera(viewportRef.current);
                   applyCameraCommand(
                     viewportRef.current,
                     payload,
@@ -1039,6 +1115,13 @@ export function useInkViewportLifecycle({
           if (disposed || eventsStream !== stream) return;
           bundles.distrustDelta();
           inspectEngineStatusForRecovery(streamTarget);
+          // Repeated disconnects must not postpone the notice.
+          if (contactLostTimer === null) {
+            contactLostTimer = window.setTimeout(
+              () => setContactLost(true),
+              CONTACT_LOST_NOTICE_MS,
+            );
+          }
         },
       });
       eventsStream = stream;
@@ -1081,11 +1164,13 @@ export function useInkViewportLifecycle({
     const teardownLostViewport = () => {
       bootGeneration += 1;
       cancelCamera();
+      if (viewportRef.current) bundles.keepCamera(viewportRef.current);
       viewportRef.current?.destroy();
       viewportRef.current = null;
       loadedBundleKeyRef.current = null;
       adoptAgentHighlight(refs);
       bundles.distrustDelta();
+      noteDrawing(false);
       setLoadedScene(EMPTY_LOADED_VIEWPORT_SCENE);
       setLoadingBundle(false);
       pushedOverlayKeyRef.current = null;
@@ -1094,18 +1179,26 @@ export function useInkViewportLifecycle({
       rebootTimer = clearTimer(rebootTimer);
     };
 
-    const onDeviceLost = () => {
-      if (disposed) return;
-      teardownLostViewport();
-      if (deviceLossRetries >= MAX_DEVICE_LOSS_REBOOTS) {
-        showWebGpuNotice("webGpuDeviceLost", copyRef.current.webGpuDeviceLost);
-        return;
-      }
+    /** False once it has been tried often enough. */
+    const bootAgainSoon = () => {
+      if (deviceLossRetries >= MAX_DEVICE_LOSS_REBOOTS) return false;
       deviceLossRetries += 1;
       rebootTimer = window.setTimeout(() => {
         rebootTimer = null;
         if (!disposed) void bootViewport(true);
       }, 300 * deviceLossRetries);
+      return true;
+    };
+
+    const onDeviceLost = () => {
+      if (disposed) return;
+      // Only a scene that stayed up proves the GPU works, not one that loaded: where the first
+      // picture itself kills the device, each reboot loads the whole scene again, twice a second.
+      if (sceneShownAt !== null && performance.now() - sceneShownAt > SCENE_PROVES_GPU_MS)
+        deviceLossRetries = 0;
+      sceneShownAt = null;
+      teardownLostViewport();
+      if (!bootAgainSoon()) showWebGpuNotice("webGpuDeviceLost", copyRef.current.webGpuDeviceLost);
     };
 
     const bootViewport = async (isReboot: boolean) => {
@@ -1119,6 +1212,14 @@ export function useInkViewportLifecycle({
       try {
         const handleOrTimeout = await bootInkViewport(canvas, {
           theme: resolvedThemeRef.current,
+          onFrame: (now) => {
+            if (superseded()) return;
+            const viewport = viewportRef.current;
+            if (drawing && viewport && loadedBundleKeyRef.current && hasLiveFrame(viewport)) {
+              noteDrawing(false);
+            }
+            refs.motionFrameRef.current?.(now);
+          },
           onPick: (hit) => {
             if (!superseded()) handlePick(hit);
           },
@@ -1131,6 +1232,9 @@ export function useInkViewportLifecycle({
             } else {
               camera.reportLocalMove();
             }
+          },
+          onUndrawn: (paths) => {
+            if (!superseded()) stageActions.noteUndrawn(paths);
           },
           onError: (message) => {
             if (superseded()) return;
@@ -1159,6 +1263,7 @@ export function useInkViewportLifecycle({
           handle.destroy();
           return;
         }
+        handle.player.orbitZoomSurface = true;
         viewportRef.current = handle;
         loadedBundleKeyRef.current = null;
         handle.setStudio(studioForTheme(resolvedThemeRef.current));
@@ -1177,7 +1282,9 @@ export function useInkViewportLifecycle({
           connectStream();
         }
       } catch (error) {
-        if (!superseded()) showWebGpuNotice("webGpuInitFailed", formatInkError(error));
+        // (A device lost while the viewport is made fails it with whatever was being made then.)
+        if (!superseded() && !bootAgainSoon())
+          showWebGpuNotice("webGpuInitFailed", formatInkError(error));
       }
     };
 
@@ -1220,7 +1327,11 @@ export function useInkViewportLifecycle({
         inspectEngineStatusForRecovery();
       }
     }, ENGINE_BOOT_NOTICE_MS);
-    void bootViewport(false);
+    // Strict Mode immediately tears down the first mount. Its late GPU cleanup
+    // would unconfigure the same canvas the surviving viewer has just acquired.
+    queueMicrotask(() => {
+      if (!disposed) void bootViewport(false);
+    });
     useInkMarkupStore.getState().setStageSource(() => {
       const viewport = viewportRef.current;
       return viewport ? { viewport, canvas } : null;
@@ -1232,6 +1343,8 @@ export function useInkViewportLifecycle({
       retryViewportRef.current = null;
       retryStageErrorRef.current = null;
       bootNoticeTimer = clearTimer(bootNoticeTimer);
+      contactLostTimer = clearTimer(contactLostTimer);
+      setContactLost(false);
       engineStallTimer = clearTimer(engineStallTimer);
       cancelCamera();
       discardCommand(pendingPlayback);
@@ -1265,6 +1378,7 @@ export function useInkViewportLifecycle({
     loadedScene,
     sceneRevision,
     loadingBundle,
+    awaitingFrame,
     stageError,
     dismissStageError: () => {
       if (stageError?.kind === "build") {
@@ -1279,6 +1393,7 @@ export function useInkViewportLifecycle({
       if (stageError) retryStageErrorRef.current?.(stageError.kind);
     },
     recoveryNotice,
+    contactLost,
     dismissRecoveryNotice: () => setRecoveryNotice(null),
     retryViewport: () => retryViewportRef.current?.(),
   };

@@ -95,7 +95,7 @@ const X2D_OPTIONS = {
     {
       id: "drawing",
       label: "Annotated drawing",
-      format: ".svg / .dxf",
+      format: ".pdf / .svg / .dxf",
       detail: "DXF for reference only",
       available: true,
       recommended: false,
@@ -312,6 +312,22 @@ describe("InkExportList", () => {
     expect(html).toContain(long);
     expect(html).toContain("other-rib");
     expect(html.indexOf("before printing.")).toBeLessThan(html.indexOf("overflow-y-auto"));
+  });
+
+  it("says which parts a coarse mesh hurt, and keeps the mesher's own words closed", () => {
+    const note = "'arm/case': its mesh at res 0.5: 12 cells hold a gap thinner than res";
+    const render1 = (coarseParts: string[]) =>
+      render({
+        stl: {
+          status: "done",
+          result: decodeExportResult({ ...STL_RUN, coarseParts, meshNotes: [note] })!,
+        },
+      });
+    const lost = render1(["arm/case", "arm/lid"]);
+    expect(lost).toContain("lost on case (+1). Check thin walls");
+    expect(lost.indexOf("<details")).toBeLessThan(lost.indexOf("12 cells"));
+    // Cells the bounds could not settle are on nearly every curved part: no warning.
+    expect(render1([])).toContain("text-success");
   });
 
   it("says a failed export failed in plain words with a way to retry, never the CLI output", () => {

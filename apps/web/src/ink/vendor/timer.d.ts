@@ -17,11 +17,13 @@ export declare class GpuTimer {
     takeFrameSlot(): number;
     /** A frame's span in `slot`: from the start of its compute pass to the end of its blit. */
     frameBegin(slot: number): GPUComputePassTimestampWrites;
+    /** Its clear walls' pass, within that (`FrameEncoder.timeSheets`). */
+    sheetsSpan(slot: number): GPUComputePassTimestampWrites;
     frameEnd(slot: number): GPURenderPassTimestampWrites;
-    /** `slot`'s pair copied for reading (`readFrameMs`). */
-    resolveFrame(enc: GPUCommandEncoder, slot: number): void;
-    /** `slot`'s frame's GPU milliseconds once the GPU is done, without blocking a submit. */
-    readFrameMs(slot: number): Promise<number | null>;
+    /** `slot`'s spans copied for reading (`readFrameMs`): the frame's, and where `sheets` its clear walls'. */
+    resolveFrame(enc: GPUCommandEncoder, slot: number, sheets: boolean): void;
+    /** `slot`'s frame's GPU milliseconds once the GPU is done, and its clear walls' of them (`sheets`), without blocking a submit. */
+    readFrameMs(slot: number, sheets: boolean): Promise<[number | null, number | null]>;
     /** A compute pass of its own (`label`), timed while profiling (up to 32 passes). */
     passDesc(label: string): GPUComputePassDescriptor;
     /**

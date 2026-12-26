@@ -1,18 +1,15 @@
 import { useGT } from "gt-react";
-import { RulerIcon } from "lucide-react";
 import { create } from "zustand";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Toggle } from "../../components/ui/toggle";
 import { ExplodeIcon } from "../InkExplodeBar";
-import { InkShareControl } from "../share/InkShareControl";
-import { setInkMeasuring } from "./viewerModes";
 import { useInkViewerStore } from "./viewerStore";
 import { observeResize } from "~/lib/observeResize";
 
 /**
- * The spot in the top bar, just left of the panel toggles, where the viewer's tools (Measure, Explode, Section cut,
- * Annotate, the redline toolbar) render while the stage is up. The stage mounts at the layout
+ * The spot in the top bar, just left of the panel toggles, where the viewer's tools (Explode, Section cut, and
+ * the redline toolbar while drawing) render while the stage is up. The stage mounts at the layout
  * root, so the tools reach the bar through a portal into this element.
  */
 const useInkTopbarSlotStore = create<{ readonly slot: HTMLElement | null }>(() => ({ slot: null }));
@@ -63,15 +60,12 @@ export function InkTopbarToolsSlot() {
     >
       {visible ? (
         <>
-          {/* The redline tools arrive by portal, in whatever order they mount; Measure and Explode
-              lead the inspection tools, while Print (order-1) and Share (order-2) sit before the
-              hairline separating the viewer from the panels. */}
+          {/* Section cut and the redline tools arrive by portal, in whatever order they mount:
+              Explode leads them, and a hairline separates them from the panels. */}
           <div className="order-first flex items-center gap-1 pr-1">
-            <InkMeasureToggle />
             <InkExplodeToggle />
           </div>
           <div className="order-2 flex items-center gap-1 pl-1">
-            <InkShareControl />
             <span
               aria-hidden="true"
               data-ink-topbar-divider=""
@@ -81,32 +75,6 @@ export function InkTopbarToolsSlot() {
         </>
       ) : null}
     </div>
-  );
-}
-
-function InkMeasureToggle() {
-  const gt = useGT();
-  const active = useInkViewerStore((state) => state.measuring);
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Toggle
-          variant="ghost"
-          size="sm"
-          className="pointer-events-auto shrink-0 [-webkit-app-region:no-drag]"
-          pressed={active}
-          aria-label={gt`Measure`}
-          aria-keyshortcuts="M"
-          onPressedChange={setInkMeasuring}
-        />
-      }
-      label={
-        active ? gt`Stop measuring (${{ shortcut: "M" }})` : gt`Measure (${{ shortcut: "M" }})`
-      }
-      side="bottom"
-    >
-      <RulerIcon className="size-4" />
-    </SharedTooltipTrigger>
   );
 }
 

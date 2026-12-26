@@ -31,13 +31,16 @@ const deflateAsync = NodeUtil.promisify(NodeZlib.deflate);
 /** Bump when the framing below changes so stale disk entries are ignored. */
 const FRAME_VERSION = 4;
 const RENDER_SIZE = 640;
-const RENDER_TIMEOUT_MS = 90_000;
+/** Long: it gives way to all else (`background`), and frc-limestone takes an idle M4 82 s of two threads. */
+const RENDER_TIMEOUT_MS = 10 * 60_000;
 const MAX_MEMORY_ENTRIES = 96;
 const MAX_LATEST_MEMORY_ENTRIES = 1024;
 /** Home shows the newest projects first; prewarm about two screens of cards. */
 const MAX_PREWARM_MODELS = 48;
 /** A failed render is retried after this long, or as soon as the file changes. */
 const FAILURE_RETRY_MS = 60_000;
+/** One that ran out of time would again: retried each minute, a large model kept two cores busy all along. */
+const TIMEOUT_RETRY_MS = 60 * 60_000;
 const FRAME_ASPECT = 16 / 10;
 
 // ── PNG framing ──────────────────────────────────────────────────────────────────────────────
@@ -475,7 +478,7 @@ export function makeModelThumbnails(options: {
   /** Each model file's newest rendered cache key, mirrored to `latest/<sha256(canonicalFile)>`. */
   const latestKeys = new Map<string, string>();
   const latestFile = (file: string) => NodePath.join(cacheDir, "latest", sha256(file));
-  /** Recent render failures by cache key, so a broken model is not re-rendered on every poll. */
+  /** When a failed render may be tried again, by cache key, so a broken model is not re-rendered on every poll. */
   const failures = new Map<string, number>();
   const inFlight = new Map<string, Promise<Uint8Array | null>>();
 
@@ -548,8 +551,8 @@ export function makeModelThumbnails(options: {
   };
 
   const recentlyFailed = (key: string) => {
-    const failedAt = failures.get(key);
-    return failedAt !== undefined && now() - failedAt < FAILURE_RETRY_MS;
+    const retryAt = failures.get(key);
+    return retryAt !== undefined && now() < retryAt;
   };
 
   const prewarmPending = new Set<string>();
@@ -651,11 +654,13 @@ export function makeModelThumbnails(options: {
             cwd: NodePath.dirname(file),
             timeoutMs: RENDER_TIMEOUT_MS,
             env: buildInkBackgroundSubprocessEnv(),
+            background: true,
           },
         );
         const rendered = run.code === 0 ? NodeFS.readFileSync(outPath) : null;
         if (!rendered || rendered.byteLength === 0) {
-          rememberBounded(failures, key, now(), MAX_LATEST_MEMORY_ENTRIES);
+          const wait = run.timedOut ? TIMEOUT_RETRY_MS : FAILURE_RETRY_MS;
+          rememberBounded(failures, key, now() + wait, MAX_LATEST_MEMORY_ENTRIES);
           return null;
         }
         const framed = await frameThumbnailPng(new Uint8Array(rendered));
@@ -668,7 +673,7 @@ export function makeModelThumbnails(options: {
         rememberLatest(file, current.canonicalFile, key);
         return framed;
       } catch {
-        rememberBounded(failures, key, now(), MAX_LATEST_MEMORY_ENTRIES);
+        rememberBounded(failures, key, now() + FAILURE_RETRY_MS, MAX_LATEST_MEMORY_ENTRIES);
         return null;
       } finally {
         NodeFS.rmSync(outPath, { force: true });

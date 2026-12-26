@@ -38,14 +38,14 @@ function render(part: InkPartDetailPart, onFocusPart?: (instancePath: string) =>
 }
 
 describe("InkPartDetail", () => {
-  it("omits the static preview, even with a supplied render", () => {
+  it("uses the thumbnail tile for supplied pictures and a glyph when none is available", () => {
     const drawn = render(SCREW);
     expect(drawn).not.toContain("<img");
     expect(drawn).not.toContain("aspect-square");
 
     for (const category of ["make", "buy"] as const) {
       const html = render({ ...SCREW, category, thumbnailUrl: "data:image/png;base64,AAAA" });
-      expect(html).not.toContain("<img");
+      expect(html).toContain('src="data:image/png;base64,AAAA"');
       expect(html).not.toContain("aspect-square");
     }
   });
@@ -53,7 +53,8 @@ describe("InkPartDetail", () => {
   it("counts where the model uses a part instead of listing its tree paths", () => {
     const four = render(SCREW, () => undefined);
     expect(four).toContain("4 in model");
-    expect(four).not.toContain("Show in 3D");
+    expect(four).toContain("Show in 3D");
+    expect(four).not.toContain("Show next in 3D");
     expect(four).not.toContain("pivot-screw");
     expect(four).not.toContain("yoke");
     expect(render({ ...SCREW, usedIn: SCREW.usedIn.slice(0, 1) })).toContain("1 in model");
@@ -66,18 +67,19 @@ describe("InkPartDetail", () => {
     expect(unused).not.toContain("in model");
   });
 
-  it("links the product title to the purchase URL, omits generic custom storefronts, and separates Specs / Datasheet", () => {
-    expect(render(SCREW)).not.toContain("Order part");
+  it("provides distinct product and specification links and omits generic custom storefronts", () => {
+    expect(render(SCREW)).not.toContain("href=");
 
-    expect(render({ ...SCREW, vendor: "McMaster-Carr" })).not.toContain("Order part");
+    expect(render({ ...SCREW, vendor: "McMaster-Carr" })).not.toContain("href=");
     const mcmaster = render({
       ...SCREW,
       vendor: "McMaster-Carr",
       purchaseUrl: "https://www.mcmaster.com/91292A112/",
     });
+    expect(mcmaster).toContain("View on McMaster-Carr");
     expect(mcmaster.match(/href=/g)).toHaveLength(1);
     expect(mcmaster).toContain('href="https://www.mcmaster.com/91292A112/"');
-    expect(mcmaster).not.toContain("Specs / Datasheet");
+    expect(mcmaster).not.toContain("Specifications");
 
     const withDatasheet = render({
       ...SCREW,
@@ -88,7 +90,7 @@ describe("InkPartDetail", () => {
     });
     expect(withDatasheet).toContain('href="https://example.com/buy/91292A112"');
     expect(withDatasheet).toContain('href="https://example.com/datasheets/91292A112.pdf"');
-    expect(withDatasheet).toContain("Specs / Datasheet");
+    expect(withDatasheet).toContain("Specifications");
     expect(withDatasheet).toContain("Open vendor product page");
     expect(withDatasheet).toContain("Open manufacturer specifications");
     expect(withDatasheet).toContain("Shop prep");
@@ -113,7 +115,8 @@ describe("InkPartDetail", () => {
       thumbnailUrl: "https://cdn.shopify.com/s/files/1/am-0282.jpg?v=123",
     });
     expect(html).not.toContain("sold in packs");
-    expect(html).not.toContain("cdn.shopify.com");
+    expect(html).toContain("4 needed");
+    expect(html).toContain("cdn.shopify.com/s/files/1/am-0282.jpg?v=123&amp;width=96");
   });
 });
 

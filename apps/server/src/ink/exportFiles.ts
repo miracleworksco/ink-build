@@ -77,6 +77,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".svg": "image/svg+xml; charset=utf-8",
+  ".pdf": "application/pdf",
   ".dxf": "application/dxf",
   ".step": "application/step",
   ".stp": "application/step",
@@ -84,14 +85,14 @@ const CONTENT_TYPES: Record<string, string> = {
   ".stl": "model/stl",
 };
 
-/** HTML and SVG open in a browser tab; everything else downloads. */
+/** HTML, SVG and PDF open in a browser tab; everything else downloads. */
 function contentTypeForFile(filename: string): {
   readonly contentType: string;
   readonly openInline: boolean;
 } {
   const extension = /\.[^.]+$/.exec(filename.toLowerCase())?.[0] ?? "";
   const contentType = CONTENT_TYPES[extension] ?? "application/octet-stream";
-  return { contentType, openInline: /^(text\/html|image\/svg)/.test(contentType) };
+  return { contentType, openInline: /^(text\/html|image\/svg|application\/pdf)/.test(contentType) };
 }
 
 function readHeadSnippet(filePath: string): string {
@@ -118,8 +119,8 @@ interface DiscoveredArtifact {
 
 /**
  * Scans the active model directory (and immediate `exports/`, `out/`, `docs/`, `drawings/`
- * folders) for generated Breadboard Wiring Sheets, 3D Assembly Manuals, and the SVG sheets
- * `ink drawing --out drawings` writes.
+ * folders) for generated Breadboard Wiring Sheets, 3D Assembly Manuals, and the sheets
+ * `ink drawing --out drawings` writes, its PDF before its SVG.
  */
 export function scanProjectArtifacts(
   fileAbs: string | null,
@@ -152,10 +153,13 @@ export function scanProjectArtifacts(
     } catch {
       continue;
     }
+    const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const lower = entry.name.toLowerCase();
-      if (!lower.endsWith(".html") && !lower.endsWith(".svg")) continue;
+      // `ink drawing` names its sheet MODEL.pdf and MODEL.svg (MODEL-TARGET with --target).
+      const isDrawing = dir === drawingsDir && /\.(pdf|svg)$/.test(lower);
+      if (!isDrawing && !lower.endsWith(".html") && !lower.endsWith(".svg")) continue;
       const absPath = NodePath.join(dir, entry.name);
       if (seenPaths.has(absPath)) continue;
       seenPaths.add(absPath);
@@ -164,7 +168,15 @@ export function scanProjectArtifacts(
       let kind: ProjectArtifactKind | null = null;
       let priority = matchesModel ? 0 : 10;
 
-      if (lower.endsWith(".html")) {
+      if (isDrawing) {
+        kind = "drawing";
+        // A drawing's PDF has its SVG beside it; any other PDF here is not Ink's.
+        const sheet = lower.slice(0, -4);
+        if (lower.endsWith(".pdf") && !names.has(`${sheet}.svg`)) continue;
+        // This model's own sheet before one that only has its name in it (another body's, an old
+        // revision's). Of one sheet the PDF is first, by its name.
+        if (matchesModel) priority = sheet === stem || sheet === slug ? 0 : 1;
+      } else if (lower.endsWith(".html")) {
         if (lower.includes("manual") || lower.includes("assembly-guide")) {
           kind = "assembly-manual";
         } else if (lower.includes("wiring")) {
@@ -187,10 +199,7 @@ export function scanProjectArtifacts(
           }
         }
       } else if (lower.endsWith(".svg")) {
-        if (dir === drawingsDir) {
-          // `ink drawing` names its sheet MODEL.svg (MODEL-TARGET.svg with --target).
-          kind = "drawing";
-        } else if (lower.includes("wiring") || lower.endsWith("-assembly.svg")) {
+        if (lower.includes("wiring") || lower.endsWith("-assembly.svg")) {
           kind = "wiring-sheet";
           priority += 2; // Prefer the interactive HTML sheet when both exist
         }
@@ -249,7 +258,7 @@ export function resolveProjectArtifact(
 /**
  * Stage every independent copy first. A large copy can outlast a rebuild.
  * Once the scene is checked, leave only the final same-directory renames.
- * Keep the old sheet until its companion DXF has been replaced too.
+ * Keep the old sheet until its companions have been replaced too.
  */
 export async function publish(
   runDir: string,
@@ -293,7 +302,7 @@ export async function publish(
       for (const restore of undo.reverse()) restore();
       throw error;
     }
-    // Both files are already saved. Cleanup failure must not discard their download links.
+    // Every file is already saved. Cleanup failure must not discard their download links.
     for (const backup of backups) await NodeFS.promises.unlink(backup).catch(() => undefined);
     return true;
   } finally {

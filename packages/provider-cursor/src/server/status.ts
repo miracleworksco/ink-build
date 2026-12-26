@@ -24,7 +24,7 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
-import packageJson from "../../package.json" with { type: "json" };
+import { cursorInstallation, CURSOR_SDK_VERSION, CURSOR_INSTALL_MESSAGE } from "./installation.ts";
 
 const CURSOR_PRESENTATION = {
   displayName: "Grok Build",
@@ -36,7 +36,6 @@ const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
 });
 
 const CURSOR_SDK_CATALOG_TIMEOUT_MS = 15_000;
-const CURSOR_SDK_VERSION = packageJson.dependencies["@cursor/sdk"];
 
 export const buildInitialCursorProviderSnapshot = Effect.fn(
   "CursorProviderStatus.buildInitialCursorProviderSnapshot",
@@ -67,7 +66,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
     models,
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe: {
-      installed: true,
+      installed: cursorInstallation() !== undefined,
       version: null,
       status: "warning",
       auth: { status: "unknown" },
@@ -276,6 +275,21 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
     });
   }
 
+  if (cursorInstallation() === undefined) {
+    return buildServerProvider({
+      presentation: CURSOR_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models: fallbackModels,
+      probe: {
+        installed: false,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: CURSOR_INSTALL_MESSAGE,
+      },
+    });
+  }
   const sdkApiKey = environment?.CURSOR_API_KEY?.trim();
   if (!sdkApiKey) {
     return buildServerProvider({

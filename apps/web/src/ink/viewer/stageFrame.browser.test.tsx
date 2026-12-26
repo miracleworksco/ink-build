@@ -18,7 +18,8 @@ import {
   currentStageFrame,
   InkStageFrameProbe,
   runViewportSnapshot,
-  stopStageReframe,
+  forgetSnapshotCamera,
+  ownCamera,
   useInkStageFraming,
 } from "./stageFrame";
 import { useInkViewerStore } from "./viewerStore";
@@ -357,24 +358,27 @@ describe("Ink Build viewer framing", () => {
       [Symbol.dispose]: () => useInkViewerStore.getState().setMotionScene(null, null, 0),
     };
     const viewportRef = { current: null };
-    await using screen = await render(
+    const view = (settling: boolean) => (
       <Stage layout={{ sidebar: 240, rightPanel: 360, laneEnd: 100 }} viewportRef={viewportRef}>
         <InkStageTopLane>
           <StageBanner />
           <StageControls />
+          <InkModelLoadingBar
+            visible
+            modelName="gimbal"
+            building
+            refining={settling}
+            buildProgress={
+              settling ? { phase: "settling", done: 269, total: 477, elapsedMs: 500 } : null
+            }
+            loadingBundle={false}
+            hasVisibleScene={settling}
+            graceDelayMs={0}
+          />
         </InkStageTopLane>
-        <InkModelLoadingBar
-          visible
-          modelName="gimbal"
-          building
-          refining={false}
-          buildProgress={null}
-          loadingBundle={false}
-          hasVisibleScene={false}
-          graceDelayMs={0}
-        />
-      </Stage>,
+      </Stage>
     );
+    await using screen = await render(view(false));
 
     // Between the sidebar (240) and the details card beside the right panel (1200 - 360 - 100).
     const stageCenter = (240 + 740) / 2;
@@ -391,9 +395,39 @@ describe("Ink Build viewer framing", () => {
     ]) {
       expect(Math.abs(centerX(rectOf(selector)) - stageCenter), selector).toBeLessThanOrEqual(1);
     }
+
+    await page.viewport(1600, 1000);
+    await screen.rerender(view(true));
+    await expect.element(screen.getByText("Settling wires…")).toBeVisible();
+    await expect.element(screen.getByText("269 / 477")).toBeVisible();
+    const pill = rectOf('[data-ink-loading-bar="refining"]');
+    expect(pill.top).toBeGreaterThanOrEqual(rectOf("[data-ink-markup-controls]").bottom);
+    expect(pill.bottom).toBeLessThanOrEqual(rectOf("[data-ink-chat-toggle]").top);
   });
 
-  it("reframes an already loaded model, tracks pure translations, restores after snapshots, avoids maximized crush, and preserves a surviving probe", async () => {
+  it("updates Home framing on a panel swap without moving the camera", async () => {
+    await page.viewport(1200, 800);
+    const vp = fakeViewport();
+    const viewportRef = { current: vp.handle };
+    const { sceneVisible } = useInkViewerStore.getState();
+    using _scene = { [Symbol.dispose]: () => useInkViewerStore.setState({ sceneVisible }) };
+    useInkViewerStore.setState({ sceneVisible: true });
+    const view = (sidebar: number, rightPanel: number) => (
+      <Stage layout={{ sidebar, rightPanel }} viewportRef={viewportRef}>
+        <InkStageTopLane>
+          <StageBanner />
+        </InkStageTopLane>
+      </Stage>
+    );
+    await using screen = await render(view(240, 0));
+    await vi.waitFor(() => expect(vp.getStoredInsets().left).toBeCloseTo(0.2, 2));
+    await screen.rerender(view(0, 240));
+    await vi.waitFor(() => expect(vp.getStoredInsets().right).toBeCloseTo(0.2, 2));
+    expect(vp.getStoredInsets().left).toBe(0);
+    expect(vp.focusPart).not.toHaveBeenCalled();
+  });
+
+  it("keeps the camera still, tracks pure translations, restores after snapshots, avoids maximized crush, and preserves a surviving probe", async () => {
     await page.viewport(1200, 800);
     const vp = fakeViewport();
     const viewportRef: { current: ViewportHandle | null } = { current: vp.handle };
@@ -411,7 +445,7 @@ describe("Ink Build viewer framing", () => {
     );
 
     // 1. Swapping a 240px left sidebar for a 240px right panel moves the probe without resizing it,
-    //    and a 32px vertical shift moves it vertically: both must update insets, lane, and reframe.
+    //    and a 32px vertical shift moves it vertically: both must update the insets and lane without moving the model.
     await using screen = await render(view({ sidebar: 240, rightPanel: 0, extraProbe: true }));
     await vi.waitFor(() => {
       expect(vp.getStoredInsets().left).toBeCloseTo(0.2, 2);
@@ -428,7 +462,7 @@ describe("Ink Build viewer framing", () => {
       expect(vp.getStoredInsets().top).toBeCloseTo((TOPBAR_PX + 32 + 44) / 800, 2);
       expect(centerX(rectOf("[data-ink-stage-top-lane]"))).toBeCloseTo(480, 0);
     });
-    expect(vp.focusPart).toHaveBeenCalledWith("", true);
+    expect(vp.focusPart).not.toHaveBeenCalled();
 
     // 2. Unmounting one of two same-document probes keeps the surviving probe's measurement.
     await screen.rerender(
@@ -453,24 +487,25 @@ describe("Ink Build viewer framing", () => {
     });
     await screen.rerender(view({ sidebar: 0, rightPanel: 360 }));
     expect((await resized.promise).right).toBeCloseTo(0.3, 2);
-    // Reframing waits until the snapshot completes.
+    // The capture and the panel change must both leave the camera in place.
     expect(vp.focusPart).not.toHaveBeenCalled();
     capture.resolve();
     await pendingSnapshot;
     expect(vp.getStoredInsets().right).toBeCloseTo(0.3, 2);
-    expect(vp.focusPart).toHaveBeenCalledWith("", true);
+    expect(vp.focusPart).not.toHaveBeenCalled();
 
-    // 3b. A snapshot starting immediately after a layout shift (while a fly glide is in progress)
-    //     resumes the reframe afterward even if insets do not change again during capture.
+    // A device loss during snapshot capture must see the original camera until
+    // an explicit camera command replaces it. The capture itself may frame a part.
+    const camera = { whole: false };
+    Object.assign(vp.handle, { player: { getCameraState: () => ({ ...camera }) } });
+    await runViewportSnapshot(vp.handle, async () => {
+      camera.whole = true;
+      expect(ownCamera(vp.handle)).toMatchObject({ whole: false });
+      forgetSnapshotCamera(vp.handle);
+      expect(ownCamera(vp.handle)).toBeNull();
+    });
     await screen.rerender(view({ sidebar: 0, rightPanel: 200 }));
     await vi.waitFor(() => expect(vp.getStoredInsets().right).toBeCloseTo(200 / 1200, 2));
-    vp.focusPart.mockClear();
-    await runViewportSnapshot(vp.handle, async () => undefined);
-    expect(vp.focusPart).toHaveBeenCalledWith("", true);
-
-    // Manual navigation during a capture cancels the queued reframe.
-    vp.focusPart.mockClear();
-    await runViewportSnapshot(vp.handle, async () => stopStageReframe(vp.handle));
     expect(vp.focusPart).not.toHaveBeenCalled();
 
     // 3c. Real CSS transitions and keyframe animations on an ancestor above the probe's parent

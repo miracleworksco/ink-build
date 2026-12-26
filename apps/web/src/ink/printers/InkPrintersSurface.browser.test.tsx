@@ -308,6 +308,32 @@ it("loads and updates the project checklist", async () => {
   });
 });
 
+it("lets a part open the manual project file slicer without starting it in the background", async () => {
+  const requests: string[] = [];
+  using _mock = stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body)) as { action: string };
+    requests.push(action);
+    return Response.json(action === "list" ? { printers: cards, studio: true } : {});
+  });
+  await using screen = await render(
+    <Checklist
+      host={null}
+      projectId="test"
+      part="bracket"
+      printable
+      partSlicer={<p>Bracket slicer</p>}
+    />,
+  );
+  await screen.getByRole("button", { name: "Print", exact: true }).click();
+  await expect.element(screen.getByText("Bracket slicer")).toBeVisible();
+  expect(requests).not.toContain("list");
+  await screen.getByText("Print a project file…").click();
+  await screen.getByPlaceholder("Project path (.ink or .stl)").fill("bracket.stl");
+  await screen.getByText("Back to this part").click();
+  await expect.element(screen.getByText("Bracket slicer")).toBeVisible();
+  expect(requests).not.toContain("print");
+});
+
 it("requires confirmation after slicing before sending a print", async () => {
   const requests: string[] = [];
   let approved = false;
@@ -334,7 +360,7 @@ it("requires confirmation after slicing before sending a print", async () => {
   await expect.element(screen.getByText("Print accepted")).toBeVisible();
   expect(requests.filter((action) => action === "print")).toHaveLength(1);
 });
-it("shows each printer's own product photo, including the newer H and X machines", async () => {
+it("draws the newer H and X machines and the Mini without product images", async () => {
   const shop = ["H3C", "X2D", "A1 Mini"].map((model, i) => ({
     ...cards[i],
     id: model,
@@ -344,14 +370,20 @@ it("shows each printer's own product photo, including the newer H and X machines
   using _mock = stubGlobal("fetch", async () => Response.json({ printers: shop }));
   await using screen = await render(panel());
   await expect.element(screen.getByText("Bench H3C")).toBeVisible();
-  await vi.waitFor(() => {
-    const photos = [...screen.container.querySelectorAll<HTMLImageElement>("img[data-model]")];
-    expect(photos.map((img) => [img.dataset.model, img.complete && img.naturalWidth])).toEqual([
-      ["H3C", 180],
-      ["X2D", 180],
-      ["A1 Mini", 180],
-    ]);
-  });
+  const art = [...screen.container.querySelectorAll<SVGSVGElement>("svg[data-model]")];
+  expect(art.map((svg) => [svg.dataset.model, svg.getBoundingClientRect().width])).toEqual([
+    ["H3C", 48],
+    ["X2D", 48],
+    ["A1 Mini", 48],
+  ]);
+  for (const svg of art) {
+    expect(svg.getBBox().width).toBeGreaterThan(80);
+    expect(svg.querySelector("image")).toBeNull();
+    for (const shape of svg.querySelectorAll('[fill^="url(#"]')) {
+      const id = shape.getAttribute("fill")!.slice(5, -1);
+      expect(svg.contains(document.getElementById(id))).toBe(true);
+    }
+  }
 });
 
 it("starts a bot-prepared print only after the person confirms it", async () => {

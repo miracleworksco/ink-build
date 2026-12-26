@@ -43,7 +43,6 @@ interface InkMarkupStore {
   readonly attachToComposer: ((attachment: InkMarkupAttachment) => void) | null;
   readonly stageSource: () => InkMarkupStageSource | null;
   readonly setActive: (active: boolean) => void;
-  readonly toggleActive: () => void;
   readonly setTool: (tool: MarkupTool) => void;
   readonly addStroke: (stroke: MarkupStroke, pose: MarkupCameraPose | null) => void;
   /** Steps back one change, unless the live camera has left the marks' view: then drops them. */
@@ -111,7 +110,6 @@ export const useInkMarkupStore = create<InkMarkupStore>((set, get) => ({
   attachToComposer: null,
   stageSource: NO_STAGE_SOURCE,
   setActive: (active) => set({ active }),
-  toggleActive: () => set((state) => ({ active: !state.active })),
   setTool: (tool) => set({ tool }),
   addStroke: (stroke, pose) =>
     set((state) => {

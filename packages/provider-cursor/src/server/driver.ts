@@ -40,6 +40,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { probeCursorSkills } from "./skills.ts";
+import { cursorInstallation } from "./installation.ts";
 import { makeCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
@@ -160,10 +161,13 @@ export const CursorDriver: ProviderDriver<
           ),
         ),
     });
+    const readInstalledApiKey = Effect.suspend(() =>
+      cursorInstallation() ? auth.readApiKey : Effect.undefined,
+    );
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,
-        setup: { canAuthenticate: !auth.usesApiKey, canInstall: false },
+        setup: { canAuthenticate: draft.installed && !auth.usesApiKey, canInstall: false },
         auth: {
           ...draft.auth,
           canLogout: !auth.usesApiKey,
@@ -233,7 +237,7 @@ export const CursorDriver: ProviderDriver<
       ),
     });
 
-    const checkProvider = auth.readApiKey.pipe(
+    const checkProvider = readInstalledApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
       Effect.flatMap((apiKey) =>
         checkCursorProviderStatus(
@@ -294,7 +298,7 @@ export const CursorDriver: ProviderDriver<
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
-    const checkUsageLimits = auth.readApiKey.pipe(
+    const checkUsageLimits = readInstalledApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
       Effect.flatMap((apiKey) =>
         readCursorUsageLimits(effectiveConfig, {
@@ -317,6 +321,7 @@ export const CursorDriver: ProviderDriver<
       checkUsageLimits,
       retryCheckSoon: (provider) =>
         provider.enabled &&
+        provider.installed &&
         provider.status === "error" &&
         provider.auth.status !== "unauthenticated" &&
         !catalogRejected,

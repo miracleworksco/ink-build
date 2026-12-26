@@ -34,6 +34,29 @@ describe("project sheets", () => {
       contentType: "image/svg+xml; charset=utf-8",
       openInline: true,
     });
+
+    // Another revision's PDF is not this sheet; its own is the one to read, where it is there.
+    write(NodePath.join(dir, "drawings", "plate-old.pdf"), "%PDF-1.4");
+    expect(scanProjectArtifacts(modelFile, "plate")[0]?.artifact.filename).toBe("plate.svg");
+    write(NodePath.join(dir, "drawings", "plate.pdf"), "%PDF-1.4");
+    const [pdf] = scanProjectArtifacts(modelFile, "plate");
+    expect(pdf?.artifact.filename).toBe("plate.pdf");
+    expect(resolveProjectArtifact(modelFile, "plate", pdf!.artifact.id)).toMatchObject({
+      contentType: "application/pdf",
+      openInline: true,
+    });
+  });
+
+  it("takes no PDF for a drawing but one drawn beside its SVG", () => {
+    const dir = makeTempDir();
+    const modelFile = NodePath.join(dir, "plate.ink");
+    write(modelFile, "(body root (box 1 1 1))\n");
+    write(NodePath.join(dir, "drawings", "invoice.pdf"), "%PDF-1.4");
+    expect(scanProjectArtifacts(modelFile, null)).toEqual([]);
+    for (const name of ["plate-old.pdf", "plate-body.svg"]) {
+      write(NodePath.join(dir, "drawings", name), "sheet");
+    }
+    expect(scanProjectArtifacts(modelFile, null)[0]?.artifact.filename).toBe("plate-body.svg");
   });
 
   it("keeps a wiring sheet and a drawing side by side, and ignores SVGs outside drawings/", () => {

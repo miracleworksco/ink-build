@@ -67,6 +67,11 @@ export function clampMotionTime(t: number, span: InkMotionSpan): number {
   return Math.min(Math.max(t, span[0]), span[1]);
 }
 
+/** Where the routine leaves the model as its joints are told: their values, axes and limits are those at t = 0. */
+export function motionRestTime(span: InkMotionSpan): number {
+  return clampMotionTime(0, span);
+}
+
 export interface InkMotionPlayhead {
   readonly t: number;
   /** +1 forward, -1 backward (only ping-pong ever runs backward). */
@@ -165,13 +170,21 @@ export function readsOwnKeys(target: EventTarget | null): boolean {
   );
 }
 
+/** Chat owns its whole timeline and, before the first model, even an unfocused page. */
+export function chatOwnsKey(target: EventTarget | null): boolean {
+  return (
+    (target instanceof Element && target.closest("[data-ink-dock]") !== null) ||
+    document.querySelector('[data-ink-workspace="empty"]') !== null
+  );
+}
+
 /** True when a viewer shortcut key belongs to something else. Escape is `useViewerEscape`'s. */
 export function viewerKeyBlocked(event: KeyboardEvent, toggleStage = false): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return true;
   const target = event.target;
   if (readsOwnKeys(target)) return true;
   if (!toggleStage) {
-    if (isEditableKeyTarget(target)) return true;
+    if (isEditableKeyTarget(target) || chatOwnsKey(target)) return true;
     // The right panel's other surfaces (a browser, a terminal, a file) read keys themselves.
     if (
       target instanceof Element &&

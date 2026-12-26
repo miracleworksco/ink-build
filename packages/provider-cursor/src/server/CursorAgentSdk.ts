@@ -9,7 +9,6 @@ import type {
   SendOptions,
   SteerAckOutcome,
 } from "@cursor/sdk";
-import * as NodeAsyncHooks from "node:async_hooks";
 import {
   NonNegativeInt,
   type OrchestrationV2ProviderSession,
@@ -516,21 +515,8 @@ interface CursorBackgroundShell {
   };
 }
 
-// The SDK names no step while it prepares a run, which can take minutes, so the @cursor/sdk patch
-// calls this hook as it enters each one. The hook is global: async context finds the send.
-const STARTUP_PHASE_HOOK = Symbol.for("@cursor/sdk.startupPhase");
-const startupPhaseListener = new NodeAsyncHooks.AsyncLocalStorage<(phase: string) => void>();
-
-function listeningForStartupPhases<A>(listener: (phase: string) => void, start: () => A): A {
-  const hooks = globalThis as Record<symbol, unknown>;
-  hooks[STARTUP_PHASE_HOOK] ??= (phase: unknown) => {
-    if (typeof phase === "string") startupPhaseListener.getStore()?.(phase);
-  };
-  return startupPhaseListener.run(listener, start);
-}
-
-// The SDK kills an agent's background shells when its run ends and reports their exit to no one.
-// The @cursor/sdk patch offers each new one to this hook; true keeps it past the run.
+// Older compatible runners may supply this optional callback. The stock SDK
+// owns shell lifetime, so never promise background completion in the prompt.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
 
@@ -739,13 +725,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         });
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
       }).pipe(Effect.onError(() => disposeOwnedStore));
-      let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
 
       const runOptions = {
         runtime: "local" as const,
         ...(cwd === undefined ? {} : { cwd }),
         ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
       };
+      let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
       let abandonedRunRecoveryAvailable = input.operation === "resume";
       const storeView = async () =>
         storePlatform ??
@@ -829,17 +815,27 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             }
             return agent.resumeTurn(options);
           };
-          const onStartupPhase = sendInput.onStartupPhase;
           const startRun = () =>
             Effect.tryPromise({
-              try: () =>
-                onStartupPhase === undefined
-                  ? startSdkRun()
-                  : listeningForStartupPhases((phase) => {
-                      void Effect.runPromiseWith(context)(onStartupPhase(phase));
-                    }, startSdkRun),
-              catch: (cause) =>
-                runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),
+              try: startSdkRun,
+              catch: (cause) => {
+                if (
+                  sendInput.resume &&
+                  cause instanceof Error &&
+                  Reflect.get(cause, "code") === "resume_missing_last_run"
+                ) {
+                  // Old stores lack the run metadata needed to resume safely. Never synthesize
+                  // it or resend a request whose effects may already have happened.
+                  return runnerError(
+                    new Error(
+                      "This turn has no resume metadata. Send a new message in this conversation to continue. No request was replayed.",
+                      { cause },
+                    ),
+                    "run.resume",
+                  );
+                }
+                return runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start");
+              },
             });
           const run = yield* startRun().pipe(
             Effect.catchIf(

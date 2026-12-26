@@ -98,6 +98,7 @@ interface Slice {
   machine: string;
   material: string;
   intent: string;
+  wholeModel: boolean;
   timer: NodeJS.Timeout;
 }
 
@@ -195,8 +196,18 @@ export function makePrintRoutes(
       }
       if (action !== "submit") return yield* call(action, { printer });
     }
-    if (!["fit", "slice", "submit"].includes(action))
+    // A distinct route also makes an older host refuse a part request rather than
+    // silently slicing the entire assembly. The printer queue only accepts whole files.
+    const partAction = action === "fit-part" || action === "slice-part";
+    if (!partAction && !["fit", "slice", "submit"].includes(action))
       return HttpServerResponse.empty({ status: 404 });
+    // Existing clients also send a part on fit and slice. Never drop a malformed selector.
+    const part = typeof body.part === "string" ? body.part : "";
+    if (
+      (partAction || body.part !== undefined) &&
+      (!part.trim() || part.length > 512 || /\p{Cc}/u.test(part))
+    )
+      return problem("Choose a part to slice.");
 
     const ctx = yield* liveProcurementContext(engine);
     if (
@@ -221,6 +232,7 @@ export function makePrintRoutes(
       JSON.stringify([
         input,
         ctx.target,
+        part,
         ctx.instanceId,
         ctx.bundleRevision,
         inkSourceIdentity(input, { includeAssets: true }),
@@ -246,7 +258,7 @@ export function makePrintRoutes(
       const slice = ownedSlice(body.id);
       if (!slice || slice.source !== source) return changed();
       // The service re-slices the entire file. Never silently change the target or preset.
-      if (ctx.target || slice.intent !== "everyday")
+      if (!slice.wholeModel || slice.intent !== "everyday")
         return problem("Queue a whole model with the Everyday profile.", 409);
       const registry = yield* attempt((signal) => daemon(socket, "printers", {}, signal)).pipe(
         Effect.orElseSucceed(() => null),
@@ -266,15 +278,17 @@ export function makePrintRoutes(
     if (!cli) return problem("Install Ink with print support to check or slice this model.", 503);
     if (typeof machine !== "string" || !machines.has(machine))
       return problem("Choose a machine profile.");
-    const args = ["print", action, input, "--machine", machine];
-    if (ctx.target) args.push("--target=" + ctx.target);
+    const operation = action === "fit-part" ? "fit" : action === "slice-part" ? "slice" : action;
+    const args = ["print", operation, input, "--machine", machine];
+    const target = part || ctx.target;
+    if (target) args.push("--target=" + target);
     const execute = (signal: AbortSignal) =>
       run(cli, args, {
         cwd: root,
         timeoutMs: 300000,
         signal: AbortSignal.any([signal, shutdown.signal]),
       });
-    if (action === "fit") {
+    if (operation === "fit") {
       const result = yield* attempt(execute).pipe(Effect.orElseSucceed(() => null));
       if (!(yield* stillCurrent)) return changed();
       const data = parseJsonEnvelope(result?.stdout ?? "");
@@ -299,7 +313,8 @@ export function makePrintRoutes(
       const id = NodeCrypto.randomUUID();
       try {
         const plate = machine === "x2d";
-        const filename = modelSlug(input, ctx.modelName) + (plate ? ".gcode.3mf" : ".gcode");
+        const filename =
+          modelSlug(input, part || ctx.modelName) + (plate ? ".gcode.3mf" : ".gcode");
         const absPath = NodePath.join(dir, filename);
         args.push(
           "--material",
@@ -340,6 +355,7 @@ export function makePrintRoutes(
           machine,
           material,
           intent,
+          wholeModel: !target,
           file: { absPath, filename, contentType: "application/octet-stream", openInline: false },
         });
         return json({
@@ -348,7 +364,7 @@ export function makePrintRoutes(
           summary: data.summary,
           risks: data.risk_counts,
           warnings: data.warnings,
-          wholeModel: !ctx.target,
+          wholeModel: !target,
         });
       } finally {
         if (!slices.has(id)) await NodeFS.promises.rm(dir, { recursive: true, force: true });

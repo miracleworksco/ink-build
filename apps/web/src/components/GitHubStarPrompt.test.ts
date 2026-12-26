@@ -15,6 +15,19 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";
 
+interface MockThread {
+  readonly hasPendingUserInput: boolean;
+  readonly latestRun: null;
+  readonly pendingBackgroundTasks: readonly [];
+  readonly runtime: { readonly status: string };
+}
+const thread = (status: string, hasPendingUserInput = false): MockThread => ({
+  hasPendingUserInput,
+  latestRun: null,
+  pendingBackgroundTasks: [],
+  runtime: { status },
+});
+
 interface MockEnvState {
   phase: "connected" | "disconnected";
   generation: number;
@@ -75,6 +88,7 @@ const {
       Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>
     >(),
     envs: new Map<EnvironmentId, MockEnvState>(),
+    threadsAtom: null as Atom.Writable<ReadonlyArray<MockThread>, ReadonlyArray<MockThread>> | null,
   },
   clientSettingsState: {
     value: null as ClientSettings | null,
@@ -195,6 +209,13 @@ vi.mock("../hooks/useSettings", () => ({
     };
   },
 }));
+vi.mock("../state/threads", () => ({
+  environmentThreadShells: {
+    get threadShellsAtom() {
+      return registryState.threadsAtom!;
+    },
+  },
+}));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: async (
@@ -312,6 +333,7 @@ function setup({
   registryState.catalogAtom = Atom.make<{
     readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }>;
   }>({ entries: new Map() }).pipe(Atom.keepAlive);
+  registryState.threadsAtom = Atom.make<ReadonlyArray<MockThread>>([]).pipe(Atom.keepAlive);
   registryState.connectionAtoms.clear();
   registryState.settingsAtoms.clear();
   registryState.sessionAtoms.clear();
@@ -364,6 +386,36 @@ async function startSession() {
 
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
+
+  it("waits for agents to finish, and steps aside when one starts or asks something", async () => {
+    const store = setup({ sent: 5 });
+    const threads = (value: ReadonlyArray<MockThread>) =>
+      registryState.registry!.set(registryState.threadsAtom!, value);
+    const session = await startSession();
+    threads([thread("running")]);
+    session.sendWithoutWaiting();
+    await vi.advanceTimersByTimeAsync(IDLE_MS * 4);
+    threads([thread("completed", true)]);
+    await vi.advanceTimersByTimeAsync(IDLE_MS * 4);
+    expect(add).not.toHaveBeenCalled();
+
+    // Its answer gets the same quiet time as any other input.
+    threads([thread("completed")]);
+    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
+    expect(add).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(add).toHaveBeenCalledOnce();
+
+    threads([thread("completed", true)]);
+    expect(closeToast).toHaveBeenCalledWith("toast-1");
+    expect(store.get(DISMISSED_KEY)).toBeUndefined();
+    expect(serverDismissed(environmentId)).toBe(false);
+
+    threads([]);
+    await session.send();
+    expect(add).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
 
   it("asks after five prompts, once per session, and never again once closed", async () => {
     const store = setup();

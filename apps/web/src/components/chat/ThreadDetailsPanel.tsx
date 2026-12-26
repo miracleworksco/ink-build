@@ -134,13 +134,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 }
 
 function InkThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const { environmentId, threadId, projectId } = props;
+  const { environmentId, projectId } = props;
   const project = useProject(scopeProjectRef(environmentId, projectId));
-  const ink = useInkThreadDetailsSection(
-    true,
-    { environmentId, threadId },
-    project?.workspaceRoot ?? null,
-  );
+  const ink = useInkThreadDetailsSection(project?.workspaceRoot ?? null);
   return <ThreadDetailsContent {...props} ink={ink} />;
 }
 

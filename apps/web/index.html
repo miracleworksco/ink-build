@@ -439,7 +439,8 @@
       }
 
       #boot-shell {
-        position: relative;
+        position: fixed;
+        inset: 0;
         overflow: hidden;
         display: flex;
         min-height: 100%;
@@ -487,55 +488,11 @@
       #boot-shell-progress {
         position: absolute;
         top: calc(100% + 8px);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 8px;
+        margin: 0;
+        opacity: 0.65;
         width: min(280px, 80vw);
         text-align: center;
         font: 13px system-ui;
-      }
-
-      #boot-shell-progress[hidden] {
-        display: none;
-      }
-
-      #boot-shell-progress-title {
-        margin: 0;
-        font-weight: 500;
-      }
-
-      #boot-shell-progress-track {
-        position: relative;
-        width: 100%;
-        height: 4px;
-        overflow: hidden;
-        border-radius: 999px;
-        background: color-mix(in srgb, currentColor 12%, transparent);
-      }
-
-      #boot-shell-progress-track > div {
-        position: absolute;
-        inset: 0 auto 0 0;
-        border-radius: inherit;
-        background: currentColor;
-        transition: width 400ms ease-out;
-      }
-
-      #boot-shell-progress-step {
-        opacity: 0.3;
-      }
-
-      #boot-shell-progress-meta,
-      #boot-shell-progress-hint {
-        margin: 0;
-        opacity: 0.6;
-        font-variant-numeric: tabular-nums;
-      }
-
-      #boot-shell-progress-hint {
-        font-size: 12px;
-        line-height: 1.4;
       }
 
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
@@ -777,71 +734,55 @@
     <title>Ink Build</title>
   </head>
   <body>
-    <div id="root">
-      <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="Ink Build splash screen">
-          <div id="boot-shell-logo">
-            Ink Build
-            <svg
-              viewBox="0 0 330 26"
-              aria-hidden="true"
-              fill="none"
-              stroke-width="6"
-              stroke-linecap="round"
-            >
-              <path
-                d="M5 14C18 8 26 4 38 8C67 17 67 23 108 12C145 2 161 2 189 13C220 25 233 14 256 9C288 1 299 12 325 12"
-              />
-            </svg>
-          </div>
-          <p id="boot-shell-progress" role="status" aria-live="polite"></p>
+    <div id="root"></div>
+    <div id="boot-shell">
+      <div id="boot-shell-card" aria-label="Ink Build splash screen">
+        <div id="boot-shell-logo">
+          Ink Build
+          <svg
+            viewBox="0 0 330 26"
+            aria-hidden="true"
+            fill="none"
+            stroke-width="6"
+            stroke-linecap="round"
+          >
+            <path
+              d="M5 14C18 8 26 4 38 8C67 17 67 23 108 12C145 2 161 2 189 13C220 25 233 14 256 9C288 1 299 12 325 12"
+            />
+          </svg>
         </div>
+        <p id="boot-shell-progress" role="status" aria-live="polite"></p>
       </div>
     </div>
     <script>
+      // The first React commit can be empty while settings and the workspace load.
+      const appRoot = document.getElementById("root");
+      const splash = document.getElementById("boot-shell");
+      const firstContent = new MutationObserver(() => {
+        if (!appRoot.firstElementChild) return;
+        firstContent.disconnect();
+        splash.remove();
+      });
+      firstContent.observe(appRoot, { childList: true });
+
       const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
-      if (readMigrationProgress && migrationPanel) {
-        const byId = (id) => document.getElementById(`boot-shell-progress-${id}`);
-        const [done, step, count, elapsedLabel, hint] = [
-          "done",
-          "step",
-          "count",
-          "elapsed",
-          "hint",
-        ].map(byId);
-        // The step clock shows a long migration is still working, not stuck.
-        let stepKey = "";
-        let stepStartedAt = 0;
-        const formatElapsed = (ms) => {
-          const seconds = Math.floor(ms / 1000);
-          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-        };
-        const render = (progress) => {
-          migrationPanel.hidden = !progress;
-          if (!progress) return;
-          const key = `${progress.current}/${progress.total}`;
-          if (key !== stepKey) {
-            stepKey = key;
-            stepStartedAt = Date.now();
-          }
-          const elapsed = Date.now() - stepStartedAt;
-          done.style.width = `${((progress.current - 1) / progress.total) * 100}%`;
-          step.style.width = `${(progress.current / progress.total) * 100}%`;
-          // Only the step count is live; announcing the clock would interrupt every second.
-          const countText = `Step ${progress.current} of ${progress.total}`;
-          if (count.textContent !== countText) count.textContent = countText;
-          elapsedLabel.textContent = elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "";
-          hint.hidden = !progress.long && elapsed < 15000;
-        };
+      if (readMigrationProgress) {
         const updateMigrationProgress = async () => {
           if (!migrationPanel.isConnected) return;
+          let progress;
           try {
-            render(await readMigrationProgress());
+            progress = await readMigrationProgress();
           } catch {
-            render(null);
+            // A failed progress read should not prevent the app from opening.
           }
-          if (migrationPanel.isConnected) setTimeout(updateMigrationProgress, 1000);
+          if (!migrationPanel.isConnected) return;
+          const text = progress
+            ? `Finishing update · Step ${progress.current} of ${progress.total}`
+            : "";
+          if (migrationPanel.textContent !== text) migrationPanel.textContent = text;
+          migrationPanel.hidden = !progress;
+          setTimeout(updateMigrationProgress, 1000);
         };
         void updateMigrationProgress();
       }

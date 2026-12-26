@@ -15,7 +15,7 @@ import {
   type InkMotionSpan,
 } from "../inkMotion.logic";
 import { useInkSectionCutStore } from "../inkSectionCut";
-import { hideParts, setInkMeasuring, showAllParts, toggleIsolation } from "./viewerModes";
+import { hideParts, showAllParts, toggleIsolation } from "./viewerModes";
 import { useViewerEscape } from "./useViewerEscape";
 import { engineBundleKey, isChoiceControl, type InkStageRefs } from "./types";
 import { isCapturingSnapshot } from "./stageFrame";
@@ -156,7 +156,8 @@ export function useInkMotionController({
   motionSceneKey,
   visibleMotionSpan,
 }: MotionControllerInput): void {
-  const { viewportRef, motionStopsRef, playbackReplyRef } = refs;
+  const { viewportRef, loadedBundleKeyRef, motionFrameRef, motionStopsRef, playbackReplyRef } =
+    refs;
   const motionPlaying = useInkViewerStore((state) => state.motion.playing);
   useViewerEscape(!covered);
   /** Ping-pong's travel direction; kept across pauses, reset with the scene. */
@@ -183,7 +184,16 @@ export function useInkMotionController({
         keybindings: bindings,
       } = keyHandlerStateRef.current;
       if (isCovered) return;
+      // Some macOS utilities intercept Command-period before the app sees it.
+      const alternate =
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key === "." &&
+        navigator.platform.startsWith("Mac");
       const toggleStage =
+        alternate ||
         resolveShortcutCommand(event, bindings, {
           matchCommand: (command) => command === "viewer.toggle",
           readContext: () => ({
@@ -244,12 +254,6 @@ export function useInkMotionController({
       }
       // A held key acts once.
       if (event.repeat) return;
-      if ((event.key === "a" || event.key === "A") && !event.shiftKey && isCanvasVisible) {
-        event.preventDefault();
-        event.stopPropagation();
-        markup.toggleActive();
-        return;
-      }
       const viewport = viewportRef.current;
       if (!viewport) return;
       const key = event.key.toLowerCase();
@@ -262,7 +266,7 @@ export function useInkMotionController({
       };
       // Shift+X is Section cut's key in other CAD tools, and does just what X does here.
       if (event.shiftKey && key !== "x") {
-        // Pairing a SpaceMouse is rare, so it sits on Shift+M and leaves M to Measure.
+        // Pairing a SpaceMouse is rare, so it takes Shift.
         if (key === "m") act(() => void viewport.connectSpaceMouse());
         else if (key === "h" || key === "a")
           act(() => {
@@ -285,8 +289,6 @@ export function useInkMotionController({
       else if (key === "e" && toolsShown) act(() => useInkViewerStore.getState().toggleExplode());
       else if (key === "i" && toolsShown) act(toggleIsolation);
       else if (key === "x" && toolsShown) act(() => useInkSectionCutStore.getState().toggle());
-      else if (key === "m" && toolsShown)
-        act(() => setInkMeasuring(!useInkViewerStore.getState().measuring));
     };
     // A button activates on Space's keyup, so the keyup of a claimed Space is swallowed too.
     const onKeyUp = (event: KeyboardEvent) => {
@@ -361,18 +363,27 @@ export function useInkMotionController({
     };
   }, [motionStopsRef, viewportRef, playbackReplyRef, refs]);
 
-  // Playback steps the playhead itself each frame (the viewport's own clock stays off), so the
-  // scrubber, the readout and the model move in lockstep.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requestAnimationFrame loop driving the viewport time while playing
+  // Advance before the viewport plans its frame so it draws the pose the scrubber shows.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the viewport's frame clock while playing
   useEffect(() => {
     if (!motionPlaying) return;
     viewportRef.current?.setPlaying(false);
-    let frame = 0;
     let last: number | null = null;
-    const tick = (now: number) => {
+    motionFrameRef.current = (now) => {
       const store = useInkViewerStore.getState();
       const { span, playing, time, mode } = store.motion;
       if (!playing || !span) return;
+      // The engine tells of the motion before the scene that has it is on screen.
+      const shown = viewportRef.current?.player.getManifest?.();
+      const waits =
+        shown?.motion === null &&
+        store.engineState !== null &&
+        loadedBundleKeyRef.current !== engineBundleKey(store.engineState);
+      if (store.motionWaits !== waits) store.setMotionWaits(waits);
+      if (waits) {
+        last = null;
+        return;
+      }
       // A background tab stops frames; resume where it left off instead of jumping ahead.
       const dt = last === null ? 0 : Math.min((now - last) / 1000, MAX_MOTION_FRAME_SECONDS);
       last = now;
@@ -397,9 +408,10 @@ export function useInkMotionController({
           pending.confirm(drawn.time);
         }
       }
-      frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [motionPlaying, viewportRef, playbackReplyRef]);
+    return () => {
+      motionFrameRef.current = null;
+      useInkViewerStore.getState().setMotionWaits(false);
+    };
+  }, [motionPlaying, motionFrameRef, viewportRef, loadedBundleKeyRef, playbackReplyRef]);
 }

@@ -362,6 +362,9 @@ export function keepEarlierLiveQuotes(
       count("budgetary_handoffs") === 0;
   }
   // Its other conditions were worked out for the fresh handoffs, so it only ever narrows here.
+  if (typeof summary.ready_to_order === "boolean") {
+    summary.ready_to_order = summary.ready_to_order && count("preflight_failures") === 0;
+  }
   if (typeof summary.ready_to_procure === "boolean") {
     summary.ready_to_procure =
       summary.ready_to_procure &&

@@ -68,6 +68,8 @@ interface ProjectSummary {
   readonly primaryModelPath: string | null;
   readonly primaryModelName: string | null;
   readonly modelCount: number;
+  /** STEP files the project holds, counted only while it has no model of its own. */
+  readonly stepCount?: number;
   readonly lastModifiedMs: number | null;
   /** A package of Ink Build's own source, such as `apps/server` left by an older dev boot. */
   readonly inkBuildSource?: true;
@@ -132,13 +134,28 @@ export function titleFromReadme(markdown: string): string | null {
   return title.length > 0 ? title : null;
 }
 
-/** The name a copied folder was copied from: `gantry-2` holds `gantry.ink`. */
-const copiedFrom = (folder: string) => folder.replace(/-\d+$/, "");
+/** Every run of a name's `-` parts, the longest first: `desktop-cnc` is one of `desktop-cnc-router`. */
+function nameRuns(name: string): string[] {
+  const parts = name.split("-");
+  return parts.flatMap((_, cut) =>
+    parts.slice(0, cut + 1).map((__, at) => parts.slice(at, at + parts.length - cut).join("-")),
+  );
+}
 
-/** `demo.ink`, `<folder>.ink`, `main.ink`, then a file named after any `-` part of the folder. */
+/**
+ * `demo.ink`, `<folder>.ink`, `main.ink`, then a file named after part of the folder's name or of
+ * its README's title, which a copy keeps whatever its folder is called.
+ */
+const entryStems = (folder: string, title: string | null = null) => [
+  "demo",
+  folder,
+  "main",
+  ...nameRuns(folder),
+  ...nameRuns((title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-")),
+];
+
 function folderEntryFile(dir: string, folder: string, root = dir): ProjectEntry | null {
-  const names = ["demo", folder, copiedFrom(folder), "main", ...folder.split("-")];
-  for (const name of names) {
+  for (const name of entryStems(folder)) {
     if (!name) continue;
     const file = projectFile(root, NodePath.join(dir, `${name}.ink`));
     if (file) return file;
@@ -146,14 +163,10 @@ function folderEntryFile(dir: string, folder: string, root = dir): ProjectEntry 
   return null;
 }
 
-function isPrimaryStem(stem: string, folder: string | null): boolean {
-  if (stem === "demo" || stem === "main" || stem === "robot" || stem === "assembly") return true;
-  if (!folder) return false;
-  return (
-    stem === copiedFrom(folder) ||
-    stem === folder ||
-    folder.split("-").some((part) => part.length > 0 && part === stem)
-  );
+/** A file's place in its folder's list: the entry files in their order, a robot or an assembly, the rest. */
+function stemRank(stem: string, entries: readonly string[]): number {
+  const rank = [...entries, "robot", "assembly"].indexOf(stem);
+  return rank === -1 ? Infinity : rank;
 }
 
 function fileLooksLikeAssembly(file: string): boolean {
@@ -213,12 +226,14 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
     if (isInkFile(name) && isFile(target)) topFiles.push({ path, target });
     else if (isDir(target)) subdirs.push({ path, target });
   }
-  const projectFolder = NodePath.basename(projectDir) || null;
+  const projectTitle = readmeTitle(projectDir);
+  const entries = entryStems(NodePath.basename(projectDir), projectTitle);
   const stem = (file: ProjectEntry) => NodePath.basename(file.path, ".ink");
+  const isPrimary = (file: ProjectEntry) => stemRank(stem(file), entries) !== Infinity;
   topFiles.sort((a, b) => {
-    const pa = isPrimaryStem(stem(a), projectFolder) ? 0 : 1;
-    const pb = isPrimaryStem(stem(b), projectFolder) ? 0 : 1;
-    return pa - pb || (stem(a) < stem(b) ? -1 : stem(a) > stem(b) ? 1 : 0);
+    const [ra, rb] = [stemRank(stem(a), entries), stemRank(stem(b), entries)];
+    if (ra !== rb) return ra < rb ? -1 : 1;
+    return stem(a) < stem(b) ? -1 : stem(a) > stem(b) ? 1 : 0;
   });
   const byPath = (a: ProjectEntry, b: ProjectEntry) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
@@ -238,9 +253,9 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
   );
   // Studies of a design import it (its access, its assembly order): with no other main model, the
   // file named after the project is the one, not the first study.
-  if (!visibleTopFiles.some((file) => isPrimaryStem(stem(file), projectFolder))) {
-    const own = topFiles.find((file) => projectFolder && stem(file) === copiedFrom(projectFolder));
-    if (own) visibleTopFiles = [own, ...visibleTopFiles];
+  const [own] = topFiles;
+  if (own && isPrimary(own) && !visibleTopFiles.some(isPrimary)) {
+    visibleTopFiles = [own, ...visibleTopFiles];
   }
 
   const seen = new Set<string>();
@@ -251,12 +266,9 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
     models.push({ name, path });
   };
 
-  const projectTitle = readmeTitle(projectDir);
   visibleTopFiles.forEach((file, index) => {
-    const fileStem = stem(file);
-    const isPrimary =
-      index === 0 && (visibleTopFiles.length === 1 || isPrimaryStem(fileStem, projectFolder));
-    push(isPrimary ? (projectTitle ?? fileStem) : fileStem, file);
+    const isMain = index === 0 && (visibleTopFiles.length === 1 || isPrimary(file));
+    push((isMain && projectTitle) || stem(file), file);
   });
 
   for (const sub of subdirs) {
@@ -277,6 +289,17 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
     for (const file of subFiles) push(`${folder}/${stem(file)}`, file);
   }
   return models;
+}
+
+/** The STEP files at the top of a project folder, by name. */
+export function listStepFiles(projectDir: string): string[] {
+  return readDirNames(projectDir)
+    .filter(
+      (name) =>
+        /^[^.].*\.(?:step|stp)$/i.test(name) &&
+        projectFile(projectDir, NodePath.join(projectDir, name)) !== null,
+    )
+    .toSorted();
 }
 
 /** What one project folder holds, for its card on Home. */
@@ -307,6 +330,7 @@ export function summarizeProject(root: string): ProjectSummary {
     }
   }
   const primary = models[0] ?? null;
+  const stepCount = primary ? 0 : listStepFiles(root).length;
   return {
     root,
     canonicalRoot: canonicalizePath(root),
@@ -314,6 +338,7 @@ export function summarizeProject(root: string): ProjectSummary {
     primaryModelPath: primary?.path ?? null,
     primaryModelName: primary?.name ?? null,
     modelCount: models.length,
+    ...(stepCount > 0 ? { stepCount } : {}),
     lastModifiedMs: Math.round(lastModifiedMs),
     ...(isInkBuildSourcePackage(root) ? { inkBuildSource: true as const } : {}),
   };
@@ -339,6 +364,7 @@ export function discoverManagedProjects(managedDir: string): DiscoveredProject[]
     const isInkProject =
       hasGit ||
       summary.modelCount > 0 ||
+      summary.stepCount !== undefined ||
       projectFile(canonicalRoot, NodePath.join(childPath, ".gitignore")) !== null;
     if (!isInkProject) continue;
     seenCanonical.add(canonicalRoot);

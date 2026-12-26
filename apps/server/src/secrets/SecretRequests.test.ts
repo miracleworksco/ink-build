@@ -742,6 +742,15 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     const file = yield* withService(
       ({ service, storedValues, dispatched }) =>
         Effect.gen(function* () {
+          const rejected = yield* service
+            .savePasted({
+              threadId,
+              requestNamespace: "session-a",
+              requestKey: "key-1",
+              value: "sk-ant-oat01-" + "x".repeat(100),
+            })
+            .pipe(Effect.flip);
+          assert.equal(rejected.reason, "store_failed");
           const file = yield* service.savePasted({
             threadId,
             requestNamespace: "session-a",

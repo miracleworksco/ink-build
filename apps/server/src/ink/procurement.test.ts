@@ -865,6 +865,39 @@ describe("procurement bridge", () => {
     });
   });
 
+  it("reads the parts and the order again once the files on disk differ from the model", async () => {
+    let disk = "shown";
+    const cli = fakeCli(
+      (args) =>
+        args[0] === "bom"
+          ? ok(JSON.stringify({ buy_by_vendor: [], assembly_name: disk }))
+          : ok(packetEnvelope(false)),
+      undefined,
+      () => ok(JSON.stringify({ ok: true, sources: disk })),
+    );
+    const bridge = makeProcurementBridge(cli.run);
+    const { model, body } = liveProject();
+    // The engine has yet to notice the edit, so it names the same revision throughout.
+    const shown: ProcurementContext = { ...model, buildState: "ok", sourceFingerprint: "shown" };
+    const query = parseBomQuery(new URLSearchParams("bench=1&volume=1"));
+    const parts = async () =>
+      ((await bridge.bom(shown, query)).body as { report: { assembly_name: string } }).report
+        .assembly_name;
+    const plans = () => cli.work().filter((call) => call.args[0] === "buy").length;
+    const catalog = parsePlanRequest({ live: false });
+    expect(await parts()).toBe("shown");
+    await bridge.plan(shown, catalog);
+
+    disk = "edited";
+    expect(await parts()).toBe("shown");
+    const before = plans();
+    const live = parsePlanRequest({ ...body, expectedSourceFingerprint: "shown" });
+    expect((await bridge.plan(shown, live)).body).toMatchObject({ stalePlan: true });
+    expect(await parts()).toBe("edited");
+    await bridge.plan(shown, catalog);
+    expect(plans()).toBe(before + 1);
+  });
+
   it("holds the files on disk to the source hash the buyer confirmed before a live check", async () => {
     let disk = "shown";
     const cli = fakeCli(

@@ -4,6 +4,7 @@ import { inkApiTarget, inkJsonRequest, type InkApiTarget, type InkJsonAnswer } f
 import {
   engineParamValues,
   paramsRequestBody,
+  paramSweeps,
   paramValueOf,
   sameParamValues,
 } from "./inkParams.logic";
@@ -212,7 +213,8 @@ export function useInkParamsController({ refs, target }: ParamsControllerInput):
     const armSweep = (name: string) => {
       const { params, paramValues, paramsRebuildOnly, motion, engineState } = store();
       const param = params.find((candidate) => candidate.name === name);
-      if (!param || param.live !== "sweep" || paramsRebuildOnly[name]) return false;
+      if (!param || !paramSweeps(param, engineState?.liveParams) || paramsRebuildOnly[name])
+        return false;
       const [lo, hi] = param.limits;
       const asked: Arm = { name, lo, hi, status: "asked", answered: null };
       arm = asked;

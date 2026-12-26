@@ -6,6 +6,8 @@ type PlayerFrame = {
   readonly fly: WebGpuPlayer["fly"];
   readonly zoomLeft: WebGpuPlayer["zoomLeft"];
   readonly state: WebGpuPlayer["state"];
+  readonly gbufState: WebGpuPlayer["gbufState"];
+  readonly dirty: WebGpuPlayer["dirty"];
   readonly passes: WebGpuPlayer["passes"];
   readonly pickEpoch: WebGpuPlayer["pickEpoch"];
   readonly canvas: WebGpuPlayer["canvas"];

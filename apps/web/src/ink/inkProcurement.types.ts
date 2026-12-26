@@ -88,6 +88,8 @@ export interface BuyItem extends PartPictures, PartMass {
   readonly sku?: string;
   readonly quantity: number;
   readonly packs_to_order?: number;
+  readonly cuts_mm?: readonly number[];
+  readonly purchase_hold?: string;
   readonly min_order_qty?: number;
   readonly pack_qty?: number;
   readonly price?: ObservedPrice;
@@ -102,6 +104,7 @@ export interface BuyItem extends PartPictures, PartMass {
   readonly instance_paths?: readonly string[];
   readonly alternate_suppliers?: readonly AlternateSupplier[];
   readonly source: string;
+  readonly source_ref_in_definition?: boolean;
   readonly notes?: string;
   /** In-house shop prep for cut-to-length or lightly modified COTS stock (e.g. cut lengths, tapping, drilling). */
   readonly shop_prep?: string;
@@ -208,6 +211,12 @@ export interface BomBenchSummary {
   readonly non_usd_lines?: number;
 }
 
+/** A wire left out of the cut list, by path: too short to reach, or not laid. */
+interface WireNotCut {
+  readonly wire: string;
+  readonly why: string;
+}
+
 export interface BomReport {
   readonly schema_version: string;
   readonly assembly_name: string;
@@ -222,6 +231,7 @@ export interface BomReport {
   readonly cnc_laser: readonly MachinedPart[];
   readonly pcb_fab: readonly PcbFabItem[];
   readonly unclassified: readonly UnclassifiedPart[];
+  readonly wires_not_cut?: readonly WireNotCut[];
   readonly summary: BomSummary;
   readonly bench?: BomBenchSummary;
 }
@@ -366,6 +376,7 @@ export interface ProcurementItem extends PartPictures {
   readonly name: string;
   readonly assumed_process?: FabProcess;
   readonly sku?: string;
+  readonly manufacturer?: string;
   readonly mpn?: string;
   readonly quantity: number;
   readonly order_quantity: number;
@@ -432,6 +443,7 @@ export interface BenchSubtraction {
 export interface OrderPacketSummary {
   readonly in_house_line_ids?: readonly string[];
   readonly stock_warnings?: readonly string[];
+  readonly wires_not_cut?: readonly WireNotCut[];
   readonly missing_sku_lines?: number;
   readonly sheet_lines_to_review?: number;
   readonly purchase_holds?: number;

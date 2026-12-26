@@ -214,6 +214,63 @@ describe("useInkProcurementStore live checks", () => {
     expect(store().plan).toEqual({ status: "error", error: REFUSED });
   });
 
+  it("keeps an earlier revision's parts outdated until parts asked for since land", async () => {
+    useInkViewerStore.setState({ engineState: SHOWN });
+    await openModel(PROJECT_A, 7);
+    expect(store().partsOutdated).toBe(false);
+
+    // An edit, and a shop setting saved while it rebuilds: nothing to read parts from yet.
+    store().retireRevision({ keepParts: true });
+    expect(store()).toMatchObject({ partsOutdated: true, bom: { status: "loading" } });
+    void store().refreshShop();
+    await settle();
+    expect(pending("/api/ink/bom")).toHaveLength(0);
+
+    // Its order lands before its parts do.
+    store().setRevision(8);
+    void store().loadPlan();
+    take("plan").resolve(packetAnswer("r8"));
+    await settle();
+    expect(planName()).toBe("r8");
+    expect(store().partsOutdated).toBe(true);
+    take("bom").resolve(bomAnswer("r8"));
+    await settle();
+    expect(store()).toMatchObject({ partsOutdated: false, bom: { status: "ready" } });
+  });
+
+  it("treats the parts as outdated on a model conflict, until a retry reads them again", async () => {
+    useInkViewerStore.setState({ engineState: SHOWN });
+    await openModel(PROJECT_A, 7);
+    void store().runLive({ vendor: "OSH Cut" });
+    // Parts already on their way cannot answer for the files that changed.
+    void store().loadBom();
+    take("live").resolve({ ok: false, status: 409, body: { error: REFUSED, stalePlan: true } });
+    await settle();
+    take("bom").resolve(bomAnswer("r7"));
+    await settle();
+    expect(store().partsOutdated).toBe(true);
+
+    // Parts closed and opened again.
+    store().warm();
+    take("shop").resolve(shopAnswer("alpha shop"));
+    take("plan").resolve(packetAnswer("r7 again"));
+    take("bom").resolve(bomAnswer("r7 again"));
+    await settle();
+    expect(store()).toMatchObject({ partsOutdated: false, bom: { status: "ready" } });
+  });
+
+  it("drops an earlier revision's parts when the next ones fail to load", async () => {
+    await openModel(PROJECT_A, 7);
+    store().retireRevision({ keepParts: true });
+    store().setRevision(8);
+    take("bom").resolve({ ok: false, status: 502, body: { error: "Ink stopped" } });
+    await settle();
+    expect(store()).toMatchObject({
+      partsOutdated: false,
+      bom: { status: "error", error: "Ink stopped" },
+    });
+  });
+
   it("does not carry a yes over to the model the engine shows next", async () => {
     useInkViewerStore.setState({ engineState: SHOWN });
     await openModel(PROJECT_A, 7);

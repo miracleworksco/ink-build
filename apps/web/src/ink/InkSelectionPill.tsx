@@ -13,7 +13,9 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
+import { InkClampedText } from "./InkClampedText";
 import { shortPartName } from "./inkMarkup.logic";
+import { readablePartName } from "./inkPartLabels";
 import { distance, mm } from "./inkMeasure.logic";
 import { lineAtPath, partKeyOf, useInkOrder } from "./InkOrderControls";
 import { useInkProcurementStore } from "./useInkProcurement";
@@ -123,6 +125,12 @@ export function InkSelectionPill({
   const isolated = useInkViewerStore((s) => s.isolated);
   const actions = useInkViewerStore((s) => s.actions);
   const openInParts = useOpenInParts(environmentId, threadId);
+  const label = (path: string) => readablePartName(shortPartName(path));
+  const guess = useInkViewerStore((s) => {
+    const refused = s.engineState?.parts?.filter((part) => part.guess);
+    if (!refused?.length) return null;
+    return refused.find(({ path }) => s.selectedParts.some((item) => item.part === path)) ?? null;
+  });
   const count = parts.length;
   const [a, b] = parts;
   if (!a) return null;
@@ -133,8 +141,26 @@ export function InkSelectionPill({
     <div
       data-ink-selection=""
       data-ink-mode="selection"
-      className="surface-glass pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-3xl border border-border/60 p-1 text-xs shadow-sm"
+      className={cn(
+        "surface-glass pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-3xl border border-border/60 p-1 text-xs shadow-sm",
+        guess ? "max-w-[min(100%,30rem)]" : "max-w-full",
+      )}
     >
+      {guess?.guess ? (
+        <div data-ink-guess="" className="basis-full px-3 pt-1 pb-0.5 text-center">
+          <p className="font-medium text-warning-foreground">
+            {count === 1
+              ? gt`Only a guess: this wire does not fit`
+              : gt`Only a guess: ${{ part: label(guess.path ?? guess.id) }} does not fit`}
+          </p>
+          <InkClampedText
+            full={guess.guess}
+            className="line-clamp-4 text-balance text-muted-foreground"
+          >
+            {guess.guess}
+          </InkClampedText>
+        </div>
+      ) : null}
       {count > 2 ? (
         <span className="min-w-0 px-2 wrap-anywhere">{gt`${{ count }} parts selected`}</span>
       ) : (
@@ -143,7 +169,7 @@ export function InkSelectionPill({
           size="xs-multiline"
           className="min-w-0 max-w-full"
           onClick={actions.frameSelection}
-          aria-label={gt`Frame ${{ part: parts.map((item) => shortPartName(item.part)).join(", ") }}`}
+          aria-label={gt`Frame ${{ part: parts.map((item) => label(item.part)).join(", ") }}`}
           title={parts.map((item) => item.part).join(", ")}
         >
           <span className="flex min-w-0 flex-col items-center gap-1 divide-y divide-border sm:flex-row sm:divide-x sm:divide-y-0">
@@ -152,7 +178,7 @@ export function InkSelectionPill({
                 key={item.instance ?? item.part}
                 className="line-clamp-2 min-w-0 max-w-48 px-1 text-balance wrap-anywhere whitespace-normal sm:max-w-40"
               >
-                {shortPartName(item.part)}
+                {label(item.part)}
               </span>
             ))}
           </span>

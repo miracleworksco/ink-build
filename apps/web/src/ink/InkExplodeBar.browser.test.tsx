@@ -174,7 +174,7 @@ function slide(input: HTMLInputElement, value: number) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-it("slices continuously and handles Escape from the slider without collapsing Explode", async () => {
+it("slices continuously and handles Escape without collapsing Explode", async () => {
   using stage = setup();
   await using _view = await render(<Stage refs={stage.refs} />);
   await button("Explode").click();
@@ -183,7 +183,8 @@ it("slices continuously and handles Escape from the slider without collapsing Ex
   const slider = page.getByLabelText("Section position along Z").element() as HTMLInputElement;
   slider.focus();
   slide(slider, 3.125);
-  await expect.element(page.getByText("3.125 mm", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("3.1 mm", { exact: true })).toBeVisible();
+  expect(slider.getAttribute("aria-valuetext")).toBe("3.125 mm");
   expect(stage.viewport.setSlicePlane).toHaveBeenLastCalledWith({
     origin: [0, 0, 3.125],
     normal: [0, 0, -1],
@@ -314,12 +315,12 @@ it("lets an agent drive every control through the same state, lighting the user'
   const position = page.getByLabelText("Section position along X").element() as HTMLInputElement;
   expect(position.value).toBe("-5");
 
-  // Distances are as assembled even while exploded, and the readout and Measure button show it.
+  // Distances are as assembled even while exploded, and the readout shows it.
   const centers = await run({ kind: "measure", from: { part: "Base" }, to: { part: "Arm" } });
   expect(centers.measurement).toMatchObject({ distanceMm: 20, dzMm: 20, basis: "center" });
   expect(centers.measurement?.from.part).toBe("root/Base");
   await expect.element(page.getByText("20 mm", { exact: true })).toBeVisible();
-  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(button("Stop measuring (Esc)")).toBeVisible();
   expect(store.getState().measureAnchors).toEqual([0, 1]);
   const gap = await run({
     kind: "measure",

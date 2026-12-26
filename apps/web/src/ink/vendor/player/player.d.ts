@@ -30,9 +30,18 @@ export declare class WebGpuPlayer extends PlayerScene {
     /** This player moves parts by `PartOverride.transform` (SE(3) deltas), refitting rather than rebuilding. */
     readonly supportsTransformOverrides: true;
     private onErrorCb?;
+    private onUndrawnCb?;
+    private undrawn;
+    /**
+     * Makes ahead what the next player draws with, so its model is all it waits for: called where one is likely to be
+     * opened. The browser keeps what it makes of a shader, so later ones take little.
+     */
+    static prepare(): Promise<void>;
     static create(canvas: HTMLCanvasElement, options?: {
         onError?: (message: string) => void;
+        onUndrawn?: (paths: string[]) => void;
     }): Promise<WebGpuPlayer>;
+    protected setUndrawn(instances: number[]): void;
     /**
      * Surfaces the first root WebGPU error for the current scene without letting cascading
      * secondary `"is invalid due to a previous error"` messages overwrite it.
@@ -74,10 +83,10 @@ export declare class WebGpuPlayer extends PlayerScene {
     setAo(enabled: boolean | null): void;
     /** Configure hierarchical LOD proxy threshold in pixels ('auto' or explicit px; 0 disables LOD). */
     setLod(mode: number | 'auto'): void;
+    private reloadForLod;
     getLod(): number | 'auto';
     setStudio(index: number): string;
     cycleStudio(): string;
-    private warmTimer;
     destroy(): void;
     /** Never mistake a refining picture for empty space, or wait across a move or reload. */
     private finishRestFrame;
@@ -109,8 +118,8 @@ export declare class WebGpuPlayer extends PlayerScene {
     /** Puts back the row `retraceRow` kept in `backup`. */
     private restoreRow;
     /**
-     * What the picture last drawn shows at `u`, `v` (0..1 from its top left): the instance (-1: none)
-     * and the point of it, of the scene `state`; null where unfinished or the player changed.
+     * What the picture last drawn shows at `u`, `v` (0..1 from its top left): the instance (-1: none),
+     * which of its pieces is `drawn` there, and the point of it, of the scene `state`; null where unfinished or the player changed.
      * `exact` traces the row again where LOD proxies drew it; one a native tile was drawn over always
      * is. All it encodes is submitted before it first waits, so frames may be drawn meanwhile.
      */

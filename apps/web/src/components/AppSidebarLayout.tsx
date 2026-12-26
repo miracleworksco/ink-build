@@ -18,7 +18,7 @@ import {
   threadUndoClaimsShortcut,
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
-import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -44,6 +44,7 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { INK_UI_FEATURES } from "../ink/features";
+import { useInkSidebarWidth } from "../ink/InkWorkspaceLayout";
 import { InkBotSidebar } from "../ink/InkBotSidebar";
 import { InkStagePane, InkStageWorld } from "../ink/InkViewerOverlay";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -72,6 +73,7 @@ import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+const SidebarWidthPreference = Schema.NullOr(Schema.Finite);
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
@@ -118,17 +120,6 @@ function readWindowFullscreen(): boolean {
       typeof getWindowFullscreenState === "function" ? getWindowFullscreenState() : false;
   }
   return windowFullscreenSnapshot;
-}
-
-function readInitialThreadSidebarWidth(): number {
-  try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
-  } catch (error) {
-    console.error("Could not read persisted thread sidebar width.", error);
-    return resolveInitialThreadSidebarWidth(null);
-  }
 }
 
 function readUsagePageOpen(router: AnyRouter) {
@@ -447,21 +438,21 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = macosDesktopBridge() !== null;
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
+  const widthPreference = useInkSidebarWidth();
+  const [storedWidth, setSidebarWidth] = useLocalStorage(
+    widthPreference?.key ?? THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+    null,
+    SidebarWidthPreference,
+  );
+  const sidebarWidth = resolveInitialThreadSidebarWidth(
+    storedWidth ?? widthPreference?.defaultWidth ?? null,
+  );
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
-  const resetSidebarWidth = () => {
-    try {
-      removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
-    } catch (error) {
-      console.error("Could not clear persisted thread sidebar width.", error);
-    }
-    setSidebarWidth(resolveInitialThreadSidebarWidth(null));
-  };
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
     readWindowFullscreen,
@@ -505,7 +496,6 @@ export function AppSidebarLayout({
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
                   wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}
               style={windowControlsInsetStyle}
@@ -515,7 +505,7 @@ export function AppSidebarLayout({
               ) : (
                 <ThreadSidebar routeReveal={sidebarRouteReveal} />
               )}
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
+              <SidebarRail onDoubleClick={() => setSidebarWidth(null)} />
             </Sidebar>
           </>
         ) : null}

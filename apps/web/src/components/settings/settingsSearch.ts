@@ -419,6 +419,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "ink-viewport-projection",
+    title: msg("Projection"),
+    to: "/settings/appearance",
+    targetId: "ink-viewport",
+    searchTerms: [msg("3D viewer camera perspective orthographic")],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",

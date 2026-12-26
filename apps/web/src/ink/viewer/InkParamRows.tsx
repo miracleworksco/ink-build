@@ -10,6 +10,7 @@ import {
   formatParamValue,
   isParamModified,
   paramReadoutMinCh,
+  paramSweeps,
   paramValueOf,
   type InkParamDescriptor,
 } from "./inkParams.logic";
@@ -35,7 +36,8 @@ function ParamRow({ param }: { readonly param: InkParamDescriptor }) {
   const gt = useGT();
   const value = useInkViewerStore((state) => paramValueOf(param, state.paramValues));
   const sweeps = useInkViewerStore(
-    (state) => param.live === "sweep" && !state.paramsRebuildOnly[param.name],
+    (state) =>
+      paramSweeps(param, state.engineState?.liveParams) && !state.paramsRebuildOnly[param.name],
   );
   const resetParam = useInkViewerStore((state) => state.resetParam);
   const refused = useInkViewerStore((state) => state.paramsRefused[param.name] ?? null);

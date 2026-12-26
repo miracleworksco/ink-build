@@ -411,6 +411,7 @@ describe("syncPartOverrides with an explosion", () => {
         // The viewport matches text keys loosely: a sub-assembly's path names its bodies.
         matchParts: (query: string) =>
           paths.flatMap((path, i) => (path === query || path.startsWith(`${query}/`) ? [i] : [])),
+        carriedWires: () => ["root/bus/lead"],
       },
     });
     refs.jointOverridesRef.current = new Map([["root/arm", { transform: pose }]]);
@@ -431,6 +432,7 @@ describe("syncPartOverrides with an explosion", () => {
       expect(map.get(0)).toEqual({ offset: [0, 0, -5] });
       expect(map.get(1)).toEqual({ transform: pose, offset: [0, 0, 5] });
       expect(map.get(2)).toEqual({ transform: pose, hidden: true, offset: [0, 0, 10] });
+      expect(useInkViewerStore.getState().carriedWires).toEqual(["root/bus/lead"]);
     } finally {
       setShownExplosion(refs.viewportRef.current!, null);
       useInkViewerStore.setState(initial);

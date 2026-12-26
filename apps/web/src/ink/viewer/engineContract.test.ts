@@ -79,6 +79,7 @@ const state = {
   bundleRevision: 1,
   caseRevision: 0,
   refining: false,
+  older: false,
   mcpUrl: "http://127.0.0.1:0/mcp",
   showsFile: true,
 } satisfies EngineStateDto;

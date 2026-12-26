@@ -24,6 +24,7 @@ import {
   serializeWorkerError,
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { cursorInstallation } from "./installation.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 
 const CLOSE_GRACE = Duration.seconds(3);
@@ -53,6 +54,12 @@ function exitFailure(
 const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(function* (options?: {
   readonly shutdownSignal?: Deferred.Deferred<void>;
 }) {
+  // Only this dedicated process looks for platform helpers relative to argv[1].
+  // Anchor it in the separate installation, outside the read-only application archive.
+  if (/\.asar(?:\.unpacked)?\//.test(import.meta.url)) {
+    const load = cursorInstallation();
+    if (load) process.argv[1] = load.resolve("@cursor/sdk");
+  }
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
   const workerScope = yield* Effect.scope;

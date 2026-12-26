@@ -1,8 +1,10 @@
+// oxlint-disable effecttsgo/node-builtin-import -- the fake git makes the folder a clone would.
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -87,7 +89,6 @@ function layer(input: {
         Effect.map(GitVcsDriver.GitVcsDriver, (base) =>
           GitVcsDriver.GitVcsDriver.of({
             ...base,
-            execute: () => Effect.succeed(processOutput()),
             invalidateRefs: () => Effect.void,
             ensureRemote: () => Effect.succeed("origin"),
             pushCurrentBranch: () =>
@@ -98,6 +99,18 @@ function layer(input: {
                 setUpstream: true,
               }),
             ...input.git,
+            // A clone that succeeds has made the folder it was given, which is then put in place.
+            execute: (command) =>
+              (input.git?.execute ?? (() => Effect.succeed(processOutput())))(command).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (command.args[0] !== "clone") return;
+                    NodeFS.mkdirSync(command.args.at(-1)!, {
+                      recursive: true,
+                    });
+                  }),
+                ),
+              ),
           }),
         ),
       ).pipe(Layer.provide(baseGitLayer)),
@@ -113,7 +126,7 @@ function layer(input: {
   return input.fileSystem
     ? layerService.pipe(
         Layer.provide(Layer.succeed(FileSystem.FileSystem, input.fileSystem)),
-        Layer.provideMerge(NodePath.layer),
+        Layer.provideMerge(Layer.mergeAll(NodePath.layer, NodeCrypto.layer)),
       )
     : layerService.pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 }
@@ -178,12 +191,16 @@ it.effect("clones a looked-up repository after creating missing parent directori
         remoteUrl: CLONE_URLS.url,
         repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
       });
+      const staging = cloneCalls[0]?.args.at(-1);
+      assert.strictEqual(path.dirname(path.dirname(staging ?? "")), yield* fs.realPath(parent));
+      assert.match(staging ?? "", /[\\/]\.t3-clone-[0-9a-f-]{36}[\\/]t3code$/);
       assert.deepStrictEqual(cloneCalls, [
         {
           cwd: parent,
-          args: ["clone", "--progress", "--", CLONE_URLS.url, "t3code"],
+          args: ["clone", "--progress", "--", CLONE_URLS.url, staging!],
         },
       ]);
+      assert.deepStrictEqual(yield* fs.readDirectory(parent), ["t3code"]);
     }).pipe(
       Effect.provide(
         layer({
@@ -486,14 +503,14 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("discards only a directory git wrote to", () =>
+it.effect("discards nothing it did not make: a folder with a .git may be anyone's", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-discard-" });
-    const partial = path.join(parent, "partial");
-    yield* fs.makeDirectory(path.join(partial, ".git"), { recursive: true });
-    yield* fs.writeFileString(path.join(partial, "README.md"), "half");
+    const checkout = path.join(parent, "checkout");
+    yield* fs.makeDirectory(path.join(checkout, ".git"), { recursive: true });
+    yield* fs.writeFileString(path.join(checkout, "README.md"), "mine");
     const foreign = path.join(parent, "foreign");
     yield* fs.makeDirectory(foreign);
     yield* fs.writeFileString(path.join(foreign, "notes.txt"), "mine");
@@ -503,16 +520,18 @@ it.effect("discards only a directory git wrote to", () =>
 
     yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-      yield* service.discardClone(partial);
-      const error = yield* Effect.flip(service.discardClone(foreign));
-      assert.include(error.detail, "not from the clone");
+      for (const kept of [checkout, foreign]) {
+        const error = yield* Effect.flip(service.discardClone(kept));
+        assert.include(error.detail, "not from the clone");
+      }
       const replacedError = yield* Effect.flip(service.discardClone(replaced));
       assert.include(replacedError.detail, "could not be inspected");
       yield* service.discardClone(path.join(parent, "missing"));
     }).pipe(Effect.provide(layer({})));
 
-    assert.deepStrictEqual(yield* fs.readDirectory(partial), []);
+    assert.deepStrictEqual((yield* fs.readDirectory(checkout)).sort(), [".git", "README.md"]);
     assert.deepStrictEqual(yield* fs.readDirectory(foreign), ["notes.txt"]);
+    assert.deepStrictEqual(yield* fs.readDirectory(path.join(parent, "missing")), []);
     assert.strictEqual(yield* fs.readFileString(replaced), "not a directory");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

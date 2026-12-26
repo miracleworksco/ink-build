@@ -196,6 +196,32 @@ it.effect(
     }),
 );
 
+it.effect("keeps a part target through fit and slice and never queues its whole assembly", () =>
+  Effect.gen(function* () {
+    using t = setup();
+    const part = { ...t.params, part: "cradle" };
+    expect((yield* t.request("slice-part", t.params)).status).toBe(400);
+    expect((yield* t.request("slice", { ...t.params, part: " " })).status).toBe(400);
+    expect(t.run).not.toHaveBeenCalled();
+    expect((yield* t.request("fit-part", part)).json()).toEqual(fit);
+    const slice = (yield* t.request("slice-part", part)).json();
+    expect(t.run).toHaveBeenCalledTimes(2);
+    for (const [, args] of t.run.mock.calls) expect(args).toContain("--target=cradle");
+    expect(slice).toMatchObject({ filename: "cradle.gcode", wholeModel: false });
+    expect((yield* t.request("submit", { ...part, printer, id: slice.id })).status).toBe(409);
+    const legacy = (yield* t.request("slice", part)).json();
+    expect(t.run.mock.lastCall![1]).toContain("--target=cradle");
+    expect(legacy.wholeModel).toBe(false);
+    t.state.target = "base";
+    const selected = (yield* t.request("slice", t.params)).json();
+    expect(selected.wholeModel).toBe(false);
+    expect((yield* t.request("submit", { ...t.params, printer, id: selected.id })).status).toBe(
+      409,
+    );
+    expect(t.calls).toEqual([]);
+  }),
+);
+
 it.effect("releases verified G-code and X2D packages only to their project", () =>
   Effect.gen(function* () {
     using t = setup();

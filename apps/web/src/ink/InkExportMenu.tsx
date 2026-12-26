@@ -121,8 +121,13 @@ function exportFixPrompt(format: string, modelName: string | null, reason: strin
 
 function useExportWarning() {
   const gt = useGT();
-  return ({ missingParts, drawing }: InkExportResult) => {
-    const missing = drawing?.uncalledHoles.length ? drawing.uncalledHoles : missingParts;
+  return ({ missingParts, coarseParts, drawing }: InkExportResult) => {
+    const coarse = !drawing && missingParts.length === 0;
+    const missing = drawing?.uncalledHoles.length
+      ? drawing.uncalledHoles
+      : coarse
+        ? coarseParts.map((path) => path.split("/").at(-1)!)
+        : missingParts;
     const [first] = missing;
     if (!first) return null;
     // Keep the instruction visible even for deeply nested parts and large assemblies.
@@ -132,8 +137,11 @@ function useExportWarning() {
     return {
       headline: drawing
         ? gt`Missing hole callouts · ${{ frames: parts }}`
-        : gt`The saved file is missing ${{ parts }}. Check the shape and thickness before printing.`,
-      paths: parts === first ? null : missing.join(", "),
+        : coarse
+          ? gt`Details finer than this mesh are lost on ${{ parts }}. Check thin walls and small gaps before printing.`
+          : gt`The saved file is missing ${{ parts }}. Check the shape and thickness before printing.`,
+      // The mesh notes already go through the coarse parts one by one.
+      paths: coarse || parts === first ? null : missing.join(", "),
     };
   };
 }
@@ -274,6 +282,21 @@ function RunNote({
             )}
           </div>
         )}
+        {run.result.meshNotes.length > 0 && (
+          <details className="ps-9 pe-2 pb-1 text-xs text-muted-foreground">
+            <summary
+              className={cn(
+                INK_INSET_FOCUS_RING,
+                "cursor-pointer rounded-sm hover:text-foreground",
+              )}
+            >{gt`Mesh notes`}</summary>
+            <ul className="max-h-32 space-y-1 overflow-y-auto pt-1 wrap-anywhere text-foreground/85">
+              {run.result.meshNotes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         {drawing && drawing.bends.length > 0 && <BendTable drawing={drawing} />}
         {drawing && drawing.callouts.length > 0 && (
           <details className="ps-9 pe-2 pb-1 text-xs text-muted-foreground">
@@ -295,10 +318,22 @@ function RunNote({
   }
   if (run?.status === "failed") {
     // A refusal is the CLI's own explanation of the geometry; anything else only if it reads plainly.
-    const reason = run.refused ? run.error.trim() : plainExportReason(run.error);
+    // "Class 2" is the STEP writer's word for a surface STEP has no exact form for.
+    const inexact = run.refused && /\bClass 2\b/.test(run.error);
+    const part = /^([^\s:]+):\s/.exec(run.error.trim())?.[1]?.split("/").at(-1);
+    const reason = inexact
+      ? part
+        ? gt`STEP cannot hold a shape in ${{ part }} exactly. Export a mesh, or ask the bot to simplify it.`
+        : gt`STEP cannot hold this shape exactly. Export a mesh, or ask the bot to simplify it.`
+      : run.refused
+        ? run.error.trim()
+        : plainExportReason(run.error);
     return (
       <div className="flex min-w-0 flex-col items-start gap-0.5 ps-9 pe-2 pb-1 text-xs">
-        <InkClampedText full={reason ?? ""} className="text-destructive-foreground">
+        <InkClampedText
+          full={inexact ? run.error : (reason ?? "")}
+          className="text-destructive-foreground"
+        >
           {reason || gt`Export failed`}
         </InkClampedText>
         {run.refused ? (
@@ -356,6 +391,7 @@ function ExportRow({
       ) : run?.status === "done" ? (
         run.result.warnings.length ||
         run.result.missingParts.length ||
+        run.result.coarseParts.length ||
         run.result.drawing?.uncalledHoles.length ? (
           <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
         ) : (

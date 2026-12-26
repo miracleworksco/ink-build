@@ -63,8 +63,8 @@ import {
   useInkStarterExamples,
   waitForArchiveStamp,
 } from "./useInkProjectsHome";
+import { prepareInkViewport } from "./viewer/viewportBoot";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
-import { useInkViewerStore } from "./viewer/viewerStore";
 
 const GRID_CLASS = "grid grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3";
 const GRID_KEYS: ReadonlySet<string> = new Set<GridKey>([
@@ -99,39 +99,6 @@ function moveFocusInGrid(event: ReactKeyboardEvent<HTMLElement>, onBefore?: () =
   event.preventDefault();
   if (target === "before") onBefore?.();
   else cards[target]?.focus();
-}
-
-/** How long a freshly copied starter may take to show its first frame before autoplay gives up. */
-const DEMO_AUTOPLAY_WAIT_MS = 120_000;
-
-/**
- * Plays a freshly copied model's demo motion once it is on screen, so a first look moves on its
- * own instead of waiting for someone to find Space. A model without motion, or a move to another
- * one first, leaves the viewer as it was.
- */
-export function playDemoOnceLoaded(modelPath: string | null | undefined) {
-  // Someone who asked for less motion starts it themselves, from the play button.
-  if (!modelPath || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  let unsubscribe = () => {};
-  let seen = false;
-  const timer = window.setTimeout(() => unsubscribe(), DEMO_AUTOPLAY_WAIT_MS);
-  const stop = () => {
-    window.clearTimeout(timer);
-    unsubscribe();
-  };
-  const check = (state: ReturnType<typeof useInkViewerStore.getState>) => {
-    const file = state.engineState?.fileAbs || state.engineState?.file;
-    // Until the switch lands the engine may still name the last model; after it, another is a move away.
-    if (!file || !isSamePath(file, modelPath)) return seen ? stop() : undefined;
-    seen = true;
-    // The motion playhead names the scene it belongs to; wait for this model's, with its span.
-    const own = state.motion.sceneKey?.split("\0").some((part) => isSamePath(part, modelPath));
-    if (!own || !state.motion.span) return;
-    stop();
-    if (!state.motion.playing) state.setMotionPlaying(true, "start");
-  };
-  unsubscribe = useInkViewerStore.subscribe(check);
-  check(useInkViewerStore.getState());
 }
 
 /** Keep the desktop drag region clear of macOS traffic lights. */
@@ -351,12 +318,6 @@ export function InkProjectsHome() {
       description: gt`Six sliders flex three stock-length cables`,
     },
     {
-      id: "frc-limestone",
-      entry: "demo.ink",
-      name: gt`Limestone FRC robot`,
-      description: gt`Deploys its intake, shoots and climbs`,
-    },
-    {
       id: "pan-tilt-gimbal",
       name: gt`Pan-tilt gimbal`,
       description: gt`A depth camera on two direct-drive axes`,
@@ -453,8 +414,10 @@ export function InkProjectsHome() {
       pendingCopies.current.set(item.root, copy);
       await openFolder(copy);
       pendingCopies.current.delete(item.root);
-      playDemoOnceLoaded(copy.model);
     });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- readies the viewer's GPU device, which outlives this page
+  useEffect(prepareInkViewport, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the window for the "/" shortcut that jumps to Find
   useEffect(() => {

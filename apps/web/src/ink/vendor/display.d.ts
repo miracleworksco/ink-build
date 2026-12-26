@@ -80,8 +80,7 @@ export interface DisplayFrame {
 export declare class DisplayTargets {
     private device;
     private context;
-    /** display.wgsl's `composite` (compute, 0 storage writes in a fragment) and blit.wgsl's render pipeline. */
-    readonly dispPipe: GPUComputePipeline;
+    /** blit.wgsl's. */
     readonly blitPipe: GPURenderPipeline;
     /** Destroys a resource once the frames on the GPU are done with it. */
     private retire;
@@ -104,9 +103,12 @@ export declare class DisplayTargets {
     readonly dispUniform: GPUBuffer;
     readonly blitUniform: GPUBuffer;
     private blitSamp;
-    constructor(device: GPUDevice, context: GPUCanvasContext,
-    /** display.wgsl's `composite` (compute, 0 storage writes in a fragment) and blit.wgsl's render pipeline. */
-    dispPipe: GPUComputePipeline, blitPipe: GPURenderPipeline,
+    /** display.wgsl's `composite` (compute, 0 storage writes in a fragment), here once `made` is. */
+    dispPipe: GPUComputePipeline;
+    readonly made: Promise<void>;
+    constructor(device: GPUDevice, context: GPUCanvasContext, composite: GPUComputePipeline | Promise<GPUComputePipeline>,
+    /** blit.wgsl's. */
+    blitPipe: GPURenderPipeline,
     /** Destroys a resource once the frames on the GPU are done with it. */
     retire: (res: {
         destroy(): void;

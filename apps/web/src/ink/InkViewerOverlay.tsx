@@ -1,10 +1,14 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { BoxIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 
+import { WorkspaceFileDropOverlay } from "../components/chat/TimelineOverlays";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTheme } from "../hooks/useTheme";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import { INK_UI_FEATURES } from "./features";
 import { inkApiTarget } from "./inkApi";
@@ -13,6 +17,7 @@ import { holdViewForMarks } from "./inkMarkupCapture";
 import { marksHoldView } from "./inkMarkupStore";
 import { useToolLane } from "./InkSelectionPill";
 import { InkMeasureOverlay, InkMeasureReadout, useInkPicking } from "./InkMeasureOverlay";
+import { selectedIndices } from "./inkMeasure.logic";
 import { InkModelLoadingBar } from "./InkModelLoadingBar";
 import { normalizeBuildProgress } from "./inkModelLoading.logic";
 import { motionSpan } from "./inkMotion.logic";
@@ -23,9 +28,9 @@ import {
 } from "./inkProjectsHome.logic";
 import { useInkSectionCutStore } from "./inkSectionCut";
 import { InkSectionCutBar } from "./InkSectionCutBar";
+import { InkStepFiles } from "./InkStepFiles";
 import { InkExplodeBar } from "./InkExplodeBar";
 import { getInkStarterPrompts } from "./inkStarterPrompts";
-import { InkPrintPanel } from "./print/InkPrintPanel";
 import { InkViewCube } from "./InkViewCube";
 import { useActiveInkProject } from "./useActiveInkProject";
 import { stageBackdropColor } from "./workshopBotArt";
@@ -35,9 +40,9 @@ import { engineBundleKey, readViewportCameraPose, type InkStageRefs } from "./vi
 import { playerFrame } from "./viewer/viewportPlayer";
 import { cameraPoseMoved } from "./inkMarkup.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
-import { InkStageRecoveryBanner } from "./viewer/InkStageRecoveryBanner";
+import { InkContactLostCard, InkStageRecoveryBanner } from "./viewer/InkStageRecoveryBanner";
 import { engineModelName } from "./viewer/stageActions";
-import { INK_STAGE_X, useInkStageFraming } from "./viewer/stageFrame";
+import { INK_STAGE_X, ownCamera, useInkStageFraming } from "./viewer/stageFrame";
 import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkModeHud } from "./viewer/InkModeHud";
 import { partTrips, type PartTrip } from "./viewer/partTrips";
@@ -52,7 +57,8 @@ import { useInkMotionController } from "./viewer/useInkMotionController";
 import { useInkSectionCutController } from "./viewer/useInkSectionCutController";
 import { useInkExplodeController } from "./viewer/useInkExplodeController";
 import { useInkStageRefs, useInkViewportLifecycle } from "./viewer/useInkViewportLifecycle";
-import { useInkViewerStore, type InspectPart } from "./viewer/viewerStore";
+import { matchesPartPath, useInkViewerStore, type InspectPart } from "./viewer/viewerStore";
+import { useViewerFileDrop, type InkFileDropZone } from "./inkFileDrop";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 
 export {
@@ -79,6 +85,7 @@ function InkStageWorldSurface() {
   const { modalOpen, shownTarget } = useShownThreadRouteTarget();
   const { activeProject, routeThread, routeDraft } = useActiveInkProject();
   const bot = useStageBot(activeProject, routeThread?.id);
+  const fileDrop = useViewerFileDrop();
   const session = resolveInkStageSession({
     hasShownTarget: shownTarget !== null,
     routeProjectResolved: shownTarget?.kind !== "server" || routeThread !== null,
@@ -90,6 +97,7 @@ function InkStageWorldSurface() {
       threadId={routeThread?.id ?? routeDraft?.threadId ?? null}
       session={session}
       covered={modalOpen}
+      fileDrop={fileDrop}
       resolvedTheme={resolvedTheme}
     />
   );
@@ -104,12 +112,14 @@ export function InkStageWorldSession({
   bot = null,
   threadId,
   covered,
+  fileDrop,
   resolvedTheme,
 }: {
   readonly bot?: StageBot;
   readonly threadId?: string | null;
   readonly session: InkStageSession<EnvironmentId> | null;
   readonly covered: boolean;
+  readonly fileDrop?: InkFileDropZone | undefined;
   readonly resolvedTheme: string;
 }) {
   if (!session) {
@@ -130,6 +140,7 @@ export function InkStageWorldSession({
       threadId={threadId === undefined ? (bot?.threadId ?? null) : threadId}
       session={session}
       covered={covered}
+      fileDrop={fileDrop}
       resolvedTheme={resolvedTheme}
     />
   );
@@ -161,7 +172,9 @@ function scheduleHome(refs: InkStageRefs, trip: PartTrip) {
     if (openModelFile() !== trip.model) return;
     // After the flight landed, any move, even one still easing, is the person's own.
     if (trip.landed && (cameraSettling(shown) || cameraPoseMoved(trip.landed, now))) return;
-    useInkViewerStore.getState().actions.showCameraPose(trip.home);
+    const { actions } = useInkViewerStore.getState();
+    if (trip.whole) actions.frameParts([]);
+    else actions.showCameraPose(trip.home);
   }, 0);
 }
 
@@ -198,10 +211,11 @@ export function usePartInspection(
         return;
       }
       const home = before?.home ?? readViewportCameraPose(viewport);
+      const whole = before?.whole ?? ownCamera(viewport) === null;
       const model = before?.model ?? openModelFile();
       partTrips.delete(refs);
       focus(found.candidate);
-      const away: PartTrip | null = home ? { home, model, landed: null, timer: 0 } : null;
+      const away: PartTrip | null = home ? { home, whole, model, landed: null, timer: 0 } : null;
       if (away) partTrips.set(refs, away);
       const watchLanding = () => {
         const shown = refs.viewportRef.current;
@@ -223,10 +237,47 @@ export function usePartInspection(
         if (useInkViewerStore.getState().inspected === inspected) show(null);
       };
     };
-    useInkViewerStore.setState({ inspectPart });
+    const inspectParts = (placements: readonly string[], name: string) => {
+      const viewport = refs.viewportRef.current;
+      if (!viewport || !bundle || refs.loadedBundleKeyRef.current !== bundle) return;
+      if (!placements.length || holdViewForMarks()) return;
+      // BOM placements are paths. A fuzzy search for a missing screw-1 could show screw-10.
+      const paths = viewport.player.getInstancePaths();
+      const instances = paths.flatMap((path, index) =>
+        placements.some((placement) => matchesPartPath(placement, path)) ? [index] : [],
+      );
+      if (!instances.length) return;
+      const inspected = { name, paths: instances.map((index) => paths[index]!) };
+      // Keep the pick, but leave isolation if it would fade any of this part's placements.
+      const { isolated, selectedParts } = useInkViewerStore.getState();
+      const kept = isolated && new Set(selectedIndices(viewport.player, selectedParts));
+      useInkViewerStore.setState({
+        inspected,
+        isolated: kept && instances.every((index) => kept.has(index)),
+      });
+      syncPartOverrides(refs);
+      // Borrow only the outline. A real pick always takes priority and survives Back.
+      const outline = !useInkViewerStore.getState().selectedPart;
+      if (outline) viewport.selectInstances(instances);
+      return () => {
+        const current = useInkViewerStore.getState();
+        if (current.inspected !== inspected) return;
+        if (
+          outline &&
+          !current.selectedPart &&
+          refs.viewportRef.current === viewport &&
+          refs.loadedBundleKeyRef.current === bundle
+        ) {
+          viewport.selectInstances([]);
+        }
+        useInkViewerStore.setState({ inspected: null });
+        syncPartOverrides(refs);
+      };
+    };
+    useInkViewerStore.setState({ inspectPart, inspectParts });
     return () => {
       if (useInkViewerStore.getState().inspectPart === inspectPart)
-        useInkViewerStore.setState({ inspectPart: null });
+        useInkViewerStore.setState({ inspectPart: null, inspectParts: null });
     };
   }, [
     refs,
@@ -242,6 +293,7 @@ function InkStageWorldActive({
   bot = null,
   threadId,
   covered,
+  fileDrop,
   resolvedTheme,
 }: {
   readonly bot?: StageBot;
@@ -249,6 +301,7 @@ function InkStageWorldActive({
   readonly session: InkStageSession<EnvironmentId>;
   /** A modal page (Settings, Usage) covers the stage; the WebGPU context stays alive beneath. */
   readonly covered: boolean;
+  readonly fileDrop?: InkFileDropZone | undefined;
   readonly resolvedTheme: string;
 }) {
   const gt = useGT();
@@ -257,7 +310,15 @@ function InkStageWorldActive({
   const activeTarget = inkApiTarget(session.environmentId, session.projectId);
   const refs = useInkStageRefs(activeTarget);
 
-  const stageActive = useInkViewerStore((state) => state.open);
+  const panelCoversStage = useRightPanelStore((state) => {
+    if (!threadId) return false;
+    const panel = selectThreadRightPanelState(
+      state.byThreadKey,
+      scopeThreadRef(session.environmentId, ThreadId.make(threadId)),
+    );
+    return panel.isOpen && panel.maximized === true;
+  });
+  const stageActive = useInkViewerStore((state) => state.open) && !panelCoversStage;
   const engineState = useInkViewerStore((state) => state.engineState);
   const openingModelPath = useInkViewerStore((state) => state.openingModelPath);
   const measuring = useInkViewerStore((s) => s.measuring);
@@ -275,10 +336,12 @@ function InkStageWorldActive({
     loadedScene,
     sceneRevision,
     loadingBundle,
+    awaitingFrame,
     stageError,
     dismissStageError,
     retryStageError,
     recoveryNotice,
+    contactLost,
     dismissRecoveryNotice,
     retryViewport,
   } = useInkViewportLifecycle({
@@ -296,6 +359,28 @@ function InkStageWorldActive({
     activeProjectRoot: projectRoot,
     covered,
   });
+  // The camera has a vertical field of view. While the GPU finishes an older
+  // frame, fit it by height, even when a browser sidebar makes the window wider.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- match canvas CSS to the GPU backing image until a resized frame arrives
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const fit = () => {
+      canvas.style.objectFit =
+        canvas.clientWidth * canvas.height > canvas.clientHeight * canvas.width
+          ? "contain"
+          : "cover";
+    };
+    const stopResize = observeResize(canvas, fit);
+    const backing = new MutationObserver(fit);
+    backing.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+    fit();
+    return () => {
+      stopResize();
+      backing.disconnect();
+      canvas.style.removeProperty("object-fit");
+    };
+  }, [canvasRef]);
   const stageBoundsRef = useInkStageFraming(refs.viewportRef);
   const engineFileAbs = scopedEngineState?.fileAbs ?? null;
   const engineBundleRevision = scopedEngineState?.bundleRevision ?? null;
@@ -333,7 +418,7 @@ function InkStageWorldActive({
   );
   useInkMotionController({
     refs,
-    covered,
+    covered: covered || panelCoversStage,
     stageActive,
     canvasVisible,
     markupActive,
@@ -363,6 +448,7 @@ function InkStageWorldActive({
     openingModelPath !== null && !(scopedEngineState?.fileAbs || scopedEngineState?.file);
   const modelBuilding = scopedEngineState?.build?.state === "building" || openingModel;
   const errorShown = Boolean(stageError || recoveryNotice);
+  const showCube = markupOnStage && !markupActive && !errorShown;
   const canPoint =
     canvasVisible &&
     !markupActive &&
@@ -376,7 +462,13 @@ function InkStageWorldActive({
 
   return (
     // Publishes the unobstructed stage's horizontal bounds to the fixed overlays below.
-    <div ref={stageBoundsRef} data-ink-stage-bounds="" className="contents">
+    <div
+      ref={stageBoundsRef}
+      data-ink-stage-bounds=""
+      className="contents"
+      inert={panelCoversStage}
+      {...(stageActive && !covered ? fileDrop?.handlers : null)}
+    >
       {/* Full-window persistent 3D world (soft rack-focus blur + full-window veil behind lighter sidebars & chat) */}
       <div
         className="fixed inset-0 z-0 overflow-hidden"
@@ -388,7 +480,8 @@ function InkStageWorldActive({
           inert={!stageActive}
           className={cn(
             "absolute inset-0 [[data-panel-animations=true]_&]:motion-safe:transition-[filter] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-            stageActive ? "pointer-events-auto blur-none" : "pointer-events-none blur-xl",
+            stageActive ? "pointer-events-auto" : "pointer-events-none",
+            stageActive ? "blur-none" : "blur-xl",
             !canvasVisible && "invisible",
           )}
         >
@@ -428,6 +521,11 @@ function InkStageWorldActive({
         {markupOnStage && (markupActive || markupStrokeCount > 0) ? (
           <InkMarkupCanvas interactive={markupActive} />
         ) : null}
+        {stageActive && !covered && fileDrop?.active ? (
+          <div className={cn("pointer-events-none fixed inset-y-0", INK_STAGE_X)}>
+            <WorkspaceFileDropOverlay />
+          </div>
+        ) : null}
       </div>
 
       {stageActive && showEmptyPrompt && !modelBuilding && !loadingBundle ? (
@@ -443,41 +541,35 @@ function InkStageWorldActive({
               <BoxIcon className="size-5" aria-hidden />
             </div>
             <p className="text-sm font-medium text-foreground">{gt`No 3D model yet`}</p>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {getInkStarterPrompts(messages).map((starter) => (
-                <button
-                  key={starter.id}
-                  type="button"
-                  data-ink-starter-chip={starter.id}
-                  className={cn(
-                    INK_INSET_FOCUS_RING,
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-accent hover:text-foreground",
-                  )}
-                  onClick={() => useInkViewerStore.getState().suggestStarter(starter.prompt)}
-                >
-                  <BoxIcon className="size-3 text-muted-foreground" aria-hidden />
-                  <span>{starter.label}</span>
-                </button>
-              ))}
-            </div>
+            <InkStepFiles onOpenModel={stageActions.openModel}>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {getInkStarterPrompts(messages).map((starter) => (
+                  <button
+                    key={starter.id}
+                    type="button"
+                    data-ink-starter-chip={starter.id}
+                    className={cn(
+                      INK_INSET_FOCUS_RING,
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-accent hover:text-foreground",
+                    )}
+                    onClick={() => useInkViewerStore.getState().suggestStarter(starter.prompt)}
+                  >
+                    <BoxIcon className="size-3 text-muted-foreground" aria-hidden />
+                    <span>{starter.label}</span>
+                  </button>
+                ))}
+              </div>
+            </InkStepFiles>
           </div>
         </div>
       ) : null}
 
-      <InkModelLoadingBar
-        visible={stageActive && !covered && !errorShown}
-        modelName={engineModelName(scopedEngineState, openingModelPath)}
-        building={modelBuilding}
-        refining={scopedEngineState?.refining === true}
-        buildProgress={normalizeBuildProgress(scopedEngineState?.buildProgress)}
-        loadingBundle={loadingBundle}
-        hasVisibleScene={canvasVisible}
-      />
-
-      {canPoint && stageActive ? <InkPrintPanel /> : null}
       <InkStageTopLane>
+        {contactLost && !covered && !panelCoversStage && !recoveryNotice ? (
+          <InkContactLostCard hasVisibleScene={canvasVisible} />
+        ) : null}
         <InkStageRecoveryBanner
-          covered={covered}
+          covered={covered || panelCoversStage}
           recoveryNotice={recoveryNotice}
           stageError={!stageActive && stageError?.kind === "build" ? null : stageError}
           hasVisibleScene={canvasVisible}
@@ -496,10 +588,25 @@ function InkStageWorldActive({
         {markupOnStage && measuring ? <InkMeasureReadout points={points} /> : null}
         {markupOnStage ? <InkSectionCutBar /> : null}
         {markupOnStage ? <InkExplodeBar /> : null}
+        <InkModelLoadingBar
+          visible={stageActive && !covered && !errorShown}
+          modelName={engineModelName(scopedEngineState, openingModelPath)}
+          building={modelBuilding}
+          refining={
+            scopedEngineState?.refining === true ||
+            (loadingBundle && loadedScene.partial === true) ||
+            awaitingFrame
+          }
+          older={scopedEngineState?.older === true}
+          buildProgress={normalizeBuildProgress(scopedEngineState?.buildProgress)}
+          loadingBundle={loadingBundle}
+          hasVisibleScene={canvasVisible && loadedScene.bare !== true}
+        />
       </InkStageTopLane>
 
       {markupOnStage ? (
         <InkModeHud
+          motionDockVisible={showCube}
           viewportRef={refs.viewportRef}
           environmentId={session.environmentId}
           threadId={threadId}
@@ -513,7 +620,7 @@ function InkStageWorldActive({
           threadId={threadId}
         />
       ) : null}
-      {markupOnStage && !markupActive && !errorShown ? (
+      {showCube ? (
         <InkViewCube
           viewportRef={refs.viewportRef}
           onSetView={stageActions.setView}

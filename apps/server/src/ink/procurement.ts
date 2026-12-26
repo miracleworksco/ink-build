@@ -68,7 +68,7 @@ const MAX_PREWARM_PART_THUMBNAILS = 24;
 /** A failed part render is retried after this long, or as soon as its source changes. */
 const THUMBNAIL_FAILURE_RETRY_MS = 60_000;
 /**
- * How long one engine revision's source fingerprint is reused. A Parts panel or prewarm asks for
+ * How long one engine revision's source fingerprint is reused. A Parts panel asks for
  * dozens of tiles at once, and each fingerprint stats every imported file on the event loop; an
  * edit bumps the engine's bundle revision, which skips this reuse anyway.
  */
@@ -288,7 +288,6 @@ export interface ProcurementBridge {
     ctx: ProcurementContext,
     request: Pick<PlanRequest, "live" | "confirmed" | "planId">,
   ) => Promise<BridgeAnswer>;
-  readonly prewarm: (ctx: ProcurementContext) => void;
   /** A custom part's iso render, keyed by its source files so it survives restarts on disk. */
   readonly partThumbnail: (
     ctx: ProcurementContext,
@@ -344,7 +343,6 @@ export function makeProcurementBridge(
   const cache = new Map<string, BridgeAnswer>();
   const bomJsonCache = new Map<string, string>();
   const inFlight = new Map<string, Promise<BridgeAnswer>>();
-  const prewarmedRevisions = new Map<string, true>();
   const liveProjects = new Set<string>();
   const thumbnailCache = makePngCache(
     options.baseDir ? NodePath.join(options.baseDir, "cache", "part-thumbnails") : null,
@@ -443,11 +441,26 @@ export function makeProcurementBridge(
     return { ok: true, cli: ctx.inkCli, cwd, fileAbs: ctx.fileAbs ?? "" };
   };
 
+  /** How often each model's files were found to differ from the revision the engine named. */
+  const conflicts = new Map<string, number>();
+  /** After such a conflict, nothing read for that revision before it may answer for it again. */
+  const checkedLiveModel: typeof withLiveModel = async (run, ctx, ...rest) => {
+    const answer = await withLiveModel(run, ctx, ...rest);
+    if (ctx.fileAbs && isRecord(answer.body) && answer.body.stalePlan === true)
+      rememberBounded(
+        conflicts,
+        ctx.fileAbs,
+        (conflicts.get(ctx.fileAbs) ?? 0) + 1,
+        MAX_CACHE_ENTRIES,
+      );
+    return answer;
+  };
+
   const revisionKey = (
     ctx: ProcurementContext,
     bench: BenchSnapshot = readBenchSnapshot(ctx.benchPath),
   ) =>
-    `${ctx.engineInstance ?? "?"}\0${ctx.instanceId ?? ""}\0${ctx.fileAbs}\0${ctx.bundleRevision ?? "?"}\0${ctx.sourceFingerprint ?? ""}\0${bench.identity}`;
+    `${conflicts.get(ctx.fileAbs ?? "") ?? 0}\0${ctx.engineInstance ?? "?"}\0${ctx.instanceId ?? ""}\0${ctx.fileAbs}\0${ctx.bundleRevision ?? "?"}\0${ctx.sourceFingerprint ?? ""}\0${bench.identity}`;
 
   // Loading the catalog models must never delay the list or the order plan. The second
   // request can only enrich the very same cached BOM, never a newer revision or shop profile.
@@ -591,7 +604,7 @@ export function makeProcurementBridge(
 
     // A cached BOM points at editable files. Rebuild it from the same copy as the CAD.
     return withLiveLock(gate.cwd, () =>
-      withLiveModel(
+      checkedLiveModel(
         runCli,
         ctx,
         req.confirmed,
@@ -730,34 +743,10 @@ export function makeProcurementBridge(
     return { ...answer, body: { ...answer.body, packet, planId } };
   });
 
-  const prewarm = (ctx: ProcurementContext) => {
-    if (!ctx.inkCli || !ctx.fileAbs) return;
-    const key = revisionKey(ctx);
-    if (prewarmedRevisions.has(key)) return;
-    rememberBounded(prewarmedRevisions, key, true, MAX_CACHE_ENTRIES);
-    void bom(ctx, { bench: true, volume: true })
-      .then((bomAnswer) => {
-        if (bomAnswer.status !== 200) return;
-        const body = bomAnswer.body as { available?: boolean } | null;
-        if (!body?.available) return;
-        return plan(ctx, {
-          live: false,
-          liveCatalog: true,
-          refresh: false,
-          bench: true,
-          vendor: null,
-          confirmed: null,
-        });
-      })
-      .catch(() => undefined);
-  };
-
   return {
     bom,
 
     plan,
-
-    prewarm,
 
     partThumbnail,
 
@@ -768,7 +757,7 @@ export function makeProcurementBridge(
           return stalePlan("This order is no longer current. Refresh the order before saving.");
         const cli = ctx.inkCli;
         const cwd = ctx.project ?? NodePath.dirname(ctx.fileAbs);
-        return withLiveModel(runCli, ctx, confirmed, (fileAbs, env) =>
+        return checkedLiveModel(runCli, ctx, confirmed, (fileAbs, env) =>
           saveViewedPacket(
             runCli,
             {
@@ -788,7 +777,7 @@ export function makeProcurementBridge(
         writeOrderPacket(
           { ...gate, benchPath: ctx.benchPath, modelName: ctx.modelName },
           live ? PROCUREMENT_TIMEOUTS_MS.live : PROCUREMENT_TIMEOUTS_MS.offlinePlan,
-          live ? (work) => withLiveModel(runCli, ctx, confirmed, work) : undefined,
+          live ? (work) => checkedLiveModel(runCli, ctx, confirmed, work) : undefined,
         );
       return live ? withLiveLock(gate.cwd, write) : write();
     },

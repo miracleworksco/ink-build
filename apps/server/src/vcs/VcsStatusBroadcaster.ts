@@ -58,6 +58,7 @@ const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
 const GIT_INIT_PROBE_INTERVAL = Duration.millis(100);
 const GIT_INIT_PROBE_RETRY = 50;
+const FOLDER_REPLACED_RETRY = 20;
 
 function boundedDiagnosticValue(value: string): string {
   return value.slice(0, MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH);
@@ -1320,6 +1321,13 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  /** Tells a folder from another that has taken its path. Null: there is none. */
+  const folderIdentity = (cwd: string) =>
+    fs.stat(cwd).pipe(
+      Effect.map((info) => `${info.dev}:${Option.getOrNull(info.ino)}`),
+      Effect.orElseSucceed(() => null),
+    );
+
   // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
   // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, and a
   // gitfile's target can lag the gitfile, so each `.git` event retries until Git sees it.
@@ -1328,11 +1336,14 @@ export const make = Effect.gen(function* () {
     cwd: string,
     ready: Deferred.Deferred<void>,
   ) {
+    const watched = yield* folderIdentity(cwd);
     return yield* fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
       // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
+      // Elsewhere it stays with a folder that another has replaced, and says nothing of the new one.
       Stream.takeUntilEffect((event) =>
-        event._tag === "Remove"
-          ? fs.exists(cwd).pipe(Effect.map((exists) => !exists))
+        // The folder itself going is told by its own name, which something inside it can have as well.
+        event._tag === "Remove" || path.basename(event.path) === path.basename(cwd)
+          ? folderIdentity(cwd).pipe(Effect.map((now) => now !== watched))
           : Effect.succeed(false),
       ),
       Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
@@ -1377,7 +1388,22 @@ export const make = Effect.gen(function* () {
     watching: Deferred.Deferred<void>,
   ) {
     const existingHead = yield* workflow.headPath(cwd);
-    const headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
+    let folder = yield* folderIdentity(cwd);
+    let headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
+    // A finished clone takes the place of the empty folder that was watched.
+    while (headPath === null && folder !== null) {
+      // On Windows the empty folder is gone for a moment before the clone is there.
+      const now = yield* folderIdentity(cwd).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced(GIT_INIT_PROBE_INTERVAL),
+          times: FOLDER_REPLACED_RETRY,
+          until: (identity) => identity !== null,
+        }),
+      );
+      if (now === null || now === folder) break;
+      folder = now;
+      headPath = yield* awaitInitializedHead(cwd, ready);
+    }
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
     const isDir = (dir: string) =>

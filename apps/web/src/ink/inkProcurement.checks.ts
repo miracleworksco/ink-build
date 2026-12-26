@@ -5,7 +5,7 @@ import { needsCredentials } from "./inkProcurement.quote";
 import type { ProcurementHandoff } from "./inkProcurement.types";
 
 // Cart issues must stay visible even when advisory warnings are folded.
-type OrderProblemTone = "error" | "cart" | "warning";
+type OrderProblemTone = "error" | "cart" | "credentials" | "warning";
 
 /** One thing a vendor's check said about an order, in the vendor's own words. */
 export interface OrderProblem {
@@ -73,7 +73,7 @@ function codeWords(code: string): string | null {
  * (`some_state`) as a sentence; a `code: detail` hold keeps the vendor's detail after the code's
  * words; anything else is already prose and stays as written.
  */
-function holdText(hold: string): string {
+export function holdText(hold: string): string {
   const known = codeWords(hold);
   if (known) return known;
   const asSentence = (code: string) => {
@@ -106,7 +106,10 @@ function handoffFindings(handoff: ProcurementHandoff): Finding[] {
     })
     .filter((rule) => !blamed.has(rule.part));
   // Legacy adapters repeat structured pricing and pending-cart state as diagnostics.
+  const missingKey = needsCredentials(handoff);
   const warnings = (preflight.warnings ?? [])
+    // Ink Buy also writes its CLI setup instructions for the same missing key.
+    .filter((text) => !missingKey || !text.startsWith(`${handoff.vendor} needs credentials: Set `))
     .map((text) => finding("warning", text))
     .map((entry) => {
       if (
@@ -173,8 +176,12 @@ function handoffFindings(handoff: ProcurementHandoff): Finding[] {
     warn(m(msg("Out of stock")));
   if (handoff.partial_coverage || handoff.holds?.includes("partial_coverage"))
     warn(m(msg("Partial cart")));
-  if (needsCredentials(handoff))
-    warn(m(msg`Add a ${{ vendor: handoff.vendor }} key in Vendor accounts.`));
+  if (missingKey)
+    findings.push({
+      tone: "credentials",
+      part: null,
+      text: m(msg`Add a ${{ vendor: handoff.vendor }} key in Vendor accounts.`),
+    });
   else if (
     handoff.readiness &&
     handoff.readiness !== "ready" &&
@@ -219,7 +226,7 @@ export function vendorProblems(handoffs: readonly ProcurementHandoff[]): OrderPr
   const problems = [...merged.values()];
   return [
     ...problems.filter((problem) => problem.tone === "error"),
-    ...problems.filter((problem) => problem.tone === "cart"),
+    ...problems.filter((problem) => problem.tone === "cart" || problem.tone === "credentials"),
     ...problems.filter((problem) => problem.tone === "warning"),
   ];
 }

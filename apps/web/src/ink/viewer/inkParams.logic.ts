@@ -71,6 +71,17 @@ function asParam(raw: unknown): InkParamDescriptor | null {
   };
 }
 
+/**
+ * Whether a drag sweeps `param`: as `ink check` has it, or as the engine does that drew the model
+ * (`state.liveParams`), where wires hang between its moving parts and follow it.
+ */
+export function paramSweeps(
+  param: Pick<InkParamDescriptor, "name" | "live">,
+  liveParams: readonly string[] | undefined,
+): boolean {
+  return param.live === "sweep" || liveParams?.includes(param.name) === true;
+}
+
 /** The geometry parameters of a `GET /api/ink/joints` reply, dropping any the viewer cannot drive. */
 export function parseParamsResponse(body: unknown): readonly InkParamDescriptor[] {
   if (!isRecord(body) || body.ok === false || !Array.isArray(body.params)) return [];

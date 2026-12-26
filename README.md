@@ -16,6 +16,16 @@ curl -fsSL https://inkbuild.com/install.sh | sh
 
 See [downloads](https://inkbuild.com/download) for other platforms and checksums. The desktop app includes Ink and starter projects. Open a starter and sign in to an agent such as Claude Code or Codex.
 
+Use your own provider account. The provider bills you directly. For Claude Code, run `claude auth login` in a terminal on the server machine and finish sign-in there. Keep login codes and session tokens out of Ink Build. Always check agent output before using it to make hardware.
+
+Grok Build is optional. To use it with a desktop download, review the [Cursor terms](https://cursor.com/terms-of-service), install the SDK on the server machine and restart Ink Build.
+
+```sh
+npm install --prefix "$HOME/.ink-build/cursor" --ignore-scripts --no-audit --no-fund @cursor/sdk@1.5.5
+```
+
+Existing conversations stay available. If an older interrupted turn cannot resume, send a new message in the same conversation. Finish shell commands within the turn. The stock SDK stops them at the end of a turn.
+
 ## Build from source
 
 Install Git, Node.js 26.14.0, pnpm 12.26.0 and [Vite+](https://viteplus.dev). Linux desktop builds also need a C compiler, pkg-config and libsecret headers (`libsecret-1-dev` on Ubuntu).

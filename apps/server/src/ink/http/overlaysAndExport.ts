@@ -21,6 +21,8 @@ import {
 } from "../overlays.ts";
 import type { BridgeAnswer, ProcurementContext } from "../procurement.ts";
 import { parseBomQuery, parsePlanRequest } from "../procurementPacket.ts";
+import { listStepFiles } from "../projectsHome.ts";
+import { importStepFile } from "../stepImport.ts";
 import {
   OVERLAY_PATH_PREFIX,
   SNAPSHOT_BUNDLE_PREFIX,
@@ -398,6 +400,26 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
       return yield* serveStoredFile(exporter, stored);
     }),
 
+    stepFiles: (handle: EngineHandle, projectId: string | null, request: Request) =>
+      runProcurement(
+        handle,
+        projectId,
+        request,
+        async ({ project }) => ({
+          status: 200,
+          body: { names: project ? listStepFiles(project) : [] },
+        }),
+        "packet",
+      ),
+    stepImport: (handle: EngineHandle, projectId: string | null, request: Request) =>
+      runProcurement(
+        handle,
+        projectId,
+        request,
+        (ctx, _req, body, _current, signal) => importStepFile(ctx, body, signal),
+        "packet",
+      ),
+
     bom: (handle: EngineHandle, projectId: string | null, request: Request) =>
       runProcurement(
         handle,
@@ -462,6 +484,8 @@ export function makeOverlayExportRoutes(deps: InkHttpDeps, h: OverlayExportHandl
     HttpRouter.route("POST", "/api/ink/export/run", (r) => h.exportRun(engine, null, r)),
     HttpRouter.route("GET", "/api/ink/export/artifact", (r) => h.exportArtifact(engine, null, r)),
     HttpRouter.route("GET", "/api/ink/export/file", (r) => h.exportFile(null, null, r)),
+    HttpRouter.route("GET", "/api/ink/step", (r) => h.stepFiles(engine, null, r)),
+    HttpRouter.route("POST", "/api/ink/step", (r) => h.stepImport(engine, null, r)),
     HttpRouter.route("GET", "/api/ink/bom", (r) => h.bom(engine, null, r)),
     HttpRouter.route("POST", "/api/ink/buy/plan", (r) => h.buyPlan(engine, null, r)),
     HttpRouter.route("POST", "/api/ink/buy/export", (r) => h.buyExport(engine, null, r)),

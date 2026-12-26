@@ -7,7 +7,7 @@ import { connectConfig, signedInAccount } from "../../../test/inkAccount";
 import { textContrast } from "../../../test/contrast";
 import { render, stubGlobal } from "../../../test/render";
 import { ToastProvider } from "../../components/ui/toast";
-import { InkTopbarToolsSlot } from "../viewer/inkTopbarSlot";
+import { InkShareControl } from "./InkShareControl";
 import { useInkViewerStore } from "../viewer/viewerStore";
 
 const account = await vi.hoisted(async () =>
@@ -60,13 +60,13 @@ function renderShareControl() {
   return render(
     <ToastProvider>
       <div className="flex h-12 items-center justify-end px-4">
-        <InkTopbarToolsSlot />
+        <InkShareControl />
       </div>
     </ToastProvider>,
   );
 }
 
-describe("InkShareControl in 3D viewer chrome", () => {
+describe("InkShareControl", () => {
   it("prompts signed-out users to sign in with a direct Sign in button", async () => {
     await account.signOut();
     await using _scene = mountVisibleScene();

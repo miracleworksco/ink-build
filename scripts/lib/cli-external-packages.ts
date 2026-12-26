@@ -64,7 +64,10 @@ export function selectCliRuntimeExternalDependencies(
   dependencies: Readonly<Record<string, string>>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(dependencies).filter(([name]) => isRuntimeExternalCliDependency(name)),
+    // Cursor and its native helpers belong to a separate user installation.
+    Object.entries(dependencies).filter(
+      ([name]) => !name.startsWith("@cursor/") && isRuntimeExternalCliDependency(name),
+    ),
   );
 }
 

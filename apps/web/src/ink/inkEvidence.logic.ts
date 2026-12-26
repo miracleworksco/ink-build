@@ -45,6 +45,7 @@ export type InkReadinessCoverage = Readonly<Record<InkCoveragePillar, InkCoverag
 
 /** How much the engine's quick checks covered (newer engines only). */
 export interface InkChecksMeta {
+  readonly unfinishedRequirements?: number;
   readonly hasCases?: boolean;
   readonly stopped: boolean;
   readonly notChecked: readonly string[];
@@ -321,17 +322,18 @@ export function quickChecksScope(input: {
   };
 }
 
-/** A clean quick-checks run reads as a pass only when it left nothing out. */
+/** A clean quick-checks run reads as a pass only when the engine reports that every kind of check
+ * was asked. With no coverage report, collisions and the rest were never asked. */
 export function quickChecksCoverEverything(scope: InkQuickChecksScope): boolean {
   return (
     !scope.stopped &&
     scope.notChecked.length === 0 &&
     scope.requirementsNotRun === 0 &&
     !scope.requirementsIncomplete &&
-    (!scope.coverage ||
-      Object.values(scope.coverage).every(
-        ({ state }) => state === "passed" || state === "not_applicable",
-      ))
+    scope.coverage !== null &&
+    Object.values(scope.coverage).every(
+      ({ state }) => state === "passed" || state === "not_applicable",
+    )
   );
 }
 

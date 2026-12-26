@@ -24,7 +24,7 @@ import {
   snapJointDragValue,
 } from "./inkJoints.logic";
 import type { InkJointDescriptor } from "./types";
-import { useInkViewerStore } from "./viewerStore";
+import { selectJointLed, useInkViewerStore } from "./viewerStore";
 
 export const sliderClassName = `ink-motion-range min-w-0 w-full rounded-sm ${INK_INSET_FOCUS_RING}`;
 
@@ -115,9 +115,25 @@ export function useSliderInput(onCommit: (value: number) => void, handlers?: Sli
   return { draggingRef, onPointerDown, onKeyDown };
 }
 
+/**
+ * A slider the routine moves is taken by any click or arrow key, one that leaves its value as it
+ * was too: no change event tells of that.
+ */
+function takenFromRoutine(led: boolean) {
+  if (!led) return {};
+  const { restMotion } = useInkViewerStore.getState();
+  return {
+    onClick: restMotion,
+    onKeyUp: (event: KeyboardEvent) => {
+      if (/^(Arrow|Home|End|Page)/.test(event.key)) restMotion();
+    },
+  };
+}
+
 export function BoundedJointRow({ joint }: { readonly joint: InkJointDescriptor }) {
   const gt = useGT();
   const value = useInkViewerStore((state) => jointValueOf(joint, state.jointValues));
+  const led = useInkViewerStore((state) => selectJointLed(state, joint));
   const setJointValue = useInkViewerStore((state) => state.setJointValue);
   const resetJoint = useInkViewerStore((state) => state.resetJoint);
   const sliderRef = useRef<HTMLInputElement>(null);
@@ -129,7 +145,7 @@ export function BoundedJointRow({ joint }: { readonly joint: InkJointDescriptor 
   const detents = jointDetents(joint.defaultValue, min, max);
   const readoutMinCh = jointReadoutMinCh(joint);
   const modified = isJointModified(joint, value, false);
-  const readout = formatJointValue(joint, value);
+  const readout = led ? gt`Routine` : formatJointValue(joint, value);
   const home = defaultValueProgress(joint);
   const reset = () => resetJoint(joint.id);
   const label = joint.label;
@@ -170,8 +186,9 @@ export function BoundedJointRow({ joint }: { readonly joint: InkJointDescriptor 
           ref={sliderRef}
           type="range"
           data-ink-joint-slider=""
+          data-ink-led={led ? "" : undefined}
           aria-label={label}
-          aria-valuetext={readout}
+          aria-valuetext={led ? gt`Moved by the routine` : readout}
           className={sliderClassName}
           min={min}
           max={max}
@@ -180,6 +197,7 @@ export function BoundedJointRow({ joint }: { readonly joint: InkJointDescriptor 
           style={rangeStyle(value, min, max, false)}
           onPointerDown={drag.onPointerDown}
           onKeyDown={drag.onKeyDown}
+          {...takenFromRoutine(led)}
           onChange={(event) => {
             const next = event.currentTarget.valueAsNumber;
             setJointValue(
@@ -203,6 +221,7 @@ export function DriveRow({
 }) {
   const gt = useGT();
   const spinning = useInkViewerStore((state) => Boolean(state.jointSpins[joint.id]));
+  const led = useInkViewerStore((state) => selectJointLed(state, joint));
   const speed = useInkViewerStore((state) => jointSpeedOf(joint, state.jointSpeeds));
   // A running drive's position changes every frame; the row reads only whether it left home.
   const modified = useInkViewerStore((state) =>
@@ -226,7 +245,7 @@ export function DriveRow({
   const detents = jointDetents(joint.defaultSpeed, min, max);
   const ticks = driveSpeedTicks(joint);
   const readoutMinCh = driveReadoutMinCh(joint);
-  const readout = formatJointSpeed(joint, speed);
+  const readout = led ? gt`Routine` : formatJointSpeed(joint, speed);
   const label = joint.label;
   /** Whether this drive's motion shows in 3D yet; a turn waits on the viewport's rotation support. */
   const live = joint.kind === "slide" || rotationLive;
@@ -318,8 +337,9 @@ export function DriveRow({
               type="range"
               data-ink-drive-speed=""
               data-ink-range={min < 0 && max > 0 ? "bipolar" : undefined}
+              data-ink-led={led ? "" : undefined}
               aria-label={gt`${{ label }} speed`}
-              aria-valuetext={readout}
+              aria-valuetext={led ? gt`Moved by the routine` : readout}
               className={sliderClassName}
               min={min}
               max={max}
@@ -328,6 +348,7 @@ export function DriveRow({
               style={rangeStyle(speed, min, max, true)}
               onPointerDown={drag.onPointerDown}
               onKeyDown={drag.onKeyDown}
+              {...takenFromRoutine(led)}
               onChange={(event) => {
                 const next = event.currentTarget.valueAsNumber;
                 setJointSpeed(

@@ -1,12 +1,18 @@
 import { useGT } from "gt-react";
 import { DownloadIcon, PrinterIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import type { InkPartDetailPart } from "../InkPartDetail";
+import { sameInkApiTarget } from "../inkApi";
+import { isInkBuildReady } from "../inkEvidence.logic";
+import { PrintContents, slicerMaterial } from "../print/InkPrintPanel";
+import { printTargetOf } from "../inkProcurement.facts";
+import { engineBundleKey } from "../viewer/types";
+import { useInkViewerStore } from "../viewer/viewerStore";
 import type { OrderLine } from "../inkProcurement.logic";
 import { useInkProcurementStore } from "../useInkProcurement";
 import { downloadBlob } from "../../components/media/mediaContent";
@@ -79,6 +85,45 @@ export function PartBuild({ part }: { part: InkPartDetailPart }) {
       projectId={target.projectId}
       part={key}
       printable={part.source === "print"}
+      partSlicer={part.source === "print" ? <PartSlicer part={part} /> : null}
+    />
+  );
+}
+
+function PartSlicer({ part }: { part: InkPartDetailPart }) {
+  const gt = useGT();
+  const target = useInkProcurementStore((state) => state.target);
+  const revision = useInkProcurementStore((s) => s.revision);
+  const bom = useInkProcurementStore((s) => s.bom);
+  const state = useInkViewerStore((s) =>
+    !s.openingModelPath && sameInkApiTarget(s.activeTarget, target) ? s.engineState : null,
+  );
+  if (!state?.fileAbs || state.bundleRevision == null || !isInkBuildReady(state))
+    return <p role="status">{gt`Open the model to slice this part.`}</p>;
+  // The previous BOM stays visible while an edit rebuilds and the new BOM loads.
+  if (revision !== state.bundleRevision || bom.status !== "ready")
+    return <p role="status">{gt`Waiting for parts from the current model.`}</p>;
+  const [body, duplicate] = bom.value.print_3d.filter(
+    (entry) => printTargetOf(entry) === part.printTarget,
+  );
+  if (!part.printTarget || !body || duplicate)
+    return <p role="status">{gt`This part has no unique printable body in the model.`}</p>;
+  const material = slicerMaterial(body);
+  if (!material)
+    return <p role="status">{gt`Ink Slicer requires PLA, PETG or ABS for this part.`}</p>;
+  return (
+    <PrintContents
+      key={JSON.stringify([engineBundleKey(state), state.fileAbs, part.printTarget, material])}
+      name={gt`Ink Slicer`}
+      open
+      target={target}
+      initialMaterial={material}
+      model={{
+        model: state.fileAbs,
+        revision: state.bundleRevision,
+        instanceId: state.instanceId ?? null,
+        part: part.printTarget,
+      }}
     />
   );
 }
@@ -87,12 +132,19 @@ export function PartBuild({ part }: { part: InkPartDetailPart }) {
  * Where this part is in the build. Nothing pressed means still to do; a printed part can be
  * ordered or printed, anything else ordered or on hand.
  */
-export function Checklist({ host, projectId, part, printable }: Context & { printable: boolean }) {
+export function Checklist({
+  host,
+  projectId,
+  part,
+  printable,
+  partSlicer,
+}: Context & { printable: boolean; partSlicer?: ReactNode }) {
   const gt = useGT();
   const [state, set] = useState("");
   const [busy, wait] = useState(true);
   const [error, fail] = useState(false);
   const [open, toggle] = useState(false);
+  const [manual, setManual] = useState(false);
   const editing = useRef(false);
   // Bumped by every change made here, so a check that started before it cannot undo it.
   const generation = useRef(0);
@@ -169,7 +221,7 @@ export function Checklist({ host, projectId, part, printable }: Context & { prin
           >
             <PrinterIcon />
             {gt({ context: "verb, opens slicing and printing for a part" })`Print`}
-            <Badge size="sm" variant="info">{gt`Beta`}</Badge>
+            {!partSlicer && <Badge size="sm" variant="info">{gt`Beta`}</Badge>}
           </Button>
         )}
       </div>
@@ -178,7 +230,16 @@ export function Checklist({ host, projectId, part, printable }: Context & { prin
           {gt`Checklist unavailable`}
         </p>
       )}
-      {open && <Slice host={host} projectId={projectId} />}
+      {open && (
+        <>
+          {partSlicer && !manual ? partSlicer : <Slice host={host} projectId={projectId} />}
+          {partSlicer && (
+            <Button size="compact" variant="ghost" onClick={() => setManual(!manual)}>
+              {manual ? gt`Back to this part` : gt`Print a project file…`}
+            </Button>
+          )}
+        </>
+      )}
     </div>
   );
 }

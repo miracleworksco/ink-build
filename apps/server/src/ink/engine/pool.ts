@@ -97,7 +97,7 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
       if (slot.isDefault) continue;
       if (slot.activeSseCount > 0 || slot.activeJobs > 0 || slot.startPromise !== null) continue;
       if (nowMs - slot.lastUsedAt < idleReapMs) continue;
-      stopSlotProcess(slot, platform);
+      stopSlotProcess(slot);
       slots.delete(root);
       reaped += 1;
     }
@@ -132,7 +132,7 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
       clearInterval(reapTimer);
     }
     for (const slot of slots.values()) {
-      stopSlotProcess(slot, platform);
+      stopSlotProcess(slot);
     }
     slots.clear();
   };

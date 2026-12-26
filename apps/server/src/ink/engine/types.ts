@@ -82,6 +82,8 @@ export interface InkProxyResult {
   readonly status: number;
   readonly contentType: string;
   readonly body: Uint8Array;
+  /** The body of a `streamed` request's 200, still coming, in `body`'s place. */
+  readonly stream?: ReadableStream<Uint8Array>;
   /** The engine's `x-ink-bundle-revision` (on `/bundle`): the revision of the scene sent. */
   readonly bundleRevision?: string;
   /** The engine process the request was sent to, even if it has since been replaced. */
@@ -102,6 +104,8 @@ export interface InkProxyRequest {
   readonly accept?: string;
   /** Never join an identical read already in flight; for checks that must see live state. */
   readonly fresh?: boolean;
+  /** Answer once the engine does, its body still to come (`InkProxyResult.stream`): a model's is 200 MB. */
+  readonly streamed?: boolean;
 }
 
 export interface InkProjectEngineHandle {

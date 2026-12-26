@@ -69,6 +69,7 @@ export function seedProcurementStore(options: {
   options.setState({
     revision: null,
     bom: { status: "ready", value: options.report },
+    partsOutdated: false,
     plan: options.packet
       ? {
           status: "ready",

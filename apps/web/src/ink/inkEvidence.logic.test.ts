@@ -268,12 +268,17 @@ describe("quickChecksScope", () => {
     });
     expect(quickChecksCoverEverything(failed)).toBe(false);
 
-    const proven = quickChecksScope({
-      checksMeta: null,
-      declaredRequirements: declared,
-      requirementsTone: "pass",
-    });
-    expect(quickChecksCoverEverything(proven)).toBe(true);
+    // Every stated requirement holds, yet nobody asked whether the parts collide.
+    const proven = { declaredRequirements: declared, requirementsTone: "pass" } as const;
+    expect(quickChecksCoverEverything(quickChecksScope({ checksMeta: null, ...proven }))).toBe(
+      false,
+    );
+    const coverageLine =
+      "passed: clearance, contacts, attachments, manufacturing | not applicable: sourcing";
+    const covered = { stopped: false, notChecked: [], coverageLine };
+    expect(quickChecksCoverEverything(quickChecksScope({ checksMeta: covered, ...proven }))).toBe(
+      true,
+    );
 
     const importedOnly = quickChecksScope({
       checksMeta: null,
@@ -285,7 +290,7 @@ describe("quickChecksScope", () => {
     expect(quickChecksCoverEverything(importedOnly)).toBe(false);
   });
 
-  it("treats a stopped or partial check as incomplete, and an older engine as complete until requirements fail or scope", () => {
+  it("never treats a stopped or partial check, or one with no coverage report, as complete", () => {
     const stopped = quickChecksScope({
       checksMeta: { stopped: true, notChecked: [] },
       declaredRequirements: undefined,
@@ -307,7 +312,7 @@ describe("quickChecksScope", () => {
           requirementsTone: null,
         }),
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       quickChecksCoverEverything(
         quickChecksScope({

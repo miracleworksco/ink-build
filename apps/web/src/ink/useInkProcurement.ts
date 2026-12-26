@@ -19,7 +19,6 @@ import {
   decodeShopSummary,
   type ShopSummary,
 } from "./inkProcurement.decode";
-import { summarizeBom } from "./inkProcurement.money";
 import type {
   BomReport,
   ExportResponse,
@@ -75,6 +74,11 @@ interface InkProcurementStore {
   readonly target: InkApiTarget | null;
   readonly revision: number | null;
   readonly bom: Load<BomReport>;
+  /**
+   * The parts in `bom` are an earlier revision's, kept in view until the next ones land, or no
+   * longer the files on disk. They can be read, never copied, bought or joined to a newer order.
+   */
+  readonly partsOutdated: boolean;
   readonly plan: Load<PlanState>;
   readonly live: LiveState;
   readonly exported: ExportState;
@@ -142,6 +146,9 @@ let shopSeq = 0;
 let shopIdentity: string | undefined;
 /** Bumped whenever the project or model revision changes; work from an older scope is dropped. */
 let orderScope = 0;
+/** Counts each time the parts became outdated, so one already being fetched cannot clear that. */
+let outdatedMark = 0;
+
 /** The refresh in flight for this scope; a second call while it runs queues one follow-up pass. */
 let refreshing: { readonly scope: number; readonly work: Promise<void>; pending: boolean } | null =
   null;
@@ -170,7 +177,12 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     if (answer.status !== 409 || answer.body?.stalePlan !== true) return false;
     orderScope++;
     planSeq++;
-    set({ ...FRESH_ORDER, plan: { status: "error", error: inkAnswerError(answer) } });
+    outdatedMark++;
+    set({
+      ...FRESH_ORDER,
+      partsOutdated: bomReportOf(get().bom) !== null,
+      plan: { status: "error", error: inkAnswerError(answer) },
+    });
     return true;
   };
   /** Drops the order on screen, and any request for it, so the next load plans it again. */
@@ -194,20 +206,32 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     bomSeq += 1;
     planSeq += 1;
     orderScope += 1;
-    set({ revision: null, partKey: null, bom: { status: "idle" }, ...FRESH_ORDER });
+    set({
+      revision: null,
+      partKey: null,
+      bom: { status: "idle" },
+      partsOutdated: false,
+      ...FRESH_ORDER,
+    });
   };
   /** Shows parts instantly from pre-warmed state; fetches only what is not already loaded. */
   const warm = () => {
-    const { bom, plan, revision } = get();
+    const { bom, partsOutdated, plan, revision } = get();
     if (revision === null) return;
     void get().loadShop();
-    if (bom.status === "idle" || bom.status === "error") void get().loadBom();
+    if (
+      bom.status === "idle" ||
+      bom.status === "error" ||
+      (partsOutdated && bom.status === "ready")
+    )
+      void get().loadBom();
     if (plan.status === "idle" || plan.status === "error") void get().loadPlan();
   };
   return {
     target: null,
     revision: null,
     bom: { status: "idle" },
+    partsOutdated: false,
     ...FRESH_ORDER,
     shop: null,
     layout: "vendor",
@@ -226,6 +250,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         target,
         revision: null,
         bom: { status: "idle" },
+        partsOutdated: false,
         ...FRESH_ORDER,
         shop: null,
         partKey: null,
@@ -239,7 +264,13 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       bomSeq += 1;
       planSeq += 1;
       orderScope += 1;
-      set({ revision: null, bom: { status: "loading", previous }, ...FRESH_ORDER });
+      outdatedMark += 1;
+      set({
+        revision: null,
+        bom: { status: "loading", previous },
+        partsOutdated: true,
+        ...FRESH_ORDER,
+      });
     },
 
     setRevision: (revision) => {
@@ -263,7 +294,8 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       if (current.revision === revision) return;
       planSeq += 1;
       const scope = ++orderScope;
-      set({ revision, ...FRESH_ORDER });
+      outdatedMark += 1;
+      set({ revision, partsOutdated: bomReportOf(current.bom) !== null, ...FRESH_ORDER });
       // Pre-warm both BOM and live-catalog plan so opening Order parts is instant.
       void get().loadShop();
       void get()
@@ -275,6 +307,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
 
     loadBom: async () => {
       const seq = ++bomSeq;
+      const mark = outdatedMark;
       set({ bom: { status: "loading", previous: bomReportOf(get().bom) } });
       try {
         const answer = await inkJsonRequest(
@@ -285,12 +318,14 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         );
         if (seq !== bomSeq) return;
         const unavailable = unavailableOf(answer);
-        if (unavailable) return set({ bom: { status: "unavailable", unavailable } });
+        if (unavailable)
+          return set({ bom: { status: "unavailable", unavailable }, partsOutdated: false });
         const report = answer.ok ? decodeBomReport(answer.body?.report) : null;
         set({
           bom: report
             ? { status: "ready", value: report }
             : { status: "error", error: inkAnswerError(answer) },
+          partsOutdated: report !== null && mark !== outdatedMark,
         });
         const token = answer.body?.trustToken;
         if (report && typeof token === "string" && seq === bomSeq) {
@@ -311,7 +346,8 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
             });
         }
       } catch (error) {
-        if (seq === bomSeq) set({ bom: { status: "error", error: formatInkError(error) } });
+        if (seq === bomSeq)
+          set({ bom: { status: "error", error: formatInkError(error) }, partsOutdated: false });
       }
     },
 
@@ -355,7 +391,8 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         do {
           entry.pending = false;
           const shop = get().loadShop();
-          if (get().bom.status === "idle") {
+          // Parts kept from a retired revision wait for the next one, whatever the shop says.
+          if (get().bom.status === "idle" || (get().revision === null && get().partsOutdated)) {
             await shop;
           } else {
             await Promise.all([shop, get().loadBom()]);
@@ -379,7 +416,11 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
 
     retryLoad: async () => {
       const scope = orderScope;
-      if (get().bom.status === "error" || get().bom.status === "unavailable") {
+      if (
+        get().bom.status === "error" ||
+        get().bom.status === "unavailable" ||
+        (get().partsOutdated && get().revision !== null)
+      ) {
         await get().loadBom();
         if (scope !== orderScope) return;
       }
@@ -594,17 +635,6 @@ export function planStateOf(plan: Load<PlanState>): PlanState | null {
   if (plan.status === "ready") return plan.value;
   if (plan.status === "loading") return plan.previous;
   return null;
-}
-
-/** Changes whenever the Parts section's height can change, so the details card re-measures. */
-export function useInkBomKey(enabled = true): string {
-  return useInkProcurementStore((state) => {
-    if (!enabled) return "";
-    const report = bomReportOf(state.bom);
-    if (!report) return state.bom.status;
-    const { toOrder, onBench, toMake } = summarizeBom(report);
-    return `${toOrder.lines}/${onBench.lines}/${toMake.lines}/${toOrder.unpriced > 0 ? "p" : ""}`;
-  });
 }
 
 const REFETCH_DEBOUNCE_MS = 250;

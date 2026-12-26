@@ -96,7 +96,7 @@ export function InkMeasureReadout({ points }: { points: readonly Point[] }) {
       <div className="flex items-center">
         {result ? <CopyDistance key={result.total} label={mm(result.total)} /> : null}
         <ViewerToolButton
-          aria-label={gt`Stop measuring (${{ shortcut: "M" }})`}
+          aria-label={gt`Stop measuring (${{ shortcut: "Esc" }})`}
           onClick={() => setInkMeasuring(false)}
         >
           <XIcon />
@@ -194,11 +194,14 @@ const BUSY_FRAMES = 12;
 // keys. Give it the original down only once a drag starts, leaving clicks to our
 // serialized pick queue. Orbit, Shift-pan, wheel and camera sync stay with the viewer. A right-click
 // is held the same way: dragged it pans, else it opens the menu.
-function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
+function bindInkPicking(
+  canvas: HTMLCanvasElement,
+  refs: InkStageRefs,
+  held: RefObject<PointerEvent | null>,
+) {
   const get = useInkViewerStore.getState;
   const viewport = refs.viewportRef.current;
   if (!viewport) return;
-  let down: PointerEvent | null = null;
   let replaying = false,
     disposed = false;
   let queue = Promise.resolve();
@@ -226,17 +229,22 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
     canvas.focus({ preventScroll: true });
     if ((event.button !== 0 && event.button !== 2) || !event.isPrimary) return;
     event.stopImmediatePropagation();
-    down = event;
+    held.current = event;
     canvas.setPointerCapture(event.pointerId);
   };
   const move = (event: PointerEvent) => {
+    const down = held.current;
     if (down && down.pointerId === event.pointerId) {
+      // (Let go of where nothing here heard it.)
+      if (event.buttons === 0) {
+        held.current = null;
+        return;
+      }
       if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 3) return;
-      const original = down;
-      down = null;
+      held.current = null;
       replaying = true;
       try {
-        canvas.dispatchEvent(original);
+        canvas.dispatchEvent(down);
       } finally {
         replaying = false;
       }
@@ -271,9 +279,10 @@ function bindInkPicking(canvas: HTMLCanvasElement, refs: InkStageRefs) {
     });
   };
   const end = (event: PointerEvent) => {
+    const down = held.current;
     if (down?.pointerId !== event.pointerId) return;
     const asksMenu = opensMenu(down);
-    down = null;
+    held.current = null;
     if (event.type !== "pointerup") return;
     if (asksMenu) {
       openMenu(event);
@@ -347,6 +356,8 @@ export function useInkPicking(
   markup: boolean,
   threadId: string | null = null,
 ) {
+  // The press a drag may yet come of. A scene that lands meanwhile leaves it be: an opening model's come several a second.
+  const held = useRef<PointerEvent | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- index-based overrides belong to one loaded scene, or follow it by path to the same model's next revision
   useLayoutEffect(() => {
     const stop = subscribePartLayers(refs);
@@ -378,12 +389,13 @@ export function useInkPicking(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register canvas gestures only while the stage owns pointer input
   useLayoutEffect(() => {
     if (!enabled || markup) {
+      held.current = null;
       if (useInkViewerStore.getState().measuring) setInkMeasuring(false);
       return;
     }
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const unbind = bindInkPicking(canvas, refs);
+    const unbind = bindInkPicking(canvas, refs, held);
     return () => {
       unbind?.();
       // The menu is about the scene and the stage it was opened on.

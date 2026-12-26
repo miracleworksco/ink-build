@@ -5,22 +5,23 @@ import {
   isMacPlatform,
 } from "@t3tools/shared/keybindings";
 import { AtomRegistry } from "effect/reactivity";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type KeybindingRule, ThreadId } from "@t3tools/contracts";
+import type { KeybindingRule } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { fakeTimers, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { ornamentState } from "./fixtures/nameOrnament";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { toastManager } from "../components/ui/toast";
 import { InkExportControl } from "./InkExportMenu";
 import { InkModelDetailsSections } from "./InkModelCard";
 import { InkMarkupControls } from "./InkMarkupOverlay";
+import { useInkMarkupStore } from "./inkMarkupStore";
 import { useInkSectionCutStore } from "./inkSectionCut";
 import { installMiddleClickPasteGuard } from "./inkMiddleClickGuard";
 import { InkModelLoadingBar } from "./InkModelLoadingBar";
 import { InkPartsSurface } from "./InkPartsSurface";
+import { InkStepFiles } from "./InkStepFiles";
 import { InkMotionSection } from "./InkMotionSection";
 import { makeBomReport } from "./testHelpers";
 import { useInkProcurementStore } from "./useInkProcurement";
@@ -88,19 +89,25 @@ function dispatchMouse(
   return event;
 }
 
+/** Enough of a playing viewport for the stage's keyboard and playhead. */
+const STAGE_REFS = {
+  viewportRef: {
+    current: {
+      setTime: () => undefined,
+      setPlaying: () => undefined,
+      player: { time: 0, presentedFrame: null, getManifest: () => ({ motion: [0, 4] }) },
+    } as unknown as ViewportHandle,
+  },
+  loadedBundleKeyRef: { current: null },
+  motionFrameRef: { current: null },
+  playbackReplyRef: { current: null },
+  motionStopsRef: { current: null },
+} as unknown as InkStageRefs;
+
 /** The stage's keyboard over an open stage with a moving model on screen. */
 function StageKeys({ active = true }: { active?: boolean }) {
   useInkMotionController({
-    refs: {
-      viewportRef: {
-        current: {
-          setTime: () => undefined,
-          setPlaying: () => undefined,
-        } as unknown as ViewportHandle,
-      },
-      playbackReplyRef: { current: null },
-      motionStopsRef: { current: null },
-    } as unknown as InkStageRefs,
+    refs: STAGE_REFS,
     covered: false,
     stageActive: active,
     canvasVisible: active,
@@ -110,11 +117,6 @@ function StageKeys({ active = true }: { active?: boolean }) {
   });
   return null;
 }
-
-const DETAILS_THREAD = scopeThreadRef(
-  EnvironmentId.make("env-ink-details"),
-  ThreadId.make("thread-ink-details"),
-);
 
 function stubExportRequests(options = EXPORT_OPTIONS) {
   const pending: Array<(response: Response) => void> = [];
@@ -137,7 +139,7 @@ function stubExportRequests(options = EXPORT_OPTIONS) {
 
 /** T3's Thread Details card composing Ink's model sections from the engine's state. */
 function ModelDetails() {
-  const section = useInkThreadDetailsSection(true, DETAILS_THREAD, "/work/gimbal");
+  const section = useInkThreadDetailsSection("/work/gimbal");
   return section ? <InkModelDetailsSections {...section.props} /> : null;
 }
 
@@ -191,6 +193,39 @@ describe("Ink Build viewer chrome", () => {
     }
   });
 
+  it("offers a project's STEP files in place of the suggestions, and says when Ink cannot open one", async () => {
+    let names: string[] = [];
+    let converts = false;
+    using _ = stubGlobal("fetch", async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method !== "POST"
+        ? Response.json({ names })
+        : converts
+          ? Response.json({ file: "/work/box/box.ink" })
+          : Response.json({ error: "no match" }, { status: 422 }),
+    );
+    const onOpenModel = vi.fn();
+    const stage = <InkStepFiles onOpenModel={onOpenModel}>Suggestions</InkStepFiles>;
+    {
+      await using empty = await render(stage);
+      await expect.element(empty.getByText("Suggestions")).toBeVisible();
+    }
+    names = ["box.step"];
+    await using screen = await render(stage);
+    const open = screen.getByRole("button", { name: "Open box.step" });
+    await open.click();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Ink can't turn box.step into an editable model by itself. Ask the bot to work from it.",
+      );
+    expect(screen.getByText("Suggestions").query()).toBeNull();
+    expect(onOpenModel).not.toHaveBeenCalled();
+    converts = true;
+    await open.click();
+    await vi.waitFor(() => expect(onOpenModel).toHaveBeenCalledWith("/work/box/box.ink"));
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("distinguishes an empty Parts panel from a model still loading", async () => {
     const viewer = useInkViewerStore.getState();
     const empty = { project: "/work/gimbal", fileAbs: null, catalog: [], bundleRevision: 0 };
@@ -231,9 +266,14 @@ describe("Ink Build viewer chrome", () => {
     const other = { ...scene, fileAbs: "/work/gimbal/other.ink" };
     viewer.setEngineState(scene);
     try {
-      await using screen = await render(<ModelDetails />);
-      const summary = screen.getByText("1 to make");
-      await expect.element(summary).toBeVisible();
+      await using panel = await render(
+        <>
+          <ModelDetails />
+          <InkPartsSurface />
+        </>,
+      );
+      const row = panel.getByRole("button", { name: "Details for Bracket" });
+      await expect.element(row).toBeVisible();
       parts().setPartKey("bracket");
       viewer.setEngineState(other);
       expect(parts()).toMatchObject({
@@ -245,22 +285,21 @@ describe("Ink Build viewer chrome", () => {
       parts().warm();
       expect(bom).toHaveBeenCalledTimes(1);
       await vi.waitFor(() => expect(bom).toHaveBeenCalledTimes(2));
-      await expect.element(summary).toBeVisible();
+      await expect.element(row).toBeVisible();
 
       // Two state frames in the same stream chunk can end at the original identity.
       viewer.setEngineState(scene);
       viewer.setEngineState(other);
       expect(parts().bom.status).toBe("idle");
       await vi.waitFor(() => expect(bom).toHaveBeenCalledTimes(3));
-      await expect.element(summary).toBeVisible();
+      await expect.element(row).toBeVisible();
 
       // A failed edit can leave the last good bundle on screen indefinitely.
-      await using panel = await render(<InkPartsSurface />);
       const fix = panel.getByText("Fix the model error first");
       using _timers = fakeTimers();
       viewer.setEngineState({ ...other, build: { state: "failed" } });
       expect(parts().revision).toBeNull();
-      await expect.element(summary).not.toBeInTheDocument();
+      await expect.element(row).not.toBeInTheDocument();
       await expect.element(fix).toBeVisible();
       await vi.advanceTimersByTimeAsync(500);
       expect(bom).toHaveBeenCalledTimes(3);
@@ -268,7 +307,7 @@ describe("Ink Build viewer chrome", () => {
       await expect.element(fix).not.toBeInTheDocument();
       await vi.advanceTimersByTimeAsync(500);
       expect(bom).toHaveBeenCalledTimes(4);
-      await expect.element(summary).toBeVisible();
+      await expect.element(row).toBeVisible();
       viewer.setEngineState({ ...other, bundleRevision: 4 });
       expect(parts().revision).toBeNull();
     } finally {
@@ -365,8 +404,17 @@ describe("Ink Build viewer chrome", () => {
       expect(page.getByText("1.25 kg").elements()).toHaveLength(0);
 
       viewer.setEngineState(scene({ checksState: "ready", checks: [pass], massState: "ready" }));
-      await expect.element(screen.getByText("Model checks pass")).toBeVisible();
+      await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
       await expect.element(screen.getByText("1.25 kg")).toBeVisible();
+
+      // Reopening is a request first. The store still holds the old file's evidence.
+      const ticket = viewer.beginModelOpen("/work/gimbal/gimbal.ink");
+      try {
+        await expect.element(screen.getByText("Building model…")).toBeVisible();
+        expect(page.getByText(/checks pass/).elements()).toHaveLength(0);
+      } finally {
+        viewer.failModelOpen(ticket);
+      }
     } finally {
       viewer.setEngineState(null);
     }
@@ -716,7 +764,7 @@ describe("Ink Build viewer chrome", () => {
         graceDelayMs={60}
       />,
     );
-    await expect.element(page.getByText("Refining detail…")).toBeVisible();
+    await expect.element(page.getByText("Loading full model…")).toBeVisible();
     await expect.element(page.getByText("63 / 84")).toBeVisible();
     expect(document.querySelector('[data-ink-loading-bar="refining"]')).not.toBeNull();
 
@@ -970,7 +1018,7 @@ describe("Ink Build viewer chrome", () => {
     await expect.element(view.getByText(/Working/)).toBeVisible();
   });
 
-  it("offers Section cut beside Annotate, and Frame for the selected part", async () => {
+  it("offers Section cut, leaves drawing safely, and frames the selected part", async () => {
     const onFrameSelection = vi.fn();
     const controls = (selectedPart: string | null) => (
       <InkMarkupControls
@@ -982,9 +1030,14 @@ describe("Ink Build viewer chrome", () => {
       />
     );
     await using view = await render(controls(null));
-    using _cut = { [Symbol.dispose]: () => useInkSectionCutStore.getState().close() };
+    using _tools = {
+      [Symbol.dispose]() {
+        useInkSectionCutStore.getState().close();
+        useInkMarkupStore.getState().reset();
+      },
+    };
     expect(view.container.ownerDocument.querySelector("[data-ink-frame-selection]")).toBeNull();
-    // Home lives on the view cube now, not beside Annotate.
+    // Home lives on the view cube now, not beside Section cut.
     expect(view.container.ownerDocument.querySelector("[data-ink-reset-view]")).toBeNull();
     const section = view.getByRole("button", { name: "Section cut" });
     await expect.element(section).toHaveAttribute("aria-keyshortcuts", "Shift+X X");
@@ -995,10 +1048,12 @@ describe("Ink Build viewer chrome", () => {
     await expect.element(section).toHaveAttribute("aria-pressed", "true");
     await section.click();
     expect(useInkSectionCutStore.getState().active).toBe(false);
-    const annotate = view.getByRole("button", { name: "Annotate", exact: true });
-    await annotate.click();
-    await view.getByRole("button", { name: "Exit drawing" }).click();
-    await expect.element(annotate).toBeVisible();
+    useInkMarkupStore.getState().setActive(true);
+    const exit = view.getByRole("button", { name: "Exit drawing" });
+    await exit.click();
+    await expect.element(exit).not.toBeInTheDocument();
+    expect(useInkMarkupStore.getState().active).toBe(false);
+    await expect.element(section).toHaveFocus();
 
     await view.rerender(controls("root/gimbal/yoke/tilt-motor"));
     await view.getByRole("button", { name: "Frame tilt-motor" }).click();
@@ -1104,6 +1159,14 @@ describe("Ink Build viewer chrome", () => {
       expect(resetView).toHaveBeenCalledOnce();
       await userEvent.keyboard(" ");
       expect(useInkViewerStore.getState().motion.playing).toBe(true);
+      // Playing, the viewport's own frames move the playhead.
+      const from = useInkViewerStore.getState().motion.time;
+      await vi.waitFor(() => expect(STAGE_REFS.motionFrameRef.current).not.toBeNull());
+      await act(() => {
+        STAGE_REFS.motionFrameRef.current!(0);
+        STAGE_REFS.motionFrameRef.current!(50);
+      });
+      expect(useInkViewerStore.getState().motion.time).toBeCloseTo(from + 0.05);
     } finally {
       const latest = useInkViewerStore.getState();
       latest.setMotionPlaying(false);

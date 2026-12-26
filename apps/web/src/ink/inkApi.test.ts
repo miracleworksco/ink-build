@@ -231,6 +231,148 @@ describe("InkSseParser & openInkEventsStream", () => {
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
+  it("takes a stream that says nothing more for dead, and opens another", async () => {
+    const said = (payload: string) => {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      void writable.getWriter().write(new TextEncoder().encode(payload));
+      return new Response(readable);
+    };
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(said('event: ink\ndata: {"seq":1}\n\n'))
+      // The next request is sent down a dead connection too: no answer comes.
+      .mockReturnValueOnce(new Promise<Response>(() => {}))
+      .mockResolvedValueOnce(said('event: ink\ndata: {"seq":2}\n\n'));
+    const messages: string[] = [];
+    const stream = openInkEventsStream(null, {
+      silentMs: 20,
+      initialReconnectDelayMs: 1,
+      onMessage: (message) => {
+        messages.push(message.data);
+        if (messages.length === 2) stream.close();
+      },
+    });
+    await vi.waitFor(() => expect(messages).toEqual(['{"seq":1}', '{"seq":2}']));
+    expect(fetched.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([true, true, true]);
+  });
+
+  it("says so when nobody answers the first request either", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
+      const onSilent = vi.fn();
+      const stream = openInkEventsStream(null, { silentMs: 20_000, onSilent, onMessage: () => {} });
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(onSilent).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(onSilent).toHaveBeenCalled();
+      stream.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("after an hour asleep", () => {
+    const encoder = new TextEncoder();
+    /** A connection the test speaks down. */
+    const line = () => {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      return {
+        response: new Response(readable),
+        say: (text: string) => void writer.write(encoder.encode(text)).catch(() => {}),
+      };
+    };
+    const nothing = () => new Promise<Response>(() => {});
+
+    async function wake(answers: ReadonlyArray<() => Promise<Response>>) {
+      vi.useFakeTimers();
+      const first = line();
+      const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(first.response);
+      for (const answer of answers) fetched.mockImplementationOnce(answer);
+      const said: string[] = [];
+      const stream = openInkEventsStream(null, {
+        silentMs: 20_000,
+        onOpen: () => said.push("open"),
+        onSilent: () => said.push("silent"),
+        onError: () => said.push("error"),
+        onMessage: ({ data }) => said.push(data),
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(said.splice(0)).toEqual(["open"]);
+      // The machine sleeps: the clock goes on, its timers do not.
+      vi.setSystemTime(Date.now() + 3_600_000);
+      const aborted = () => fetched.mock.calls.map(([, init]) => init?.signal?.aborted);
+      return {
+        first,
+        said,
+        aborted,
+        [Symbol.dispose]: () => {
+          stream.close();
+          vi.useRealTimers();
+        },
+      };
+    }
+
+    it("asks again within a second, and says nothing of it when answered", async () => {
+      const second = line();
+      using page = await wake([async () => second.response]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      second.say("data: now\n\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(page.said).toEqual(["open", "now"]);
+      expect(page.aborted()).toEqual([true, false]);
+    });
+
+    it("keeps an old stream that speaks, till the new one is open", async () => {
+      const last = line();
+      using page = await wake([nothing, async () => last.response]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      page.first.say("data: here\n\n");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(page.said).toEqual(["here"]);
+      expect(page.aborted()).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(page.said).toEqual(["here", "open"]);
+      expect(page.aborted()).toEqual([true, true, false]);
+    });
+
+    it("says so a second after a request nobody answers, and goes on asking", async () => {
+      const last = line();
+      using page = await wake([nothing, nothing, async () => last.response]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(page.said).toEqual(["silent"]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      last.say("data: now\n\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(page.said).toEqual(["silent", "silent", "open", "now"]);
+      expect(page.aborted()).toEqual([true, true, true, false]);
+    });
+  });
+
+  it.each([
+    ["kept alive", { silentMs: 20_000 }, true],
+    ["of a sender that keeps none alive", {}, false],
+  ])("never cuts a quiet stream %s", async (_, limit, keptAlive) => {
+    vi.useFakeTimers();
+    try {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(readable));
+      const onError = vi.fn();
+      const stream = openInkEventsStream(null, { ...limit, onError, onMessage: () => {} });
+      for (let i = 0; i < 20; i += 1) {
+        await vi.advanceTimersByTimeAsync(15_000);
+        if (keptAlive) void writer.write(new TextEncoder().encode(":\n\n")).catch(() => {});
+      }
+      expect(fetched).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+      stream.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("brands T3 Code copy as Ink Build and compares InkApiTarget cleanly", () => {
     expect(INK_APP_NAME).toBe("Ink Build");
     expect(brandAppText("T3 Code on laptop did not answer")).toBe(

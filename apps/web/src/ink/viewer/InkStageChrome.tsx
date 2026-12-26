@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { BoxIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, type ComponentProps, type ReactNode } from "react";
@@ -9,24 +8,22 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { INK_UI_FEATURES } from "../features";
 import { IDLE_REQUIREMENTS, isInkBuildReady } from "../inkEvidence.logic";
 import type { InkModelDetailsSections } from "../InkModelCard";
 import { motionSpan } from "../inkMotion.logic";
-import { activeOverlayIds, type InkFlowPresentation } from "../inkOverlays.logic";
+import { activeOverlayIds } from "../inkOverlays.logic";
 import {
   engineStateBelongsToProject,
   hasRenderableScene,
   scopeCatalogToProject,
 } from "../inkProjectsHome.logic";
 import { useInkExportSync } from "../useInkExport";
-import { useInkBomKey, useInkProcurementSync } from "../useInkProcurement";
+import { useInkProcurementSync } from "../useInkProcurement";
 import { useInkModelStudies } from "./overlayController";
 import { engineModelName } from "./stageActions";
 import { NO_OVERLAYS } from "./types";
 import {
-  enginePreviewsValues,
   modelCheckKey,
   selectManualJointsActive,
   selectParamsPreviewing,
@@ -56,6 +53,7 @@ export function InkStagePane({ children }: { readonly children: ReactNode }) {
 }
 /** Traveling chevron toggle pill that glides between topbar center and right above the composer. */
 export function InkChatShadeToggle({
+  compact = false,
   minimized,
   bottomOffsetPx,
   isWorking,
@@ -63,6 +61,7 @@ export function InkChatShadeToggle({
   hasError,
   onToggle,
 }: {
+  readonly compact?: boolean;
   readonly minimized: boolean;
   readonly bottomOffsetPx: number;
   readonly isWorking: boolean;
@@ -74,6 +73,42 @@ export function InkChatShadeToggle({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "viewer.toggle");
   const label = minimized ? gt`Show chat` : gt`Show 3D viewer`;
+  if (compact) {
+    const status = hasError
+      ? gt`Error`
+      : needsAttention
+        ? gt`Needs input`
+        : isWorking
+          ? gt`Working`
+          : null;
+    return (
+      <SharedTooltipTrigger
+        side="bottom"
+        label={[label, shortcutLabel, status].filter(Boolean).join(" · ")}
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={label}
+            data-ink-chat-toggle={minimized ? "minimized" : "open"}
+            onClick={onToggle}
+            className="relative min-w-14"
+          />
+        }
+      >
+        {minimized ? gt`Chat` : gt`Viewer`}
+        {minimized && status && (
+          <span
+            aria-label={status}
+            className={cn(
+              "size-1.5 rounded-full",
+              hasError ? "bg-destructive" : needsAttention ? "bg-warning" : "bg-primary",
+            )}
+          />
+        )}
+      </SharedTooltipTrigger>
+    );
+  }
 
   return (
     <div
@@ -177,8 +212,6 @@ export function useInkChatPromptBridge(
   }, [clear, enabled, onInsert, pending]);
 }
 
-const NO_FLOW_PRESENTATION: Readonly<Record<string, InkFlowPresentation>> = {};
-
 /** What T3's Thread Details card needs to compose Ink's model sections above its own. */
 export interface InkThreadDetailsSection {
   /** Changes whenever the sections' rows change, so the card measures its height again. */
@@ -186,61 +219,44 @@ export interface InkThreadDetailsSection {
   readonly props: ComponentProps<typeof InkModelDetailsSections>;
 }
 
-/**
- * Ink's model sections for T3's Thread Details card. Disabled, every selector reads a constant and
- * the procurement and export syncs see no revision, so plain T3 pays no renders or fetches.
- */
-export function useInkThreadDetailsSection(
-  enabled: boolean,
-  threadRef: ScopedThreadRef,
-  projectRoot: string | null,
-): InkThreadDetailsSection | null {
+/** Only mounted when the current thread has a model surface. */
+export function useInkThreadDetailsSection(projectRoot: string | null): InkThreadDetailsSection {
   const gt = useGT();
-  const engineState = useInkViewerStore((state) => (enabled ? state.engineState : null));
-  const displayMass = useInkViewerStore((state) => (enabled ? state.displayMass : null));
+  const engineState = useInkViewerStore((state) => state.engineState);
+  const displayMass = useInkViewerStore((state) => state.displayMass);
   const scopedEngineState =
     projectRoot !== null && engineStateBelongsToProject(engineState, projectRoot)
       ? engineState
       : null;
-  const overlaySelection = useInkViewerStore((state) => (enabled ? state.overlaySelection : null));
-  const busyOverlayKey = useInkViewerStore((state) => (enabled ? state.busyOverlayKey : null));
-  const flowPresentationByOverlay = useInkViewerStore((state) =>
-    enabled ? state.flowPresentationByOverlay : NO_FLOW_PRESENTATION,
-  );
+  const overlaySelection = useInkViewerStore((state) => state.overlaySelection);
+  const busyOverlayKey = useInkViewerStore((state) => state.busyOverlayKey);
+  const flowPresentationByOverlay = useInkViewerStore((state) => state.flowPresentationByOverlay);
   const actions = useInkViewerStore((state) => state.actions);
   const setFlowPresentation = useInkViewerStore((state) => state.setFlowPresentation);
   const askInChat = useInkViewerStore((state) => state.askInChat);
-  const activeTarget = useInkViewerStore((state) => (enabled ? state.activeTarget : null));
-  const openingModelPath = useInkViewerStore((state) => (enabled ? state.openingModelPath : null));
-  const storedRequirements = useInkViewerStore((state) =>
-    enabled ? state.requirements : IDLE_REQUIREMENTS,
-  );
-  const previewingValues = useInkViewerStore(
-    (state) =>
-      enabled && (enginePreviewsValues(state.engineState) || selectParamsPreviewing(state)),
-  );
-  const manualJointPoseActive = useInkViewerStore((state) =>
-    enabled ? selectManualJointsActive(state) : false,
-  );
-  const stageOpen = useInkViewerStore((state) => enabled && state.open);
+  const activeTarget = useInkViewerStore((state) => state.activeTarget);
+  const openingModelPath = useInkViewerStore((state) => state.openingModelPath);
+  const storedRequirements = useInkViewerStore((state) => state.requirements);
+  const previewingValues = useInkViewerStore(selectParamsPreviewing);
+  const manualJointPoseActive = useInkViewerStore(selectManualJointsActive);
   const studies = useInkModelStudies(scopedEngineState?.fileAbs ?? null);
-  const revision = enabled && !openingModelPath ? scopedEngineState?.bundleRevision : null;
+  const revision = !openingModelPath ? scopedEngineState?.bundleRevision : null;
   const buildReady = isInkBuildReady(scopedEngineState);
   useInkProcurementSync(INK_UI_FEATURES.procurement && buildReady ? revision : null, activeTarget);
   useInkExportSync(revision, activeTarget);
-  const bomKey = useInkBomKey(enabled);
-  if (!enabled) return null;
 
   const motionRange =
     buildReady && !openingModelPath ? motionSpan(scopedEngineState, projectRoot) : null;
-  const checks = scopedEngineState?.checks ?? [];
-  const checksState = scopedEngineState?.checksState;
+  // Until the engine acknowledges an open, even a ready answer belongs to the previous scene.
+  const evidence = openingModelPath ? null : scopedEngineState;
+  const checks = evidence?.checks ?? [];
+  const checksState = openingModelPath ? "pending" : evidence?.checksState;
   const modelBuilding =
     Boolean(openingModelPath) ||
     scopedEngineState?.build?.state === "building" ||
     scopedEngineState?.refining === true;
-  const checksMeta = scopedEngineState?.checksMeta ?? null;
-  const declaredRequirements = scopedEngineState?.declaredRequirements;
+  const checksMeta = evidence?.checksMeta ?? null;
+  const declaredRequirements = evidence?.declaredRequirements;
   // An answer for any other scene (an edit, failed rebuild or switch since) reads as never run.
   const requirements =
     buildReady && storedRequirements.modelKey === modelCheckKey(engineState, openingModelPath)
@@ -252,7 +268,7 @@ export function useInkThreadDetailsSection(
     ? engineModelName(scopedEngineState)
     : null;
   return {
-    contentKey: `ink:${modelName ?? ""}:${checks.length}:${checksState ?? ""}:${modelBuilding}:${mass?.grams ?? ""}:${mass?.unweighed ?? ""}:${bomKey}:${overlays.length}:${studies.length}:${declaredRequirements?.length ?? 0}:${checksMeta?.stopped ?? ""}:${checksMeta?.notChecked.length ?? 0}:${checksMeta?.coverageLine ?? ""}:${requirements.status}:${manualJointPoseActive}:${previewingValues}:${motionRange}`,
+    contentKey: `ink:${modelName ?? ""}:${checks.length}:${checksState ?? ""}:${modelBuilding}:${mass?.grams ?? ""}:${mass?.unweighed ?? ""}:${overlays.length}:${studies.length}:${declaredRequirements?.length ?? 0}:${checksMeta?.stopped ?? ""}:${checksMeta?.notChecked.length ?? 0}:${checksMeta?.coverageLine ?? ""}:${requirements.status}:${manualJointPoseActive}:${previewingValues}:${motionRange}`,
     props: {
       modelName,
       // The primary model the stage is auto-opening reads as chosen, never "Choose a model".
@@ -267,14 +283,10 @@ export function useInkThreadDetailsSection(
       requirements,
       onRunRequirements: actions.runRequirements,
       onFocusRequirement: actions.focusRequirement,
-      showMotionControls: stageOpen && modelName !== null && !openingModelPath,
       motionRange,
       manualJointPoseActive,
       previewingValues,
       mass,
-      ...(INK_UI_FEATURES.procurement
-        ? { onOpenParts: () => useRightPanelStore.getState().open(threadRef, "parts") }
-        : {}),
       onFocusCheck: actions.focusCheck,
       onAskBot: (report) =>
         askInChat(gt`Fix the issues in the model checks, then rebuild and check again.`, report),

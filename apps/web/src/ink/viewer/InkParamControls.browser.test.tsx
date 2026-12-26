@@ -3,6 +3,7 @@ import { page } from "vite-plus/test/browser";
 
 import { fakeTimers, render, stubGlobal } from "../../../test/render";
 import "../../index.css";
+import { InkMotionDock } from "../InkMotionDock";
 import { InkJointControlsPanel } from "./InkJointControlsPanel";
 import type { InkParamDescriptor } from "./inkParams.logic";
 import type { InkEngineStateSummary, InkJointDescriptor, InkStageRefs } from "./types";
@@ -143,6 +144,9 @@ function loadScene(
     [Symbol.dispose]: () => {
       const latest = useInkViewerStore.getState();
       latest.setControlsOpen(false);
+      useInkViewerStore.setState({ motionDockOpen: false });
+      latest.setSceneVisible(false);
+      latest.setMotionScene(null, null, 0);
       latest.setJointsForScene(null, []);
       latest.setEngineState(null);
     },
@@ -196,14 +200,59 @@ function held(answer: () => Answer) {
 }
 
 const slider = (name: string) => page.getByRole("slider", { name }).element() as HTMLInputElement;
+const preview = () => page.getByText("Preview", { exact: true });
+const unchecked = () => page.getByRole("button", { name: "Controls · unchecked preview" });
 
 describe("geometry parameter controls", () => {
+  it("flags an engine preview before the sliders adopt it, without offering a local reset", async () => {
+    using _scene = loadScene([], [WALL]);
+    const store = useInkViewerStore.getState;
+    store().setSceneVisible(true);
+    store().setEngineState(engineState(1, { showsFile: false }));
+    await using screen = await render(
+      <div className="relative">
+        <InkMotionDock />
+      </div>,
+    );
+    await screen.getByRole("button", { name: "Preview" }).click();
+    await expect.element(unchecked()).toBeVisible();
+    await expect.element(preview()).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Reset all" })).not.toBeInTheDocument();
+    store().setEngineState(engineState(2));
+    await expect.element(preview()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Controls", exact: true })).toBeVisible();
+  });
+
+  it("keeps the engine preview visible without dimension controls, even during playback", async () => {
+    using _scene = loadScene([], []);
+    const store = useInkViewerStore.getState;
+    store().setSceneVisible(true);
+    store().setEngineState(engineState(1, { params: { wall: 3 } }));
+    await using screen = await render(
+      <div className="relative">
+        <InkMotionDock />
+      </div>,
+    );
+    await expect.element(page.getByRole("status")).toHaveTextContent("Preview");
+    await expect.element(page.getByRole("button")).not.toBeInTheDocument();
+    store().setMotionScene("routine", [0, 4], 0);
+    await screen.getByRole("button", { name: "Preview" }).click();
+    await expect.element(page.getByRole("slider", { name: "Motion time" })).toBeVisible();
+    await expect.element(preview()).toBeVisible();
+    store().setEngineState(engineState(2));
+    await expect.element(preview()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Motion", exact: true })).toBeVisible();
+  });
+
   it("rebuilds a dragged count once it holds, the newest value only, and builds it exactly on release", async () => {
     using _fetch = engineFetch();
     using _scene = loadScene([], [COUNT, WALL]);
     await using screen = await render(<Controls />);
-    await expect.element(page.getByText("2 dimensions")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Controls", exact: true }))
+      .toHaveAttribute("data-ink-controls-toggle", "idle");
     await openControls(screen);
+    expect(screen.container.querySelectorAll("[data-ink-param]")).toHaveLength(2);
     expect(screen.container.querySelector('[data-ink-param="n"]')).toHaveAttribute(
       "data-ink-param-live",
       "rebuild",
@@ -232,10 +281,8 @@ describe("geometry parameter controls", () => {
     await expect
       .element(page.getByRole("slider", { name: "N" }))
       .toHaveAttribute("aria-valuetext", "5");
-    await expect
-      .element(page.getByText("Previewing 1 changed value, not yet checked"))
-      .toBeVisible();
-    await expect.element(page.getByText("Preview values")).toBeVisible();
+    await expect.element(unchecked()).toHaveAttribute("data-ink-controls-toggle", "active");
+    await expect.element(preview()).toBeVisible();
 
     // Reset goes back to the file's value, built at once.
     await page.getByRole("button", { name: "Reset N" }).click();
@@ -243,7 +290,7 @@ describe("geometry parameter controls", () => {
     await expect
       .element(page.getByRole("slider", { name: "N" }))
       .toHaveAttribute("aria-valuetext", "2");
-    expect(screen.container.querySelector("[data-ink-params-preview]")).toBeNull();
+    await expect.element(preview()).not.toBeInTheDocument();
   });
 
   it("never moves a slider as a drag starts, returns home or poses the only joint", async () => {
@@ -252,7 +299,7 @@ describe("geometry parameter controls", () => {
     using _scene = loadScene([{ ...ARM, kind: "turn" }], [WALL, LIFT]);
     await using screen = await render(<Controls />);
     await openControls(screen);
-    const note = () => screen.container.querySelector("[data-ink-params-preview]");
+    const note = () => screen.container.querySelector("[data-ink-motion-preview]");
     const tops = () => ["Wall", "Lift"].map((name) => slider(name).getBoundingClientRect().top);
     const before = tops();
     for (const [name, away, home] of [
@@ -263,8 +310,8 @@ describe("geometry parameter controls", () => {
       drag.to(away);
       await expect.poll(note).not.toBeNull();
       expect(tops()).toEqual(before);
-      const last = slider("Lift").getBoundingClientRect();
-      expect(note()!.getBoundingClientRect().top).toBeGreaterThanOrEqual(last.bottom);
+      const first = slider("Wall").getBoundingClientRect();
+      expect(note()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(first.top);
       drag.to(home);
       await expect.poll(note).toBeNull();
       expect(tops()).toEqual(before);
@@ -287,18 +334,21 @@ describe("geometry parameter controls", () => {
     const before = last.getBoundingClientRect().top;
     const drag = grab(last);
     drag.to(3);
-    const note = page.getByText("Previewing 1 changed value, not yet checked");
+    const note = preview();
     await expect.element(note).toBeInViewport({ ratio: 1 });
     expect(last.getBoundingClientRect().top).toBe(before);
     drag.to(2);
-    await expect.element(note).not.toBeVisible();
+    await expect.element(note).not.toBeInTheDocument();
+    expect(last.value).toBe("2");
     expect(last.getBoundingClientRect().top).toBe(before);
     drag.release();
-    await expect.element(note).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Controls", exact: true }))
+      .toBeInViewport({ ratio: 1 });
   });
 
   it.each([1, 2])(
-    "holds a dimension still at the end of a scrolled list while it hides the first of %i joints",
+    "holds a dimension still at the end of a scrolled list while it takes over the first of %i joints",
     async (count) => {
       using _fetch = engineFetch();
       const many = Array.from({ length: 16 }, (_, i) => ({
@@ -321,9 +371,11 @@ describe("geometry parameter controls", () => {
       card.scrollTop = card.scrollHeight;
       const tops = () => labels.map((name) => slider(name).getBoundingClientRect().top);
       const before = tops();
-      const arm = page.getByRole("slider", { name: "Arm" });
+      const arm = slider("Arm");
+      const armTop = arm.getBoundingClientRect().top;
       const drag = grab(slider("Lift"));
-      await expect.element(arm).not.toBeInTheDocument();
+      await expect.poll(() => arm.closest("[inert]")).not.toBeNull();
+      expect(arm.getBoundingClientRect().top).toBe(armTop);
       expect(tops()).toEqual(before);
       for (const value of [60, 40, 50]) {
         drag.to(value);
@@ -331,13 +383,14 @@ describe("geometry parameter controls", () => {
         expect(tops()).toEqual(before);
       }
       drag.release();
-      await expect.element(arm).not.toBeInTheDocument();
+      await expect.poll(() => arm.closest("[inert]")).not.toBeNull();
+      expect(arm.getBoundingClientRect().top).toBe(armTop);
       expect(tops()).toEqual(before);
     },
   );
 
   it.each([175, 312])(
-    "holds a dimension still in a %i px drawer as its return home shortens the preview note",
+    "holds a dimension still in a %i px drawer as it returns home with another preview active",
     async (width) => {
       using _fetch = engineFetch();
       using _scene = loadScene([], [WALL, LIFT]);
@@ -352,34 +405,38 @@ describe("geometry parameter controls", () => {
       const store = useInkViewerStore.getState;
       store().commitParamValue("wall", 3);
       store().commitParamValue("lift", 60);
-      const note = (text: string) => page.getByText(`Previewing ${text}, not yet checked`);
-      await expect.element(note("2 changed values")).toBeInTheDocument();
+      const changed = () =>
+        screen.container.querySelectorAll('[data-ink-param][data-modified="true"]').length;
+      await expect.poll(changed).toBe(2);
+      await expect.element(preview()).toBeVisible();
       const card = screen.getByTestId("card").element();
       card.scrollTop = card.scrollHeight;
       const top = () => slider("Lift").getBoundingClientRect().top;
       const before = top();
       const drag = grab(slider("Lift"));
-      for (const [value, text] of [
-        [40, "1 changed value"],
-        [50, "2 changed values"],
-        [40, "1 changed value"],
+      for (const [value, count] of [
+        [40, 1],
+        [50, 2],
+        [40, 1],
       ] as const) {
         drag.to(value);
-        await expect.element(note(text)).toBeInTheDocument();
+        await expect.poll(changed).toBe(count);
+        expect(slider("Lift").value).toBe(String(value));
+        await expect.element(unchecked()).toBeVisible();
         expect(top()).toBe(before);
       }
       drag.release();
     },
   );
 
-  // Widths where the counts and "Preview values" wrap to different line counts.
+  // The disclosure must keep the same height on both sides of the narrow layout breakpoint.
   it.each([
-    [200, 0, "12 dimensions"],
-    [212, 1, "1 joint · 12 dimensions"],
-    [242, 1, "1 joint · 12 dimensions"],
+    [200, 0],
+    [212, 1],
+    [242, 1],
   ] as const)(
-    "keeps every slider still in a %i px drawer with %i joints as the header's summary changes",
-    async (width, joints, counts) => {
+    "keeps every slider still in a %i px drawer with %i joints as the preview label changes",
+    async (width, joints) => {
       using _fetch = engineFetch();
       const many = Array.from({ length: 11 }, (_, i) => ({
         ...COUNT,
@@ -393,15 +450,23 @@ describe("geometry parameter controls", () => {
         </div>,
       );
       await openControls(screen);
-      const tops = () => ["Wall", "N 0"].map((name) => slider(name).getBoundingClientRect().top);
+      const tops = () =>
+        Array.from(
+          screen.container.querySelectorAll('input[type="range"]'),
+          (input) => input.getBoundingClientRect().top,
+        );
       const before = tops();
+      expect(before).toHaveLength(12 + joints);
       const drag = grab(slider("Wall"));
       drag.to(3);
-      await expect.element(page.getByText("Preview values")).toBeVisible();
+      await expect.element(preview()).toBeVisible();
       expect(tops()).toEqual(before);
       drag.release();
       await page.getByRole("button", { name: "Reset all" }).click();
-      await expect.element(page.getByText(counts)).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Controls", exact: true }))
+        .toBeVisible();
+      await expect.element(preview()).not.toBeInTheDocument();
       expect(tops()).toEqual(before);
     },
   );
@@ -417,10 +482,23 @@ describe("geometry parameter controls", () => {
     const before = slider("Lift").getBoundingClientRect().top;
     const drag = grab(slider("Lift"));
     drag.to(60);
-    await expect.element(page.getByText("Preview values")).toBeVisible();
+    await expect.element(preview()).toBeVisible();
     expect(slider("Lift").getBoundingClientRect().top).toBe(before);
     drag.release();
     await expect.element(refusal).not.toBeInTheDocument();
+  });
+
+  it("sweeps what the engine says it can, whatever the check says of it", async () => {
+    using _fetch = engineFetch();
+    using _scene = loadScene([], [COUNT]);
+    await using screen = await render(<Controls />);
+    await openControls(screen);
+    useInkViewerStore.getState().setEngineState(engineState(101, { liveParams: ["n"] }));
+    await expect
+      .poll(() => screen.container.querySelector('[data-ink-param="n"]'))
+      .toHaveAttribute("data-ink-param-live", "sweep");
+    grab(slider("N")).release();
+    expect(arms()).toEqual([{ name: "n", lo: 0, hi: 6, value: 2, values: {} }]);
   });
 
   it("arms a grabbed sweep, asks nothing while it is held, and builds once on release", async () => {
@@ -479,7 +557,7 @@ describe("geometry parameter controls", () => {
     expect(arms()).toHaveLength(1);
   });
 
-  it("homes and hides a joint while a dimension that poses it is held or previewed", async () => {
+  it("homes and locks a joint while a dimension that poses it is held or previewed", async () => {
     using _fetch = engineFetch();
     using _scene = loadScene([ARM], [LIFT]);
     await using screen = await render(<Controls />);
@@ -491,17 +569,24 @@ describe("geometry parameter controls", () => {
     expect(store().jointValues).toEqual({ "root/arm": 60 });
 
     // The engine's sweep carries the arm's pose; an override on top would move it twice.
+    const arm = slider("Arm");
     const drag = grab(slider("Lift"));
     expect(store().jointValues).toEqual({});
-    await expect.element(page.getByRole("slider", { name: "Arm" })).not.toBeInTheDocument();
+    await expect.poll(() => arm.closest("[inert]")).not.toBeNull();
+    arm.focus();
+    expect(document.activeElement).not.toBe(arm);
     store().setJointValue("root/arm", 10);
     expect(store().jointValues).toEqual({});
     drag.to(50);
     drag.release();
-    await expect.element(page.getByRole("slider", { name: "Arm" })).not.toBeInTheDocument();
+    await expect.poll(() => arm.closest("[inert]")).not.toBeNull();
+    arm.focus();
+    expect(document.activeElement).not.toBe(arm);
 
     await page.getByRole("button", { name: "Reset Lift" }).click();
-    await expect.element(page.getByRole("slider", { name: "Arm" })).toBeVisible();
+    await expect.poll(() => arm.closest("[inert]")).toBeNull();
+    arm.focus();
+    expect(document.activeElement).toBe(arm);
     store().setJointValue("root/arm", 10);
     expect(store().jointValues).toEqual({ "root/arm": 10 });
   });

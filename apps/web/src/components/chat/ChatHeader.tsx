@@ -66,9 +66,8 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
-  /** The title must clear the centered 3D viewer button. When the viewer is open,
-   * its toolbar occupies that space and is measured separately. */
-  clearCenterToggle?: boolean;
+  /** The view switch travels on phones and stays in the right-hand toolbar on desktop. */
+  viewerToggle?: "center" | "bottom" | "toolbar" | undefined;
   /** Ink Build names the bar by its project (the model) alone: no icon, no thread title. */
   projectTitleOnly?: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
@@ -97,7 +96,7 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
-  clearCenterToggle = false,
+  viewerToggle,
   projectTitleOnly = false,
   onNewThreadInProject,
   onOpenProjectSettings,
@@ -154,7 +153,11 @@ export const ChatHeader = memo(function ChatHeader({
     const column = header?.closest("[data-chat-column]");
     const toggle = column?.querySelector("[data-ink-chat-toggle]") ?? null;
     const lane = toggle?.closest(".chat-composer-lane") ?? null;
-    const tools = viewerTools?.ownerDocument === container?.ownerDocument ? viewerTools : null;
+    // In the docked layout the switch sits before the viewer tools. Clear the entire
+    // toolbar, including when the tools slot itself is empty.
+    const slot = viewerTools?.ownerDocument === container?.ownerDocument ? viewerTools : null;
+    const tools =
+      viewerToggle === "toolbar" ? (slot?.closest("[data-panel-layout-controls]") ?? null) : slot;
     if (!container || !header || (!lane && !tools)) return;
     const measure = () => {
       const headerBox = header.getBoundingClientRect();
@@ -162,10 +165,8 @@ export const ChatHeader = memo(function ChatHeader({
       if (toggle && lane) {
         const button = toggle.getBoundingClientRect();
         // Keep the gap until the button has actually left the title bar.
-        if (clearCenterToggle || button.top < headerBox.bottom) obstacles.push(button);
+        if (viewerToggle === "center" || button.top < headerBox.bottom) obstacles.push(button);
       }
-      // The slot shrinks to its tools, so an empty one has no width. It sits with the panel
-      // toggles, so clearing its left edge clears them too.
       const toolsBox = tools?.getBoundingClientRect();
       if (toolsBox && toolsBox.width > 0 && toolsBox.left < headerBox.right) {
         obstacles.push(toolsBox);
@@ -176,7 +177,7 @@ export const ChatHeader = memo(function ChatHeader({
       }
       const box = container.getBoundingClientRect();
       const inset =
-        getComputedStyle(container).direction === "rtl"
+        viewerToggle !== "toolbar" && getComputedStyle(container).direction === "rtl"
           ? Math.max(...obstacles.map((rect) => rect.right)) - box.left
           : box.right - Math.min(...obstacles.map((rect) => rect.left));
       container.style.setProperty("--ink-toggle-inset", `calc(${inset}px + 3 * var(--spacing))`);
@@ -195,7 +196,7 @@ export const ChatHeader = memo(function ChatHeader({
       slider?.removeEventListener("transitioncancel", measure);
       container.style.removeProperty("--ink-toggle-inset");
     };
-  }, [clearCenterToggle, rightPanelOpen, viewerTools]);
+  }, [viewerToggle, rightPanelOpen, viewerTools]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
@@ -365,15 +366,18 @@ export const ChatHeader = memo(function ChatHeader({
       </T>
     </SharedTooltipTrigger>
   ) : null;
+  // The desktop toolbar is fixed to the physical right edge in both writing directions.
+  const titlePadding = {
+    [viewerToggle === "toolbar" ? "paddingRight" : "paddingInlineEnd"]:
+      `max(var(--ink-toggle-inset, 0px), var(--spacing) * ${rightPanelOpen ? 10 : 24})`,
+  };
   // A rename started from the thread menu still shows its field in place of the project name.
   if (projectTitleOnly && activeProject && !activeProject.isScratch && renamingTitle === null) {
     return (
       <div
         ref={breadcrumbContainerRef}
         className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3"
-        style={{
-          paddingInlineEnd: `max(var(--ink-toggle-inset, 0px), var(--spacing) * ${rightPanelOpen ? 10 : 24})`,
-        }}
+        style={titlePadding}
         onContextMenu={handleHeaderContextMenu}
       >
         <WorkspaceBreadcrumb
@@ -435,9 +439,7 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3"
-      style={{
-        paddingInlineEnd: `max(var(--ink-toggle-inset, 0px), var(--spacing) * ${rightPanelOpen ? 10 : 24})`,
-      }}
+      style={titlePadding}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb

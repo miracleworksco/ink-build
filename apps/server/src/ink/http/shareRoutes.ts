@@ -42,7 +42,7 @@ import {
 
 const SHARE_CLI_TIMEOUT_MS = 120_000;
 const RENDER_CLI_TIMEOUT_MS = 90_000;
-const UPLOAD_TIMEOUT_MS = 120_000;
+const UPLOAD_TIMEOUT_MS = 135_000;
 const DELETE_TIMEOUT_MS = 30_000;
 const PREVIEW_SIZE_PX = 1200;
 const MAX_INKB_BYTES = 16 << 20;
@@ -270,6 +270,16 @@ async function exportAndUploadShare(input: {
         ? replyRecord.code.trim()
         : null;
 
+    if (response.status === 408) {
+      return {
+        ok: false,
+        status: 504,
+        code: "upload-timeout",
+        error:
+          serverError ??
+          "Share upload timed out because the connection stalled or was too slow. Check your connection and try again.",
+      };
+    }
     if (response.status === 413) {
       return {
         ok: false,
@@ -290,7 +300,7 @@ async function exportAndUploadShare(input: {
       return {
         ok: false,
         status: 503,
-        code: "busy",
+        code: serverCode ?? "busy",
         error: serverError ?? "Ink Cloud is busy right now. Try again shortly.",
       };
     }

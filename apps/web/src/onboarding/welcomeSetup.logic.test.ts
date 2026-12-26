@@ -94,6 +94,13 @@ describe("welcomeSetupStep", () => {
     // An older server does not report the capabilities.
     expect(step(notInstalled)).toBe("terminalInstall");
     expect(step(signedOut)).toBe("terminalSignIn");
+    expect(
+      step({
+        ...signedOut,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        setup: { canInstall: true, canAuthenticate: false },
+      }),
+    ).toBe("terminalSignIn");
     // A custom binary path the server cannot install is fixed in Settings, not by the default CLI.
     expect(step({ ...notInstalled, setup: { canInstall: false, canAuthenticate: true } })).toBe(
       "done",

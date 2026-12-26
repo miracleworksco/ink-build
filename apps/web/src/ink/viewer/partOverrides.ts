@@ -71,6 +71,7 @@ function agentColor(state: AgentHighlight | null, path: string): Offset | null {
 export function composePartOverrides(
   layers: OverrideLayers,
   player: Pick<ViewportHandle["player"], "getInstancePaths" | "matchParts">,
+  context: "shell" | "full" = "full",
 ): Map<string | number, PartOverride> | null {
   const housing: PartOverride | null = layers.overlay ? { ghost: true } : null;
   const merged = new Map<string | number, PartOverride>(housing ? [["*", housing]] : []);
@@ -101,8 +102,10 @@ export function composePartOverrides(
       const own: PartOverride = {};
       const color = agentColor(agent, path);
       if (color) own.color = color;
-      if (focus) own.ghost = !focus.has(index);
-      else if (kept && !kept.has(index)) own.ghost = true;
+      if (focus) {
+        own.ghost = !focus.has(index);
+        if (own.ghost && context === "shell") own.shellContext = true;
+      } else if (kept && !kept.has(index)) own.ghost = true;
       if (hidden.has(index)) own.hidden = true;
       // The viewport adds `offset` after a joint's `transform`, so a posed part stays posed.
       const offset = explode?.get(index);

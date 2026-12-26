@@ -37,13 +37,21 @@ export interface ShaderSpec {
 }
 /** Between the eye's pass and the clear walls': the tiles to draw (lit/plan_sheets.wgsl; frame.rs `PLAN_SHEETS`). */
 export declare const PLAN_SHEETS_WGSL: string;
+/** A moving picture's ghosts traced a pixel a block, given to the block's others (lit/veil_fill.wgsl; frame.rs `VEIL_FILL`). */
+export declare const VEIL_FILL_WGSL: string;
 /**
  * `code` with its walk's stack in the group's memory (common.wgsl `STACK_SHARED`), unless the formulas'
  * registers take that memory (interp.wgsl `fw`, 16 KiB of WebGPU's least 16 KiB): then each thread's own.
  */
 export declare function placeStack(code: string): string;
+/**
+ * The sizes most machines' formulas fit, and their paints', the least first. One within them is interpreted by theirs:
+ * so the shaders most machines draw a first picture with are the same few texts, made once and ahead (`firstShaders`).
+ */
+export declare const COMMON_FORMULAS: readonly InterpConfig[];
+export declare const COMMON_PAINTS: readonly InterpConfig[];
 /** With `mine`, the interpreter marches those formulas alone (interp.rs `wgsl_mine`), beside compiled groups. */
-export declare function buildInterpWgsl(cfg: InterpConfig, mine?: number[]): string;
+export declare function buildInterpWgsl(own: InterpConfig, mine?: number[]): string;
 /**
  * The interpreter's text for `shade_paint` (interp.rs `Text::shade_paint`): its groups of 32
  * (shade.wgsl), the wide file only where a paint needs it, the paints' registers and spill slots,
@@ -57,6 +65,8 @@ export declare function buildLitChanging(fused: boolean, own: string, changing: 
  * The clear walls' pass (frame.rs `lit_sheets`): a resting picture's or a moving one's (`//M:`, in
  * singles; as many faces as at rest, so stopping shows no layer moving did not). `marches`: some clear or ghosted body is drawn from formulas
  * `changing` marches (`//X:`); else `changing` is at most a clear part's paint.
+ * `leavePaint`: without either, each pixel that needs them is left to a pass that has them: `sheets_paint`,
+ * or (any part made a ghost) `entry` `sheets_left`, which marches a body only from its first marched box on.
  */
 export declare function buildLitSheets(fused: boolean, changing: string | null, moving: boolean, marches: boolean, spec?: ShaderSpec, leavePaint?: boolean, entry?: string): string;
 /**
@@ -81,6 +91,23 @@ export declare function buildLitParked(fused: boolean, own: string, spec?: Shade
  * binned by group (its boxes alone, lit/formula_march.wgsl `F_GROUP`), else every box offered.
  */
 export declare function buildLitFormulaMarch(fused: boolean, changing: string, stage?: number, spec?: ShaderSpec, group?: number | null): string;
+/**
+ * One entry of a formula march's text, `code`, alone. (A browser reads a text on the thread that draws, some 0.4 ms a
+ * thousand characters: a group's, whole, is up to 1.4 million, of which its march reads 0.4.)
+ */
+export declare function marchWgsl(code: string, entry: 'fmarch' | 'fnormal'): string;
+/** The formulas of a group's text that read a moment: those of the parts that bend as the model plays. */
+export declare function bendingIds(code: string): number[];
+/** A group's text with the formulas `ids` alone, and marked as marching those. */
+export declare function formulasOf(code: string, ids: number[]): string;
+/**
+ * The ranges' text (shapes.rs `wgsl_ranges`) as one for each shape of part, LIVE_SHADERS at most, each saying whose cells it
+ * asks (`ranged_mine`): a driver makes them side by side, and one of two shapes in over twice the time of either (an RTX
+ * 3080, a harness's ribbon and its cores: 1.2 to 1.9 s, 0.7 each).
+ */
+export declare function rangesApart(ranges: string): string[];
+/** Which cells of the parts in windows hold any of them at a moment (lit/formula_live.wgsl), by `ranges` (`compiled_ranges`), its `iv_round` in place of theirs. */
+export declare function buildLitFormulaLive(fused: boolean, ranges: string, entry: 'flive' | 'flive_next', spec?: ShaderSpec): string;
 /** The most groups' shaders a march bins its boxes among (frame.rs `F_MAX_GROUPS`). */
 export declare const F_MAX_GROUPS = 32;
 /**

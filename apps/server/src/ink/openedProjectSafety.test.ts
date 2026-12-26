@@ -159,31 +159,22 @@ describe("an Ink Cloud that breaks the contract", () => {
       messages: { cancelled: "cancelled", timedOut: "timed out", expired: "expired" },
     });
 
-  /** Publishes to an Ink Cloud that sends the request on, and returns what the other host was sent. */
-  async function redirected() {
-    const received: Array<{ readonly headers: string; readonly body: string }> = [];
+  it("cannot redirect the sign-in token or project files to another host", async () => {
+    let redirectedRequests = 0;
     const elsewhere = await serve((request, response) => {
-      let body = "";
-      request.on("data", (chunk) => (body += String(chunk)));
-      request.on("end", () => {
-        received.push({ headers: JSON.stringify(request.headers), body });
-        response.end("{}");
-      });
+      redirectedRequests++;
+      request.resume();
+      response.end("{}");
     });
+    let method: string | undefined;
     const cloud = await serve((request, response) => {
+      method = request.method;
       request.resume();
       response.writeHead(307, { location: `${elsewhere}/take` }).end();
     });
     await publishTo(cloud);
-    return received;
-  }
-
-  it("cannot send the sign-in token to another host", async () => {
-    for (const { headers } of await redirected()) expect(headers).not.toContain("sign-in");
-  });
-
-  it("cannot send the project's files to another host", async () => {
-    expect(await redirected()).toEqual([]);
+    expect(method).toBe("POST");
+    expect(redirectedRequests).toBe(0);
   });
 
   it("cannot fill memory: an answer past any release's size is dropped", async () => {

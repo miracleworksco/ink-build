@@ -272,16 +272,25 @@ function mockDevice() {
     features: new Set(),
     lost: new Promise(() => {}),
     addEventListener() {},
-    createBuffer: (d) =>
-      inertGpuObject({
+    // Each buffer holds what it is given: the scene's geometry is on the GPU alone, and read back from there.
+    createBuffer: (d) => {
+      const bytes = new Uint8Array(d.size);
+      return inertGpuObject({
         size: d.size,
         usage: d.usage,
         label: d.label ?? "",
+        bytes,
         mapState: "unmapped",
         mapAsync: async () => {},
-        getMappedRange: () => new ArrayBuffer(d.size),
+        getMappedRange: (at = 0, size = d.size - at) => bytes.buffer.slice(at, at + size),
         unmap() {},
         destroy() {},
+      });
+    },
+    createCommandEncoder: () =>
+      inertGpuObject({
+        copyBufferToBuffer: (from, at, to, toAt, size) =>
+          to.bytes.set(from.bytes.subarray(at, at + size), toAt),
       }),
     createTexture: mockTexture,
     createShaderModule: () =>
@@ -292,7 +301,13 @@ function mockDevice() {
     createRenderPipelineAsync: async () => pipeline(),
     popErrorScope: async () => null,
     queue: inertGpuObject({
-      writeBuffer() {},
+      writeBuffer: (buffer, at, data) =>
+        buffer.bytes.set(
+          ArrayBuffer.isView(data)
+            ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+            : new Uint8Array(data),
+          at,
+        ),
       writeTexture() {},
       submit() {},
       onSubmittedWorkDone: async () => {},
@@ -561,7 +576,7 @@ export async function verifyInkWireDecode({
       "base/b",
       "delta/c",
     ]);
-    const loaded = viewport.player.getLoadedBundle();
+    const loaded = await viewport.player.readLoadedBundle();
     const shown = loaded?.bundle.manifest;
     expectEqual("INKD geometry bytes", shown?.geo_bytes, 80);
     const mergedGeo = loaded
@@ -573,7 +588,11 @@ export async function verifyInkWireDecode({
           ),
         )
       : [];
-    expectEqual("INKD merged geometry", mergedGeo, [...baseSceneGeo(), ...patchSceneGeo()]);
+    // As the GPU holds it: each blob in 64 registers (ops_reg64.ts), its step into register 0 first, then what is made of it.
+    const [base, patch] = [baseSceneGeo(), patchSceneGeo()];
+    base.set([253, 2, 0, 0, 0, 3 << 6, 0, 0], 20);
+    patch.set([253, 1, 0, 0, 0, 0], 4);
+    expectEqual("INKD merged geometry", mergedGeo, [...base, ...patch]);
     expectEqual(
       "INKD transforms",
       shown?.instances.map((instance) => instance.xf[3]),

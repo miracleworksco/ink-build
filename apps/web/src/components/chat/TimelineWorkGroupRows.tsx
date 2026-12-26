@@ -750,7 +750,7 @@ export function LiveWorkEntryTimelineRow({
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
               inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+              text={sliceThoughtPreviewSource(row.entry.detail || label)}
               cwd={ctx.markdownCwd}
               parseRawHtml={false}
               extensions={

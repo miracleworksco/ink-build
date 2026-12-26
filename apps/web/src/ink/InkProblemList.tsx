@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { part as gtPart, plural, useGT } from "gt-react";
 import { ChevronRightIcon, CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
@@ -95,7 +96,17 @@ export function ProblemList({
                       :{" "}
                     </span>
                   ) : null}
-                  {problem.text}
+                  {problem.tone === "credentials" ? (
+                    <Link
+                      to="/settings/shop"
+                      hash="vendor-accounts"
+                      className="underline underline-offset-2"
+                    >
+                      {problem.text}
+                    </Link>
+                  ) : (
+                    problem.text
+                  )}
                 </span>
               </li>
             );

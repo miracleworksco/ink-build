@@ -53,7 +53,7 @@ export function InkStageRecoveryBanner({
 }) {
   if (covered) return null;
   if (recoveryNotice?.kind === "engine_starting") {
-    return <EngineStartingCard notice={recoveryNotice} />;
+    return <WaitCard title={recoveryNotice.title} detail={recoveryNotice.detail} />;
   }
   if (recoveryNotice) {
     return (
@@ -99,8 +99,19 @@ function BuildStatus({
   );
 }
 
-/** A normal engine start: a quiet loading state with nothing to press. */
-function EngineStartingCard({ notice }: { readonly notice: ViewportRecoveryNotice }) {
+/** What is shown stays usable, but may be old: a word above it, till the engine is heard again. */
+export function InkContactLostCard({ hasVisibleScene }: { readonly hasVisibleScene: boolean }) {
+  const gt = useGT();
+  return (
+    <WaitCard
+      title={gt`Lost contact with the engine, trying again`}
+      detail={hasVisibleScene ? gt`This picture may be out of date.` : null}
+    />
+  );
+}
+
+/** The engine is starting, or being called again: a quiet state with nothing to press. */
+function WaitCard({ title, detail }: { readonly title: string; readonly detail: string | null }) {
   return (
     <div
       role="status"
@@ -110,8 +121,8 @@ function EngineStartingCard({ notice }: { readonly notice: ViewportRecoveryNotic
     >
       <Spinner size="md" tone="muted" aria-hidden className="mt-0.5 shrink-0" />
       <div className="min-w-0 space-y-0.5 wrap-anywhere">
-        <p className="font-medium leading-snug">{notice.title}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">{notice.detail}</p>
+        <p className="font-medium leading-snug">{title}</p>
+        {detail ? <p className="text-xs leading-relaxed text-muted-foreground">{detail}</p> : null}
       </div>
     </div>
   );

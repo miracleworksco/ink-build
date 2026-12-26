@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent } from "react";
 
 import { ESCAPE_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
 import { isTerminalFocused } from "../../lib/terminalFocus";
-import { MODAL_LAYER, readsOwnKeys } from "../inkMotion.logic";
+import { chatOwnsKey, MODAL_LAYER, readsOwnKeys } from "../inkMotion.logic";
 import { exitTopViewerMode } from "./viewerModes";
 import { useInkViewerStore } from "./viewerStore";
 
@@ -31,13 +31,13 @@ export function stepViewerBack(): boolean {
 }
 
 /**
- * The open viewer's one Escape: one step back, else nothing. No plain Escape gets past the document
- * while the viewer is open, so none can close it or stop a running agent.
+ * Escape over the viewer takes one step back. The docked chat keeps T3's own shortcuts.
  */
 export function useViewerEscape(enabled: boolean): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!enabled || event.key !== "Escape" || !useInkViewerStore.getState().open) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (chatOwnsKey(event.target)) return;
     // The chat's "stop" listens on the window. Whoever the key is for, it is never for that.
     event.stopPropagation();
     if (

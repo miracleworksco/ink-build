@@ -5,13 +5,22 @@ export declare class PipelineCache {
     private base;
     private pipelines;
     private compiled;
+    /** Each code met since `made`, and its `textId`. */
+    private ids;
     private warmPaused;
+    /** Done when the last module asked for in turn is read (`computeInTurn`). */
+    private reading;
+    /** How long the next waits after one that took `tookMs` to read (`READ_FREE_MS`): asked again while it waits. */
+    readGap: (_tookMs: number) => number;
     private warmWaiters;
     /** Pause speculative `warmBase` launches while a scene load or first picture is in flight. */
     pauseWarm(): void;
     /** Resume speculative `warmBase` launches once foreground scene compilation and first draw finish. */
     resumeWarm(): void;
     private waitUnpaused;
+    private key;
+    /** Pipelines asked for together are all made: their code, and the modules made of it, let go of. (One still to come makes its own again.) */
+    made(): void;
     /** A cache hit can still be compiling. Only a finished pipeline can skip the preview. */
     ready(entry: string, code: string): boolean;
     constructor(device: GPUDevice,
@@ -25,8 +34,14 @@ export declare class PipelineCache {
         label: string;
         entry: string;
         code: string;
-    }[]): Promise<void>;
+    }[], ready?: () => Promise<unknown>): Promise<void>;
     /** A compute pipeline, made once for its entry and code. */
     compute(label: string, entry: string, code: string): Promise<GPUComputePipeline>;
+    /**
+     * `compute` in the background, its code read only after what was asked so before it. A browser reads a module's
+     * code on the thread that also draws: a load's background passes handed over at once held the picture till all were
+     * read. In turn, a frame waits for one.
+     */
+    computeInTurn(label: string, entry: string, code: string): Promise<GPUComputePipeline>;
     clear(): void;
 }

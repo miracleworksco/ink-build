@@ -1,12 +1,3 @@
-import chatgptLogo from "./logos/chatgpt.png";
-import claudeLogo from "./logos/claude.png";
-import geminiLogo from "./logos/gemini.png";
-import grokBotLogo from "./logos/grokbot.png";
-import hermesLogo from "./logos/hermes.png";
-import instinctLogo from "./logos/instinct.png";
-import museLogo from "./logos/muse.png";
-import openClawLogo from "./logos/openclaw.png";
-import pokeLogo from "./logos/poke.png";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -34,7 +25,6 @@ export type McpAppHandoff =
 export interface McpApp {
   readonly id: string;
   readonly name: string;
-  readonly logo: string;
   readonly handoff: McpAppHandoff;
   /** "Set up another way", next to the URL. `msg()` strings. */
   readonly steps: readonly string[];
@@ -51,7 +41,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "poke",
     name: "Poke",
-    logo: pokeLogo,
     handoff: {
       kind: "open",
       link: (url) => `https://poke.com/integrations/new?name=T3%20Code&url=${encoded(url)}`,
@@ -62,7 +51,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "claude",
     name: "Claude",
-    logo: claudeLogo,
     handoff: {
       kind: "open",
       link: (url) =>
@@ -78,7 +66,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "chatgpt",
     name: "ChatGPT",
-    logo: chatgptLogo,
     handoff: { kind: "copy-url", link: "https://chatgpt.com/plugins" },
     steps: [
       msg("Open chatgpt.com/plugins on the web, then + and Add custom MCP server."),
@@ -90,7 +77,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "grok-bot",
     name: "Grok Bot",
-    logo: grokBotLogo,
     // No web chat. The app link prefills the message only into an empty box, so it is copied too.
     handoff: {
       kind: "copy-message",
@@ -105,7 +91,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "gemini",
     name: "Gemini",
-    logo: geminiLogo,
     handoff: { kind: "copy-url", link: "https://gemini.google.com/apps" },
     steps: [
       msg("In Gemini, open Settings, then Connected apps."),
@@ -118,7 +103,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "muse",
     name: "Muse",
-    logo: museLogo,
     handoff: {
       kind: "copy-message",
       link: "https://muse.ai",
@@ -130,7 +114,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "instinct",
     name: "Instinct",
-    logo: instinctLogo,
     handoff: {
       kind: "copy-message",
       link: "https://app.instinct.com",
@@ -141,7 +124,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "openclaw",
     name: "OpenClaw",
-    logo: openClawLogo,
     handoff: {
       kind: "commands",
       commands: (url) => [
@@ -162,7 +144,6 @@ export const MCP_APPS: readonly McpApp[] = [
   {
     id: "hermes-agent",
     name: "Hermes Agent",
-    logo: hermesLogo,
     handoff: {
       kind: "commands",
       commands: (url) => [

@@ -313,17 +313,23 @@ describe("makeModelThumbnails", () => {
     const { model, baseDir } = setup();
     let attempts = 0;
     let now = 1_000;
+    let timedOut = false;
     const thumbnails = makeModelThumbnails({
       baseDir,
       now: () => now,
       runCli: async () => {
         attempts += 1;
-        return cliRun("", 1, "boom");
+        return { ...cliRun("", 1, "boom"), timedOut };
       },
     });
     expect(await thumbnails.render(model, "/bin/ink")).toBeNull();
     expect(await thumbnails.render(model, "/bin/ink")).toBeNull();
     expect(attempts).toBe(1);
+    now += 61_000;
+    timedOut = true;
+    await thumbnails.render(model, "/bin/ink");
+    expect(attempts).toBe(2);
+    // A model too large to draw in time is not begun again each minute Home is open.
     now += 61_000;
     await thumbnails.render(model, "/bin/ink");
     expect(attempts).toBe(2);

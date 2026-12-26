@@ -416,6 +416,46 @@ describe("extractJointsFromCheckJson", () => {
     }
   });
 
+  it("takes what a wiring brings along with the part it rides, and not what hangs between two", () => {
+    const joints = byId(
+      extractJointsFromCheckJson({
+        assemblies: [
+          {
+            name: "root",
+            instances: [
+              body("base", "block"),
+              asm("arm", "arm", { joint: joint({ limits: [-90, 90] }) }),
+              asm("loom", "root/loom"),
+            ],
+            rides: {
+              "loom/plug": ["arm/servo"],
+              "loom/plug.1-crimp": ["loom/plug"],
+              "loom/along": ["arm/servo", "arm/block"],
+              "loom/hanging": ["base", "arm/block"],
+              "loom/still": ["base"],
+              "loom/odd": "arm",
+            },
+          },
+          { name: "arm", instances: [asm("servo", "servo"), body("block", "block")] },
+          { name: "servo", instances: [body("case", "case")] },
+          {
+            name: "root/loom",
+            instances: ["plug", "plug.1-crimp", "along", "hanging", "still", "odd"].map((name) =>
+              body(name, name),
+            ),
+          },
+        ],
+      }),
+    );
+    expect(joints.get("root/arm")?.affectedParts).toEqual([
+      "root/arm/servo/case",
+      "root/arm/block",
+      "root/loom/plug",
+      "root/loom/plug.1-crimp",
+      "root/loom/along",
+    ]);
+  });
+
   it("does not guess carriers for unresolved, malformed or cyclic frame links", () => {
     const turn = joint({ limits: [-90, 90] });
     const joints = byId(
@@ -1824,6 +1864,26 @@ describe("extractParamsFromCheckJson targets", () => {
     expect(names("a")).toEqual(["a-wall", "n", "legacy"]);
     expect(names("b")).toEqual(["b-wall", "b-lift", "n", "legacy"]);
     expect(names("block")).toEqual(["b-wall", "n", "legacy"]);
+  });
+
+  it("leaves out the insides of a bought part, unless that part is the model", () => {
+    const at = (file: string) => ({ file, line: 1, col: 1, text: "40" });
+    const bought = "/app/ink/catalog/parts/nema/LDO-42STH40.ink";
+    const offered = (params: readonly object[]) =>
+      extractParamsFromCheckJson({ params }).map((p) => p.name);
+    const dimension = { value: 40, live: "rebuild" };
+    expect(
+      offered([
+        { ...dimension, name: "idler-y", source: at("/home/me/drive/drive.ink") },
+        { ...dimension, name: "frame.width", source: at("/home/me/drive/frame.ink") },
+        { ...dimension, name: "own.width", source: at("/home/me/drive/parts/own.ink") },
+        { ...dimension, name: "motor.body-length", source: at(bought) },
+        { ...dimension, name: "pin.length", source: at("C:\\Ink\\catalog\\parts\\pin\\p.ink") },
+      ]),
+    ).toEqual(["idler-y", "frame.width", "own.width"]);
+    expect(offered([{ ...dimension, name: "body-length", source: at(bought) }])).toEqual([
+      "body-length",
+    ]);
   });
 
   it("filters nothing when no target is in view", () => {

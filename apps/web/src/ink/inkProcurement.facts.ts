@@ -4,7 +4,13 @@ import { msg } from "gt-react";
 import { getActiveLocale, m } from "../i18n/messages";
 import { formatGrams } from "./inkMass";
 import type { PartKind } from "./inkPartThumbnailArt";
-import { formatMoney, formatUnitPrice, lineOrderCost } from "./inkProcurement.money";
+import {
+  formatMoney,
+  formatUnitPrice,
+  lineOrderCost,
+  packOf,
+  packSizeProblem,
+} from "./inkProcurement.money";
 import type {
   BomReport,
   BuyItem,
@@ -13,6 +19,7 @@ import type {
   PartMass,
   PcbFabItem,
   PrintPart,
+  ProcurementItem,
   UnclassifiedPart,
   VendorGroup,
 } from "./inkProcurement.types";
@@ -63,6 +70,9 @@ export type PartCategory = "buy" | "make";
 export interface PartFacts {
   readonly trust?: PartTrust | null;
   readonly source: OrderLineSource;
+  /** Exact body from the BOM. Display names lose namespaces and can name an assembly. */
+  readonly printTarget?: string;
+  readonly alternateSuppliers?: readonly { vendor: string; url: string }[];
   /** How a machined part is made; decides which shop capability covers it. */
   readonly process?: FabProcess;
   readonly machinedPart?: MachinedPart;
@@ -274,9 +284,9 @@ export function buyFacts(item: BuyItem, revision: number | null, vendor: string 
         ? "electronics"
         : "part";
   const partNumber = stockNumber(item);
-  const packQty = packOf(item.pack_qty);
+  const packQty = packOf(item);
   const shopPrep = item.shop_prep?.trim() || null;
-  const price = item.price;
+  const price = packSizeProblem(item) ? null : item.price;
   const totalCost = lineOrderCost(item);
   const packPrice =
     price?.basis === "pack" && typeof price.pack_price === "number" ? price.pack_price : null;
@@ -300,6 +310,16 @@ export function buyFacts(item: BuyItem, revision: number | null, vendor: string 
   return {
     ...UNKNOWN_FACTS,
     trust: decodePartTrust(item.trust),
+    // Another seller is no answer to why a line is held.
+    alternateSuppliers: (item.purchase_hold || packSizeProblem(item)
+      ? []
+      : (item.alternate_suppliers ?? [])
+    ).flatMap((supplier) => {
+      const url = resolvePartUrls({ purchaseUrl: supplier.url }).purchaseUrl;
+      return url && supplier.vendor && supplier.vendor !== vendor && !sameUrl(url, urls.purchaseUrl)
+        ? [{ vendor: supplier.vendor, url }]
+        : [];
+    }),
     kind: partKindOf(item.name, fallback),
     partNumber,
     shopPrep,
@@ -320,10 +340,23 @@ export function buyFacts(item: BuyItem, revision: number | null, vendor: string 
   };
 }
 
+export function printTargetOf(part: PrintPart): string | undefined {
+  // Keep the exact Ink symbol (including qualified names and generated instance paths).
+  const body =
+    typeof part.id === "string" && part.id.startsWith("custom:")
+      ? part.id.slice("custom:".length)
+      : "";
+  const printable =
+    body.length <= 512 && body.split("/").every((name) => /^[^\s\p{Cc}():;"]+$/u.test(name));
+  return printable ? body : undefined;
+}
+
 export function printFacts(part: PrintPart, revision: number | null): PartFacts {
+  const printTarget = printTargetOf(part);
   return {
     ...UNKNOWN_FACTS,
     source: "print",
+    ...(printTarget ? { printTarget } : {}),
     category: "make",
     kind: "print",
     spec: m(msg`3D-printed ${{ material: part.material }}`),
@@ -500,49 +533,59 @@ export function unclassifiedFacts(part: UnclassifiedPart, revision: number | nul
   };
 }
 
-export type IndexedFacts = PartFacts & { readonly canonicalPartId: string };
+export type IndexedFacts = PartFacts & { readonly canonicalPartId?: string };
 
 /** Every BOM part by id and by name, so an `ink buy` line can find its geometry and specs. */
 export function bomFactsIndex(report: BomReport | null, revision: number | null) {
-  const index = new Map<string, IndexedFacts>();
-  if (!report) return index;
-  const add = (keys: readonly string[], canonicalPartId: string, facts: PartFacts) => {
-    const entry = { ...facts, canonicalPartId };
-    for (const key of keys) if (key && !index.has(key)) index.set(key, entry);
+  const ids = new Map<string, IndexedFacts | null>();
+  const names = new Map<string, IndexedFacts | null>();
+  const boards = new Map<string, IndexedFacts | null>();
+  const add = (part: { line_id?: string; id?: string; name: string }, facts: PartFacts) => {
+    const entry = { ...facts, canonicalPartId: part.id || part.line_id || part.name };
+    for (const id of [part.line_id, part.id]) {
+      if (typeof id !== "string" || !id.trim() || ids.get(id) === entry) continue;
+      ids.set(id, ids.has(id) ? null : entry);
+    }
+    names.set(part.name, names.has(part.name) ? null : entry);
+    if (facts.source === "pcb") boards.set(part.name, boards.has(part.name) ? null : entry);
   };
-  for (const group of report.buy_by_vendor) {
+  for (const group of report?.buy_by_vendor ?? []) {
     for (const item of group.items) {
       const vendor = supplierFor(group, item);
-      add(
-        [item.line_id ?? "", item.id, item.name],
-        item.id || item.name,
-        buyFacts(item, revision, vendor),
-      );
+      add(item, buyFacts(item, revision, vendor));
     }
   }
-  for (const part of report.print_3d) {
-    add([part.line_id ?? "", part.id, part.name], part.id || part.name, printFacts(part, revision));
-  }
-  for (const part of report.cnc_laser) {
-    add(
-      [part.line_id ?? "", part.id, part.name],
-      part.id || part.name,
-      machinedFacts(part, revision),
-    );
-  }
-  for (const board of report.pcb_fab) {
-    add([board.line_id ?? "", board.name], board.name, pcbFacts(board, revision));
-  }
-  for (const part of report.unclassified) {
-    add(
-      [part.line_id ?? "", part.id, part.name],
-      part.id || part.name,
-      unclassifiedFacts(part, revision),
-    );
-  }
-  return index;
-}
+  for (const part of report?.print_3d ?? []) add(part, printFacts(part, revision));
+  for (const part of report?.cnc_laser ?? []) add(part, machinedFacts(part, revision));
+  for (const board of report?.pcb_fab ?? []) add(board, pcbFacts(board, revision));
+  for (const part of report?.unclassified ?? []) add(part, unclassifiedFacts(part, revision));
 
-export function packOf(qty: number | undefined): number | null {
-  return typeof qty === "number" && qty > 1 ? qty : null;
+  return (item: ProcurementItem): IndexedFacts | undefined => {
+    // Vendor IDs may differ, but two known IDs must agree. A body or mirror ID
+    // always names specific geometry, even when it isn't in this BOM.
+    const byLine = item.line_id ? ids.get(item.line_id) : undefined;
+    const byId = ids.get(item.id);
+    if (byLine === null || byId === null || (byLine && byId && byLine !== byId)) return;
+    const match = byLine ?? byId;
+    for (const id of [item.id, item.line_id]) {
+      if (id && /^(custom|mirror):/.test(id) && id !== match?.canonicalPartId) return;
+    }
+    if (match) return match;
+    // The plan adds a machine-specific source path to PCB IDs. The BOM and
+    // checklist use the board name, which must be unique among boards.
+    if (item.id.startsWith("pcb:")) return boards.get(item.name) ?? undefined;
+    // Older packets can still display a unique name's description. Never
+    // borrow its identity, sourcing, evidence or model placements.
+    const named = names.get(item.name);
+    if (!named) return;
+    return {
+      ...UNKNOWN_FACTS,
+      kind: named.kind,
+      source: named.source,
+      category: named.category,
+      thumbnailUrl: named.thumbnailUrl,
+      spec: named.spec,
+      details: named.category === "make" ? named.details : [],
+    };
+  };
 }

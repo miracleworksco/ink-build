@@ -42,6 +42,7 @@ const GROUP: OrderGroup = {
 };
 
 const CTX: ActionContext = {
+  outdated: false,
   live: { status: "idle" },
   copied: null,
   copy: () => undefined,
@@ -235,9 +236,9 @@ it.each([288, 320, 360])("keeps vendor headers inside a %ipx panel", async (widt
       expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(panel.right + 0.5);
     }
   }
-  // WestCoast Products' wordmark carries its name, which never runs under the price.
+  // The supplier name must never run under the price.
   const wcp = screen.getByRole("region", { name: "WestCoast Products" }).element();
-  const name = wcp.querySelector("header [role=img]")!.parentElement!.getBoundingClientRect();
+  const name = wcp.querySelector("header > span")!.getBoundingClientRect();
   const price = [...wcp.querySelectorAll("header span")]
     .find((span) => span.textContent === "$12,345.67")!
     .getBoundingClientRect();

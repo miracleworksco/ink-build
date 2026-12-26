@@ -346,7 +346,7 @@ export async function slice(
       (direct ? problems.ink : problems.studio) ??
         (direct
           ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
-          : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here."),
+          : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here. Give the .ink file instead: Ink slices it itself."),
     );
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-slice-"));
   const dispose = () => NodeFS.rmSync(dir, { recursive: true, force: true });

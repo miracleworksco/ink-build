@@ -30,6 +30,8 @@ export interface ThirdPartyLicenseManifest {
 export interface ThirdPartyLicensePackageManifest {
   readonly bundle: string;
   readonly path: string | URL;
+  /** Production installs can also ship declarations and their notices on disk. */
+  readonly staged?: boolean;
 }
 
 export interface ThirdPartyLicensesPluginOptions {
@@ -593,8 +595,12 @@ async function collectProductionDependencyPackages(
     packageJsonPath: string,
     bundle: string,
     packageJson: PackageJson,
+    staged: boolean,
   ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
+      // SDK code and its optional binaries are installed independently by the user.
+      // A module actually inlined by Vite is still noticed via addBundledModulePackages.
+      if (dependencyName === "@cursor/sdk" && !staged) continue;
       const edge = `${packageJsonPath}\0${dependencyName}`;
       let resolution = resolutions.get(edge);
       if (!resolution) {
@@ -613,7 +619,7 @@ async function collectProductionDependencyPackages(
       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
       if (
         !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
-        !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
+        (staged || !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot)))
       ) {
         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
         const existing = collection.byIdentity.get(identity);
@@ -628,13 +634,18 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
+      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson, staged);
     }
   };
 
   for (const manifest of packageManifests) {
     const path = asPath(manifest.path);
-    await visitManifest(path, manifest.bundle, await readPackageJson(path));
+    await visitManifest(
+      path,
+      manifest.bundle,
+      await readPackageJson(path),
+      manifest.staged === true,
+    );
   }
   return collection;
 }
@@ -1032,6 +1043,41 @@ export async function generateThirdPartyLicenseManifest(input: {
     schemaVersion: 1,
     entries,
   };
+}
+
+// The desktop packager installs its own production graph. Preserve the bundled web
+// notices, then include each version actually staged, including transitive dependencies.
+export async function mergeDesktopNotices(stageAppDir: string, configFile: string) {
+  const file = NodePath.join(
+    stageAppDir,
+    "apps/server/dist/client",
+    THIRD_PARTY_LICENSES_FILE_NAME,
+  );
+  const web = JSON.parse(await NodeFSP.readFile(file, "utf8")) as ThirdPartyLicenseManifest;
+  const installed = await generateThirdPartyLicenseManifest({
+    configFile,
+    packageManifests: [
+      { path: NodePath.join(stageAppDir, "package.json"), bundle: "desktop", staged: true },
+    ],
+  });
+  const entries = new Map<string, ThirdPartyLicenseEntry>();
+  for (const entry of [...web.entries, ...installed.entries]) {
+    const key = JSON.stringify([entry.kind, entry.name, entry.version]);
+    const existing = entries.get(key);
+    entries.set(
+      key,
+      existing
+        ? {
+            ...existing,
+            bundles: [...new Set([...existing.bundles, ...entry.bundles])].sort(),
+          }
+        : entry,
+    );
+  }
+  await NodeFSP.writeFile(
+    file,
+    serializeManifest({ schemaVersion: 1, entries: [...entries.values()].sort(entrySort) }),
+  );
 }
 
 function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {

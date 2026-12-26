@@ -40,9 +40,28 @@ export function preserveReadingPosition(
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
 
+  const anchorDelta = () => {
+    // Replacing an anchored node relocates a live Range onto its parent element.
+    if (
+      !enabled() ||
+      !anchor ||
+      anchor.range.startContainer !== anchor.container ||
+      !scroller.contains(anchor.container)
+    )
+      return;
+    const rect = collapsedRangeRect(anchor.range, scroller);
+    if (!rect) return;
+    return rect.top - scroller.getBoundingClientRect().top - anchor.top;
+  };
   const capture = () => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
+    // Reflow can put a different word (or a header) under the probe. Keep
+    // the original text while it is still on the reader's line.
+    if (!scroller.isContentEditable && anchor && scroller.scrollTop > 0) {
+      const delta = anchorDelta();
+      if (delta !== undefined && Math.abs(delta) <= 0.5) return;
+    }
     anchor = null;
     if (!enabled() || scroller.scrollTop === 0) return;
     const box = scroller.getBoundingClientRect();
@@ -84,18 +103,8 @@ export function preserveReadingPosition(
     }
   };
   const restore = () => {
-    // Replacing an anchored node relocates a live Range onto its parent element.
-    if (
-      !enabled() ||
-      !anchor ||
-      anchor.range.startContainer !== anchor.container ||
-      !scroller.contains(anchor.container)
-    )
-      return;
-    const rect = collapsedRangeRect(anchor.range, scroller);
-    if (!rect) return;
-    const delta = rect.top - scroller.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+    const delta = anchorDelta();
+    if (delta !== undefined && Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   };
   const stop = observeResize(scroller, () => {
     const nextWidth = scroller.clientWidth;

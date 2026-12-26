@@ -19,6 +19,7 @@ export function makeStageRefs(
     decodedOverlaysRef: { current: new Map() },
     overlayPushGenerationRef: { current: 0 },
     jointOverridesRef: { current: new Map() },
+    motionFrameRef: { current: null },
     playbackReplyRef: { current: null },
     motionStopsRef: { current: null },
   };

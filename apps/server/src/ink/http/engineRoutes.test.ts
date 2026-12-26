@@ -1,11 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Builds throwaway project folders for the switch tests.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import type * as NodeStream from "node:stream";
+import * as NodeZlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import type { InkProxyRequest, InkProxyResult } from "../engine/types.ts";
@@ -14,7 +17,7 @@ import { scanProjectArtifacts } from "../exportFiles.ts";
 import type { OverlayContext } from "../overlays.ts";
 import { makeProcurementBridge, type ProcurementContext } from "../procurement.ts";
 import { cliRun, createTempDirTracker, ownerSession } from "../testHelpers.ts";
-import { engineBundlePath, switchProject } from "./engineRoutes.ts";
+import { engineBundlePath, makeEngineHandlers, switchProject } from "./engineRoutes.ts";
 import { makeOverlayExportHandlers } from "./overlaysAndExport.ts";
 import {
   overlayContext,
@@ -508,4 +511,119 @@ describe("engineBundlePath", () => {
   ])("$query (same machine: $sameMachine) asks for $path", ({ query, sameMachine, path }) => {
     expect(engineBundlePath(new URLSearchParams(query), sameMachine)).toBe(path);
   });
+});
+
+describe("/bundle", () => {
+  const ask = (host: string, remoteAddress: string) => {
+    let engine!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start: (c) => void (engine = c) });
+    const handle = {
+      proxyRequest: ({ streamed }: InkProxyRequest) =>
+        Effect.succeed({
+          status: 200,
+          contentType: "application/octet-stream",
+          bundleRevision: "4",
+          ...(streamed ? { body: new Uint8Array(), stream } : { body: Buffer.from("whole") }),
+        }),
+    } as unknown as EngineHandle;
+    const handlers = makeEngineHandlers({
+      auth: { getSessionState: () => Effect.succeed(ownerSession) },
+    } as unknown as InkHttpDeps);
+    const request = HttpServerRequest.fromWeb(
+      Object.assign(new Request(`http://${host}/api/ink/bundle`, { headers: { host } }), {
+        remoteAddress,
+      }),
+    );
+    return Effect.map(handlers.handleBundle(handle, request), (r) => ({ engine, response: r }));
+  };
+
+  it.effect("goes to a page on this machine as the engine sends it, to another whole", () =>
+    Effect.gen(function* () {
+      const here = yield* ask("127.0.0.1:3773", "127.0.0.1");
+      expect(here.response.headers["x-ink-bundle-revision"]).toBe("4");
+      const body = (here.response.body as unknown as { body: NodeStream.Readable }).body;
+      const parts = body[Symbol.asyncIterator]();
+      for (const part of ["first", "second"]) {
+        here.engine.enqueue(Buffer.from(part));
+        const { value } = yield* Effect.promise(() => parts.next());
+        expect(String(value)).toBe(part);
+      }
+      here.engine.close();
+      expect((yield* Effect.promise(() => parts.next())).done).toBe(true);
+
+      const there = yield* ask("desk.local", "192.168.1.9");
+      const whole = HttpServerResponse.toWeb(there.response);
+      expect(yield* Effect.promise(() => whole.text())).toBe("whole");
+    }),
+  );
+});
+
+describe("/events", () => {
+  const frames = [1, 2, 3].map((revision) =>
+    Buffer.from(
+      `event: ink\ndata: ${JSON.stringify({
+        revision,
+        parts: Array.from({ length: 4000 }, (_, i) => `part ${i} ${(i * 7919) % 100_003}`),
+      })}\n\n`,
+    ),
+  );
+  const whole = Buffer.concat(frames);
+  const read = (
+    encoding: string,
+    host: string,
+    remoteAddress: string,
+    marks: Record<string, string> = {},
+  ) =>
+    Effect.gen(function* () {
+      const handlers = makeEngineHandlers({
+        auth: { getSessionState: () => Effect.succeed(ownerSession) },
+      } as unknown as InkHttpDeps);
+      const handle = {
+        openEventsStream: () => Effect.succeed(Stream.fromIterable(frames)),
+      } as unknown as EngineHandle;
+      const request = HttpServerRequest.fromWeb(
+        Object.assign(
+          new Request(`http://${host}/api/ink/events`, {
+            headers: { host, "accept-encoding": encoding, ...marks },
+          }),
+          { remoteAddress },
+        ),
+      );
+      const response = HttpServerResponse.toWeb(yield* handlers.handleEvents(handle, request));
+      const body = Buffer.from(yield* Effect.promise(() => response.arrayBuffer()));
+      return { headers: response.headers, body };
+    }).pipe(Effect.scoped);
+
+  it.effect("sends a viewer on another machine only what changed between states", () =>
+    Effect.gen(function* () {
+      // One state packed alone. Where the window reaches back, three cost little more than one.
+      const one = NodeZlib.gzipSync(frames[0]!).length;
+      for (const [accepted, name, unpack, states] of [
+        ["gzip, deflate, br, zstd", "zstd", NodeZlib.zstdDecompressSync, 2],
+        ["gzip, deflate, br", "gzip", NodeZlib.gunzipSync, 4],
+      ] as const) {
+        const { headers, body } = yield* read(accepted, "desk.local", "192.168.1.9");
+        expect(headers.get("content-encoding")).toBe(name);
+        expect(headers.get("cache-control")).toBe("no-store, no-transform");
+        expect(unpack(body).equals(whole)).toBe(true);
+        expect(body.length).toBeLessThan(one * states);
+      }
+    }),
+  );
+
+  it.effect(
+    "sends plain bytes on this machine, through Ink Connect and to a client that takes no encoding",
+    () =>
+      Effect.gen(function* () {
+        for (const [accepted, host, address, marks] of [
+          ["gzip, br, zstd", "127.0.0.1:3000", "127.0.0.1", {}],
+          ["gzip, br, zstd", "abc.example.com", "127.0.0.1", { "cf-ray": "1" }],
+          ["identity, gzip;q=0", "desk.local", "192.168.1.9", {}],
+        ] as const) {
+          const { headers, body } = yield* read(accepted, host, address, marks);
+          expect(headers.get("content-encoding")).toBeNull();
+          expect(body.equals(whole)).toBe(true);
+        }
+      }),
+  );
 });

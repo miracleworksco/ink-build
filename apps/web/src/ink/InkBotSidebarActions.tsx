@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import {
   EllipsisIcon,
@@ -14,10 +14,9 @@ import {
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { cn } from "../lib/utils";
-import { threadEnvironment } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "../components/ui/button";
 import {
   Menu,
@@ -31,32 +30,30 @@ import { Input } from "../components/ui/input";
 import { Popover, PopoverPopup } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInput } from "../components/ui/sidebar";
-import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { toastManager } from "../components/ui/toast";
 import {
   BotAvatar,
   BotLookPicker,
   describeBotLook,
   resolveBotLook,
+  workshopBotForLook,
   type BotLook,
 } from "./botAvatars";
 import { EMPTY_PROJECT_BOT_ROSTER, useBotRosterStore } from "./botRosterStore";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 
+const BotNames = Schema.Record(Schema.String, Schema.String);
+
 /** Everything a bot row can do, bound to the active project. */
 export interface BotActions {
   readonly selectedThreadId: string | null;
-  readonly lookFor: (thread: EnvironmentThreadShell, isPrimary: boolean) => BotLook;
   /** The look for any bot id, including a new bot whose thread does not exist yet. */
-  readonly lookForId: (threadId: ThreadId, isPrimary: boolean) => BotLook;
-  /** The name to show: one picked before the thread started wins until the thread carries it. */
+  readonly lookFor: (threadId: ThreadId) => BotLook;
+  /** Local names belong to the bot, independent of the generated thread title. */
   readonly nameFor: (thread: EnvironmentThreadShell) => string;
-  readonly pendingNameFor: (threadId: ThreadId) => string | null;
-  readonly setPendingName: (threadId: ThreadId, name: string | null) => void;
+  readonly customNameFor: (threadId: ThreadId) => string | null;
+  readonly setName: (threadId: ThreadId, name: string) => void;
   readonly open: (thread: EnvironmentThreadShell) => void;
-  /** Writes the thread's title; resolves `false` when the server refused it. */
-  readonly rename: (thread: EnvironmentThreadShell, title: string) => Promise<boolean>;
-  /** Names a bot from the UI, replacing a name still waiting for its thread if there is one. */
-  readonly setName: (thread: EnvironmentThreadShell, title: string) => void;
   readonly setPrimary: (thread: EnvironmentThreadShell) => void;
   readonly hide: (thread: EnvironmentThreadShell) => void;
   readonly unhide: (thread: EnvironmentThreadShell) => void;
@@ -67,63 +64,57 @@ export interface BotActions {
 /** Binds every bot action to the active project's roster. */
 export function useBotActions({
   activeProjectKey,
+  firstId,
   selectedThreadId,
   open,
 }: {
   activeProjectKey: string | null;
+  firstId: ThreadId | null;
   selectedThreadId: string | null;
   open: (thread: EnvironmentThreadShell) => void;
 }): BotActions {
   const gt = useGT();
   const { confirmAndDeleteThread } = useThreadActions();
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
   const rosters = useBotRosterStore((store) => store.rosters);
   const setPrimary = useBotRosterStore((store) => store.setPrimary);
   const hideBot = useBotRosterStore((store) => store.hideBot);
   const unhideBot = useBotRosterStore((store) => store.unhideBot);
   const undoHideBot = useBotRosterStore((store) => store.undoHideBot);
   const setLook = useBotRosterStore((store) => store.setLook);
-  const setPendingName = useBotRosterStore((store) => store.setPendingName);
   const activeRoster =
     (activeProjectKey ? rosters[activeProjectKey] : undefined) ?? EMPTY_PROJECT_BOT_ROSTER;
-  const lookForId = (threadId: ThreadId, isPrimary: boolean) =>
-    resolveBotLook(threadId, isPrimary, activeRoster.lookByThreadId[threadId]);
-  const pendingNameFor = (threadId: ThreadId) =>
-    activeRoster.pendingNameByThreadId[threadId] ?? null;
-
+  // The first bot (including the first unsent draft) keeps Nib when another becomes primary.
+  const lookFor = (threadId: ThreadId) =>
+    resolveBotLook(
+      threadId,
+      firstId === null || threadId === firstId,
+      activeRoster.lookByThreadId[threadId],
+    );
+  // Keep the character's local name separate from the generated T3 title.
+  // Drafts keep their thread id on first send, so they use the same entry.
+  const [names, setNames] = useLocalStorage(
+    `ink:bot-names:${activeProjectKey}`,
+    activeRoster.pendingNameByThreadId,
+    BotNames,
+  );
+  const customNameFor = (threadId: ThreadId) => names[threadId] ?? null;
   const actions: BotActions = {
     selectedThreadId,
-    lookFor: (thread, isPrimary) => lookForId(thread.id, isPrimary),
-    lookForId,
-    nameFor: (thread) => pendingNameFor(thread.id) ?? thread.title,
-    pendingNameFor,
-    setPendingName: (threadId, name) => {
-      if (activeProjectKey) setPendingName(activeProjectKey, threadId, name);
+    lookFor,
+    nameFor: (thread) =>
+      customNameFor(thread.id) ?? workshopBotForLook(lookFor(thread.id)).character,
+    customNameFor,
+    setName: (threadId, name) => {
+      if (!activeProjectKey) return;
+      const trimmed = name.trim();
+      setNames((current) => {
+        const next = { ...current };
+        if (trimmed) next[threadId] = trimmed;
+        else delete next[threadId];
+        return next;
+      });
     },
     open,
-    rename: async (thread, title) => {
-      const trimmed = title.trim();
-      if (trimmed.length === 0 || trimmed === thread.title) return true;
-      const result = await updateThreadMetadata({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id, title: trimmed },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add(stackedThreadToast({ type: "error", title: gt`Failed to rename bot` }));
-        return false;
-      }
-      return true;
-    },
-    setName: (thread, title) => {
-      if (title.trim().length === 0) return;
-      if (activeProjectKey && pendingNameFor(thread.id) !== null) {
-        setPendingName(activeProjectKey, thread.id, title);
-      } else {
-        void actions.rename(thread, title);
-      }
-    },
     setPrimary: (thread) => {
       if (activeProjectKey) setPrimary(activeProjectKey, thread.id);
     },
@@ -150,7 +141,10 @@ export function useBotActions({
       if (activeProjectKey) setLook(activeProjectKey, threadId, look);
     },
     remove: (thread) => {
-      void confirmAndDeleteThread(scopeThreadRef(thread.environmentId, thread.id), thread.title);
+      void confirmAndDeleteThread(
+        scopeThreadRef(thread.environmentId, thread.id),
+        actions.nameFor(thread),
+      );
     },
   };
   return actions;
@@ -177,7 +171,7 @@ export function BotNameEditor({
   const settle = (next: string | null, fromKeyboard: boolean) => {
     if (settled.current) return;
     settled.current = true;
-    // Skip writes when the user didn't change the draft, so a newer remote title isn't overwritten.
+    // Skip writes when the user didn't change the draft, so a newer name isn't overwritten.
     const committed = next !== null && next.trim() !== startingTitle ? next : null;
     onDone(committed, fromKeyboard);
   };
@@ -225,7 +219,7 @@ export function useBotRename(thread: EnvironmentThreadShell | null, actions: Bot
     } else {
       setRenaming(false);
     }
-    if (thread && title !== null) actions.setName(thread, title);
+    if (thread && title?.trim()) actions.setName(thread.id, title);
   };
   return { renaming, startRenaming: () => setRenaming(true), finishRenaming, botButtonRef };
 }

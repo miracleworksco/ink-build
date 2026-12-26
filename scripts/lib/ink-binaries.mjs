@@ -320,7 +320,6 @@ function findExtractedBinRoot(extractDir) {
 }
 
 export function copyFilteredTree(srcDir, dstDir, predicate) {
-  NodeFS.mkdirSync(dstDir, { recursive: true });
   for (const entry of NodeFS.readdirSync(srcDir, { withFileTypes: true })) {
     const srcPath = NodePath.join(srcDir, entry.name);
     const dstPath = NodePath.join(dstDir, entry.name);
@@ -330,17 +329,18 @@ export function copyFilteredTree(srcDir, dstDir, predicate) {
       }
       copyFilteredTree(srcPath, dstPath, predicate);
     } else if (entry.isFile() && predicate(srcPath, entry.name)) {
+      // Made for a file, so a folder with nothing to keep is not left behind empty.
+      NodeFS.mkdirSync(dstDir, { recursive: true });
       NodeFS.copyFileSync(srcPath, dstPath);
     }
   }
 }
 
 /**
- * Drop parts whose sources forbid commercial use (parts/held.json), or with `onDemand` every part
- * but the few a starter needs and ink.parts won't send. held_parts.py has the rule.
+ * Drop parts that cannot ship, or all parts when starters fetch them on demand.
  */
 function removeHeldParts(catalogDir, onDemand) {
-  if (!onDemand && !isFile(NodePath.join(catalogDir, "parts", "held.json"))) return;
+  if (!isDirectory(NodePath.join(catalogDir, "parts"))) return;
   const python = NodeProcess.platform === "win32" ? "python" : "python3";
   const script = NodePath.join(import.meta.dirname, "held_parts.py");
   const result = capture(python, [script, ...(onDemand ? ["--on-demand"] : []), catalogDir]);
@@ -383,11 +383,15 @@ export function copyCatalogLightweight(
   }
   // Older catalogs may predate these starters. Only ship design sources and the guide,
   // since a local quote can include a private draft cart link.
-  for (const id of oshcutStarters) {
+  for (const id of [...oshcutStarters, "avionics-harness"]) {
     const folder = NodePath.join("assemblies", id);
     const source = NodePath.join(srcCatalog, folder);
     if (!isDirectory(source)) continue;
-    for (const file of [`${id}.ink`, "README.md"]) {
+    const entries =
+      id === "avionics-harness"
+        ? ["harness.ink", "boards.ink", "connectors.ink", "bought-harness.ink"]
+        : [`${id}.ink`];
+    for (const file of [...entries, "README.md"]) {
       if (!isFile(NodePath.join(source, file))) {
         throw new Error(`Incomplete ${id} starter: missing ${file} in ${source}`);
       }
@@ -395,28 +399,12 @@ export function copyCatalogLightweight(
     copyFilteredTree(
       source,
       NodePath.join(destCatalogDir, folder),
-      (_path, name) => name.endsWith(".ink") || name === "README.md" || isNotice(name),
-    );
-    copiedAny = true;
-  }
-  // Keep the entire playable model tree. The catalog README documents generator
-  // inputs that are absent from a lightweight bundle, so give the gallery a short guide.
-  const robot = NodePath.join("assemblies", "frc-limestone");
-  const src = NodePath.join(srcCatalog, robot);
-  if (isDirectory(src)) {
-    for (const entry of ["demo.ink", "limestone.ink"]) {
-      if (!isFile(NodePath.join(src, entry))) {
-        throw new Error(`Incomplete Limestone starter: missing ${entry} in ${src}`);
-      }
-    }
-    const dest = NodePath.join(destCatalogDir, robot);
-    copyFilteredTree(src, dest, (_path, name) => name.endsWith(".ink") || isNotice(name));
-    NodeFS.writeFileSync(
-      NodePath.join(dest, "README.md"),
-      "# Limestone (FRC 1678, 2026)\n\n" +
-        "Watch Citrus Circuits’ robot deploy its intake, shoot and climb.\n\n" +
-        "Open `demo.ink` and press Space in the 3D viewer to play or pause. " +
-        "The robot assembly is in `limestone.ink`.\n",
+      // A guide shows its picture from renders/.
+      (path, name) =>
+        name.endsWith(".ink") ||
+        name === "README.md" ||
+        isNotice(name) ||
+        (name.endsWith(".png") && NodePath.basename(NodePath.dirname(path)) === "renders"),
     );
     copiedAny = true;
   }

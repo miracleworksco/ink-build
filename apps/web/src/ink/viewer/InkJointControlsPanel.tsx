@@ -1,5 +1,5 @@
-import { part as gtPart, plural, useGT } from "gt-react";
-import { ChevronDownIcon, RotateCcwIcon, SlidersHorizontalIcon } from "lucide-react";
+import { useGT } from "gt-react";
+import { ChevronDownIcon, RotateCcwIcon } from "lucide-react";
 import { useId, useRef } from "react";
 
 import { ThreadDetailsControl } from "../../components/chat/ThreadDetailsControl";
@@ -11,9 +11,8 @@ import { BoundedJointRow, DriveRow } from "./InkJointRows";
 import { ParamRows } from "./InkParamRows";
 import {
   selectJointsResettable,
-  selectManualJointsActive,
+  selectMotionPreview,
   selectParamPosedJoints,
-  selectParamsPreviewing,
   useInkViewerStore,
 } from "./viewerStore";
 
@@ -22,9 +21,7 @@ export function InkJointControlsPanel() {
   const count = useInkViewerStore((state) => state.joints.length);
   const dimensions = useInkViewerStore((state) => state.params.length);
   const open = useInkViewerStore((state) => state.controlsOpen);
-  const posing = useInkViewerStore(selectManualJointsActive);
-  const previewing = useInkViewerStore(selectParamsPreviewing);
-  const active = posing || previewing;
+  const active = useInkViewerStore(selectMotionPreview);
   const resettable = useInkViewerStore(selectJointsResettable);
   const setControlsOpen = useInkViewerStore((state) => state.setControlsOpen);
   const resetAllJoints = useInkViewerStore((state) => state.resetAllJoints);
@@ -32,15 +29,6 @@ export function InkJointControlsPanel() {
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   if (!count && !dimensions) return null;
-  const jointCount = count
-    ? gt`${plural({ count }, { one: gtPart`${{ count }} joint`, other: gtPart`${{ count }} joints` })}`
-    : null;
-  const dimensionCount = dimensions
-    ? gt`${plural({ count: dimensions }, { one: gtPart`${{ count: dimensions }} dimension`, other: gtPart`${{ count: dimensions }} dimensions` })}`
-    : null;
-  const counts = [jointCount, dimensionCount].filter(Boolean).join(" · ");
-  const poseLabel = gt`Preview pose`;
-  const valuesLabel = gt`Preview values`;
   return (
     <div
       data-ink-controls-panel=""
@@ -59,56 +47,42 @@ export function InkJointControlsPanel() {
             <ThreadDetailsControl
               ref={toggleRef}
               variant="ghost"
-              multiline
-              className="min-w-0 flex-1 whitespace-normal"
+              className="min-w-0 flex-1"
               data-ink-controls-toggle={active ? "active" : "idle"}
               aria-expanded={open}
               aria-controls={open ? panelId : undefined}
-              aria-label={
-                active
-                  ? gt`Controls · preview pose, not checked against the written motion`
-                  : gt`Controls`
-              }
+              aria-label={active ? gt`Controls · unchecked preview` : gt`Controls`}
               onClick={() => setControlsOpen(!open)}
             />
           }
           label={
             active
-              ? gt`Sliders preview geometry live. This pose is not checked against the written motion or its requirements.`
+              ? gt`Changes are a preview. Checks apply to the saved model.`
               : count
                 ? gt`Move the model's joints by hand`
                 : gt`Try the model's dimensions at other values`
           }
           side="left"
         >
-          {/* A line more or less here would move the slider in hand, so every state keeps room for all. */}
-          <span className="flex w-full min-w-0 items-center gap-1">
-            <SlidersHorizontalIcon className="size-4 text-muted-foreground @max-[15rem]/controls:hidden" />
-            <span className="min-w-0 wrap-anywhere text-start">{gt`Controls`}</span>
-            <span className="ms-auto grid min-w-0 items-center text-end text-2xs wrap-anywhere tabular-nums *:[grid-area:1/1]">
-              <span
-                data-ink-motion-preview={active ? "" : undefined}
-                className={cn(
-                  "min-w-0",
-                  active ? "font-medium text-foreground" : "font-normal text-foreground/85",
-                )}
-              >
-                {posing ? poseLabel : previewing ? valuesLabel : counts}
-              </span>
-              {[poseLabel, valuesLabel, counts].map((text) => (
-                <span
-                  key={text}
-                  aria-hidden="true"
-                  data-room-for={text}
-                  className={cn(
-                    "invisible min-w-0 before:content-[attr(data-room-for)]",
-                    text === counts ? "font-normal" : "font-medium",
-                  )}
-                />
-              ))}
+          {/* Keep the header height fixed while the user drags a slider. */}
+          <span className="flex w-full min-w-0 items-center gap-2">
+            <span className={cn("truncate", active && "@max-[12rem]/controls:hidden")}>
+              {gt`Controls`}
             </span>
+            {active && (
+              <span
+                data-ink-motion-preview=""
+                className="ms-auto truncate text-xs text-muted-foreground"
+              >
+                {gt`Preview`}
+              </span>
+            )}
             <ChevronDownIcon
-              className={cn("size-3.5 text-muted-foreground", !open && "-rotate-90")}
+              className={cn(
+                "size-3.5 text-muted-foreground",
+                !active && "ms-auto",
+                !open && "-rotate-90",
+              )}
             />
           </span>
         </SharedTooltipTrigger>
@@ -147,16 +121,6 @@ function ControlsDrawer({ id }: { readonly id: string }) {
   const params = useInkViewerStore((state) => state.params);
   // A previewed or held dimension sets these joints' pose in the engine's picture itself.
   const posedKey = useInkViewerStore((state) => [...selectParamPosedJoints(state)].join("\0"));
-  /** The other previewed values while one is dragged, else null. */
-  const others = useInkViewerStore(({ paramDrag, paramValues }) =>
-    paramDrag ? Object.keys(paramValues).filter((name) => name !== paramDrag.name).length : null,
-  );
-  const changed = useInkViewerStore((state) => Object.keys(state.paramValues).length);
-  const noteFor = (count: number) =>
-    gt`${plural({ count }, { one: gtPart`Previewing ${{ count }} changed value, not yet checked`, other: gtPart`Previewing ${{ count }} changed values, not yet checked` })}`;
-  // The dragged value counts or not as it leaves home and returns. The note keeps room for both, so
-  // the card around the drawer never shrinks under the slider.
-  const noteRoom = others === null ? [] : others === 0 ? [1] : [others, others + 1];
   const writeFailed = useInkViewerStore((state) => state.paramsWriteFailed);
   const rotationLive = useInkViewerStore((state) => state.jointRotationLive);
   const posed = new Set(posedKey ? posedKey.split("\0") : []);
@@ -210,16 +174,16 @@ function ControlsDrawer({ id }: { readonly id: string }) {
                 role="group"
                 aria-label={title}
                 inert={members.every((joint) => posed.has(joint.id))}
-                className="flex min-w-0 flex-col gap-2 inert:invisible"
+                className="flex min-w-0 flex-col gap-2"
               >
                 {showGroups ? (
                   <h3 className="flex items-center gap-2 text-xs font-semibold wrap-anywhere after:h-px after:flex-1 after:bg-border">
                     {title}
                   </h3>
                 ) : null}
-                {/* A joint a dimension poses is hidden in place: the list never shrinks under a drag. */}
+                {/* A dimension can take over a joint. Keep its place while the slider moves. */}
                 {members.map((joint) => (
-                  <div key={joint.id} inert={posed.has(joint.id)} className="inert:invisible">
+                  <div key={joint.id} inert={posed.has(joint.id)} className="inert:opacity-45">
                     {joint.controlKind === "bounded" ? (
                       <BoundedJointRow joint={joint} />
                     ) : (
@@ -232,27 +196,6 @@ function ControlsDrawer({ id }: { readonly id: string }) {
           })}
         </div>
       </ScrollArea>
-      {/* Outside the rows' scroll, so a note coming or going never moves the slider in hand. */}
-      {changed > 0 || others !== null ? (
-        <p
-          data-ink-params-preview={changed > 0 ? "" : undefined}
-          aria-hidden={changed === 0}
-          className={cn(
-            "mx-2.5 mb-2 grid grid-cols-1 rounded-md bg-foreground/5 px-2 py-1.5 text-xs text-foreground/80 *:[grid-area:1/1]",
-            changed === 0 && "invisible",
-          )}
-        >
-          <span>{noteFor(Math.max(1, changed))}</span>
-          {noteRoom.map((count) => (
-            <span
-              key={count}
-              aria-hidden="true"
-              data-room-for={noteFor(count)}
-              className="invisible before:content-[attr(data-room-for)]"
-            />
-          ))}
-        </p>
-      ) : null}
       {writeFailed ? (
         <p
           role="status"

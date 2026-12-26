@@ -31,6 +31,7 @@ export function resolveThreadDetailsCardLayout({
   overlapsDetailsCard?: boolean;
   topInset?: number;
 }) {
+  if (width === 0) return null;
   const gap = THREAD_DETAILS_CARD_GAP;
   const x = container.width - width - gap;
   // The transition ends are sampled once, so a resize mid-animation can leave them

@@ -66,6 +66,10 @@ export interface InkExportRunResponse {
   readonly kind: ExportKind;
   readonly warnings?: readonly string[];
   readonly missingParts?: readonly string[];
+  /** Parts whose mesh drops thin material or closes a thin gap, measured rather than suspected. */
+  readonly coarseParts?: readonly string[];
+  /** The mesher's own account of what its resolution did, part by part. */
+  readonly meshNotes?: readonly string[];
   readonly drawing?: {
     readonly sheet: string | null;
     readonly scale: string | null;
@@ -80,14 +84,26 @@ export interface InkExportRunResponse {
   readonly primaryDownloadUrl: string | null;
 }
 
+/** Cells found to hold material or a gap the mesh leaves out, beyond those it could not settle. */
+function losesDetail(unresolved: unknown): boolean {
+  if (!isRecord(unresolved)) return false;
+  const count = (value: unknown) => (typeof value === "number" ? value : 0);
+  const { cells, undecided_at_least: undecided, untried } = unresolved;
+  return count(cells) - count(undecided) - count(untried) > 0;
+}
+
 const EXPORT_TIMEOUTS_MS: Record<ExportKind | "probe", number> = {
   probe: 8_000,
-  step: 120_000,
+  // Whole designs of 32 and 61 parts took 2.5 and 4.5 minutes on 16 cores.
+  step: 600_000,
   drawing: 120_000,
   "gcode-3mf": 180_000,
   "3mf": 120_000,
   stl: 120_000,
 };
+
+/** The try after a refusal. Shorter: where it fails too, the wait has only put off the same no. */
+const FITTED_STEP_TIMEOUT_MS = 300_000;
 
 const PROBE_RETRY_MS = 30_000;
 
@@ -103,24 +119,39 @@ const PRINTER_MODEL =
   /\b(X2D|H3C|H2D|H2C|H2S|X1C|X1E|X1|P2S|P1S|P1P|A1\s*Mini|A1|Prusa\s+MINI|MK4S|MK4|XL|Core\s*One)\b/i;
 const PRINTER_LINE = new RegExp(`\\b(printer|bambu|prusa)\\b|${PRINTER_MODEL.source}`, "i");
 
-const isPrusaMachine = (machine: string) => ["prusa", "mini", "mk4s", "coreone"].includes(machine);
+/** Ink Slicer packages `.gcode.3mf` for the X2D only. Every other printer it knows gets plain G-code. */
+const PACKAGED_MACHINE = "x2d";
+/** Ink Slicer's own machine for each Bambu model. G-code for a near relative can miss its bed. */
+const BAMBU_MACHINES: Readonly<Record<string, string>> = {
+  x1: "bambu",
+  x1c: "x1c",
+  p1s: "p1s",
+  x2d: PACKAGED_MACHINE,
+  a1: "a1",
+  a1mini: "a1mini",
+};
+const slicesFor = (printer: InkExportPrinter | null) =>
+  printer !== null && printer.machine !== "generic";
 
 /** The Shop Profile's 3D printer, read from its Markdown bullets when it lists one. */
 export function detectBenchPrinter(benchPath: string): InkExportPrinter | null {
   try {
     const profile = readShopProfileAtPath(benchPath, "default");
-    const line = profile?.body
+    const lines = (profile?.body ?? "")
       .split("\n")
       .map((entry) => /^\s*[-*]\s+(.+)$/.exec(entry)?.[1]?.trim() ?? "")
-      .find((entry) => PRINTER_LINE.test(entry));
+      .filter((entry) => PRINTER_LINE.test(entry));
+    // A preset starts with a generic printer. One that names its model says more.
+    const line = lines.find((entry) => PRINTER_MODEL.test(entry)) ?? lines[0];
     if (!profile || (!profile.capabilities.includes("3d-printer") && !line)) return null;
     const text = line ?? "";
     const [head = "", ...rest] = text.split(": ");
     const name = head.replace(/\s+\(.*$/, "").trim() || "3D printer";
     const lower = text.toLowerCase();
     const model = PRINTER_MODEL.exec(name)?.[1] ?? PRINTER_MODEL.exec(text)?.[1] ?? null;
-    const machine = /bambu|x2d|h[23][cds]\b|\bx1[ce]?\b|p[12][sp]\b|\ba1\b/.test(lower)
-      ? "bambu"
+    const bambu = BAMBU_MACHINES[(model ?? "").toLowerCase().replace(/\s+/g, "")];
+    const machine = bambu
+      ? bambu
       : /prusa\s+mini\b/.test(lower)
         ? "mini"
         : /mk4/.test(lower)
@@ -179,6 +210,13 @@ function isRefusalEnvelope(envelope: Record<string, unknown>): boolean {
   );
 }
 
+/** STEP turned a surface down for its shape, not for a fault in the model or a failed check. */
+function hasNoExactForm(run: CliRun): boolean {
+  return [run.stdout, run.stderr].some(
+    (stream) => parseTrailingJsonEnvelope(stream)?.status === "refused_unsupported_geometry",
+  );
+}
+
 interface CliFailure {
   readonly error: string;
   readonly refused: boolean;
@@ -221,6 +259,9 @@ function stepVerificationFailure(report: Record<string, unknown>): string {
   }
   return prefix + reason;
 }
+
+/** STEP has no exact helix, so a tapped hole is written as the hole the shop drills for it. */
+const STEP_THREADS = ["--threads", "tap-drill"] as const;
 
 function drawingDetails(stdout: string): InkExportRunResponse["drawing"] {
   const report = parseTrailingJsonEnvelope(stdout);
@@ -416,12 +457,19 @@ export function makeExportBridge(
       list.push({
         id: "gcode-3mf",
         label: printLabel,
-        format: printer && isPrusaMachine(printer.machine) ? ".gcode" : ".gcode.3mf",
-        detail: printer ? printer.name : "Verified print package",
-        available: hasModel,
-        recommended: Boolean(printer),
+        format: printer?.machine === PACKAGED_MACHINE ? ".gcode.3mf" : ".gcode",
+        detail: printer ? printer.name : "Sliced for your printer",
+        available: hasModel && slicesFor(printer),
+        recommended: slicesFor(printer),
         printerName: printer?.name ?? null,
-        unavailableHint: noModel,
+        // G-code is for one machine, so there is none to write until Ink knows which.
+        unavailableHint:
+          noModel ??
+          (slicesFor(printer)
+            ? null
+            : printer
+              ? `Ink can't slice for ${printer.name} yet. Export .3mf for its own slicer`
+              : "Add your printer in Settings, Shop"),
       });
     }
 
@@ -461,7 +509,7 @@ export function makeExportBridge(
     list.push({
       id: "drawing",
       label: "Annotated drawing",
-      format: ".svg / .dxf",
+      format: ".pdf / .svg / .dxf",
       detail: "DXF for reference only",
       available: hasModel && hasDrawing,
       recommended: false,
@@ -475,7 +523,7 @@ export function makeExportBridge(
   const planExport = (
     ctx: ProcurementContext & { readonly inkCli: string; readonly fileAbs: string },
     kind: ExportKind,
-  ): ExportPlan => {
+  ): ExportPlan | null => {
     const { inkCli, fileAbs } = ctx;
     const target = ctx.target ? ["--target", ctx.target] : [];
     const suffix = targetSuffix(fileAbs, ctx.target);
@@ -492,16 +540,15 @@ export function makeExportBridge(
             fileAbs,
             NodePath.join(dir, `${slug}.step`),
             ...target,
+            ...STEP_THREADS,
             "--json",
           ],
         };
       case "drawing": {
         const stem = NodePath.basename(fileAbs, NodePath.extname(fileAbs)) + suffix;
-        const svg = `${stem}.svg`;
-        const dxf = `${stem}.dxf`;
         return {
           label: "Annotated drawing",
-          outputs: [svg, dxf],
+          outputs: [`${stem}.pdf`, `${stem}.svg`, `${stem}.dxf`],
           machine: null,
           args: async (dir) => [
             (await resolveDrawingCommand(inkCli, NodePath.dirname(fileAbs))) === "draw"
@@ -509,19 +556,18 @@ export function makeExportBridge(
               : "drawing",
             fileAbs,
             ...target,
-            ...(ctx.target
-              ? ["--svg", NodePath.join(dir, svg), "--dxf", NodePath.join(dir, dxf)]
-              : ["--out", dir]),
+            // Names all three.
+            "--out",
+            NodePath.join(dir, `${stem}.pdf`),
             "--json",
           ],
         };
       }
       case "gcode-3mf": {
         const printer = detectBenchPrinter(ctx.benchPath);
-        const machine =
-          printer?.machine && printer.machine !== "generic" ? printer.machine : "bambu";
-        // Only Bambu printers take the package; a Prusa reads plain G-code.
-        const plain = isPrusaMachine(machine);
+        if (!printer || !slicesFor(printer)) return null;
+        const machine = printer.machine;
+        const plain = machine !== PACKAGED_MACHINE;
         const name = slug + (plain ? ".gcode" : ".gcode.3mf");
         return {
           label: printer?.model ? `${printer.model} print file` : "3D print file",
@@ -579,6 +625,7 @@ export function makeExportBridge(
     const source = inkSourceIdentity(fileAbs, sourceOptions);
     const model = { ...ctx, inkCli, fileAbs };
     const plan = planExport(model, kind);
+    if (!plan) return Promise.resolve(bridgeFailure(422, "Add your printer in Settings, Shop"));
     const outDir = NodePath.join(NodePath.dirname(fileAbs), "exports");
     const destination = plan.outputs.map((name) => destinationKey(outDir, name)).join("\0");
     // An engine that hashes its sources can show the same ones again under a new revision:
@@ -673,12 +720,19 @@ export function makeExportBridge(
     return runs.withRunDir(outDir, async (runDir, keep) => {
       const args = await plan.args(runDir);
       if (signal.aborted) return bridgeFailure(499, "Export canceled");
-      const res = await runCli(ctx.inkCli, args, {
-        cwd: modelDir,
-        env,
-        timeoutMs: EXPORT_TIMEOUTS_MS[kind],
-        signal,
-      });
+      const runPlan = (timeoutMs: number, extra: readonly string[] = []) =>
+        runCli(ctx.inkCli, [...args, ...extra], {
+          cwd: modelDir,
+          env,
+          timeoutMs,
+          signal,
+        });
+      let res = await runPlan(EXPORT_TIMEOUTS_MS[kind]);
+      // Exact surfaces first. A gear's teeth or an insert's knurl have none, so those are fitted.
+      if (kind === "step" && !signal.aborted && res.code !== 0 && hasNoExactForm(res)) {
+        const fitted = await runPlan(FITTED_STEP_TIMEOUT_MS, ["--freeform"]);
+        if (fitted.code === 0) res = fitted;
+      }
       if (signal.aborted) return bridgeFailure(499, "Export canceled");
       if (res.code !== 0) {
         return exportFailure(cleanCliFailure(res, kind, `Couldn't export ${plan.label}`));
@@ -689,7 +743,7 @@ export function makeExportBridge(
         if (!stat?.isFile() || stat.size === 0) {
           const reason =
             kind === "drawing"
-              ? "Drawing incomplete. Expected both SVG and DXF files."
+              ? "Drawing incomplete. Expected PDF, SVG and DXF files. An older Drawings plugin writes no PDF: update it."
               : "Export finished without writing a file";
           return exportFailure(cleanCliFailure(res, kind, reason));
         }
@@ -719,17 +773,37 @@ export function makeExportBridge(
       const totalSize = files.reduce((sum, f) => sum + f.sizeBytes, 0);
       // A successful mesh export can still leave out a thin part.
       const mesh = kind === "stl" || kind === "3mf" ? parseTrailingJsonEnvelope(res.stdout) : null;
-      const warnings = Array.isArray(mesh?.warnings)
+      const said = Array.isArray(mesh?.warnings)
         ? mesh.warnings.filter(
             (note): note is string => typeof note === "string" && note.trim() !== "",
           )
         : [];
       const missingParts = new Set<string>();
+      const coarseParts = new Set<string>();
       if (Array.isArray(mesh?.objects)) {
         for (const part of mesh.objects) {
-          if (isRecord(part) && part.triangles === 0 && typeof part.target === "string") {
-            missingParts.add(part.target);
-          }
+          if (!isRecord(part) || typeof part.target !== "string") continue;
+          if (part.triangles === 0) missingParts.add(part.target);
+          else if (losesDetail(part.unresolved)) coarseParts.add(part.target);
+        }
+      }
+      // Nearly every curved part has cells its bounds cannot settle. Those notes are for whoever
+      // tunes the mesh, not a warning on the saved file.
+      const isMeshNote = (note: string) => /: its mesh at res [\d.]+: /.test(note);
+      const meshNotes = said.filter(isMeshNote);
+      const warnings = said.filter((note) => !isMeshNote(note));
+      if (kind === "step") {
+        const receipt = parseTrailingJsonEnvelope(res.stdout);
+        const threads = receipt?.threads;
+        if (Array.isArray(threads) && threads.length) {
+          warnings.push(
+            "Threads are smooth in this file, at tap-drill size. Tell the shop which holes to tap.",
+          );
+        }
+        if (receipt?.fitted) {
+          warnings.push(
+            "Some surfaces are fitted curves, checked to 0.01 mm of the design: STEP has no exact shape for gear teeth or a knurl.",
+          );
         }
       }
       // The CLI omits targets with empty bounds from objects altogether.
@@ -743,6 +817,8 @@ export function makeExportBridge(
         ...(drawing ? { drawing } : {}),
         ...(warnings.length ? { warnings } : {}),
         ...(missingParts.size ? { missingParts: [...missingParts] } : {}),
+        ...(coarseParts.size ? { coarseParts: [...coarseParts] } : {}),
+        ...(meshNotes.length ? { meshNotes } : {}),
         ok: true,
         kind,
         relativeDir: NodePath.relative(ctx.project ?? modelDir, outDir) || "exports",

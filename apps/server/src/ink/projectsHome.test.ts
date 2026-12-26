@@ -25,6 +25,7 @@ import {
   projectGitSettled,
 } from "./projectsHomeCreate.ts";
 import oshcutStarters from "./oshcutStarters.json" with { type: "json" };
+import { importStepFile } from "./stepImport.ts";
 import {
   createTempDirTracker,
   gitOutput,
@@ -117,6 +118,10 @@ describe("listProjectModels", () => {
     expect(listed()).toEqual(["gantry.ink", "access.ink"]);
     write(proj, "demo.ink", '(import "gantry.ink" as g)\n(assembly demo)');
     expect(listed()).toEqual(["demo.ink", "access.ink"]);
+    // One that draws the gantry itself comes first too: a copied example opens on it.
+    write(proj, "access.ink", "(assembly access)");
+    write(proj, "demo.ink", "(assembly demo)");
+    expect(listed()).toEqual(["demo.ink", "gantry.ink", "access.ink"]);
   });
 
   it("ignores reference/ and tdp/ folders so blueprint-scan assemblies don't leak into the model picker", () => {
@@ -210,6 +215,48 @@ describe("summarizeProject", () => {
   });
 });
 
+describe("STEP files", () => {
+  it("counts them for a project with no model, and opens one as a model beside it", async () => {
+    const proj = makeTempDir();
+    write(proj, "box.step");
+    write(proj, "notes.txt");
+    expect(summarizeProject(proj)).toMatchObject({ modelCount: 0, stepCount: 1 });
+    const calls: string[][] = [];
+    const run = (body: unknown, code: number) =>
+      importStepFile(
+        { inkCli: "ink", project: proj },
+        body,
+        new AbortController().signal,
+        async (_cli, args) => {
+          calls.push([...args]);
+          if (code === 0) write(proj, "box.ink");
+          return { code, stdout: '{\n  "reason": "no match"\n}', stderr: "", timedOut: false };
+        },
+      );
+
+    expect(await run({ name: "../box.step" }, 0)).toMatchObject({ status: 404 });
+    expect(await run({ name: "notes.txt" }, 0)).toMatchObject({ status: 404 });
+    expect(calls).toEqual([]);
+    expect(await run({ name: "box.step" }, 1)).toEqual({
+      status: 422,
+      body: { error: "no match" },
+    });
+    const file = NodePath.join(proj, "box.ink");
+    expect(await run({ name: "box.step" }, 0)).toEqual({ status: 200, body: { file } });
+    expect(calls.at(-1)?.slice(0, 5)).toEqual([
+      "step",
+      "import",
+      NodePath.join(proj, "box.step"),
+      file,
+      "--assembly",
+    ]);
+    // Once it is a model, the project counts it and a second open runs nothing.
+    expect(summarizeProject(proj).stepCount).toBeUndefined();
+    expect(await run({ name: "box.step" }, 0)).toMatchObject({ status: 200 });
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("parseProjectRoots", () => {
   it("keeps unique absolute paths and rejects other bodies", () => {
     expect(parseProjectRoots({ roots: ["/a", "/a", "relative", 3, "/b\0x", " /c "] })).toEqual([
@@ -275,7 +322,9 @@ describe("starter examples", () => {
       write(source, `assemblies/${id}/${id}.ink`);
       write(source, `assemblies/${id}/README.md`, `# ${id}\n\nFolded aluminum.\n`);
       write(source, `assemblies/${id}/order-packet.json`, "{}");
+      write(source, `assemblies/${id}/repros/quote.json`, "{}");
     }
+    write(source, `assemblies/${ids[0]}/renders/hero-iso.png`, "PNG");
     write(source, "assemblies/pan-tilt-gimbal/pan-tilt-gimbal.ink");
     write(
       source,
@@ -297,11 +346,13 @@ describe("starter examples", () => {
     expect(
       NodeFS.readdirSync(NodePath.join(catalog, "assemblies", "pan-tilt-gimbal")).toSorted(),
     ).toEqual(["README.md", "pan-tilt-gimbal.ink"]);
-    for (const example of examples.slice(0, ids.length)) {
+    // A guide keeps the picture it shows; a folder with nothing to ship is left out.
+    for (const [index, example] of examples.slice(0, ids.length).entries()) {
       expect(example.description).toBe("Folded aluminum.");
       expect(NodeFS.readdirSync(example.dirPath).toSorted()).toEqual([
         "README.md",
         `${example.id}.ink`,
+        ...(index === 0 ? ["renders"] : []),
       ]);
     }
   });
@@ -630,6 +681,35 @@ describe("starter examples", () => {
       expect((second.body as { path: string }).path).toBe(NodePath.join(parent, "corexy-gantry-2"));
       yield* projectGitSettled();
     }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
+  );
+
+  it.live(
+    "opens every shipped example's copy on the model its card names, whatever it is called",
+    () =>
+      Effect.gen(function* () {
+        const near = NodePath.resolve(import.meta.dirname, "../../../../..");
+        const exampleDirs = ["catalog/assemblies", "electronics/examples"].map((dir) =>
+          NodePath.join(near, dir),
+        );
+        const shipped = listStarterExamples({ engineExamples: [], exampleDirs });
+        expect(shipped.length).toBeGreaterThan(20);
+        const parentDir = makeTempDir();
+        for (const { id } of shipped) {
+          for (const name of [undefined, "Another name"]) {
+            const { body } = yield* copyExampleToProject(
+              { exampleId: id, name, parentDir },
+              shipped,
+              "/home",
+              {
+                gitBin: "false",
+              },
+            );
+            const { path, primaryModelPath } = body as { path: string; primaryModelPath: string };
+            expect(summarizeProject(path).primaryModelPath).toBe(primaryModelPath);
+          }
+        }
+        yield* projectGitSettled();
+      }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
   );
 
   it.live("never copies anything but a listed example", () =>

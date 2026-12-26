@@ -46,6 +46,7 @@ import {
   type InkStarterExample,
 } from "./inkProjectsHome.logic";
 import { projectKeyOf } from "./useActiveInkProject";
+import { startsWithDock } from "./workspaceDock";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
 interface InkHomeDefaults {
@@ -161,6 +162,10 @@ useInkHomeStore.subscribe((store) => {
   }
 });
 
+/** What the server answered, of an error `requestJson` threw for it. */
+const errorAnswer = (error: unknown) =>
+  error instanceof Error && "answer" in error && isRecord(error.answer) ? error.answer : null;
+
 /**
  * The folder a New project request collided with, when the server says a project folder (not a
  * file) already holds that name. Its exact path, so Home never has to guess where it is.
@@ -168,8 +173,7 @@ useInkHomeStore.subscribe((store) => {
 export function inkHomeFolderConflict(
   error: unknown,
 ): { readonly path: string; readonly name: string } | null {
-  if (!(error instanceof Error) || !("answer" in error) || !isRecord(error.answer)) return null;
-  const { status, body } = error.answer;
+  const { status, body } = errorAnswer(error) ?? {};
   if (status !== 409 || !isRecord(body)) return null;
   const { existingPath, existingName } = body;
   return typeof existingPath === "string" && typeof existingName === "string"
@@ -392,22 +396,23 @@ function switchEngineProject(
   const startOpenTicket = useInkViewerStore.getState().openingModelTicket;
   return enqueueInkHomeSwitch(target, async () => {
     if (generation !== latestEngineSwitch) return;
-    const state = await requestJson(
-      "/api/ink/project",
-      { project: root, ...(model ? { model } : {}) },
-      target,
-    ).catch(() => null);
+    const open = (named: { readonly model?: string }) =>
+      requestJson("/api/ink/project", { project: root, ...named }, target);
+    const state = await open(model ? { model } : {}).catch((error: unknown) =>
+      // A card can name a model that has gone since: the project then opens on its own first one.
+      model && errorAnswer(error)?.status === 403 ? open({}).catch(() => null) : null,
+    );
     if (
       !state ||
       generation !== latestEngineSwitch ||
-      useInkViewerStore.getState().openingModelTicket !== startOpenTicket
+      useInkViewerStore.getState().openingModelTicket !== startOpenTicket ||
+      !model ||
+      isSamePath(typeof state.fileAbs === "string" ? state.fileAbs : null, model)
     ) {
-      return;
+      return state;
     }
     // Engines that predate `model` on `/project` open it here instead.
-    if (model && !isSamePath(typeof state.fileAbs === "string" ? state.fileAbs : null, model)) {
-      await requestJson("/api/ink/open", { file: model }, target).catch(() => undefined);
-    }
+    return requestJson("/api/ink/open", { file: model }, target).catch(() => state);
   });
 }
 
@@ -437,12 +442,13 @@ export function useInkProjectOpener() {
   });
 
   // Home has no live stage (it unloads the last project's), so nothing stale can flash here. The
-  // engine switch runs alongside navigation once we know the destination thread exists: the stage
-  // boots WebGPU and its event stream while the engine moves, without risking an orphan switch if
-  // starting a new bot fails.
+  // project's own engine is told of the model before anything is drawn: drawing the project's page
+  // takes a fifth of a second, and the model waits on the engine. Where no bot can be started after
+  // all, that engine is left idle, and is stopped as any other.
   const openProject = async (project: EnvironmentProject, model?: string | null) => {
-    setActiveProject(projectKeyOf(project));
     const target = { environmentId: project.environmentId, projectId: project.id };
+    void switchEngineProject(project.workspaceRoot, model ?? null, target);
+    setActiveProject(projectKeyOf(project));
     const primary = resolveBotRoster({
       threads,
       environmentId: project.environmentId,
@@ -450,11 +456,14 @@ export function useInkProjectOpener() {
       roster: rosters[projectKeyOf(project)] ?? EMPTY_PROJECT_BOT_ROSTER,
       delegatedUnderParent,
     }).primary;
-    // Choose once on Home, before the model summary is ready. A later build
-    // must never interrupt chat, and outstanding requests need an answer first.
-    useInkViewerStore.getState().setOpen(!primary || resolveBotActivity(primary) !== "waiting");
+    // The desktop dock reveals questions and approvals beside the model.
+    // Keep chat in front when a request has no dock to appear in.
+    const inDock =
+      startsWithDock() && (primary?.hasPendingUserInput || primary?.hasPendingApprovals);
+    useInkViewerStore
+      .getState()
+      .setOpen(!primary || inDock || resolveBotActivity(primary) !== "waiting");
     if (primary) {
-      void switchEngineProject(project.workspaceRoot, model ?? null, target);
       await router.navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(primary.environmentId, primary.id)),
@@ -463,7 +472,6 @@ export function useInkProjectOpener() {
     }
     const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
     if (opened === null) throw new Error(m(msg("Couldn’t start a bot in that project.")));
-    void switchEngineProject(project.workspaceRoot, model ?? null, target);
   };
 
   const canOpenFolder = localEnvironment?.connection.phase === "connected";

@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
 """Remove parts whose sources forbid commercial use from a staged catalog, in place.
 
-Both packagers run this on the copy they ship: copyCatalogLightweight in ink-binaries.mjs and
-tools/release/package-private-binaries.py. parts/held.json lists the terms. A part is held by the
+Ink Build, private binaries and hosted Ink run this on the copy they ship. parts/held.json lists the terms. A part is held by the
 rule `ink parts` uses to hide it (ink/catalog/ink-parts/src/search/scan.rs): its record, with
 families.json defaults merged in and source ids resolved through the sources.json beside it, has
 a held terms URL as a string.
 
 Removed with the held parts: any model that imports one or reads its record, and the record-less
-.ink files that only removed models use, since those hold the held geometry. Every staged assembly
-keeps the files it loads, held or not.
+.ink files that only removed models use, since those hold the held geometry. A starter depending on anything held
+is a packaging error. With --on-demand only the assemblies and notice stay.
 
-With --on-demand, for an installer whose Ink asks https://ink.parts for parts, no parts/ is left at
-all. ink.parts sends no held part, nor what loads one (ink/platform/app/src/bundles.ts), so those an
-assembly needs are put in a parts/ of its own, laid out as the catalog's, with what else it uses of
-the same folders: `ink bom` looks for a folder's records in the first parts/ that has the folder.
-What they load from other folders is named as the catalog's, and fetched.
-
-Usage: held_parts.py [--on-demand] CATALOG   (prints a JSON summary)
+Usage: held_parts.py [--on-demand | --hosted] CATALOG   (prints a JSON summary)
 """
 
 import json
@@ -29,7 +22,6 @@ from collections import defaultdict
 from pathlib import Path
 
 # Comments and strings are matched first so a form inside one is not read as a form.
-MEMBERS = re.compile(r"^\(members ([^\s()]+)(?: ([^\s()]+))?\)[ \t]*$", re.MULTILINE)
 LOADS = re.compile(r';[^\n]*|\(\s*(?:import|read-json)\s+"([^"\n]+)"|"(?:\\.|[^"\\])*"')
 
 
@@ -93,11 +85,50 @@ def reach(start, edges):
     return seen
 
 
-def prune(catalog, on_demand=False):
+def strings(value):
+    """Names in records include source ids, family notes and geometry table references."""
+    if isinstance(value, dict):
+        for x in value.values():
+            yield from strings(x)
+    elif isinstance(value, list):
+        for x in value:
+            yield from strings(x)
+    elif isinstance(value, str):
+        yield value
+
+
+def without_rows(value, keys):
+    if isinstance(value, list):
+        return [without_rows(x, keys) for x in value
+                if not (isinstance(x, dict) and isinstance(x.get("row"), str)
+                        and x["row"] in keys and x.get("name") == x["row"])]
+    if isinstance(value, dict):
+        return {k: without_rows(x, keys) for k, x in value.items() if k not in keys}
+    return value
+
+
+def reducer_interfaces(table, inputs):
+    """Only the IEC dimensions the surviving reducers and geared motors use.
+    No standalone motor, mount pattern, performance ratings or unused frame."""
+    for row in table["gearmotors"].values():
+        inputs[row["geometry"]["motor-frame"]].update((
+            "body-radius", "body-length", "terminal-width", "terminal-length", "terminal-height", "terminal-z",
+        ))
+    return {size: {"geometry": {key: table["motors"][size]["geometry"][key] for key in sorted(keys)}}
+            for size, keys in inputs.items()}
+
+
+def prune(catalog, on_demand=False, hosted=False):
     catalog = Path(catalog)
-    urls = {h["terms"] for h in read_json(catalog / "parts/held.json").get("held", []) if "terms" in h}
-    if not urls and not on_demand:
-        return {"held": 0, "dependents": 0, "helpers": 0, "files_removed": 0, "kept_for_assemblies": []}
+    # The private runtime stages every assembly. Team 1678 shared the CAD for viewing,
+    # without a verified grant to redistribute the converted parts or the release data.
+    robot = catalog / "assemblies/frc-limestone"
+    if robot.is_dir():
+        shutil.rmtree(robot)
+    rules = read_json(catalog / "parts/held.json").get("held")
+    if not isinstance(rules, list) or not rules or any(not h.get("terms") for h in rules):
+        raise SystemExit("Missing or invalid parts/held.json")
+    urls = {h["terms"] for h in rules}
 
     # What each file loads, by catalog path. A family member has no file: its record is in
     # families.json and the family's .ink draws it, so MEMBER.ink stands for it and loads that.
@@ -118,6 +149,8 @@ def prune(catalog, on_demand=False):
         elif name.endswith("/sources.json"):
             sources[folder] = read_json(paths[name])
     virtual = records.keys() - files
+    for name in virtual:
+        loads[name].add(name[:-4] + ".json")
 
     def find(name, path):
         for base in (os.path.dirname(name), ""):
@@ -125,11 +158,17 @@ def prune(catalog, on_demand=False):
             if at in paths or at in virtual:
                 return at
             if at.endswith(".json") and at[:-5] + ".ink" in virtual:
-                return at[:-5] + ".ink"
+                return at
         return None
 
+    # A .json beside a helper can be its shared table (coax, vesa-mounts), not a
+    # part record. Like ink parts, only a body or assembly makes a standalone part.
+    standalone = set()
     for name in files:
-        for match in LOADS.finditer(paths[name].read_text(encoding="utf-8")):
+        text = paths[name].read_text(encoding="utf-8")
+        if re.search(r"\(\s*(?:body|assembly)\s", text):
+            standalone.add(name)
+        for match in LOADS.finditer(text):
             if match[1] and (at := find(name, match[1])):
                 loads[name].add(at)
     users = defaultdict(set)
@@ -138,130 +177,144 @@ def prune(catalog, on_demand=False):
             users[x].add(name)
 
     def with_records(models):
-        return models | {m[:-4] + ".json" for m in models} & paths.keys()
+        return models | {m[:-4] + ".json" for m in models if m in virtual or m[:-4] + ".json" in paths}
 
     held = {n for n, r in records.items() if cites(resolve(r, sources.get(os.path.dirname(n), {})), urls)}
 
-    def withheld(kept):
-        gone = set()
-        more = with_records(held) - kept
-        while more:
-            gone = reach(gone | more, users)
-            more = with_records({n for n in gone if n.endswith(".ink")}) - kept - gone
-        helpers = set()
-        while found := {n for n in files - gone - kept - records.keys() if users[n] and users[n] <= gone}:
-            gone |= found
-            helpers |= found
-        return gone, helpers
+    # Work out what ink.parts withholds without letting a starter keep a private helper alive.
+    assemblies = {n for n in files if n.startswith("assemblies/")}
+    for readers in users.values():
+        readers -= assemblies
+    gone = set()
+    more = with_records(held)
+    while more:
+        gone = reach(gone | more, users)
+        more = with_records({n for n in gone if n.endswith(".ink")}) - gone
+    helpers = set()
+    while found := {n for n in files - gone - (records.keys() & standalone) if users[n] and users[n] <= gone}:
+        gone |= found
+        helpers |= found
+
+    for name in sorted(assemblies):
+        for target in loads[name]:
+            users[target].add(name)
+        if blocked := loads[name] & gone:
+            raise SystemExit(f"{name} loads withheld catalog files: {', '.join(sorted(blocked))}")
 
     if on_demand:
-        # As ink.parts sees it, which has no assemblies.
-        for of in users.values():
-            of -= {n for n in of if n.startswith("assemblies/")}
-        return keep_starters(catalog, find, withheld(set())[0], loads, records, virtual)
-    kept = reach({n for n in files if n.startswith("assemblies/")}, loads)
-    gone, helpers = withheld(kept)
-    dependents = {n for n in gone if n.endswith(".ink")} - held - helpers
+        # After the starter is copied elsewhere, ../../parts paths no longer reach the catalog.
+        for name in assemblies:
+            def named(match):
+                target = match[1] and find(name, match[1])
+                if target and target.startswith("parts/"):
+                    return match[0].replace(f'"{match[1]}"', f'"{target}"')
+                return match[0]
 
+            text = paths[name].read_text(encoding="utf-8")
+            new = LOADS.sub(named, text)
+            if new != text:
+                paths[name].write_text(new, encoding="utf-8", newline="\n")
+        if (catalog / "parts").is_dir():
+            shutil.rmtree(catalog / "parts")
+        return {"on_demand": True, "held": len(held)}
+
+    # Ship only records, runtime tables and explicit reads. Generator inputs such as
+    # frc-motor/standalone.json can contain another copy of an entire withheld model.
     remove = gone & paths.keys()
-    for folder in {os.path.dirname(n) for n in gone}:
-        if not any(os.path.dirname(n) == folder for n in (files | virtual) - gone):
-            # No part is left here for the folder's shared tables to describe.
-            remove |= {n for n in paths if os.path.dirname(n) == folder and n.endswith(".json") and n not in kept and users[n] <= gone}
-        elif folder in tables:
-            names = {Path(n).stem for n in gone & virtual if os.path.dirname(n) == folder}
-            table = {stem: without(t, names) for stem, t in tables[folder].items()}
-            text = json.dumps({k: v for k, v in table.items() if v}, ensure_ascii=False, indent=1)
-            paths[f"{folder}/families.json"].write_text(text + "\n", encoding="utf-8", newline="\n")
+    # A refused assembly can still share usable dimensions with another part (SDS plates).
+    # Remove only geometry from held sources, not rows for models which merely import one.
+    names, rows, sections, references = (defaultdict(set) for _ in range(4))
+    inputs = defaultdict(set)
+    profiles = defaultdict(set)
+    for name in gone & records.keys():
+        folder = os.path.dirname(name)
+        names[folder].add(Path(name).stem)
+        if name in held:
+            rows[folder].add(Path(name).stem)
+            record = records[name]
+            if not isinstance(record, dict):
+                continue
+            geometry = record.get("geometry", {})
+            if isinstance(geometry, dict):
+                for key in ("profile", "profiles", "hub-profiles", "through-sections"):
+                    profiles[folder].update(strings(geometry.get(key)))
+            if table := record.get("geometry-table"):
+                file, _, section = table.partition("#")
+                if section and "/" not in section:
+                    sections[f"{folder}/{file}"].add(section)
+    for name, record in records.items():
+        folder = os.path.dirname(name)
+        if name not in gone and folder in names and (name in virtual or name in standalone):
+            references[folder].update(strings(record))
+            references[folder].add(Path(name).stem)
+            if folder == "parts/industrial" and record.get("family") == "reducers":
+                geometry = record["geometry"]
+                if "input-mount" in geometry:
+                    inputs[geometry["frame"]].update(("D", "E", "F", geometry["input-mount"]))
+    # ink bom reads these by name for stock items without a named SKU.
+    # No model import points to them. Keep their source receipts as well.
+    for name in ("parts/cable/hook-up-wire.json", "parts/cable/cable-ties.json", "parts/pulley/open-belt.json"):
+        if name in paths:
+            folder = os.path.dirname(name)
+            table = read_json(paths[name])
+            if cites(resolve(table, sources.get(folder, {})), urls):
+                raise SystemExit(f"{name} uses a withheld source")
+            users[name].add("ink bom")
+            references[folder].update(strings(table))
+
+    # Shared profiles can have a different name from the held part that uses them.
+    for folder, keys in profiles.items():
+        rows[folder].update(keys - references[folder])
+    if inputs:
+        references["parts/industrial"].update(("56", "weg", "neri"))
+
+    def write(path, value):
+        path.write_text(json.dumps(value, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+    for name, path in paths.items():
+        if not name.startswith("parts/") or not name.endswith(".json") or name in gone:
+            continue
+        folder = os.path.dirname(name)
+        if name == "parts/mass-known.json":
+            write(path, {k: v for k, v in read_json(path).items() if k[:-5] + ".ink" not in gone})
+        elif name in ("parts/held.json", "parts/source-tiers.json", "parts/old-names.json"):
+            continue
+        elif path.name == "families.json":
+            if folder in names:
+                table = {k: without(v, names[folder]) for k, v in tables[folder].items()}
+                write(path, {k: v for k, v in table.items() if v})
+        elif path.name in ("sources.json", "notes.json"):
+            if folder in names:
+                write(path, {k: v for k, v in read_json(path).items() if k in references[folder]})
+        elif not users[name] - gone:
+            remove.add(name)
+        elif folder in rows and name[:-5] + ".ink" not in standalone:
+            before = read_json(path)
+            after = without_rows(before, rows[folder])
+            if isinstance(after, dict):
+                for section in sections[name]:
+                    after.pop(section, None)
+            if name == "parts/industrial/catalog.json" and inputs:
+                after["motors"] = reducer_interfaces(after, inputs)
+            if after != before:
+                write(path, after)
     for name in remove:
         paths[name].unlink()
         if not any(paths[name].parent.iterdir()):
             paths[name].parent.rmdir()
+    if hosted:
+        # The server needs names alone to explain a refusal after the models are gone.
+        write(catalog / "parts/withheld.json", sorted(gone))
     return {
-        "held": len(held & gone),
-        "dependents": len(dependents),
+        "held": len(held),
+        "dependents": len({n for n in gone if n.endswith(".ink")} - held - helpers),
         "helpers": len(helpers),
         "files_removed": len(remove),
-        "kept_for_assemblies": sorted(with_records(held) & kept),
     }
 
 
-def keep_tables(catalog, home, folders):
-    """Give an assembly's own parts/ the catalog's tables about them: those rows alone."""
-
-    def keep(name, wanted):
-        rows = {k: v for k, v in read_json(catalog / name).items() if wanted(k)}
-        if rows:
-            (home / name).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-        return rows
-
-    hashes = []
-    for folder in folders:
-        said = "".join(p.read_text(encoding="utf-8") for p in (home / folder).glob("*.json"))
-        sources = keep(f"{folder}/sources.json", lambda k: json.dumps(k, ensure_ascii=False) in said)
-        hashes += [s.get("sha256") for s in sources.values() if isinstance(s, dict)]
-        keep(f"{folder}/notes.json", lambda k: json.dumps(k, ensure_ascii=False) in said)
-    keep("parts/source-tiers.json", hashes.__contains__)
-    keep("parts/mass-known.json", lambda k: (home / k).is_file())
-    keep("parts/held.json", lambda k: True)
-
-
-def keep_starters(catalog, find, withheld, loads, records, virtual):
-    """Leave the assemblies and the notice, each assembly with the withheld files it loads."""
-    moved = {}
-    for home in sorted(p for p in (catalog / "assemblies").iterdir() if p.is_dir()):
-        prefix = f"assemblies/{home.name}/"
-        own = {n for n in loads if n.startswith(prefix)}
-        used = {n for n in reach(own, loads) if n.startswith("parts/")}
-        folders = {os.path.dirname(n) for n in used & withheld}
-        needs = {n for n in used if os.path.dirname(n) in folders}
-        # A family's file is its members', each written out below: unless another loads it, it stays behind.
-        needs -= {n for n in needs if (by := {m for m in needs | own if n in loads[m]}) and by <= virtual}
-        at = {n: f"{prefix}{n}" for n in needs}
-
-        def named(name, text, to):
-            def one(match):
-                target = match[1] and find(name, match[1])
-                if not target or not target.startswith("parts/"):
-                    return match[0]
-                new = os.path.relpath(at[target], os.path.dirname(to)) if target in at else target
-                return match[0].replace(f'"{match[1]}"', f'"{new.replace(os.sep, "/")}"')
-
-            return LOADS.sub(one, text)
-
-        for name in sorted(needs | own):
-            place = at.get(name, name)
-            to = catalog / place
-            to.parent.mkdir(parents=True, exist_ok=True)
-            if name in virtual:
-                stem = Path(name).stem
-                family = next(iter(loads[name]))
-                text, n = MEMBERS.subn(
-                    lambda m: f'(def {m[1]} (read-json "{stem}.json"))' + (f'\n(def {m[2]} "{stem}")' if m[2] else ""),
-                    named(family, (catalog / family).read_text(encoding="utf-8"), place),
-                    count=1,
-                )
-                if n != 1:
-                    raise SystemExit(f"{name}: {family} does not read its record by a (members ...) line")
-                to.write_text(text, encoding="utf-8", newline="\n")
-                to.with_suffix(".json").write_text(json.dumps(records[name], ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-            elif name.endswith(".ink"):
-                text = (catalog / name).read_text(encoding="utf-8")
-                new = named(name, text, place)
-                if name in at or new != text:
-                    to.write_text(new, encoding="utf-8", newline="\n")
-            else:
-                shutil.copyfile(catalog / name, to)
-        if needs:
-            keep_tables(catalog, home, folders)
-            moved[home.name] = sorted(needs & withheld)
-    if (catalog / "parts").is_dir():
-        shutil.rmtree(catalog / "parts")
-    return {"on_demand": True, "held_with_assemblies": moved}
-
-
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--on-demand"]
+    args = [a for a in sys.argv[1:] if a not in ("--on-demand", "--hosted")]
     if len(args) != 1:
         sys.exit(__doc__)
-    print(json.dumps(prune(args[0], "--on-demand" in sys.argv)))
+    print(json.dumps(prune(args[0], "--on-demand" in sys.argv, "--hosted" in sys.argv)))

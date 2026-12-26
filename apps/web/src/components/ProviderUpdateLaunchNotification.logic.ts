@@ -31,7 +31,7 @@ export type ProviderSettingsUpdateCandidate = ServerProvider & {
   };
 };
 
-export type ProviderUpdateSidebarPillTone = "loading" | "warning" | "error" | "success";
+export type ProviderUpdateSidebarPillTone = "loading" | "error" | "success";
 
 export interface ProviderUpdateSidebarPillView {
   readonly key: string;
@@ -460,40 +460,8 @@ export function getProviderUpdateSidebarPillView(
     });
   }
 
-  const unchangedProviders = recentTerminalProviders.filter(
-    (provider) => provider.updateState?.status === "unchanged",
-  );
-  if (unchangedProviders.length > 0) {
-    const unchangedProvider = unchangedProviders[0]!;
-    const unchangedProviderName =
-      PROVIDER_DISPLAY_NAMES[unchangedProvider.driver] ?? unchangedProvider.driver;
-    terminalCandidates.push({
-      ...terminalPillIdentity(unchangedProviders),
-      tone: "warning",
-      title:
-        unchangedProviders.length === 1
-          ? resolve(msg`${{ provider: unchangedProviderName }} still needs an update`)
-          : resolve(
-              msg`${plural(
-                { count: unchangedProviders.length },
-                {
-                  one: part`${{ count: unchangedProviders.length }} providers still need updates`,
-                  other: part`${{ count: unchangedProviders.length }} providers still need updates`,
-                },
-              )}`,
-            ),
-      description:
-        unchangedProviders.length === 1
-          ? resolve(
-              msg`${{ providers: formatProviderList(unchangedProviders, resolve) }} still appears outdated. Review provider settings for details.`,
-            )
-          : resolve(
-              msg`${{ providers: formatProviderList(unchangedProviders, resolve) }} still appear outdated. Review provider settings for details.`,
-            ),
-      dismissible: true,
-    });
-  }
-
+  // “Unchanged” can mean verification failed. The update result and provider settings
+  // already carry the reason, so don't also claim that the CLI is out of date.
   const succeededProviders = recentTerminalProviders.filter(
     (provider) => provider.updateState?.status === "succeeded",
   );
@@ -524,18 +492,8 @@ export function getProviderUpdateSidebarPillView(
   return (
     terminalCandidates
       .toSorted((left, right) => {
-        const leftProviders =
-          left.tone === "error"
-            ? failedProviders
-            : left.tone === "warning"
-              ? unchangedProviders
-              : succeededProviders;
-        const rightProviders =
-          right.tone === "error"
-            ? failedProviders
-            : right.tone === "warning"
-              ? unchangedProviders
-              : succeededProviders;
+        const leftProviders = left.tone === "error" ? failedProviders : succeededProviders;
+        const rightProviders = right.tone === "error" ? failedProviders : succeededProviders;
         const leftFinishedAt = latestFinishedAtForProviders(leftProviders) ?? "";
         const rightFinishedAt = latestFinishedAtForProviders(rightProviders) ?? "";
         return rightFinishedAt.localeCompare(leftFinishedAt);

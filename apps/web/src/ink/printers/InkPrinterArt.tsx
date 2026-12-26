@@ -1,37 +1,6 @@
 // oxlint-disable shadcn/no-raw-colors -- Printer finishes, glass and chamber light are part of the illustration.
-import { useId, useState } from "react";
-import { cn } from "../../lib/utils";
+import { useId } from "react";
 import type { Printer } from "./useInkPrinters";
-import a1 from "./assets/a1.png";
-import a1Mini from "./assets/a1-mini.png";
-import h2c from "./assets/h2c.png";
-import h2d from "./assets/h2d.png";
-import h2s from "./assets/h2s.png";
-import h3c from "./assets/h3c.png";
-import p1p from "./assets/p1p.png";
-import p1s from "./assets/p1s.png";
-import p2s from "./assets/p2s.png";
-import x1 from "./assets/x1.png";
-import x1c from "./assets/x1c.png";
-import x1e from "./assets/x1e.png";
-import x2d from "./assets/x2d.png";
-
-/** Bambu Lab's own transparent product renders, from its slicer printer profiles (180 px). */
-const photos: Partial<Record<Printer["model"], string>> = {
-  X1C: x1c,
-  X1: x1,
-  X1E: x1e,
-  P1S: p1s,
-  P1P: p1p,
-  P2S: p2s,
-  A1: a1,
-  "A1 Mini": a1Mini,
-  H2D: h2d,
-  H2C: h2c,
-  H2S: h2s,
-  H3C: h3c,
-  X2D: x2d,
-};
 
 /** Body finishes: X-series carbon, P-series graphite, H-series and A-series silver. */
 const finishes = {
@@ -424,44 +393,10 @@ function PrusaMini({ id, active }: { id: string; active: boolean }) {
 }
 
 /**
- * A printer's product photo where Ink Build has one, with a warm chamber glow while printing. Falls
- * back to the drawn illustration.
- */
-export function InkPrinterArt({
-  model,
-  active = false,
-  className = "size-14",
-}: {
-  model: Printer["model"];
-  active?: boolean;
-  className?: string;
-}) {
-  const [broken, setBroken] = useState(false);
-  const src = photos[model];
-  if (!src || broken) return <Illustration model={model} active={active} className={className} />;
-  return (
-    <img
-      src={src}
-      alt=""
-      aria-hidden
-      draggable={false}
-      decoding="async"
-      data-model={model}
-      onError={() => setBroken(true)}
-      className={cn(
-        "object-contain select-none",
-        active ? "drop-shadow-md drop-shadow-amber-400/50" : "drop-shadow-sm",
-        className,
-      )}
-    />
-  );
-}
-
-/**
  * Printers as three-quarter product illustrations: carbon, graphite or silver bodies,
  * glass doors and lids, a lit chamber with a part on the bed while printing.
  */
-function Illustration({
+export function InkPrinterArt({
   model,
   active = false,
   className = "size-14",
@@ -481,7 +416,7 @@ function Illustration({
         : "silver";
   const { face, side } = finishes[finish];
   return (
-    <svg viewBox="0 0 108 100" className={className} aria-hidden>
+    <svg data-model={model} viewBox="0 0 108 100" className={className} aria-hidden>
       <defs>
         <linearGradient id={id + "face"} x1="0" y1="0" x2=".35" y2="1">
           <stop stopColor={face[0]} />

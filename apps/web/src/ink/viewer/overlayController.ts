@@ -29,6 +29,7 @@ import {
   engineBundleKey,
   NO_OVERLAYS,
   NO_STUDIES,
+  NO_WIRES,
   type FlowLayer,
   type InkEngineStateSummary,
   type InkStageRefs,
@@ -203,9 +204,12 @@ export function syncPartOverrides(refs: InkStageRefs): void {
       explode: shownExplodeOffsets(viewport),
     },
     player,
+    "shell",
   );
   if (overrides) viewport.setPartOverrides(overrides);
   else viewport.clearPartOverrides();
+  // (A viewport of before it could carry them has no word for it.)
+  useInkViewerStore.getState().setCarriedWires(player?.carriedWires?.() ?? NO_WIRES);
 }
 
 /**

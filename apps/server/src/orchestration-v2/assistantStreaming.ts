@@ -251,8 +251,26 @@ export function makeAssistantStreamingFilter(
     if (!message) return { delivered: event };
     const key = `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
-    if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
+    // Thinking that has started but shows no text yet is activity, not text to hold back.
+    if (
+      event.type === "turn_item.updated" &&
+      event.turnItem.type === "reasoning" &&
+      message.text === "" &&
+      previous === undefined
+    )
+      return {
+        delivered: event,
+        key,
+        track: {
+          text: "",
+          at: Number.NEGATIVE_INFINITY,
+          held: null,
+          dueAt: now + idleFlushMs,
+          scan: EMPTY_SCAN,
+        },
+      };
+    if (mode === "turn") return { delivered: null };
     const delivered = previous?.text ?? "";
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,

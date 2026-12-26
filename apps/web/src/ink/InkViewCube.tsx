@@ -17,62 +17,47 @@ import {
   type ViewCubeHotspot,
 } from "./inkViewCube.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
+import { InkMotionDock } from "./InkMotionDock";
 import { InkCameraTools } from "./viewer/InkCameraTools";
-import { currentStageFrame, stageDetailsRect, subscribeStageFrame } from "./viewer/stageFrame";
+import { currentStageFrame, subscribeStageFrame } from "./viewer/stageFrame";
 import { useInkViewerStore } from "./viewer/viewerStore";
 import type { InkStageActions } from "./viewer/types";
 
 /** Cube edge in CSS pixels; the box around it fits the cube's widest silhouette. */
-const CUBE_PX = 48;
-const BOX_PX = 80;
+const EDGE = 54;
+const BOX = 96;
+const DEFAULT_VIEW = viewCubeTransform(-55, 30);
 /** How far a press on the cube travels, in CSS pixels, before it turns the view instead of picking one. */
 const DRAG_THRESHOLD_PX = 4;
-/** Kept from the stage's right edge, and from its top edge when no card sets the line. */
+/** Kept from the stage's right and top edges. */
 const EDGE_GAP_PX = 16;
 const TOP_GAP_PX = 12;
-/** Breathing room between the cube and the floating details card beside it. */
-const CARD_GAP_PX = 18;
 /** Kept under anything in the stage's top lane (the section cut, pills, banners) it would meet. */
 const LANE_GAP_PX = 12;
 
 /**
- * The cube's top-right corner: the stage's top-right, just under the top bar and level with the
- * floating details card's top, stepping left of the card whenever it is open beside the stage, and
- * dropping under the top lane's controls if a narrow stage brings them across.
+ * The cube's top-right corner: the stage's top-right, just under the top bar, dropping under the
+ * top lane's controls if a narrow stage brings them across. A details popover is temporary, so it
+ * covers the corner rather than moving the cube.
  */
 function cubeCorner(root: HTMLElement): { right: number; top: number } {
   const doc = root.ownerDocument;
-  const view = doc.documentElement;
-  // The camera strip extends beyond the cube on both sides, especially in translation.
+  const size = root.offsetWidth;
   const tools = root.querySelector<HTMLElement>("[data-ink-camera-tools]");
-  const overhang = Math.max(0, ((tools?.offsetWidth ?? 0) - BOX_PX) / 2);
-  const height = BOX_PX + (tools?.offsetHeight ?? 0);
+  const height = size + (tools?.offsetHeight ?? 0);
   const frame = currentStageFrame();
-  const inset = Math.max(EDGE_GAP_PX, overhang + 4);
-  const stageRight = (frame?.right ?? view.clientWidth) - inset;
-  let right = stageRight;
+  const right = Math.max(
+    (frame?.right ?? doc.documentElement.clientWidth) - EDGE_GAP_PX,
+    (frame?.left ?? 0) + size + EDGE_GAP_PX,
+  );
   let top = (frame?.top ?? 48) + TOP_GAP_PX;
-  const card = stageDetailsRect(doc);
-  if (card && card.left < right + inset) {
-    right = Math.min(right, card.left - Math.max(CARD_GAP_PX, inset));
-    top = card.top;
-  }
-  right = Math.max(right, (frame?.left ?? 0) + BOX_PX + inset);
-  // A short floating card can leave more room below it than the stacked controls beside it.
-  let belowCard =
-    card && stageRight - BOX_PX - overhang >= card.left ? card.bottom + LANE_GAP_PX : Infinity;
   for (const item of doc.querySelectorAll<HTMLElement>("[data-ink-stage-top-lane] > *")) {
     const box = item.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) continue;
-    const overlapsX =
-      box.right > right - BOX_PX - overhang - LANE_GAP_PX && box.left < right + overhang;
+    const overlapsX = box.right > right - size - LANE_GAP_PX && box.left < right;
     const overlapsY = box.bottom > top && box.top < top + height + LANE_GAP_PX;
     if (overlapsX && overlapsY) top = box.bottom + LANE_GAP_PX;
-    if (box.right > stageRight - BOX_PX - overhang - LANE_GAP_PX) {
-      belowCard = Math.max(belowCard, box.bottom + LANE_GAP_PX);
-    }
   }
-  if (belowCard < top) return { right: Math.round(stageRight), top: Math.round(belowCard) };
   return { right: Math.round(right), top: Math.round(top) };
 }
 const CELLS = [-1, 0, 1] as const;
@@ -100,17 +85,16 @@ function onPlayerDirty(player: Player, onDirty: () => void): () => void {
   };
 }
 
-/** What moves the cube's corner: the window, the details card and the top lane's controls. */
+/** What moves the cube's corner: the window and the top lane's controls. */
 function layoutTargets(doc: Document): Element[] {
   const lane = doc.querySelector("[data-ink-stage-top-lane]");
-  const card = doc.querySelector('[data-workspace-area="details"]');
-  return [doc.documentElement, ...(card ? [card] : []), ...(lane ? [lane, ...lane.children] : [])];
+  return [doc.documentElement, ...(lane ? [lane, ...lane.children] : [])];
 }
 
 /**
  * An Onshape-style view cube in the stage's top-right corner. It turns with the camera, flies to a
- * face, edge or corner when clicked, orbits when dragged, and keeps Home at its top-left corner,
- * dimmed until wanted.
+ * face, edge or corner when clicked, and orbits when dragged. Home, snapshots and Motion sit under
+ * it.
  */
 export function InkViewCube({
   viewportRef,
@@ -224,7 +208,9 @@ export function InkViewCube({
       const pose = `${camera.yaw.toFixed(3)} ${camera.pitch.toFixed(3)}`;
       if (pose === lastPose.current) return false;
       lastPose.current = pose;
-      cube.style.transform = viewCubeTransform(camera.yaw, camera.pitch);
+      // Apply the camera on each face. Rotating their common parent edge-on (e.g. Front)
+      // makes Chromium skip every child during hit testing, even the visible face.
+      cube.style.setProperty("--ink-cube-view", viewCubeTransform(camera.yaw, camera.pitch));
       cube.dataset.yaw = camera.yaw.toFixed(3);
       cube.dataset.pitch = camera.pitch.toFixed(3);
       // Only the faces turned toward the viewer take the keyboard and the screen reader.
@@ -255,11 +241,14 @@ export function InkViewCube({
       else placing = false;
     }
 
-    // Portals (a narrow window's details popover) mount at the body, and the stage frame moves
-    // with panels. A viewer store change can come with a new viewport to follow.
+    // The top lane mounts on its own time, and the stage frame moves with panels. A viewer store
+    // change can come with a new viewport to follow.
     const portals = new MutationObserver(wakeLayout);
     portals.observe(doc.body, { childList: true });
-    const stopFrame = subscribeStageFrame(wakeLayout);
+    const stopFrame = subscribeStageFrame(() => {
+      place();
+      wakeLayout();
+    });
     const stopStore = useInkViewerStore.subscribe(wakeCamera);
     win.addEventListener("resize", wakeLayout);
     placing = true;
@@ -331,6 +320,7 @@ export function InkViewCube({
     }
     if (!held.dragging) {
       held.dragging = true;
+      setHovered(null);
       setDragging(true);
     }
     held.x = event.clientX;
@@ -347,11 +337,11 @@ export function InkViewCube({
       data-ink-view-cube=""
       role="group"
       aria-label={gt`View cube`}
-      className="group/view-cube pointer-events-none fixed z-20 [-webkit-app-region:no-drag]"
-      style={{ right: 16, top: 60, width: BOX_PX, height: BOX_PX }}
-      onPointerLeave={() => setHovered(null)}
+      className="pointer-events-none fixed z-20 [-webkit-app-region:no-drag]"
+      style={{ right: 16, top: 60, width: BOX, height: BOX }}
     >
       <InkCameraTools viewportRef={viewportRef} />
+      <InkMotionDock />
       <SharedTooltipTrigger
         render={
           <button
@@ -362,8 +352,7 @@ export function InkViewCube({
             onClick={onResetView}
             className={cn(
               INK_INSET_FOCUS_RING,
-              "surface-glass pointer-events-auto absolute top-0 left-0 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-lg border border-border/60 text-foreground/85 shadow-xs transition-[opacity,color,scale] duration-150 ease-out hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3",
-              "-translate-x-1/4 -translate-y-1/4 scale-90 opacity-60 group-focus-within/view-cube:scale-100 group-focus-within/view-cube:opacity-100 group-hover/view-cube:scale-100 group-hover/view-cube:opacity-100",
+              "surface-glass pointer-events-auto absolute top-full right-1/2 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg rounded-r-none border border-r-0 border-border/60 text-foreground/80 shadow-xs transition-colors duration-150 ease-out hover:bg-foreground/5 hover:text-foreground [&_svg]:size-3.5",
             )}
           />
         }
@@ -391,12 +380,12 @@ export function InkViewCube({
         <div
           ref={followCamera}
           data-ink-view-cube-body=""
-          className="absolute"
+          className="pointer-events-none absolute"
+          onPointerLeave={() => setHovered(null)}
           style={{
-            width: CUBE_PX,
-            height: CUBE_PX,
+            width: EDGE,
+            height: EDGE,
             transformStyle: "preserve-3d",
-            transform: viewCubeTransform(-55, 30),
           }}
         >
           {VIEW_CUBE_FACES.map((face) => (
@@ -437,8 +426,10 @@ function CubeFace({
   return (
     <div
       data-ink-view-cube-face={face.name}
-      className="ink-view-cube-face absolute inset-0 grid overflow-hidden rounded-md text-foreground/85"
-      style={{ transform: viewCubeFaceTransform(face, CUBE_PX / 2) }}
+      className="ink-view-cube-face absolute inset-0 grid overflow-hidden rounded-sm text-foreground/90"
+      style={{
+        transform: `var(--ink-cube-view, ${DEFAULT_VIEW}) ${viewCubeFaceTransform(face, EDGE / 2)}`,
+      }}
     >
       {CELLS.map((row) =>
         CELLS.map((col) => {
@@ -456,11 +447,20 @@ function CubeFace({
               data-ink-view-cube-hotspot={hotspot.kind}
               data-view-key={hotspot.key}
               data-hovered={hovered === hotspot.key ? "" : undefined}
-              onPointerEnter={() => onHover(hotspot.key)}
-              onFocus={() => onHover(hotspot.key)}
+              // Adjacent facets share a target. Clear only when leaving the cube,
+              // and ignore cells moving under a stationary pointer during a snap.
+              onPointerMove={(event) => {
+                if (!event.buttons && hovered !== hotspot.key) onHover(hotspot.key);
+              }}
+              onFocus={(event) => {
+                if (event.currentTarget.matches(":focus-visible")) onHover(hotspot.key);
+              }}
               onBlur={() => onHover(null)}
-              onClick={() => onPick(hotspot)}
-              className="ink-view-cube-hotspot flex min-h-0 min-w-0 cursor-pointer items-center justify-center outline-none"
+              onClick={() => {
+                onHover(null);
+                onPick(hotspot);
+              }}
+              className="ink-view-cube-hotspot pointer-events-auto flex min-h-0 min-w-0 cursor-pointer items-center justify-center outline-none"
             >
               {isFace ? (
                 <span className="pointer-events-none text-3xs leading-none font-semibold tracking-wide uppercase select-none">

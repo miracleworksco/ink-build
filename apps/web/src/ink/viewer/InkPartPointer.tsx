@@ -18,7 +18,7 @@ export function useStageBot(project: EnvironmentProject | null, threadId: string
     useBotRosterStore((store) => (project ? store.rosters[projectKeyOf(project)] : undefined)) ??
     EMPTY_PROJECT_BOT_ROSTER;
   if (!project) return null;
-  const { primary, owners } = resolveBotRoster({
+  const { first, primary, owners } = resolveBotRoster({
     threads,
     delegatedUnderParent,
     roster,
@@ -28,7 +28,7 @@ export function useStageBot(project: EnvironmentProject | null, threadId: string
   const bot =
     threadId && threadId !== primary?.id ? owners.find((t) => t.id === threadId) : primary;
   if (!bot) return null;
-  const look = resolveBotLook(bot.id, bot === primary, roster.lookByThreadId[bot.id]);
+  const look = resolveBotLook(bot.id, bot === first, roster.lookByThreadId[bot.id]);
   const appearance = workshopBotForLook(look);
   return {
     character: appearance.character,

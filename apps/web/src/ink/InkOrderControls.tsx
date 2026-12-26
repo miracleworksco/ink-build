@@ -17,7 +17,6 @@ import { canGetQuote, vendorActions, type VendorAction } from "./inkProcurement.
 import { buildOrderView, type OrderGroup, type OrderLine } from "./inkProcurement.logic";
 import { formatMoney, summarizeBom } from "./inkProcurement.money";
 import { formatQuoteDay } from "./inkProcurement.quote";
-import { InkVendorLogo } from "./InkVendorLogo";
 import {
   bomReportOf,
   planStateOf,
@@ -51,6 +50,8 @@ export function partKeyOf(line: OrderLine): string {
 
 export interface ActionContext {
   readonly live: LiveState;
+  /** The parts in view are an earlier revision's: they can be read, but not copied or bought. */
+  readonly outdated: boolean;
   readonly copied: string | null;
   readonly copy: (key: string, text: string, after?: () => void) => void;
   /** Asks one vendor live for a quote and a private draft cart. Its own button is the go-ahead. */
@@ -87,9 +88,11 @@ export function useInkOrder() {
   const { copied, copy } = useCopied();
 
   const nowMinute = useNowMinute();
-  const report = bomReportOf(bom);
+  const outdated = useInkProcurementStore((state) => state.partsOutdated);
   const planState = planStateOf(plan);
   const packet = planState?.packet ?? null;
+  // The order can land before its own parts do. Never fill it in from an earlier revision's.
+  const report = outdated && packet ? null : bomReportOf(bom);
   const view = buildOrderView(report, packet, revision, undefined, {
     live: planState?.mode === "quotes",
     // Follows the clock so a quote left on screen past its valid-until time stops reading as live.
@@ -109,6 +112,7 @@ export function useInkOrder() {
 
   const actions: ActionContext = {
     live,
+    outdated,
     copied,
     copy,
     runLive: (options) => void runLive(options),
@@ -124,6 +128,9 @@ export function useInkOrder() {
     bench,
     everyLine,
     canAct: packet !== null,
+    // From the very order and parts on screen, so whatever can be saved or copied says it, even
+    // while the parts reload or fail to.
+    wiresNotCut: packet?.summary.wires_not_cut ?? report?.wires_not_cut,
     loading,
     failed,
     retryLoad: () => void retryLoad(),
@@ -172,32 +179,37 @@ function afterCopy(url: string) {
   };
 }
 
-/** The single button a vendor gets, as words in its section or as its logo in the checkout bar. */
+/** The single button a vendor gets, an action in its section or its name in the checkout bar. */
 export function VendorButton({
   group,
   action,
   ctx,
-  asLogo = false,
+  showVendor = false,
 }: {
   readonly group: OrderGroup;
   readonly action: VendorAction;
   readonly ctx: ActionContext;
-  readonly asLogo?: boolean;
+  readonly showVendor?: boolean;
 }) {
   const gt = useGT();
   const vendor = group.vendor ?? "";
   const key = `${group.key}:${action.id}`;
   const done = ctx.copied === key;
   const exportPacket = useInkProcurementStore((state) => state.exportPacket);
-  const face = asLogo ? <InkVendorLogo vendor={vendor} size="button" /> : action.label;
-  const size = asLogo ? ("lg" as const) : ("sm" as const);
+  const face = showVendor ? <span className="min-w-0 truncate">{vendor}</span> : action.label;
+  const size = showVendor ? ("lg" as const) : ("sm" as const);
   const hint = action.privateLink
     ? gt`Open the ${{ vendor }} draft cart. The link is private: anyone who has it can edit the cart.`
     : gt`${{ action: action.label }} at ${{ vendor }}`;
   let button: ReactElement;
   if (action.id === "download-files") {
     button = (
-      <Button variant="outline" size={size} onClick={() => void exportPacket("vendor-files")}>
+      <Button
+        variant="outline"
+        size={size}
+        disabled={ctx.outdated}
+        onClick={() => void exportPacket("vendor-files")}
+      >
         {face}
       </Button>
     );
@@ -207,9 +219,10 @@ export function VendorButton({
     button = (
       <Button
         // A draft cart waiting at the vendor is the next step, so it reads as one.
-        variant={action.privateLink && !asLogo ? "default" : "outline"}
+        variant={action.privateLink && !showVendor ? "default" : "outline"}
         size={size}
-        {...(!copyText
+        disabled={ctx.outdated}
+        {...(!copyText && !ctx.outdated
           ? { render: <a href={url} target="_blank" rel="noopener noreferrer" /> }
           : {})}
         onClick={(event: MouseEvent) => {
@@ -228,15 +241,20 @@ export function VendorButton({
   } else if (action.copyText) {
     const copyText = action.copyText;
     button = (
-      <Button variant="outline" size={size} onClick={() => ctx.copy(key, copyText)}>
-        {done && !asLogo ? gt`Copied` : face}
+      <Button
+        variant="outline"
+        size={size}
+        disabled={ctx.outdated}
+        onClick={() => ctx.copy(key, copyText)}
+      >
+        {done && !showVendor ? gt`Copied` : face}
         {done ? <CheckIcon className="text-success" /> : null}
       </Button>
     );
   } else {
     return null;
   }
-  const showTooltip = asLogo || action.privateLink;
+  const showTooltip = showVendor || action.privateLink;
   if (!showTooltip) return button;
   return <SharedTooltipTrigger render={button} label={hint} side="top" />;
 }
@@ -286,7 +304,11 @@ export function VendorMenu({
       </MenuTrigger>
       <MenuPopup align="end" width="content">
         {actions.map((action) => (
-          <MenuItem key={`${action.id}:${action.url ?? ""}`} onClick={() => run(action)}>
+          <MenuItem
+            key={`${action.id}:${action.url ?? ""}`}
+            disabled={ctx.outdated}
+            onClick={() => run(action)}
+          >
             <MenuItemLabel>{action.label}</MenuItemLabel>
             {action.url ? <ArrowUpRightIcon className="ms-auto" /> : null}
           </MenuItem>

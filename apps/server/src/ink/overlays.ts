@@ -505,7 +505,8 @@ export function makeOverlayBridge(options: OverlayBridgeOptions = {}): OverlayBr
       if (ctx.sourceFingerprint && cliFingerprint && cliFingerprint !== ctx.sourceFingerprint) {
         return bridgeFailure(409, STALE_REPORT);
       }
-      // A clash (1) and an answer cut short (3) are drawn as a pass is.
+      // A clash and an answer cut short (3; a clash was 1 before 0.3.11) are drawn as a pass is. An
+      // error (1) writes no report.
       const report =
         run.code === 0 || run.code === 1 || run.code === 3
           ? await NodeFS.promises.readFile(reportPath, "utf8").catch(() => null)

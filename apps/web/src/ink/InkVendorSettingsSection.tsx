@@ -14,7 +14,6 @@ import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { InkErrorDetail } from "./InkErrorDetail";
 import { inkApiTarget, inkFetch } from "./inkApi";
 import { formatInkError, isRecord } from "./inkUtil";
-import { InkVendorLogo } from "./InkVendorLogo";
 import { useInkProcurementStore } from "./useInkProcurement";
 
 const ENDPOINT = "/api/ink/vendor-credentials";
@@ -214,7 +213,7 @@ function VendorKeys({ environmentId }: { readonly environmentId: EnvironmentId |
           className={!open && rowError?.vendor !== vendor ? "pb-3" : undefined}
           title={
             <span className="flex flex-wrap items-center gap-2">
-              <InkVendorLogo vendor={name} />
+              {name}
               {configured ? (
                 <Badge variant="success">{gt`Key saved`}</Badge>
               ) : status?.fromEnvironment ? (
@@ -334,13 +333,13 @@ function VendorKeys({ environmentId }: { readonly environmentId: EnvironmentId |
     >
       <SettingsRow title={gt`Ready · No key needed`}>
         <div
-          className="mt-3 grid grid-cols-2 place-items-center gap-x-3 gap-y-4 pb-4 @min-[22rem]/settings-row:grid-cols-3 @min-[40rem]/settings-row:grid-cols-6"
+          className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 pb-4 text-sm font-medium @min-[22rem]/settings-row:grid-cols-3"
           role="list"
           aria-label={gt`Vendors ready without a key`}
         >
           {KEYLESS_VENDORS.map((vendor) => (
-            <span key={vendor} role="listitem">
-              <InkVendorLogo vendor={vendor} size="button" />
+            <span key={vendor} role="listitem" className="wrap-anywhere">
+              {vendor}
             </span>
           ))}
         </div>

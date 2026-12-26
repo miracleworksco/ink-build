@@ -1,9 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Gzips plain (pre-`framed`) `/bundle` frames with node:zlib.
 /** Engine lifecycle and scene routes: status, diagnostics, restart, state, bundle, events, joints, params and JSON proxies. */
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
+import * as NodeStreams from "@effect/platform-node/NodeStream";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts";
 import type { InkJointsResponse } from "@t3tools/shared/inkJoints";
 import * as ByteSize from "effect/ByteSize";
@@ -17,7 +19,6 @@ import {
 } from "effect/http";
 
 import { isSameMachineRequest } from "../../auth/utils.ts";
-import { resolveBenchPath } from "../benchStore.ts";
 import { collectInkDiagnostics } from "../diagnostics.ts";
 import { viewerEngineMissing } from "../engine/spawn.ts";
 import {
@@ -80,10 +81,10 @@ export function engineBundlePath(params: URLSearchParams, sameMachine: boolean):
   return query.length > 0 ? `/bundle?${query.join("&")}` : "/bundle";
 }
 
-function acceptsGzip(header: string): boolean {
+function acceptsEncoding(header: string, encoding: string): boolean {
   for (const part of header.split(",")) {
     const [token, ...params] = part.split(";").map((s) => s.trim().toLowerCase());
-    if (token !== "gzip") continue;
+    if (token !== encoding) continue;
     const qParam = params.find((p) => p.startsWith("q="));
     if (!qParam) return true;
     const q = Number(qParam.slice(2));
@@ -91,6 +92,34 @@ function acceptsGzip(header: string): boolean {
   }
   return false;
 }
+
+/**
+ * Best first, each event flushed on its own. zstd reaches back a whole state and sends only what
+ * changed (8 MB is the largest window browsers accept). gzip reaches back 32 KB, so it only packs
+ * each state. No brotli: WebKit took over a second to unpack each 900 KB state.
+ */
+const EVENT_ENCODERS: ReadonlyArray<readonly [string, () => NodeStream.Duplex]> = [
+  [
+    "zstd",
+    () =>
+      NodeZlib.createZstdCompress({
+        flush: NodeZlib.constants.ZSTD_e_flush,
+        params: {
+          [NodeZlib.constants.ZSTD_c_compressionLevel]: 3,
+          [NodeZlib.constants.ZSTD_c_windowLog]: 23,
+        },
+      }),
+  ],
+  ["gzip", () => NodeZlib.createGzip({ flush: NodeZlib.constants.Z_SYNC_FLUSH, level: 1 })],
+];
+
+/**
+ * Ink Connect's Cloudflare tunnel marks every request it carries. Compressed events stay off there
+ * until one is seen to pass them on at once: held back, they would freeze the viewer. To test,
+ * remove this check on a linked machine, open a design through Ink Connect, and see that a click
+ * from another tab and the keep-alive every 15 s each arrive on their own. Then delete it.
+ */
+const cameThroughInkConnect = (request: Request) => request.headers["cf-ray"] !== undefined;
 
 /** POST routes forwarded verbatim (JSON body in, engine JSON out) to the same engine subpath. */
 export const ENGINE_JSON_POST_ROUTES = [
@@ -227,7 +256,7 @@ export const switchProject = Effect.fn("ink.http.switchProject")(function* (
 });
 
 export function makeEngineHandlers(deps: InkHttpDeps) {
-  const { auth, config, platform, arch, procurement, joints } = deps;
+  const { auth, config, platform, arch, joints } = deps;
 
   const handleState = Effect.fn("ink.http.handleState")(function* (
     handle: EngineHandle,
@@ -235,22 +264,8 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
   ) {
     const denied = yield* authorizeSession(auth, request, null);
     if (denied) return denied;
-    const result = yield* handle.proxyJson("GET", "/state");
-    if (result.status === 200) {
-      const status = handle.status();
-      const model = readEngineModel(new TextDecoder().decode(result.body));
-      const project = model.project ?? status.project;
-      if (status.available && status.inkCli && model.fileAbs) {
-        procurement.prewarm({
-          ...model,
-          inkCli: status.inkCli,
-          project,
-          engineInstance: result.engineInstance ?? null,
-          benchPath: resolveBenchPath({ projectRoot: project }),
-        });
-      }
-    }
-    return proxyResponse(result);
+    // (Asked only to see which scene is open: that starts no other work.)
+    return proxyResponse(yield* handle.proxyJson("GET", "/state"));
   });
 
   const handleBundle = Effect.fn("ink.http.handleBundle")(function* (
@@ -260,10 +275,12 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     const denied = yield* authorizeSession(auth, request, null);
     if (denied) return denied;
     const sameMachine = isSameMachineRequest(request);
-    const result = yield* handle.proxyJson(
-      "GET",
-      engineBundlePath(queryParams(request), sameMachine),
-    );
+    // (On this machine as it comes: read whole first, a large model reached the page 0.2 s later.)
+    const result = yield* handle.proxyRequest({
+      method: "GET",
+      subpath: engineBundlePath(queryParams(request), sameMachine),
+      streamed: sameMachine,
+    });
     const revisionHeader: Record<string, string> = {};
     const exposedHeaders: string[] = [];
     if (result.bundleRevision !== undefined) {
@@ -277,11 +294,18 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     if (exposedHeaders.length > 0) {
       revisionHeader["access-control-expose-headers"] = exposedHeaders.join(", ");
     }
+    if (result.stream) {
+      return HttpServerResponse.raw(NodeStream.Readable.fromWeb(result.stream), {
+        status: result.status,
+        contentType: result.contentType,
+        headers: { "cache-control": "no-store", ...revisionHeader },
+      });
+    }
     const acceptEncoding = request.headers["accept-encoding"] ?? "";
     if (
       !sameMachine &&
       result.status === 200 &&
-      acceptsGzip(acceptEncoding) &&
+      acceptsEncoding(acceptEncoding, "gzip") &&
       isPlainBundleFrame(result.body)
     ) {
       // A failed compression falls through to the uncompressed body below.
@@ -318,11 +342,21 @@ export function makeEngineHandlers(deps: InkHttpDeps) {
     if (!stream) {
       return jsonError(503, handle.status().reason ?? "ink-engine is not available");
     }
-    return HttpServerResponse.stream(stream, {
+    const accepted = request.headers["accept-encoding"] ?? "";
+    const encoder =
+      isSameMachineRequest(request) || cameThroughInkConnect(request)
+        ? undefined
+        : EVENT_ENCODERS.find(([name]) => acceptsEncoding(accepted, name));
+    const body = encoder
+      ? stream.pipe(NodeStreams.pipeThroughDuplex({ evaluate: encoder[1] }))
+      : stream;
+    return HttpServerResponse.stream(body, {
       contentType: "text/event-stream",
       headers: {
+        // no-transform keeps proxies from repacking the stream, and the shared middleware with them.
         "cache-control": "no-store, no-transform",
         "x-accel-buffering": "no",
+        ...(encoder ? { "content-encoding": encoder[0], vary: "accept-encoding" } : {}),
       },
     });
   });

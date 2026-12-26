@@ -11,10 +11,7 @@ export interface ProjectBotRoster {
   readonly hiddenThreadIds: readonly ThreadId[];
   /** The look the user picked per bot; bots without one get a look from their id. */
   readonly lookByThreadId: Readonly<Record<string, BotLook>>;
-  /**
-   * Names chosen for bots that have not started yet. Each becomes the thread's title once the
-   * thread exists and no generated title is pending, then is cleared.
-   */
+  /** Names saved for unsent bots before the workspace stored names locally. */
   readonly pendingNameByThreadId: Readonly<Record<string, string>>;
 }
 
@@ -49,8 +46,6 @@ interface BotRosterStoreState {
    */
   undoHideBot: (token: HideBotUndoToken) => void;
   setLook: (projectKey: string, threadId: ThreadId, look: BotLook) => void;
-  /** Sets or, with `null`, clears the name waiting for a bot's thread to start. */
-  setPendingName: (projectKey: string, threadId: ThreadId, name: string | null) => void;
   setHiddenSectionExpanded: (expanded: boolean) => void;
 }
 
@@ -180,20 +175,6 @@ export const useBotRosterStore = create<BotRosterStoreState>()(
             lookByThreadId: { ...roster.lookByThreadId, [threadId]: look },
           })),
         })),
-      setPendingName: (projectKey, threadId, name) =>
-        set((state) => {
-          const roster = state.rosters[projectKey] ?? EMPTY_PROJECT_BOT_ROSTER;
-          const trimmed = name?.trim() ?? "";
-          if ((roster.pendingNameByThreadId[threadId] ?? "") === trimmed) return state;
-          const rest: Record<string, string> = { ...roster.pendingNameByThreadId };
-          delete rest[threadId];
-          return {
-            rosters: updateRoster(state.rosters, projectKey, (current) => ({
-              ...current,
-              pendingNameByThreadId: trimmed.length > 0 ? { ...rest, [threadId]: trimmed } : rest,
-            })),
-          };
-        }),
       setHiddenSectionExpanded: (expanded) => set({ hiddenSectionExpanded: expanded }),
     }),
     {

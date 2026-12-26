@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
-import { toOrder } from "./inkProcurement.money";
+import { packSizeProblem, packOf, packsToOrder, toOrder } from "./inkProcurement.money";
 import { stockNumber } from "./inkProcurement.facts";
 import type { OrderGroup } from "./inkProcurement.logic";
 import { cartLinkOf, quotesLive, refused } from "./inkProcurement.quote";
@@ -14,7 +14,10 @@ import type {
 
 /** Quantity to put in a vendor cart: packs, then the vendor minimum, then the design quantity. */
 function cartQuantity(item: BuyItem): number {
-  return item.packs_to_order ?? item.min_order_qty ?? item.quantity;
+  const packs = packsToOrder(item);
+  if (packs == null) return Math.max(item.quantity, item.min_order_qty ?? 1);
+  // LCSC's upload counts individual pieces even for full packs.
+  return /^(lcsc|jlcpcb)$/i.test(item.vendor.trim()) ? packs * (packOf(item) ?? 1) : packs;
 }
 
 /**
@@ -25,7 +28,8 @@ export function orderPadText(group: VendorGroup): string {
   const rows: string[] = [];
   for (const gross of group.items) {
     const item = toOrder(gross);
-    if (!item?.has_vendor) continue;
+    if (!item?.has_vendor || packSizeProblem(item) || item.purchase_hold || item.cuts_mm?.length)
+      continue;
     const partNumber = stockNumber(item);
     if (!partNumber) continue;
     rows.push(`${partNumber}\t${cartQuantity(item)}`);

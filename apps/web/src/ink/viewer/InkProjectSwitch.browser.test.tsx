@@ -8,7 +8,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
 import { toastManager } from "../../components/ui/toast";
-import type { InkApiTarget, InkEventsStreamHandlers } from "../inkApi";
+import { enqueueInkHomeSwitch, type InkApiTarget, type InkEventsStreamHandlers } from "../inkApi";
+import { InkViewportSettingsSection } from "../InkViewportSettingsSection";
 import { InkStageWorldSession } from "../InkViewerOverlay";
 import { resolveInkStageSession } from "../inkProjectsHome.logic";
 import { useInkExportStore } from "../useInkExport";
@@ -17,6 +18,8 @@ import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { captureInkMarkupAttachment } from "../inkMarkupCapture";
 import type { SimOverlay, ViewportHandle, ViewportOptions } from "../vendor/ink-viewport.js";
 import { NOOP_ACTIONS, type InkEngineStateSummary, type InkSseEventPayload } from "./types";
+import { runViewportSnapshot } from "./stageFrame";
+import { playerFrame } from "./viewportPlayer";
 import { pointAtPart } from "./partPointer";
 import { useInkViewerStore } from "./viewerStore";
 
@@ -44,11 +47,24 @@ const engine = vi.hoisted(() => ({
     readonly target: InkApiTarget | null | undefined;
   }>,
   bundles: [] as PendingBundle[],
+  /** Unless this is set, when it rejects. */
+  abortable: false,
+  /** Told of each piece of the scene on its way. */
+  heard: undefined as (() => void) | undefined,
+  /** When set, a scene's bytes wait for it. */
+  holdBody: null as null | Promise<void>,
+  /** How many requests for a scene find no connection. */
+  refused: 0,
   viewports: [] as ViewportHandle[],
   /** What each viewport was booted with, in boot order. */
   viewportOptions: [] as ViewportOptions[],
   /** The camera every scripted viewport's player reports. */
-  camera: { eye: [100, -100, 80], center: [0, 0, 0] } as { eye: number[]; center: number[] },
+  camera: { eye: [100, -100, 80], center: [0, 0, 0] } as {
+    eye: number[];
+    center: number[];
+    /** False once someone has put it there themselves. */
+    whole?: boolean;
+  },
   /** The [lo, hi] box of the scene each scripted viewport shows. */
   bounds: [
     [-50, -50, 0],
@@ -56,6 +72,8 @@ const engine = vi.hoisted(() => ({
   ] as [number[], number[]],
   /** When set, the next viewport boot waits for the test to finish it. */
   holdBoot: null as null | { resolve: () => void },
+  /** How many viewport boots, from the next on, fail as they do where the device is lost in them. */
+  failBoots: 0,
   /** When set, each `/api/ink/open` waits here for the test to answer it. */
   heldOpens: null as null | Array<{
     readonly file: unknown;
@@ -137,8 +155,14 @@ vi.mock("../inkApi", async (importOriginal) => ({
     if (!path.startsWith("/api/ink/bundle")) {
       return Promise.resolve(new Response("{}", { status: 404 }));
     }
+    if (engine.refused > 0) {
+      engine.refused -= 1;
+      return Promise.reject(new Error("The environment is not connected."));
+    }
     // Deliberately ignores abort, so a late reply tests the stage's own superseded guard.
-    return new Promise<Response>((resolve) => {
+    return new Promise<Response>((resolve, reject) => {
+      if (engine.abortable)
+        init.signal?.addEventListener("abort", () => reject(init.signal!.reason));
       engine.bundles.push({
         path,
         target,
@@ -162,8 +186,17 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
       engine.decodedOverlay
         ? Promise.resolve(engine.decodedOverlay)
         : (original.parseInkvAsync as (buf: ArrayBuffer) => Promise<SimOverlay>)(buffer),
-    createViewport: (_canvas: HTMLCanvasElement, options: ViewportOptions) => {
+    createViewport: vi.fn((_canvas: HTMLCanvasElement, options: ViewportOptions) => {
       engine.viewportOptions.push(options);
+      if (engine.failBoots > 0) {
+        engine.failBoots -= 1;
+        return Promise.reject(new Error("A valid external Instance reference no longer exists."));
+      }
+      const tick = (now: number) => {
+        frame = requestAnimationFrame(tick);
+        options.onFrame?.(now);
+      };
+      let frame = requestAnimationFrame(tick);
       const handle = {
         player: {
           setOrthographic: vi.fn(),
@@ -175,14 +208,23 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
             pitch: 0,
             radius: 1,
             time: 0,
+            whole: engine.camera.whole ?? true,
           }),
           state: { sweptBounds: () => engine.bounds },
+          get gbufState() {
+            return this.state;
+          },
           passes: { eye: {} },
           presentedFrame: null,
           time: 0,
         },
         bundleRevision: null,
         supportsTransformOverrides: true,
+        receive: async (body: ReadableStream<Uint8Array>, heard?: () => void) => {
+          engine.heard = heard;
+          await engine.holdBody;
+          return new Response(body).arrayBuffer();
+        },
         // Like the real player, only a reload of the scene it holds keeps its time.
         load: vi.fn(
           async (_: ArrayBuffer, options?: { revision?: number; preserveCamera?: boolean }) => {
@@ -192,7 +234,7 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
             Object.assign(handle, { bundleRevision: options?.revision ?? null });
           },
         ),
-        destroy: vi.fn(),
+        destroy: vi.fn(() => cancelAnimationFrame(frame)),
         setStudio: vi.fn(),
         setQuality: vi.fn(),
         setScrollPans: vi.fn(),
@@ -234,7 +276,7 @@ vi.mock("../vendor/ink-viewport.js", async (importOriginal) => {
       return new Promise<ViewportHandle>((resolve) => {
         held.resolve = () => resolve(handle);
       });
-    },
+    }),
   };
 });
 
@@ -368,21 +410,15 @@ function fakeScenes(
     getInstancePaths: paths,
     getSelectedInstances: () => [],
     matchParts: (query: string) => paths().flatMap((path, i) => (path === query ? [i] : [])),
-    getLoadedBundle: () => {
-      const revision = viewport.bundleRevision ?? 4;
-      const x = placed[revision] ?? {};
+    getManifest: () => {
+      const x = placed[viewport.bundleRevision ?? 4] ?? {};
       return {
-        revision,
-        bundle: {
-          manifest: {
-            instances: paths().map((path) => ({
-              path,
-              body: 0,
-              xf: [1, 0, 0, 0, 1, 0, 0, 0, 1, x[path] ?? 0, 0, 0],
-            })),
-            bodies: [{ bounds_lo: [0, 0, 0], bounds_hi: [1, 1, 1] }],
-          },
-        },
+        instances: paths().map((path) => ({
+          path,
+          body: 0,
+          xf: [1, 0, 0, 0, 1, 0, 0, 0, 1, x[path] ?? 0, 0, 0],
+        })),
+        bodies: [{ bounds_lo: [0, 0, 0], bounds_hi: [1, 1, 1] }],
       };
     },
   });
@@ -440,6 +476,11 @@ function freshEngine(): Disposable {
     [50, 50, 20],
   ];
   engine.holdBoot = null;
+  engine.failBoots = 0;
+  engine.refused = 0;
+  engine.abortable = false;
+  engine.holdBody = null;
+  engine.heard = undefined;
   engine.heldOpens = null;
   engine.heldStatus = null;
   engine.heldInspects = null;
@@ -459,17 +500,97 @@ function freshEngine(): Disposable {
 }
 
 describe("Ink Build viewer project sessions", () => {
-  it("switches projection by button and P, leaving typed P alone", async () => {
+  it("draws a scene named before the connection is back, once it is", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    engine.refused = 2;
+    await waitForStage(1, 1);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    expect(engine.refused).toBe(0);
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
+  });
+
+  it("asks again for a scene on its way when the connection turns out dead", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    engine.abortable = true;
+    await waitForStage(1, 1);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    lastStream().handlers.onOpen?.(null);
+    expect(engine.bundles).toHaveLength(1);
+    lastStream().handlers.onOpen?.(Infinity);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(4);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
+  });
+
+  it("lets a scene that still comes in come, however slow the connection", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    engine.abortable = true;
+    const rest = Promise.withResolvers<void>();
+    engine.holdBody = rest.promise;
+    await waitForStage(1, 1);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(engine.heard).toBeDefined());
+    engine.heard!();
+    lastStream().handlers.onOpen?.(0);
+    expect(engine.bundles[0]!.signal!.aborted).toBe(false);
+    rest.resolve();
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    expect(engine.bundles).toHaveLength(1);
+  });
+
+  it("says when contact with the engine is lost, over a picture still in use, till it is heard", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await openLimestoneScene();
+    const lost = page.getByText("Lost contact with the engine, trying again");
+    const cube = page.getByLabelText("View cube");
+    await vi.waitFor(() => expect(cube.elements()).toHaveLength(1));
+    const drop = () => lastStream().handlers.onError?.(new Error("Ink event stream went silent"));
+
+    drop();
+    expect(lost.elements()).toHaveLength(0);
+    await vi.waitFor(() => expect(lost.elements()).toHaveLength(1), { timeout: 6_000 });
+    // The next try gets no answer either: still lost, with the last picture up and usable.
+    drop();
+    expect(lost.elements()).toHaveLength(1);
+    expect(page.getByText("This picture may be out of date.").elements()).toHaveLength(1);
+    expect(canvasShown()).toBe(true);
+    expect(cube.elements()).toHaveLength(1);
+    // Nor does it stand in the way of a failure with something to press.
+    engine.viewportOptions[0]!.onError?.("Buffer is too small");
+    await vi.waitFor(() => {
+      expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(1);
+      expect(lost.elements()).toHaveLength(1);
+    });
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(lost.elements()).toHaveLength(0));
+  });
+
+  it("switches projection from viewer settings and P, leaving typed P alone", async () => {
     using _engine = freshEngine();
     await using screen = await render(
       <>
         {stage(LIMESTONE)}
+        <InkViewportSettingsSection />
         <input aria-label="Draft" />
       </>,
     );
     await openLimestoneScene();
     const projection = engine.viewports[0]!.player.setOrthographic;
-    await screen.getByRole("button", { name: "Switch to orthographic" }).click();
+    const perspective = screen.getByRole("button", { name: "Perspective", exact: true });
+    await expect.element(perspective).toHaveAttribute("aria-pressed", "true");
+    await screen.getByRole("button", { name: "Orthographic", exact: true }).click();
     expect(projection).toHaveBeenCalledWith(true);
     expect(localStorage.getItem("ink.viewport.projection")).toBe("orthographic");
     const key = () => new KeyboardEvent("keydown", { key: "p", bubbles: true });
@@ -477,9 +598,9 @@ describe("Ink Build viewer project sessions", () => {
     expect(projection).toHaveBeenCalledTimes(1);
     window.dispatchEvent(key());
     expect(projection).toHaveBeenLastCalledWith(false);
-    await expect
-      .element(screen.getByRole("button", { name: "Switch to orthographic" }))
-      .toBeVisible();
+    await expect.element(perspective).toHaveAttribute("aria-pressed", "true");
+    expect(localStorage.getItem("ink.viewport.projection")).toBe("perspective");
+    expect(screen.getByRole("button", { name: "Switch to orthographic" }).query()).toBeNull();
     localStorage.removeItem("ink.viewport.projection");
   });
 
@@ -1154,6 +1275,28 @@ describe("Ink Build viewer project sessions", () => {
     });
   });
 
+  it("leaves the model of a project opened from Home to Home", async () => {
+    using _engine = freshEngine();
+    const home = Promise.withResolvers<{ instanceId: string; revision: number }>();
+    const local = { environmentId: "local" as EnvironmentId };
+    const switching = enqueueInkHomeSwitch(local, () => home.promise);
+    await using _screen = await render(stage(ARBOR_PRESS));
+    await waitForStage(1, 1);
+    // Its engine answers with nothing open yet, before it has been told what Home asked for.
+    const fresh = { ...ARBOR_FRESH, instanceId: "arbor-from-home", revision: 2 };
+    emitState(lastStream(), fresh);
+    expect(useInkViewerStore.getState().engineState).toMatchObject(fresh);
+    expect(posted("/api/ink/open")).toEqual([]);
+    // Told since, and Home has its answer: the stream can still bring what was before.
+    home.resolve({ instanceId: "arbor-from-home", revision: 4 });
+    await switching;
+    emitState(lastStream(), { ...fresh, revision: 3 });
+    expect(posted("/api/ink/open")).toEqual([]);
+    // Another engine with nothing open, one restarted, is not the one Home asked.
+    emitState(lastStream(), { ...ARBOR_FRESH, revision: 1 });
+    await vi.waitFor(() => expect(posted("/api/ink/open")).toHaveLength(1));
+  });
+
   it("unloads Limestone on Home, then opens ArborPress on its primary model", async () => {
     using _engine = freshEngine();
     await using screen = await render(stage(LIMESTONE));
@@ -1219,6 +1362,48 @@ describe("Ink Build viewer project sessions", () => {
     expect(viewer.sceneVisible).toBe(true);
   });
 
+  it("reopens the model on the stage when a restarted server starts empty, not after a crash", async () => {
+    using _engine = freshEngine();
+    engine.heldStatus = [];
+    await using _screen = await render(stage(ARBOR_PRESS));
+    await waitForStage(1, 1);
+    const other = `${ARBOR_ROOT}/other.ink`;
+    const opens = () => posted("/api/ink/open").map((request) => request.body);
+    emitState(lastStream(), { ...ARBOR_BUILT, file: other, fileAbs: other });
+    expect(opens()).toEqual([]);
+
+    const restarted = { ...ARBOR_FRESH, instanceId: "after-restart" };
+    emitState(lastStream(), restarted);
+    emitState(lastStream(), restarted);
+    expect(opens()).toEqual([{ file: other }]);
+
+    emitState(lastStream(), {
+      ...ARBOR_BUILT,
+      file: other,
+      fileAbs: other,
+      instanceId: "after-restart",
+    });
+    engine.heldStatus = [];
+    lastStream().handlers.onError?.(new Error("Engine exited"));
+    await vi.waitFor(() => expect(engine.heldStatus).toHaveLength(1));
+    engine.heldStatus[0]!.answer({ available: false, bootState: "failed" });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Retry"));
+    emitState(lastStream(), { ...ARBOR_FRESH, instanceId: "after-crash" });
+    expect(opens()).toHaveLength(1);
+  });
+
+  it("keeps a docked conversation in place when sending before the first frame", () => {
+    using _engine = freshEngine();
+    const viewer = useInkViewerStore.getState();
+    viewer.setOpen(true);
+    viewer.setEngineState(ARBOR_BUILT);
+    viewer.showBuildProgress("arbor");
+    expect(useInkViewerStore.getState()).toMatchObject({ open: true, waitingForDesign: null });
+    viewer.setOpen(false);
+    viewer.setSceneVisible(true);
+    expect(useInkViewerStore.getState().open).toBe(false);
+  });
+
   it("shows the first build in chat, then the model once, unless the user chose chat", async () => {
     using _engine = freshEngine();
     const viewer = useInkViewerStore.getState();
@@ -1240,6 +1425,9 @@ describe("Ink Build viewer project sessions", () => {
     viewer.showBuildProgress("arbor");
     expect(useInkViewerStore.getState().open).toBe(true);
     viewer.setSceneVisible(false);
+    viewer.showBuildProgress("arbor");
+    expect(useInkViewerStore.getState().waitingForDesign).toBeNull();
+    emitState(stream, { ...ARBOR_FRESH, catalog: [] });
     viewer.showBuildProgress("arbor");
     expect(useInkViewerStore.getState().waitingForDesign).toBe("arbor");
     viewer.setOpen(false);
@@ -1593,6 +1781,72 @@ function scrubTo(time: number) {
 }
 
 describe("Ink Build viewer playback and overlays through live changes", () => {
+  it("starts Play by itself once the scene that moves is on screen, and says so till then", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const store = useInkViewerStore.getState;
+    store().setOpen(true);
+    const player = engine.viewports[0]!.player;
+    let motion: object | null = null;
+    Object.assign(player, { getManifest: () => ({ instances: [], bodies: [], motion }) });
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 3 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(3);
+    await vi.waitFor(() => expect(store().sceneVisible).toBe(true));
+
+    emitState(lastStream(), LIMESTONE_MOVING);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    await vi.waitFor(() => expect(store().motion.span).toEqual([2, 13]));
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(store().motion.playing).toBe(true));
+    const frame = engine.viewportOptions[0]!.onFrame!;
+    frame(0);
+    frame(100);
+    expect(store().motionWaits).toBe(true);
+    expect(store().motion).toMatchObject({ playing: true, time: 5 });
+
+    engine.bundles[1]!.resolve(4);
+    await vi.waitFor(() => expect(store().motion.time).toBeGreaterThan(5));
+    expect(store().motionWaits).toBe(false);
+    expect(player.time).toBe(store().motion.time);
+
+    // One that moves plays on while the next version of it is on its way.
+    motion = {};
+    emitState(lastStream(), { ...LIMESTONE_MOVING, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    const { time } = store().motion;
+    await vi.waitFor(() => expect(store().motion.time).toBeGreaterThan(time));
+    expect(store().motionWaits).toBe(false);
+  });
+
+  it("plays on when the model opened by its file's default design becomes exact", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const store = useInkViewerStore.getState;
+    store().setOpen(true);
+    const rough: InkEngineStateSummary = {
+      ...LIMESTONE_MOVING,
+      target: null,
+      build: { state: "building" },
+    };
+    emitState(lastStream(), { ...rough, bundleRevision: 0 });
+    emitState(lastStream(), { ...rough, target: "root", refining: true });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(store().motion.span).toEqual([2, 13]));
+    store().setMotionPlaying(true);
+    await vi.waitFor(() => expect(store().motion.time).toBeGreaterThan(5.05));
+
+    emitState(lastStream(), { ...LIMESTONE_MOVING, target: "root", bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(engine.viewports[0]!.bundleRevision).toBe(5));
+    expect(store().motion.playing).toBe(true);
+    expect(store().motion.time).toBeGreaterThan(5);
+  });
+
   it("holds the playhead where it was playing while Settings covers the stage", async () => {
     using _engine = freshEngine();
     await using screen = await render(stage(LIMESTONE));
@@ -1969,6 +2223,213 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     await vi.waitFor(() => expect(canvasShown()).toBe(true));
   });
 
+  it("patches a first open's preview into the exact scene, from the view the user has turned to", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    // As the engine says it: no target while it builds the file's own, which it names once built.
+    emitState(lastStream(), {
+      ...LIMESTONE_BUILT,
+      target: null,
+      bundleRevision: 4,
+      refining: true,
+      build: { state: "building" },
+    });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    expect(engine.bundles[0]!.path).toBe("/api/ink/bundle");
+    engine.bundles[0]!.resolve(4);
+    const viewport = engine.viewports[0]!;
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(4));
+    const fits = modelFits(viewport);
+    const refining = page.getByText("Loading full model…");
+    await expect.element(refining).toBeVisible();
+
+    emitState(lastStream(), { ...LIMESTONE_BUILT, target: "root", bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    expect(engine.bundles[1]!.path).toBe("/api/ink/bundle?base=4&keep_motion=1");
+    // The engine is done, and the picture is not.
+    expect(refining.elements()).toHaveLength(1);
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    await vi.waitFor(() => expect(refining.elements()).toHaveLength(0));
+    expect(viewport.load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: true,
+      revision: 5,
+    });
+    expect(modelFits(viewport)).toBe(fits);
+  });
+
+  it("keeps an overtaken preview marked until the complete scene can be picked", async () => {
+    using _engine = freshEngine();
+    useInkViewerStore.getState().setOpen(true);
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const viewport = engine.viewports[0]!;
+    const preview = { ...LIMESTONE_BUILT, refining: true, build: { state: "building" as const } };
+    // Progress repeats the preview revision while its first upload is still in flight.
+    emitState(lastStream(), preview);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    emitState(lastStream(), preview);
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    const bar = page.getByText("Loading full model…");
+    await expect.element(bar).toBeVisible();
+
+    // The final upload completes while the canvas and hit data still belong to the preview.
+    const player = viewport.player!;
+    let drawn: unknown = null;
+    Object.defineProperty(player, "gbufState", { get: () => drawn });
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+    const frame = engine.viewportOptions[0]!.onFrame!;
+    await act(() => frame(10));
+    expect(bar.elements()).toHaveLength(1);
+    await runViewportSnapshot(viewport, async () => {
+      drawn = playerFrame(player).state;
+      await act(() => frame(20));
+      expect(bar.elements()).toHaveLength(1);
+      Object.assign(player, { dirty: true, presentedFrame: { time: 0, startedAt: 20 } });
+    });
+    // The capture restored the camera, but its hit buffer is still there until the redraw.
+    await act(() => frame(30));
+    expect(bar.elements()).toHaveLength(1);
+    Object.assign(player, { dirty: false, presentedFrame: { time: 0, startedAt: 40 } });
+    await vi.waitFor(() => expect(bar.elements()).toHaveLength(0));
+  });
+
+  it("does not uncover an unfinished preview after a failed upload", async () => {
+    using _engine = freshEngine();
+    useInkViewerStore.getState().setOpen(true);
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const viewport = engine.viewports[0]!;
+    Object.defineProperty(viewport.player, "gbufState", { value: null });
+    emitState(lastStream(), { ...LIMESTONE_BUILT, refining: true, build: { state: "building" } });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await expect.element(page.getByText("Loading full model…")).toBeVisible();
+    vi.mocked(viewport.load).mockRejectedValueOnce(new Error("upload failed"));
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    await page.getByRole("button", { name: "Dismiss error" }).click();
+    expect(canvasShown()).toBe(false);
+    expect(document.querySelector("[data-ink-loading-bar]")).toBeNull();
+  });
+
+  it("is done refining once the engine says the picture up is all of it", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const viewport = engine.viewports[0]!;
+    const built = { ...LIMESTONE_BUILT, bundleRevision: 4 };
+    emitState(lastStream(), { ...built, refining: true, build: { state: "building" } });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(4));
+    const refining = page.getByText("Loading full model…");
+    await expect.element(refining).toBeVisible();
+    emitState(lastStream(), built);
+    await vi.waitFor(() => expect(refining.elements()).toHaveLength(0));
+    // Another model revision on its way refines nothing.
+    emitState(lastStream(), { ...built, bundleRevision: 5 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    expect(refining.elements()).toHaveLength(0);
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+  });
+
+  it("says a model is being built while its first picture has no part in it", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const viewport = engine.viewports[0]!;
+    const player = viewport.player!;
+    const manifest = (...empty: boolean[]) => ({
+      instances: [],
+      bodies: empty.map((e) => ({ empty: e })),
+    });
+    const draw = async (revision: number, scene: object) => {
+      Object.assign(player, { getManifest: () => scene });
+      emitState(lastStream(), {
+        ...LIMESTONE_BUILT,
+        bundleRevision: revision,
+        refining: true,
+        build: { state: "building" },
+      });
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(revision - 3));
+      engine.bundles.at(-1)!.resolve(revision);
+      await vi.waitFor(() => expect(viewport.bundleRevision).toBe(revision));
+    };
+    const bar = (kind: string) => document.querySelector(`[data-ink-loading-bar="${kind}"]`);
+    await draw(4, manifest(true, true));
+    await vi.waitFor(() => expect(bar("blocking")).not.toBeNull());
+    await draw(5, manifest(false, true));
+    await vi.waitFor(() => expect(bar("refining")).not.toBeNull());
+  });
+
+  it.each([
+    ["the person moved stays", true],
+    ["no one moved is framed again", false],
+  ])("a view %s when its first scene is overtaken as it comes, then up", async (_, moved) => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    const viewport = engine.viewports[0]!;
+    // The first scene is on screen well before its load is done: its shaders are still being made.
+    let up!: () => void;
+    const load = vi.mocked(viewport.load);
+    const real = load.getMockImplementation()!;
+    load.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (up = resolve));
+      return real(...args);
+    });
+    const building = { ...LIMESTONE_BUILT, refining: true, build: { state: "building" as const } };
+    emitState(lastStream(), { ...building, bundleRevision: 4 });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    emitState(lastStream(), { ...building, bundleRevision: 5 });
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: false,
+      revision: 4,
+    });
+    if (moved) document.querySelector("canvas")!.dispatchEvent(new WheelEvent("wheel"));
+
+    // The one that overtakes it is overtaken too: only the last is ever fetched, once the first is up.
+    emitState(lastStream(), { ...building, bundleRevision: 6 });
+    up();
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    // The first was on screen all the same: the last patches it, and is framed where it outgrows it.
+    expect(engine.bundles[1]!.path).toBe("/api/ink/bundle?base=4&keep_motion=1");
+    const fits = modelFits(viewport);
+    engine.bounds = TALLER;
+    engine.bundles[1]!.resolve(6);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(6));
+    expect(engine.bundles).toHaveLength(2);
+    expect(load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: true,
+      revision: 6,
+    });
+    await vi.waitFor(() => expect(modelFits(viewport)).toBe(moved ? fits : fits + 1));
+
+    // Another model is framed whatever was done to the last.
+    emitState(lastStream(), {
+      ...LIMESTONE_BUILT,
+      file: "arm.ink",
+      fileAbs: `${LIMESTONE_ROOT}/arm.ink`,
+      bundleRevision: 7,
+    });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+    engine.bundles[2]!.resolve(7);
+    await vi.waitFor(() => expect(viewport.bundleRevision).toBe(7));
+    expect(load).toHaveBeenLastCalledWith(expect.anything(), {
+      preserveCamera: false,
+      revision: 7,
+    });
+  });
+
   it("keeps the model and its camera on screen while the same file rebuilds", async () => {
     using _engine = freshEngine();
     await using _screen = await render(stage(LIMESTONE));
@@ -2000,7 +2461,7 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
       revision: 5,
     });
     expect(canvasShown()).toBe(true);
-    await expect.element(page.getByText("Refining detail…")).toBeVisible();
+    await expect.element(page.getByText("Loading full model…")).toBeVisible();
 
     // The exact build replaces the preview from the same view.
     emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 6 });
@@ -2180,6 +2641,66 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     expect(page.getByText("12 mm", { exact: true }).query()).toBeNull();
   });
 
+  it("drops a measurement made on the picture another version left, though nothing seems moved", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    const paths = ["root/arm", "root/b", "root/c"];
+    await openLimestoneScene((viewport) => fakeScenes(viewport, { 4: paths, 5: paths, 6: paths }));
+    const viewport = engine.viewports[0]!;
+    const measured = { measuring: true, hidden: [1], measureAnchors: [0, 2] };
+    const points: [number, number, number][] = [
+      [0, 0, 0],
+      [12, 0, 0],
+    ];
+    const show = async (state: InkEngineStateSummary) => {
+      const bundles = engine.bundles.length;
+      emitState(lastStream(), state);
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(bundles + 1));
+      await act(async () => {
+        engine.bundles.at(-1)!.resolve(state.bundleRevision!);
+        await vi.waitFor(() => expect(viewport.bundleRevision).toBe(state.bundleRevision));
+      });
+    };
+    await show({ ...LIMESTONE_BUILT, bundleRevision: 5, older: true, refining: true });
+    await expect.element(page.getByText("An earlier picture. Rebuilding…")).toBeVisible();
+    useInkViewerStore.setState({ ...measured, measurePoints: points });
+    await show({ ...LIMESTONE_BUILT, bundleRevision: 6 });
+    const state = useInkViewerStore.getState();
+    expect(state.measurePoints).toEqual([]);
+    expect(state.hidden).toEqual([1]);
+  });
+
+  it("keeps a measurement once the model has come to the very picture another version left", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    const paths = ["root/arm", "root/b", "root/c"];
+    await openLimestoneScene((viewport) => fakeScenes(viewport, { 4: paths, 5: paths, 6: paths }));
+    const viewport = engine.viewports[0]!;
+    const points: [number, number, number][] = [
+      [0, 0, 0],
+      [12, 0, 0],
+    ];
+    const show = async (state: InkEngineStateSummary) => {
+      const bundles = engine.bundles.length;
+      emitState(lastStream(), state);
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(bundles + 1));
+      await act(async () => {
+        engine.bundles.at(-1)!.resolve(state.bundleRevision!);
+        await vi.waitFor(() => expect(viewport.bundleRevision).toBe(state.bundleRevision));
+      });
+    };
+    await show({ ...LIMESTONE_BUILT, bundleRevision: 5, older: true, refining: true });
+    await expect.element(page.getByText("An earlier picture. Rebuilding…")).toBeVisible();
+    // The same scene keeps its revision, so none is loaded.
+    emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 5 });
+    await vi.waitFor(() =>
+      expect(page.getByText("An earlier picture. Rebuilding…").query()).toBeNull(),
+    );
+    useInkViewerStore.setState({ measuring: true, measurePoints: points, measureAnchors: [0, 2] });
+    await show({ ...LIMESTONE_BUILT, bundleRevision: 6 });
+    expect(useInkViewerStore.getState().measurePoints).toEqual(points);
+  });
+
   it("carries the inspection over an upload that a newer edit superseded", async () => {
     using _engine = freshEngine();
     await using _screen = await render(stage(LIMESTONE));
@@ -2216,10 +2737,12 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     engine.bundles[1]!.resolve(5);
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     emitState(lastStream(), { ...LIMESTONE_BUILT, bundleRevision: 6 });
-    await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
     await act(async () => {
       finishUpload();
       await vi.waitFor(() => expect(viewport.bundleRevision).toBe(5));
+      // It asks for what is new since the one that went up, not for the whole scene again.
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
+      expect(engine.bundles[2]!.path).toBe("/api/ink/bundle?base=5&keep_motion=1");
       engine.bundles[2]!.resolve(6);
       await vi.waitFor(() => expect(viewport.bundleRevision).toBe(6));
     });
@@ -2358,6 +2881,28 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     store().actions.selectOverlay({ kind: "verify" });
     await vi.waitFor(() => expect(store().overlaySelection).toBe("checks"));
     await expect.element(error).not.toBeInTheDocument();
+  });
+
+  it("keeps an unchecked preview marked when an overlay failure hides the controls", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await openLimestoneScene();
+    emitState(lastStream(), { ...LIMESTONE_BUILT, showsFile: false });
+    const preview = page.getByText("Preview", { exact: true });
+    await expect.element(preview).toBeVisible();
+    engine.overlayPostResponse = async () => ({
+      ok: false,
+      status: 500,
+      body: { error: "Verify stopped" },
+    });
+    useInkViewerStore.getState().actions.selectOverlay({ kind: "verify" });
+    await expect.element(page.getByText("Verify stopped")).toBeVisible();
+    expect(canvasShown()).toBe(true);
+    const warning = page.getByText("Changes are a preview. Checks apply to the saved model.");
+    await expect.element(warning).toBeVisible();
+    await page.getByRole("button", { name: "Dismiss error" }).click();
+    await expect.element(preview).toBeVisible();
+    await expect.element(warning).not.toBeInTheDocument();
   });
 
   it("releases Verify when its completion event never arrives and ignores a late reply", async () => {
@@ -2808,9 +3353,12 @@ describe("Ink Build viewer camera and GPU recovery", () => {
         emitCamera(stream, { pose: { eye: [20, 0, 0], target: [0, 0, 0] } });
       if (reason === "navigation") await screen.rerender(stage(LIMESTONE, true));
       if (reason === "revision") {
+        // (It is asked for once the one coming in is up.)
         emitState(stream, { ...LIMESTONE_BUILT, bundleRevision: 6 });
+        engine.bundles[1]!.resolve(5);
         await vi.waitFor(() => expect(engine.bundles).toHaveLength(3));
         engine.bundles[2]!.resolve(6);
+        await vi.waitFor(() => expect(viewport.load).toHaveBeenCalledTimes(3));
       }
       engine.bundles[1]!.resolve(5);
       await vi.waitFor(() =>
@@ -2861,7 +3409,7 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     await vi.waitFor(() => expect(posted("/api/ink/camera")[0]?.body).toEqual(opening), {
       timeout: 3000,
     });
-    await screen.getByRole("button", { name: "Frame arm" }).click();
+    await screen.getByRole("button", { name: "Frame Arm" }).click();
     expect(engine.viewports[0]!.focusPart).toHaveBeenCalledWith("root/arm", true);
     await vi.waitFor(
       () =>
@@ -3141,6 +3689,74 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     await vi.waitFor(() => expect(canvasShown()).toBe(true));
     expect(store().motion).toMatchObject({ time: 9, playing: false });
     expect(engine.viewports[1]!.player.time).toBe(9);
+
+    // Hold the new viewport's clock. Neither the browser alone nor the lost viewport can play.
+    using _timers = fakeTimers();
+    const current = engine.viewportOptions[1]!;
+    const frame = current.onFrame!;
+    current.onFrame = () => undefined;
+    await act(() => store().setMotionPlaying(true));
+    vi.advanceTimersByTime(50);
+    frame(100);
+    engine.viewportOptions[0]!.onFrame!(125);
+    expect(store().motion.time).toBe(9);
+    frame(150);
+    expect(store().motion.time).toBeCloseTo(9.05);
+    expect(engine.viewports[1]!.player.time).toBe(store().motion.time);
+  });
+
+  it.each([
+    { by: "device loss", whole: false, restarted: false },
+    { by: "device loss and an engine restart", whole: false, restarted: true },
+    { by: "Retry after a graphics error", whole: false, restarted: false },
+    { by: "device loss", whole: true, restarted: false },
+  ])(
+    "a viewport made anew by $by keeps a view someone set, not the whole model: whole $whole",
+    async ({ by, whole, restarted }) => {
+      using _engine = freshEngine();
+      await using _screen = await render(stage(LIMESTONE));
+      await openLimestoneScene();
+      engine.camera = { eye: [7, 8, 9], center: [1, 2, 3], whole };
+
+      if (by.startsWith("Retry")) {
+        engine.viewportOptions[0]!.onError?.("Buffer is too small");
+        await page.getByRole("button", { name: "Retry" }).click();
+      } else
+        engine.viewportOptions[0]!.onError?.("WebGPU device lost (unknown): GPU process crashed");
+      if (restarted)
+        emitState(lastStream(), { ...LIMESTONE_BUILT, instanceId: "restarted-engine" });
+      await vi.waitFor(() => expect(engine.viewports).toHaveLength(2));
+      await vi.waitFor(() => {
+        engine.bundles.at(-1)!.resolve(4);
+        expect(engine.viewports[1]!.load).toHaveBeenCalled();
+      });
+      const [, options] = vi.mocked(engine.viewports[1]!.load).mock.calls[0]!;
+      expect(options?.camera).toEqual(
+        whole ? undefined : expect.objectContaining({ eye: [7, 8, 9], center: [1, 2, 3] }),
+      );
+    },
+  );
+
+  it("a device lost while a model goes up keeps no view: the camera is not that model's yet", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    engine.camera.whole = false;
+    await waitForStage(1, 1);
+    const goingUp = Promise.withResolvers<never>();
+    vi.mocked(engine.viewports[0]!.load).mockReturnValue(goingUp.promise);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(engine.viewports[0]!.load).toHaveBeenCalled());
+
+    engine.viewportOptions[0]!.onError?.("WebGPU device lost (unknown): GPU process crashed");
+    goingUp.reject(new Error("The viewport is gone."));
+    await vi.waitFor(() => expect(engine.viewports).toHaveLength(2));
+    await vi.waitFor(() => {
+      engine.bundles.at(-1)!.resolve(4);
+      expect(engine.viewports[1]!.load).toHaveBeenCalled();
+    });
+    expect(vi.mocked(engine.viewports[1]!.load).mock.calls[0]![1]?.camera).toBeUndefined();
   });
 
   it("reboots the viewport on device loss instead of showing the raw GPU message", async () => {
@@ -3603,6 +4219,42 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     await vi.waitFor(() => expect(canvasShown()).toBe(true));
     engine.viewportOptions[4]!.onError?.("WebGPU device lost (unknown): reset");
     await vi.waitFor(() => expect(engine.viewports).toHaveLength(6), { timeout: 3000 });
+  });
+
+  it("boots again by itself after a boot that fails, and says so once none comes up", async () => {
+    using _engine = freshEngine();
+    engine.failBoots = 1;
+    await using screen = await render(stage(LIMESTONE));
+    await vi.waitFor(() => expect(engine.viewports).toHaveLength(1), { timeout: 3000 });
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(4);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    expect(page.getByText("3D viewer failed to initialize").query()).toBeNull();
+
+    engine.failBoots = 9;
+    engine.viewportOptions[1]!.onError?.("WebGPU device lost (unknown): reset");
+    await expect
+      .element(page.getByText("3D viewer failed to initialize"), { timeout: 3000 })
+      .toBeVisible();
+    engine.failBoots = 0;
+    await screen.getByRole("button", { name: "Retry" }).click();
+    await vi.waitFor(() => expect(engine.viewports).toHaveLength(2));
+  });
+
+  it("stops rebooting a device that each scene's first picture kills", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    emitState(lastStream(), LIMESTONE_BUILT);
+    for (let boot = 1; boot <= 4; boot += 1) {
+      await vi.waitFor(() => expect(engine.bundles).toHaveLength(boot), { timeout: 3000 });
+      engine.bundles[boot - 1]!.resolve(4);
+      await vi.waitFor(() => expect(canvasShown()).toBe(true));
+      engine.viewportOptions[boot - 1]!.onError?.("WebGPU device lost (unknown): out of memory");
+    }
+    await expect.element(page.getByText("3D graphics device lost")).toBeVisible();
+    expect(engine.viewports).toHaveLength(4);
   });
 
   it("drops a late startup status reply once SSE proves the engine live", async () => {

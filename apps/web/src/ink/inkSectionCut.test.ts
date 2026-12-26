@@ -49,6 +49,12 @@ describe("section cut", () => {
       [200, 162, 62],
     ]);
     expect(store().position).toBe(200);
+    // It goes back where it was put once the box grows again, never past that.
+    store().refit([
+      [-20, 0, 10],
+      [900, 162, 62],
+    ]);
+    expect(store().position).toBe(340);
     store().toggle();
     expect(store().active).toBe(false);
     expect(sectionCutPlane()).toBeNull();

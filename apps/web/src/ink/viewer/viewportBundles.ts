@@ -1,9 +1,10 @@
+import type { Dispatch, SetStateAction } from "react";
 import { formatInkError, inkFetch, inkJsonRequest } from "../inkApi";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { isLoadedSceneForProject, type LoadedViewportScene } from "../inkProjectsHome.logic";
 import type { SceneBundle, ViewportHandle } from "../vendor/ink-viewport.js";
 import { adoptAgentHighlight, syncPartOverrides } from "./overlayController";
-import { withViewportScene } from "./stageFrame";
+import { ownCamera, withViewportScene, type CameraState } from "./stageFrame";
 import { selectedIndices } from "../inkMeasure.logic";
 import {
   engineBundleKey,
@@ -232,10 +233,14 @@ interface BundleLoaderInput {
   readonly projectRoot: string;
   readonly isDisposed: () => boolean;
   readonly setLoadingBundle: (loading: boolean) => void;
-  readonly setLoadedScene: (scene: LoadedViewportScene) => void;
+  readonly setLoadedScene: Dispatch<SetStateAction<LoadedViewportScene>>;
   readonly bumpSceneRevision: () => void;
   /** A scene reached the screen; `freshModel` is false for a rebuild of the file already shown. */
   readonly onSceneShown: (freshModel: boolean) => void;
+  /** Another model takes the viewport: its camera is no one's yet. */
+  readonly onNewModel: () => void;
+  /** Whether the person has moved the camera since. */
+  readonly cameraMoved: () => boolean;
   /** A scene failed to download or decode; `detail` is the raw error, kept out of the headline. */
   readonly onLoadFailed: (detail: string) => void;
 }
@@ -259,8 +264,33 @@ export interface BundleLoader {
    * engine restart) the next load is the whole bundle.
    */
   readonly distrustDelta: () => void;
+  /** The connection was doubted at that time: a scene on its way is asked for on another, unless it still comes. */
+  readonly askAgain: (doubtedAt: number) => void;
   /** Forgets which file is shown, so the next load frames its scene afresh. */
   readonly forgetFile: () => void;
+  /** `viewport` is going: the next one shows the model it showed from where someone had put the camera. */
+  readonly keepCamera: (viewport: ViewportHandle) => void;
+}
+
+/** How long a scene is asked for while no request gets out: a laptop just awake is a while reconnecting. */
+const RECONNECTING_MS = 30_000;
+/** A scene nothing more has come of for so long since its connection was doubted comes on another. */
+const STILL_COMING_MS = 2_000;
+/** A scene of which nothing came for this long is asked for again. */
+const SILENT_MS = 10_000;
+
+/** The engine names a scene once: a request for it that finds no connection is made again when there is one. */
+async function onceConnected<T>(signal: AbortSignal, send: () => Promise<T>): Promise<T> {
+  const until = performance.now() + RECONNECTING_MS;
+  for (let waitMs = 125; ; waitMs = Math.min(waitMs * 2, 1000)) {
+    try {
+      return await send();
+    } catch (error) {
+      if (signal.aborted || performance.now() + waitMs > until) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    signal.throwIfAborted();
+  }
 }
 
 /** Scene bundles and INKD deltas for one stage session, one load in flight at a time. */
@@ -272,19 +302,43 @@ export function createBundleLoader({
   setLoadedScene,
   bumpSceneRevision,
   onSceneShown,
+  onNewModel,
+  cameraMoved,
   onLoadFailed,
 }: BundleLoaderInput): BundleLoader {
   const { viewportRef, activeTargetRef, loadedBundleKeyRef } = refs;
   let deltaBaseTrusted = false;
+  /** Fetches the scene on its way. */
+  let request: AbortController | null = null;
+  /** When some of it last came. */
+  let receivedAt = 0;
+  /** The model last put on the viewport, though another scene of it may have overtaken it before it was `loadedFile`. */
+  let drawn: {
+    readonly viewport: ViewportHandle;
+    readonly file: string | null;
+    /** Its camera is this model's: till the load is over it may be the last one's, or none's. */
+    placed: boolean;
+  } | null = null;
+  let kept: { readonly file: string | null; readonly camera: CameraState } | null = null;
   let loadedFile: string | null = null;
   let inFlightBundleKey: string | null = null;
   let inFlightBundlePromise: Promise<void> | null = null;
+  /** What the next revision of its file waits for: a first scene from its download on, a later one as it goes up. */
+  let goingUp: {
+    readonly file: string;
+    readonly done: Promise<void>;
+    readonly controller: AbortController;
+  } | null = null;
   let bundleAbort: AbortController | null = null;
   let lastShown: {
     readonly viewport: ViewportHandle;
     readonly paths: readonly string[];
     readonly manifest: SceneManifest | null;
+    /** Another version of the app made it: nothing measured on it is on the next. */
+    readonly older: boolean;
   } | null = null;
+  let nextIsOlder = false;
+  let nextIsPartial = false;
 
   // The engine mirrors the stage. Send one choice at a time so a late reply can't
   // undo a newer click or clear. Only the latest unsent choice still matters.
@@ -313,6 +367,7 @@ export function createBundleLoader({
   };
 
   const cancel = () => {
+    goingUp?.controller.abort();
     bundleAbort?.abort();
     bundleAbort = null;
     inFlightBundleKey = null;
@@ -323,6 +378,8 @@ export function createBundleLoader({
     viewport: ViewportHandle,
     { bundleKey, file, project }: LoadedViewportScene,
     preserveCamera: boolean,
+    older: boolean,
+    partial: boolean,
   ) => {
     const record = shownScenes.get(viewport) ?? { shown: 0, lastFresh: 0 };
     record.shown += 1;
@@ -331,13 +388,11 @@ export function createBundleLoader({
         ? viewport.player.getInstancePaths()
         : null;
     const manifest =
-      typeof viewport.player?.getLoadedBundle === "function"
-        ? (viewport.player.getLoadedBundle()?.bundle.manifest ?? null)
-        : null;
+      typeof viewport.player?.getManifest === "function" ? viewport.player.getManifest() : null;
     // The store's indices name instances of the last scene shown on this viewport, never one a
     // superseded or failed upload left behind.
     const previous = lastShown?.viewport === viewport ? lastShown : null;
-    lastShown = paths ? { viewport, paths: [...paths], manifest } : null;
+    lastShown = paths ? { viewport, paths: [...paths], manifest, older } : null;
     const previousPaths = previous?.paths ?? null;
     const carry = preserveCamera && previousPaths !== null && paths !== null;
     if (!carry) record.lastFresh = record.shown;
@@ -348,7 +403,7 @@ export function createBundleLoader({
     const prior = useInkViewerStore.getState();
     const wasIsolated = prior.isolated;
     if (carry) {
-      const before = previous?.manifest ?? null;
+      const before = previous?.older ? null : (previous?.manifest ?? null);
       const next = remapInspection(
         prior,
         previousPaths,
@@ -381,7 +436,9 @@ export function createBundleLoader({
     deltaBaseTrusted = true;
     loadedBundleKeyRef.current = bundleKey;
     loadedFile = file;
-    setLoadedScene({ bundleKey, file, project });
+    // (It names every part from the start: one that is not ready has nothing in it.)
+    const bare = partial && (manifest?.bodies?.every((body) => body.empty) ?? false);
+    setLoadedScene({ bundleKey, file, project, partial, bare });
     // A reload may preserve old overrides or reorder indices. Recompose synchronously
     // before paint, including when a clear arrived while the bundle was downloading.
     adoptAgentHighlight(refs);
@@ -428,6 +485,9 @@ export function createBundleLoader({
     if (!matchesExpectedProject()) {
       return;
     }
+    // A repeated preview event can wait here while a later revision finishes building.
+    // Only a confirmation of this revision can take its preview label away.
+    const partial = nextIsPartial;
     if (inFlightBundleKey === bundleKey && inFlightBundlePromise) {
       await inFlightBundlePromise;
       if (
@@ -441,34 +501,46 @@ export function createBundleLoader({
       // A minimum-revision snapshot can arrive before the event identifying its file.
       if (source === "state" && !loadedFile && fileKey) {
         loadedFile = fileKey;
-        setLoadedScene({ bundleKey, file: fileKey, project: projectKey });
+        setLoadedScene({ bundleKey, file: fileKey, project: projectKey, partial });
+      } else if (source === "state" && !partial) {
+        // (What was up turned out to be all of it.)
+        setLoadedScene((scene) =>
+          scene.partial ? { ...scene, partial: false, bare: false } : scene,
+        );
       }
       return;
     }
-    bundleAbort?.abort();
+    if (goingUp?.file !== fileKey) goingUp?.controller.abort();
+    if (bundleAbort !== goingUp?.controller) bundleAbort?.abort();
     const controller = new AbortController();
     bundleAbort = controller;
     inFlightBundleKey = bundleKey;
-    const sameFile = Boolean(fileKey && loadedFile === fileKey);
+    const older = nextIsOlder;
     setLoadingBundle(true);
-    const superseded = () =>
+    const unwanted = () =>
       isDisposed() ||
       controller.signal.aborted ||
-      inFlightBundleKey !== bundleKey ||
       viewportRef.current !== viewport ||
       !matchesExpectedProject();
+    const superseded = () => unwanted() || inFlightBundleKey !== bundleKey;
+    let dropped = superseded;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const up = fileKey === null ? null : { file: fileKey, done: promise, controller };
 
     const run = (async () => {
       try {
         const requestedInstance = parseBundleKey(bundleKey)?.instanceId ?? bundleKey;
         // Downloads can overlap, but a capture must see the upload and its scene identity together.
-        const download = async (base: number | null) => {
-          const response = await inkFetch(
-            activeTargetRef.current,
-            // The viewport keeps its motion tables across a delta that leaves them unchanged.
-            base === null ? "/api/ink/bundle" : `/api/ink/bundle?base=${base}&keep_motion=1`,
-            { cache: "no-store", signal: controller.signal },
-          );
+        const receive = async (base: number | null, signal: AbortSignal, heard: () => void) => {
+          const response = await onceConnected(signal, () => {
+            heard();
+            return inkFetch(
+              activeTargetRef.current,
+              // The viewport keeps its motion tables across a delta that leaves them unchanged.
+              base === null ? "/api/ink/bundle" : `/api/ink/bundle?base=${base}&keep_motion=1`,
+              { cache: "no-store", signal },
+            );
+          });
           if (!response.ok) {
             throw new Error(`Failed to load scene bundle (${response.status})`);
           }
@@ -491,58 +563,122 @@ export function createBundleLoader({
           // own revision. Let the matching event load a newer scene with its own identity.
           if (source === "state" && actualBundleKey !== bundleKey) return;
           const file = actualBundleKey === bundleKey ? fileKey : null;
-          const preserveCamera = sameFile && file !== null;
-          const buffer = await response.arrayBuffer();
-          if (superseded()) {
+          const bundle = response.body
+            ? await viewport.receive(response.body, () => {
+                receivedAt = Date.now();
+                heard();
+              })
+            : await response.arrayBuffer();
+          if (dropped()) {
             return;
           }
           const isDelta =
-            new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength))) ===
-            "INKD";
+            bundle instanceof ArrayBuffer &&
+            new TextDecoder().decode(new Uint8Array(bundle, 0, Math.min(4, bundle.byteLength))) ===
+              "INKD";
           if (isDelta && base === null) throw new Error("Expected a full scene bundle");
           return {
-            buffer,
+            bundle,
             isDelta,
             scene: { bundleKey: actualBundleKey, file, project: projectKey },
-            options: { preserveCamera, ...(Number.isFinite(revision) ? { revision } : {}) },
+            revision: Number.isFinite(revision) ? { revision } : {},
           };
         };
+        const download = async (base: number | null) => {
+          for (;;) {
+            const asking = new AbortController();
+            request = asking;
+            receivedAt = 0;
+            // (Its connection can die without a word: no later scene would come either, as each waits for it.)
+            let silent: ReturnType<typeof setTimeout> | undefined;
+            const heard = () => {
+              clearTimeout(silent);
+              if (request === asking) silent = setTimeout(() => asking.abort(), SILENT_MS);
+            };
+            try {
+              return await receive(
+                base,
+                AbortSignal.any([controller.signal, asking.signal]),
+                heard,
+              );
+            } catch (error) {
+              if (controller.signal.aborted || !asking.signal.aborted) throw error;
+            } finally {
+              clearTimeout(silent);
+              if (request === asking) request = null;
+            }
+          }
+        };
+        // Started before that is up, this would be the whole scene again: of one that comes while a slider is
+        // held, many megabytes and a picture that stands still. After it, only what is new. (A model opening
+        // was refined ten times while its first picture's shaders were made, up to 50 MB fetched each time.)
+        if (goingUp && goingUp.file === fileKey) {
+          await goingUp.done;
+          if (superseded()) return;
+        }
+        const opening = fileKey !== null && loadedFile !== fileKey;
+        const held = parseBundleKey(loadedBundleKeyRef.current);
         const base =
-          deltaBaseTrusted && sameFile
-            ? parseBundleKey(loadedBundleKeyRef.current)?.revision
+          deltaBaseTrusted && fileKey !== null && !opening && held?.instanceId === requestedInstance
+            ? held.revision
             : null;
-        const first = await download(base ?? null);
+        // Its next revisions can come faster than one downloads: the first to arrive is drawn, and they patch it, all
+        // that came meanwhile in one. (Each given up for the next, a model filling in stood still for a second.)
+        if (up) goingUp = up;
+        dropped = up ? unwanted : superseded;
+        const first = await download(base);
         if (!first) return;
         // An incompatible delta and its full retry are one scene change. A queued
         // capture must never see the intermediate, unconfirmed scene.
         const upload = async () => {
-          if (first.isDelta && first.options.preserveCamera) {
+          // Asked as the scene goes up, not as its download began: the one before may have been going up then.
+          const isLoaded = (file: string | null) => file !== null && loadedFile === file;
+          if (first.isDelta && isLoaded(first.scene.file)) {
             try {
-              await viewport.load(first.buffer, first.options);
-              return first;
+              await viewport.load(first.bundle, { preserveCamera: true, ...first.revision });
+              return { scene: first.scene, again: true };
             } catch {
               if (superseded()) return;
             }
           }
           const full = first.isDelta ? await download(null) : first;
-          if (!full || superseded()) return;
-          if (!full.options.preserveCamera) loadedFile = null;
-          await viewport.load(full.buffer, full.options);
-          return full;
+          if (!full || dropped()) return;
+          const { file } = full.scene;
+          const again = isLoaded(file);
+          if (!again) loadedFile = null;
+          // A scene overtaken as it went up was on screen all the same: a view the person has moved stays.
+          const drawnBefore = file !== null && drawn?.viewport === viewport && drawn.file === file;
+          if (kept?.file !== file) kept = null;
+          if (!again && !drawnBefore && !kept) onNewModel();
+          const going = { viewport, file, placed: drawnBefore && drawn!.placed };
+          drawn = going;
+          await viewport.load(full.bundle, {
+            preserveCamera: again || (drawnBefore && cameraMoved()),
+            ...(kept ? { camera: kept.camera } : {}),
+            ...full.revision,
+          });
+          going.placed = true;
+          return { scene: full.scene, again };
         };
         await withViewportScene(viewport, async () => {
-          if (superseded()) return;
+          if (dropped()) return;
           loadedBundleKeyRef.current = null;
           deltaBaseTrusted = false;
+          goingUp = up;
           const loaded = await upload();
-          if (loaded && !superseded())
-            showScene(viewport, loaded.scene, loaded.options.preserveCamera);
+          // One that the next revision of its file overtook is up all the same, for that to patch.
+          if (loaded && !unwanted()) {
+            kept = null;
+            showScene(viewport, loaded.scene, loaded.again, older, partial);
+          }
         });
       } catch (error) {
-        if (!controller.signal.aborted && !isDisposed()) {
+        if (!superseded()) {
           onLoadFailed(formatInkError(error));
         }
       } finally {
+        if (goingUp === up) goingUp = null;
+        resolve();
         if (bundleAbort === controller) {
           bundleAbort = null;
           inFlightBundleKey = null;
@@ -558,19 +694,47 @@ export function createBundleLoader({
   return {
     load,
     postSelection,
-    loadEngineScene: (state) =>
-      load(
+    loadEngineScene: (state) => {
+      nextIsOlder = state.older === true;
+      nextIsPartial = state.refining === true;
+      // The model itself, come to the very scene shown: what is measured on that is measured on it.
+      if (
+        !nextIsOlder &&
+        lastShown?.older &&
+        loadedBundleKeyRef.current === engineBundleKey(state)
+      ) {
+        lastShown = { ...lastShown, older: false };
+      }
+      return load(
         engineBundleKey(state),
         state.fileAbs ?? state.file ?? null,
         state.project ?? projectRoot,
         "state",
-      ),
+      );
+    },
     cancel,
+    askAgain: (doubtedAt) => {
+      const asked = request;
+      if (receivedAt < doubtedAt) return asked?.abort();
+      // (What came since may have been read off a connection already dead.)
+      const received = receivedAt;
+      window.setTimeout(() => {
+        if (request === asked && receivedAt === received) asked?.abort();
+      }, STILL_COMING_MS);
+    },
     distrustDelta: () => {
       deltaBaseTrusted = false;
     },
+    keepCamera: (viewport) => {
+      if (drawn?.viewport !== viewport || !drawn.placed) return;
+      const camera = ownCamera(viewport);
+      kept = camera && { file: drawn.file, camera };
+    },
     forgetFile: () => {
       queued = null;
+      // (The newest goes on: the next load drops it, unless it is the very same.)
+      if (goingUp?.controller !== bundleAbort) goingUp?.controller.abort();
+      goingUp = null;
       loadedFile = null;
       lastShown = null;
     },

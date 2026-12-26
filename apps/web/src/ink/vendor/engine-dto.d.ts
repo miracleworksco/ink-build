@@ -159,11 +159,20 @@ export interface EngineStateDto {
   ghosting: boolean;
   instanceId: string;
   keepParts: string[];
+  /**
+   * Params the engine draws moved as they are dragged (`POST /params/sweep`), though `ink check` may say `rebuild`: it reads
+   * the wires between moving parts as they were laid, and here they follow.
+   */
+  liveParams?: string[];
   loadMs: number | null;
   mass: MassSummary | null;
   massState: EvidenceState;
   mcpUrl: string;
   modelName: string;
+  /**
+   * What is shown is as another version of Ink left it, until this one has built the model.
+   */
+  older: boolean;
   overlays: OverlaySummary[];
   /**
    * Values the viewer gives the file's params (`POST /params`), canonical: the view is not the
@@ -180,6 +189,10 @@ export interface EngineStateDto {
     [k: string]: [number, number, number];
   };
   parts: PartDto[];
+  /**
+   * What of the picture is not as the model has it, for the viewer to say.
+   */
+  pictureNotes?: string[];
   project: string;
   refining: boolean;
   revision: number;
@@ -283,6 +296,7 @@ export interface ChecksMetaDto {
    * @maxItems 2
    */
   tSpan?: [number, number] | null;
+  unfinishedRequirements?: number | null;
 }
 export interface DeclaredRequirementDto {
   claim: string;
@@ -394,6 +408,10 @@ export interface PartDto {
   densityKgM3: number | null;
   frames: string[];
   group: string;
+  /**
+   * Why it is only a guess at where a wire would lie: what the wire was refused for.
+   */
+  guess?: string | null;
   /**
    * @minItems 3
    * @maxItems 3

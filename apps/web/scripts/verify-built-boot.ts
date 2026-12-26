@@ -40,8 +40,7 @@ try {
   });
 
   await page.goto(`${origin}/`);
-  // React replaces the static #boot-shell splash when it mounts; showBootError fills it instead.
-  const settled = await page.waitForSelector("#root > :not(#boot-shell), #boot-error-reload", {
+  const settled = await page.waitForSelector("#root > *, #boot-error-reload", {
     timeout: timeoutMs,
   });
 
@@ -49,6 +48,8 @@ try {
     console.error("The built web client failed to boot:");
     for (const error of errors) console.error(error);
     process.exitCode = 1;
+  } else if (await page.locator("#boot-shell").count()) {
+    throw new Error("The startup screen is still covering the mounted app.");
   } else {
     console.log("The built web client booted and mounted React.");
   }

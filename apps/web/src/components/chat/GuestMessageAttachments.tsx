@@ -6,6 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { type ChatFileAttachment, isFileAttachment, isImageAttachment } from "../../types";
+import { chatImagePreview } from "../../ink/chatImagePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { textDirection } from "../../textDirection";
@@ -53,7 +54,7 @@ export function GuestMessageAttachments(props: {
                     <AttachmentImage
                       name={image.name}
                       mimeType={image.mimeType}
-                      src={src}
+                      src={chatImagePreview(src, "tile")}
                       alt={image.name}
                       decoding="async"
                       className="block size-full transform-gpu object-cover"

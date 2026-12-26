@@ -164,7 +164,9 @@ type SceneBounds = readonly [readonly number[], readonly number[]];
 
 /** Slice the model itself. The camera's swept box also includes travel over the animation. */
 export function readSectionBounds(viewport: ViewportHandle): SceneBounds | null {
-  const manifest = playerFrame(viewport.player)?.state?.bundle?.manifest;
+  const state = playerFrame(viewport.player)?.state;
+  const manifest = state?.bundle?.manifest;
+  if (state?.visibleBounds) return state.visibleBounds();
   return manifest ? [manifest.lo, manifest.hi] : null;
 }
 

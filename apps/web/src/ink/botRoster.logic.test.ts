@@ -3,7 +3,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../test-fixtures";
-import { botMessagePreview, resolveBotRoster, resolvePendingBotNames } from "./botRoster.logic";
+import { resolveBotRoster } from "./botRoster.logic";
 import { EMPTY_PROJECT_BOT_ROSTER } from "./botRosterStore";
 
 const environmentId = EnvironmentId.make("environment-test");
@@ -67,6 +67,7 @@ describe("resolveBotRoster", () => {
       delegatedUnderParent: new Set(),
     });
     expect(roster.primary?.id).toBe("third");
+    expect(roster.first?.id).toBe("first");
     expect(roster.owners.map((thread) => thread.id)).toEqual(["second"]);
     expect(roster.hidden.map((thread) => thread.id)).toEqual(["first"]);
   });
@@ -82,43 +83,5 @@ describe("resolveBotRoster", () => {
     expect(roster.primary?.id).toBe("first");
     expect(roster.owners.map((thread) => thread.id)).toEqual(["third"]);
     expect(roster.hidden).toEqual([]);
-  });
-});
-
-describe("botMessagePreview", () => {
-  it("flattens Markdown into one line", () => {
-    const thread = {
-      ...first,
-      source: {
-        ...first.source,
-        latestVisibleMessage: {
-          ...({} as NonNullable<(typeof first.source)["latestVisibleMessage"]>),
-          text: "## Done\n\nThe **bracket** fits [the rail](https://example.com).\n```ts\nx\n```",
-        },
-      },
-    };
-    expect(botMessagePreview(thread)).toBe("Done The bracket fits the rail.");
-    expect(botMessagePreview(first)).toBeNull();
-  });
-});
-
-describe("resolvePendingBotNames", () => {
-  it("waits out a generated title, renames afterwards and settles once the name sticks", () => {
-    const generating = {
-      ...bot("generating", "2026-01-05T00:00:00.000Z", { title: "Fix the gimbal" }),
-      titleRegeneration: { requestId: "r1", startedAt: "2026-01-05T00:00:01.000Z" },
-    };
-    const generated = bot("generated", "2026-01-05T00:00:00.000Z", { title: "Gimbal fixes" });
-    const named = bot("named", "2026-01-05T00:00:00.000Z", { title: "Tilt servo" });
-    expect(
-      resolvePendingBotNames([generating, generated, named, first], {
-        generating: "Pan motor",
-        generated: "Pan motor",
-        named: "Tilt servo ",
-      }),
-    ).toEqual([
-      { kind: "rename", thread: generated, name: "Pan motor" },
-      { kind: "settled", threadId: "named" },
-    ]);
   });
 });

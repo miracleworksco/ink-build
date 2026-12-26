@@ -47,6 +47,19 @@ describe("Claude Code model routes", () => {
         yield* unprobed.settle;
         assert.strictEqual(yield* Fiber.join(waiting), BUNDLED_CLAUDE_MODEL_CATALOG);
 
+        // Nothing else has started the probe, so the turn does, rather than wait out the deadline.
+        let probe: Effect.Effect<void> = Effect.void;
+        const first = yield* makeClaudeCodeModelRoutes(
+          () => Effect.succeed("same settings"),
+          "/state",
+          Effect.suspend(() => probe),
+        );
+        probe = first.settle;
+        assert.strictEqual(
+          yield* first.route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project"),
+          BUNDLED_CLAUDE_MODEL_CATALOG,
+        );
+
         const stuck = yield* makeClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",

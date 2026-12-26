@@ -76,7 +76,7 @@ function selectedPartIds(bom: BomReport | null, packet: OrderPacket | null, path
   );
 }
 
-/** Both the vendor list and spreadsheet expose the same row ids. Search, layout switches,
+/** Both the vendor view and parts list expose the same row ids. Search, layout switches,
  * and Back can remount the selected row without changing the viewer selection. */
 function useSelectedRow(bom: BomReport | null) {
   const ref = useRef<HTMLDivElement>(null);
@@ -137,19 +137,15 @@ export function InkPartsSurface() {
       return null;
     return scopeCatalogToProject(engine.catalog, engine.project).length ? "choose" : "empty";
   });
-  if (status) {
-    return (
-      <p role="status" className="m-auto px-6 py-10 text-center text-xs text-muted-foreground">
-        {status === "failed"
-          ? gt`Fix the model error first`
-          : status === "choose"
-            ? gt`Choose a model`
-            : gt`No models yet`}
-      </p>
-    );
-  }
-
-  const conceptParts = collectConceptPartNames(bomReportOf(bomState));
+  const message =
+    status === "failed"
+      ? gt`Fix the model error first`
+      : status === "choose"
+        ? gt`Choose a model`
+        : status === "empty"
+          ? gt`No models yet`
+          : null;
+  const conceptParts = status ? [] : collectConceptPartNames(bomReportOf(bomState));
 
   return (
     <div ref={panelRef} data-ink-viewer-panel="" className="flex min-h-0 flex-1 flex-col">
@@ -176,7 +172,7 @@ export function InkPartsSurface() {
           </details>
         </div>
       ) : null}
-      <InkPartsSidebarPanel onFocusPart={focusPart} />
+      <InkPartsSidebarPanel onFocusPart={focusPart} modelMessage={message} />
     </div>
   );
 }

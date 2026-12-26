@@ -17,6 +17,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   workEntryDisplayIndicatesToolFailure,
   type TimelineEntry,
+  type WorkLogEntry,
 } from "../../session-logic";
 import {
   makeStreamingTimelineFixture,
@@ -813,6 +814,51 @@ describe("deriveMessagesTimelineRows", () => {
         { id: "completed-command" },
       ],
     });
+  });
+
+  it("shows silent thinking instead of the tool that finished before it", () => {
+    const work = (id: string, second: number, entry: Partial<WorkLogEntry>) => ({
+      id: `${id}-entry`,
+      kind: "work" as const,
+      createdAt: `2026-01-01T00:00:0${second}Z`,
+      entry: {
+        id,
+        createdAt: `2026-01-01T00:00:0${second}Z`,
+        runId: "turn-1" as never,
+        label: id,
+        tone: "tool" as const,
+        toolLifecycleStatus: "completed" as const,
+        ...entry,
+      },
+    });
+    const live = (thinking: Partial<WorkLogEntry>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          work("search", 1, { command: "ink bom" }),
+          work("thinking", 2, {
+            itemType: "reasoning",
+            tone: "thinking",
+            detail: "",
+            ...thinking,
+          }),
+        ],
+        latestRun: {
+          runId: "turn-1" as never,
+          status: "running",
+          startedAt: "2026-01-01T00:00:00Z",
+          completedAt: null,
+        },
+        isWorking: true,
+        activeTurnStartedAt: "2026-01-01T00:00:00Z",
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).find((row) => row.kind === "work-live");
+
+    expect(live({ toolLifecycleStatus: "inProgress" })).toMatchObject({
+      entry: { id: "thinking" },
+      groupedEntries: [{ id: "search" }],
+    });
+    expect(live({})).toMatchObject({ entry: { id: "search" } });
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
