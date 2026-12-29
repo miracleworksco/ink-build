@@ -981,7 +981,7 @@ describe("model card export", () => {
     }
   });
 
-  it("shows scale, callouts, missing hole labels and both drawing files in a narrow menu", async () => {
+  it("shows scale, callouts, missing hole labels and four drawing files in a narrow menu", async () => {
     const options = decodeExportOptions({
       ...OPTIONS,
       options: [
@@ -989,7 +989,8 @@ describe("model card export", () => {
           ...OPTIONS.options[0],
           id: "drawing",
           label: "Annotated drawing",
-          format: ".pdf / .svg / .dxf",
+          format: ".pdf / .png / .svg / .dxf",
+          drawingDpi: 300,
           detail: "DXF for reference only",
         },
       ],
@@ -999,6 +1000,7 @@ describe("model card export", () => {
       kind: "drawing",
       drawing: {
         sheet: "A3",
+        projection: "third",
         scale: "2:1",
         callouts: ["top · 4× Ø5.5 THRU", "front · 8 × 22"],
         uncalledHoles: ["tap-A"],
@@ -1007,25 +1009,32 @@ describe("model card export", () => {
           { start_mm: [40, 30], end_mm: [0, 50], angle_deg: 67.5, inside_radius_mm: 2.25 },
         ],
       },
-      files: ["svg", "dxf"].map((ext) => ({
+      files: ["pdf", "png", "svg", "dxf"].map((ext) => ({
         name: "tray." + ext,
-        openInline: ext === "svg",
+        openInline: ext === "svg" || ext === "pdf",
         downloadUrl: "/api/ink/export/file?id=" + ext,
       })),
     })!;
+    const onRun = vi.fn();
     await using screen = await render(
       <div style={{ width: 298 }} data-testid="menu">
         <InkExportList
           state={{ status: "ready", value: options }}
           runs={{ drawing: { status: "done", result } }}
-          onRun={vi.fn()}
+          onRun={onRun}
           onFix={vi.fn()}
           onReload={vi.fn()}
         />
       </div>,
     );
     const menu = screen.getByTestId("menu").element();
-    await expect.element(screen.getByText("A3 · 2:1")).toBeVisible();
+    await screen.getByRole("button", { name: "PDF" }).click();
+    expect(onRun).toHaveBeenLastCalledWith("drawing", { projection: "third", format: "pdf" });
+    await screen.getByRole("combobox", { name: "Projection" }).selectOptions("first");
+    await screen.getByRole("button", { name: "PNG · 300 dpi" }).click();
+    expect(onRun).toHaveBeenLastCalledWith("drawing", { projection: "first", format: "png" });
+    // The previous files still say which projection they used.
+    await expect.element(screen.getByText("A3 · 2:1 · Third angle")).toBeVisible();
     await expect.element(screen.getByText("Missing hole callouts · tap-A")).toBeVisible();
     await screen.getByText("Bend table").click();
     const rows = screen.getByRole("table").element().querySelectorAll("tbody tr");
@@ -1038,13 +1047,16 @@ describe("model card export", () => {
     await screen.getByText("Drawing callouts").click();
     await expect.element(screen.getByText("top · 4× Ø5.5 THRU")).toBeVisible();
     expect(menu.scrollWidth).toBeLessThanOrEqual(menu.clientWidth);
-    for (const ext of ["svg", "dxf"]) {
-      const link = screen
-        .getByRole("link", { name: ext === "svg" ? "Open SVG" : "Reference DXF" })
-        .element() as HTMLAnchorElement;
+    for (const [ext, name] of Object.entries({
+      pdf: "Open PDF",
+      png: "Download PNG",
+      svg: "Open SVG",
+      dxf: "Reference DXF",
+    })) {
+      const link = screen.getByRole("link", { name }).element() as HTMLAnchorElement;
       expect(link.href).toContain("/api/ink/export/file?id=" + ext);
-      if (ext === "svg") expect(link.target).toBe("_blank");
-      else expect(link.download).toBe("tray.dxf");
+      if (ext === "svg" || ext === "pdf") expect(link.target).toBe("_blank");
+      else expect(link.download).toBe("tray." + ext);
       expect(link.getBoundingClientRect().right).toBeLessThanOrEqual(
         menu.getBoundingClientRect().right,
       );

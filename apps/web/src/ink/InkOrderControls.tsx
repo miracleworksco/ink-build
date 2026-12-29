@@ -105,10 +105,11 @@ export function useInkOrder() {
     ...(view.unsourced?.lines ?? []),
   ];
 
-  const planPending = !packet && (plan.status === "idle" || plan.status === "loading");
-  const loading = !report && (planPending || bom.status === "loading");
-  const bomFailed = !report && bom.status === "error";
-  const failed = !packet && !report && (bomFailed || plan.status === "error");
+  // The order can supply the parts even when the list timed out.
+  const empty = !report && !packet;
+  const loading =
+    empty && (bom.status === "loading" || plan.status === "idle" || plan.status === "loading");
+  const failed = empty && !loading && (bom.status === "error" || plan.status === "error");
 
   const actions: ActionContext = {
     live,

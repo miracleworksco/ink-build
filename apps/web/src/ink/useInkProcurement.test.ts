@@ -253,8 +253,10 @@ describe("useInkProcurementStore live checks", () => {
     // Parts closed and opened again.
     store().warm();
     take("shop").resolve(shopAnswer("alpha shop"));
-    take("plan").resolve(packetAnswer("r7 again"));
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
     take("bom").resolve(bomAnswer("r7 again"));
+    await settle();
+    take("plan").resolve(packetAnswer("r7 again"));
     await settle();
     expect(store()).toMatchObject({ partsOutdated: false, bom: { status: "ready" } });
   });
@@ -457,10 +459,150 @@ describe("useInkProcurementStore within one revision", () => {
 });
 
 describe("useInkProcurementStore background refreshes", () => {
-  it("never lets a late pre-warm plan replace a live quote that already landed", async () => {
+  it("waits for the pending parts list before planning, even if Parts opens again", async () => {
     store().setTarget(PROJECT_A);
     store().setRevision(1);
     store().warm();
+    store().warm();
+    expect(pending("/api/ink/bom")).toHaveLength(1);
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    take("bom", "alpha").resolve(bomAnswer("alpha r1"));
+    await settle();
+    expect(pending("/api/ink/buy/plan")).toHaveLength(1);
+  });
+
+  it.each(["failed", "delayed"])("rechecks stock after a %s initial profile", async (first) => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    const profile = take("shop");
+    if (first === "failed") profile.reject(new Error("offline"));
+    take("bom").resolve(bomAnswer("empty"));
+    await settle();
+    take("plan").resolve(packetAnswer("empty"));
+    await settle();
+
+    void store().loadShop();
+    take("shop").resolve(shopAnswer("stocked"));
+    await settle();
+    expect(store().partsOutdated).toBe(true);
+    expect(planName()).toBeNull();
+    take("bom").resolve(bomAnswer("stocked"));
+    await settle();
+    take("plan").resolve(packetAnswer("stocked"));
+    if (first === "delayed") profile.resolve(shopAnswer("empty"));
+    await settle();
+    expect(store().shop?.name).toBe("stocked");
+    expect(planName()).toBe("stocked");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("replaces a pending first list when a profile check finds new stock", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    take("shop").resolve(shopAnswer("Old stock"));
+    await settle();
+    const old = take("bom");
+    void store().loadShop();
+    take("shop").resolve(shopAnswer("New stock"));
+    await settle();
+    take("bom").resolve(bomAnswer("new"));
+    await settle();
+    old.resolve(bomAnswer("old"));
+    await settle();
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("new");
+    expect(pending("/api/ink/buy/plan")).toHaveLength(1);
+  });
+
+  it("replaces the list and plan when reopening Parts finds a changed bench", async () => {
+    await openModel(PROJECT_A, 1);
+    store().warm();
+    take("shop").resolve(shopAnswer("Different stock"));
+    await settle();
+    expect(planName()).toBeNull();
+    expect(store().partsOutdated).toBe(true);
+    take("bom").resolve(bomAnswer("new stock"));
+    await settle();
+    take("plan").resolve(packetAnswer("new stock"));
+    await settle();
+    expect(store().partsOutdated).toBe(false);
+    expect(planName()).toBe("new stock");
+  });
+
+  it("recovers when the changed bench answers after a new revision's order", async () => {
+    await openModel(PROJECT_A, 1);
+    store().setRevision(2);
+    take("bom").resolve(bomAnswer("r2"));
+    await settle();
+    take("plan").resolve(packetAnswer("r2"));
+    await settle();
+    take("shop").resolve(shopAnswer("Different stock"));
+    await settle();
+    expect(store().partsOutdated).toBe(true);
+    take("bom").resolve(bomAnswer("r2 updated"));
+    await settle();
+    take("plan").resolve(packetAnswer("r2 updated"));
+    await settle();
+    expect(planName()).toBe("r2 updated");
+  });
+
+  it.each(["pending", "ready", "retry", "refresh"])(
+    "replans for changed stock during fallback (%s)",
+    async (phase) => {
+      await openModel(PROJECT_A, 1);
+      if (phase === "refresh") void store().refreshShop();
+      else store().setRevision(2);
+      take("shop").resolve(shopAnswer("alpha shop"));
+      take("bom").reject(new Error("engine busy"));
+      await settle();
+      const fallback = take("plan");
+      if (phase === "ready") {
+        fallback.resolve(packetAnswer("recovered"));
+        await settle();
+      }
+      store().warm();
+      const shown = phase === "refresh" ? "alpha r1" : null;
+      expect(planName()).toBe(phase === "ready" ? "recovered" : shown);
+      if (phase !== "ready") expect(pending("/api/ink/bom")).toHaveLength(0);
+      const shop = take("shop");
+      if (phase === "retry") {
+        fallback.reject(new Error("order busy"));
+        await settle();
+        void store().retryLoad();
+      }
+      shop.resolve(shopAnswer("Different stock"));
+      await settle();
+      expect(planName()).toBeNull();
+      if (phase === "retry") take("bom").reject(new Error("old list"));
+      take("bom").resolve(bomAnswer("new stock"));
+      await settle();
+      take("plan").resolve(packetAnswer("new stock"));
+      await settle();
+      if (phase === "pending" || phase === "refresh") fallback.resolve(packetAnswer("old stock"));
+      await settle();
+      expect(planName()).toBe("new stock");
+    },
+  );
+
+  it("never starts a plan for a list overtaken by a bench refresh", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    const first = take("bom");
+    void store().refreshShop();
+    first.resolve(bomAnswer("old"));
+    await settle();
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    take("shop").resolve(shopAnswer("first"));
+    take("shop").resolve(shopAnswer("current"));
+    take("bom").resolve(bomAnswer("current"));
+    await settle();
+    expect(pending("/api/ink/buy/plan")).toHaveLength(1);
+  });
+
+  it("never lets a late pre-warm plan replace a live quote that already landed", async () => {
+    store().setTarget(PROJECT_A);
+    store().setRevision(1);
+    // Force a competing early plan even though opening Parts now waits for the list.
+    void store().loadPlan();
     take("plan", "alpha").resolve(packetAnswer("alpha warm"));
     await settle();
     void store().runLive();
@@ -625,6 +767,27 @@ describe("useInkProcurementStore across edits to the open model", () => {
     await settle();
     expect(store().bom.status).toBe("ready");
     expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r8");
+  });
+
+  it("does not fetch BOM or plan during a rebuild that kept a waiting part key without a prior BOM", async () => {
+    show({});
+    store().setTarget(PROJECT_A);
+    store().setPartKey("root/Base");
+    show({ bundleRevision: 8, sourceFingerprint: "def", build: { state: "building" } });
+    expect(store()).toMatchObject({
+      revision: null,
+      partKey: "root/Base",
+      partsOutdated: false,
+      bom: { status: "loading", previous: null },
+    });
+    const refresh = store().refreshShop({ keysChanged: true });
+    expect(pending("/api/ink/shop-profile")).toHaveLength(1);
+    expect(pending("/api/ink/bom")).toHaveLength(0);
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
+    take("shop", "alpha").resolve(shopAnswer("alpha shop"));
+    await refresh;
+    expect(pending("/api/ink/bom")).toHaveLength(0);
+    expect(pending("/api/ink/buy/plan")).toHaveLength(0);
   });
 
   it("drops the parts list for a failed build, another model, or another project", async () => {

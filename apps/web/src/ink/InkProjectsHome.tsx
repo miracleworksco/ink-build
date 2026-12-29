@@ -147,11 +147,13 @@ export function InkProjectsHome() {
   /** The host Home asks about a project: null for this computer's own server. */
   const hostOf = (project: EnvironmentProject) =>
     project.environmentId === localEnvironmentId ? null : project.environmentId;
-  // Active projects come first in display order so the server summarizes and prewarms visible cards first.
+  const localArchivedProjects = archivedProjects.filter((project) => hostOf(project) === null);
+  // Active projects and local archived aliases (for symlink deduplication against discovered).
   const summariesOn = useInkProjectSummaries(
-    [...activeProjects, ...archivedProjects].map((project) => ({
+    [...activeProjects, ...localArchivedProjects].map((project) => ({
       environmentId: hostOf(project),
       root: project.workspaceRoot,
+      archived: project.archivedAt != null,
     })),
   );
   const localSummaries = summariesOn(null);
@@ -300,9 +302,7 @@ export function InkProjectsHome() {
     }),
     // Discovered folders are this computer's, so only its own archived projects hide them.
     discovered,
-    archivedRoots: archivedProjects
-      .filter((project) => hostOf(project) === null)
-      .map((project) => project.workspaceRoot),
+    archivedRoots: localArchivedProjects.map((project) => project.workspaceRoot),
     summariesByRoot: localSummaries,
   });
   const folders = useProjectFolders(localRequestHost);

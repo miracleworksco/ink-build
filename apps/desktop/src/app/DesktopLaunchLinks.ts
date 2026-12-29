@@ -141,11 +141,11 @@ export const make = Effect.gen(function* () {
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
 
-      // Repair the installer registration and claim the original renderer scheme for sign-in.
+      // Repair the NSIS registration without taking over T3 Code's handler for the renderer scheme.
       if (environment.platform === "win32" && environment.isPackaged) {
-        for (const scheme of ElectronProtocol.getDesktopLinkSchemes(false)) {
-          yield* electronApp.setAsDefaultProtocolClient(scheme);
-        }
+        yield* electronApp.setAsDefaultProtocolClient(
+          ElectronProtocol.getDesktopAliasScheme(false),
+        );
       }
 
       const startProviderAuthHandoff = (value: string | undefined) => {

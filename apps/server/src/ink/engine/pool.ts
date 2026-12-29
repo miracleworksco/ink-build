@@ -10,12 +10,7 @@ import {
   type SlotRuntime,
   type SlotState,
 } from "./slot.ts";
-import type {
-  InkEnginePoolOptions,
-  InkEngineServiceShape,
-  InkProjectEngineHandle,
-  SpawnInkEngineFn,
-} from "./types.ts";
+import type { InkEnginePoolOptions, InkEngineServiceShape, SpawnInkEngineFn } from "./types.ts";
 
 /** Default idle timeout before reaping a non-default project engine with no SSE viewers or jobs. */
 const DEFAULT_PROJECT_ENGINE_IDLE_REAP_MS = 15 * 60 * 1000;
@@ -38,7 +33,6 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
   const platform: NodeJS.Platform = options.platform ?? "linux";
   let activeSpawnEngine: SpawnInkEngineFn | null = options.spawnEngine;
   const slots = new Map<string, SlotState>();
-  const handles = new Map<string, InkProjectEngineHandle>();
   let disposed = false;
   let engineStarts = 0;
 
@@ -77,19 +71,8 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
     return slot;
   };
 
-  const handleFor = (projectRoot: string): InkProjectEngineHandle => {
-    const canonicalRoot = canonicalizePath(projectRoot);
-    let handle = handles.get(canonicalRoot);
-    if (!handle) {
-      handle = makeSlotHandle(runtime, canonicalRoot);
-      handles.set(canonicalRoot, handle);
-    }
-    return handle;
-  };
-
   // Ensure default slot exists right away.
   const defaultSlot = getOrCreateSlot(defaultCanonical);
-  const defaultHandle = handleFor(defaultCanonical);
 
   const reapIdleProjects = (nowMs: number = runtime.now()): number => {
     let reaped = 0;
@@ -117,8 +100,8 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
   reapTimer?.unref?.();
 
   const service: InkEngineServiceShape = {
-    ...defaultHandle,
-    forProject: handleFor,
+    ...makeSlotHandle(runtime, defaultCanonical),
+    forProject: (root) => makeSlotHandle(runtime, canonicalizePath(root)),
     activeProjectRoots: () =>
       Array.from(slots.values())
         .filter((slot) => slot.endpoint !== null || slot.startPromise !== null)

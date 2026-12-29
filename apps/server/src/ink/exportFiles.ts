@@ -78,6 +78,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".htm": "text/html; charset=utf-8",
   ".svg": "image/svg+xml; charset=utf-8",
   ".pdf": "application/pdf",
+  ".png": "image/png",
   ".dxf": "application/dxf",
   ".step": "application/step",
   ".stp": "application/step",

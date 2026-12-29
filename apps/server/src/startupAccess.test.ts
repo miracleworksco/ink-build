@@ -282,6 +282,9 @@ describe("headlessServeOutput", () => {
     expect(pairingUrl.origin).toBe(expectedOrigin);
     expect(pairingUrl.pathname).toBe("/pair");
     expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("token")).toBe(credential);
+    const encoded = encodeURIComponent(pairingUrl.href);
+    expect(text.includes(`App link: t3code://pair?pairingUrl=${encoded}`)).toBe(true);
+    expect(text.includes(`Ink Build link: inkbuild://pair?pairingUrl=${encoded}`)).toBe(true);
   };
 
   const output = (

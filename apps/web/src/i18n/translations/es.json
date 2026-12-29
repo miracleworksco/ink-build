@@ -13985,7 +13985,6 @@
   "1afc6188772d29dd": "No se pudo posponer el hilo",
   "feb74aaaa671c005": "Esa hora para posponer ya pasó. Elige otra.",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
-  "c09ae2eda0c0bdb5": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
   "b80b9f86f2172c46": "Todos los proyectos",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
@@ -13996,87 +13995,10 @@
   "99b72aeecee88e20": "No se pudo reactivar el hilo",
   "aaaf9d1c347e7d96": "No se pudo fijar el hilo",
   "00659cc1f70ba570": "No se pudo desfijar el hilo",
-  "b06495be9eda6e6c": "No se pudieron reordenar los hilos activos",
-  "dff11c9fb579760b": "No se pudieron reordenar los hilos fijados",
   "28aac5ae57d05f80": "No se pudo posponer el hilo",
-  "4155b76a259950e4": [
-    "Resolver (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Posponer (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Personalizado…",
-  "0dd9c50df357f591": [
-    "Marcar como no leídos (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Eliminar (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "No se pudo posponer ",
-          [
-            "count"
-          ],
-          " hilo"
-        ],
-        "other": [
-          "No se pudieron posponer ",
-          [
-            "count"
-          ],
-          " hilos"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "No se pudieron posponer los hilos",
   "f6781685f0d26730": "Añadir a un grupo…",
   "78b96e6088c4cb45": "Quitar del grupo",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "¿Eliminar ",
-          [
-            "count"
-          ],
-          " hilo?"
-        ],
-        "other": [
-          "¿Eliminar ",
-          [
-            "count"
-          ],
-          " hilos?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "Esto borra de forma permanente el historial de conversación de estos hilos.",
-  "2f1902bea5d4da3c": "No se pudieron eliminar los hilos",
   "d8110806b37e275e": "No se pudo crear el hilo",
   "d83ad0e030e11756": "Proyecto creado",
   "34a59f5a86403a52": "No se pudo convertir el hilo en un proyecto",
@@ -14101,46 +14023,8 @@
   ],
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
   "2713f967f437f01d": "No se pudo eliminar el hilo",
-  "2a75a0477e58f02c": [
-    "Proyectos: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Buscar proyectos",
   "c5411f9b4e5753a8": "Buscar proyectos...",
-  "a39800db88f2d5c6": [
-    "Ajustes del proyecto ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Resultados de búsqueda de hilos",
-  "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
-  "783b07af89f80cc1": "No se encontraron hilos",
-  "ca631f58b4dc43da": "No hay hilos activos en estos proyectos",
-  "90ed733a01d81862": [
-    "No hay hilos activos en ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Aún no hay hilos en estos proyectos",
-  "cbe7b2d6bc34a814": [
-    "Aún no hay hilos en ",
-    [
-      "project"
-    ]
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14164,13 +14048,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "1c8202dc72ed807c": "Fijados",
-  "3b9253caa570fffe": "Activos",
-  "abfca5724188e907": "En curso",
-  "738ac7479292dfc6": "Pospuestos",
-  "663f4b255cfd45d7": "Resueltos",
   "3fa8f2db539948b2": "Cargando",
-  "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "d73a4d4d8056b856": [
     "¿Qué cambiamos en ",
@@ -14181,7 +14059,6 @@
   ],
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
-  "84fa7d3765db7e84": "Aún no hay hilos",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14215,7 +14092,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "No se pudieron actualizar algunos hilos",
-  "44ef83b3044fe629": "No se pudo actualizar el grupo del hilo",
   "69b4919df47f81df": "Comprueba la conexión e inténtalo de nuevo.",
   "016a8894ec3445da": "Desagrupar hilos",
   "3f6d72fd4277b411": "Añadir a un grupo",
@@ -15247,6 +15123,7 @@
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "8f769eaef1b7d7e8": "Nunca",
+  "8761beea7e07da25": "Enviar comentarios…",
   "53f81ff92ff07943": "ID del hilo",
   "875235e18aff9e7e": "Archivar hilo",
   "22cdd22bba830acc": "Eliminar",
@@ -20610,6 +20487,8 @@
   "da42facd035a4101": "Falló la descarga desde el origen.",
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
+  "07b42a0474e01fad": "Quiero enviar estos comentarios al equipo de Ink Build. Usa ink_feedback para redactar un informe que pueda aprobar antes de enviarlo. Omite los datos privados.",
+  "a151f5b72ec318be": "Termina tu mensaje o respuesta antes de escribir tus comentarios.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build no responde",
@@ -22229,8 +22108,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "En el modelo",
   "cfef624e4e2a84f2": "En el total del carrito",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Obteniendo las piezas del pedido…",
+  "aa75468561856762": "Creando la lista de piezas…",
+  "0f4c7f4168745be2": "Esperando el modelo…",
   "1c874e5f3f9f71c8": [
     "Ninguna pieza coincide con «",
     [
@@ -22598,6 +22481,7 @@
   "3e7ac644de5ef747": "Buscar archivos",
   "fa7de5b27d4622aa": "Abrir en una pestaña nueva",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Se muestra la lista de piezas anterior",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Se requiere el complemento Ink BOM",
   "3aaf8b1b2537ad1a": "Falta la CLI de Ink",
@@ -30444,8 +30328,6 @@
   "1a37448f8fd26131": "En modo automático, el equipo de Ink Build solo recibe la categoría del problema y el área del producto. Los informes escritos siempre requieren tu aprobación. No se adjuntan datos de la cuenta, historial del chat ni archivos.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
-  "36cb362e5532a52c": "Desactivar la barra lateral simple",
-  "2538540e3b2f58ed": "Activar la barra lateral simple",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
@@ -33178,7 +33060,19 @@
   "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
   "3bd99f4244a51051": "Falló la búsqueda de actualizaciones.",
   "a2574f8f3909bcee": "Descargar",
+  "49267fe4d53b97c2": "Primer diedro",
+  "98e61d017ce6e569": "Tercer diedro",
+  "1215afca9f8fa0a9": "Abrir PDF",
+  "670d204e2cb2d3db": "Descargar PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " ppp"
+  ],
   "bc1c0732cdf71880": "Abrir SVG",
+  "e9ebba173b7304a9": "SVG · DXF de referencia",
   "32b02146685a0e6a": "DXF de referencia",
   "1435332acb76f538": "Advertencias de exportación",
   "b06c68a05e31f624": "Notas de la malla",
@@ -36925,26 +36819,6 @@
   "5d79960ab601b701": "Elegir atajo",
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " adjunto"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " adjuntos"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Borrador sin enviar",
   "90a349d827d1dcf5": "Descartar borrador",
   "849be05c37ee95a4": "Para soltar carpetas se necesita la app de escritorio",
@@ -37069,49 +36943,13 @@
   "4845d80ee1fe19a3": "Hasta que se resuelva",
   "8ecce321b138f497": "Durante 1 hora",
   "ade891d044b9530c": "Hasta mañana",
-  "7737f15cc36390b8": ", te necesita",
-  "47b0ec14afc8d78e": ", con errores",
-  "d65c42826207b5ea": ", terminado",
-  "ed6d7d499e49f776": ", en curso",
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
-  "0d3c18666db35887": [
-    "Acciones del grupo ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Desfijar grupo",
-  "9f574222c0dc9b59": "Fijar grupo",
-  "d13b02f1d40e3334": "Reabrir grupo",
-  "dd34a9899eea60c4": "Finalizar grupo",
-  "1a6b9a352e22522d": "Reactivar grupo",
-  "4f6d4b853f5e7adc": "Posponer grupo",
-  "67f766e89d72d0c8": "Desagrupar hilos",
-  "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
   "3054a3b9fe618eeb": [
     "En el grupo ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Nuevo hilo (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Búsquedas recientes",
-  "864ca44018ff0359": "Borrar historial de búsqueda",
-  "fb3e47fd490abb12": "Borrar búsqueda de hilos",
-  "dc86c8aff6df73a3": [
-    "Nuevo hilo en el proyecto actual: Shift+clic (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Nuevo hilo en el proyecto actual: Shift+clic",
   "0470729a34dd357e": [
     "Usa ",
     [
@@ -38521,7 +38359,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtrar entornos",
   "05df841368f3c7ec": "Algunos entornos no pudieron informar del uso",
   "d66fb5526257009b": "Escaneando…",
   "9e0cde6ba449c59f": "Listo",
@@ -40015,6 +39852,8 @@
   "63e278724be339b0": "Corrige los problemas detectados, vuelve a generar el modelo y compruébalo de nuevo.",
   "78c4ba233b1b5997": "Mostrando la última versión válida",
   "de533f3b7a625f7b": "Modelo no disponible",
+  "d6d988a007fdfd2b": "Dibujo guardado · solo lectura",
+  "aa4d6bd59819aed9": "Ink no pudo volver a generar este modelo. Las comprobaciones y los pedidos están en pausa.",
   "b163d9d1b6f85b43": "Se perdió el contacto con el motor, reintentando",
   "00be4a52595f7e44": "Es posible que esta imagen no esté actualizada.",
   "2a1bb6d6e945a5e9": "Copiar detalles",
@@ -41154,12 +40993,6 @@
   "1d0c0c1419decff5": "Fijar",
   "aefb74928bd5de6a": "Resolver",
   "4412f47232ce48f8": "Transferir",
-  "5ca008b1629ffacb": [
-    "Pull requests: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "1957ad8996a70911": [
@@ -41288,6 +41121,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "No se pudo cargar la lista completa de piezas.",
   "95f7539460ac740f": "Aviso de existencias",
   "34a1dd54a2a13e79": "Totales y acciones para todas las piezas",
   "e33e4b06e8c1ec71": "Pedido completo",
@@ -41380,7 +41214,6 @@
   "8e13d7c081a05ceb": "Editar grupo",
   "4ee6b4e9f9d6e111": "Cambia el nombre, el icono y el color del grupo.",
   "6e2bc642c17e5d14": "Quitar icono",
-  "69d1141bccec3edb": "Editar grupo",
   "59ca3b2b117d0f54": "Trabajo",
   "afbbef0baf3004c3": "Código",
   "24d6ed67b6dcbe09": "Archivos",

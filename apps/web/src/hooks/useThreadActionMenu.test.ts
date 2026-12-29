@@ -52,6 +52,9 @@ vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
 }));
+vi.mock("../ink/useInkFeedback", () => ({
+  useInkFeedback: () => ({ available: () => true, start: () => recordEffect("send-feedback") }),
+}));
 vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
@@ -194,16 +197,19 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
-    state.granted.add("secondary");
-    const choice = deferred<ThreadActionMenuId | null>();
-    state.show.mockReturnValue(choice.promise);
-    createMenu().openMenu(position);
-    state.granted.delete("secondary");
-    choice.resolve(action);
-    await state.completed.promise;
-    expect(state.effects).toEqual([]);
-  });
+  it.each(["delete", "send-feedback"] as const)(
+    "%s rechecks after the native menu closes",
+    async (action) => {
+      state.granted.add("secondary");
+      const choice = deferred<ThreadActionMenuId | null>();
+      state.show.mockReturnValue(choice.promise);
+      createMenu().openMenu(position);
+      state.granted.delete("secondary");
+      choice.resolve(action);
+      await state.completed.promise;
+      expect(state.effects).toEqual([]);
+    },
+  );
 });
 
 describe("thread menu settle", () => {

@@ -36,16 +36,23 @@ import { useActiveInkProject } from "./useActiveInkProject";
 import { stageBackdropColor } from "./workshopBotArt";
 import { InkPartPointer, useStageBot, type StageBot } from "./viewer/InkPartPointer";
 import { resolvePart } from "./inkStageFocus";
-import { engineBundleKey, readViewportCameraPose, type InkStageRefs } from "./viewer/types";
+import { engineBundleKey, type InkStageRefs } from "./viewer/types";
 import { playerFrame } from "./viewer/viewportPlayer";
 import { cameraPoseMoved } from "./inkMarkup.logic";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkContactLostCard, InkStageRecoveryBanner } from "./viewer/InkStageRecoveryBanner";
 import { engineModelName } from "./viewer/stageActions";
-import { INK_STAGE_X, ownCamera, useInkStageFraming } from "./viewer/stageFrame";
+import {
+  INK_STAGE_X,
+  ownCamera,
+  isCapturingSnapshot,
+  subscribeStageFrame,
+  useInkStageFraming,
+  type CameraState,
+} from "./viewer/stageFrame";
 import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkModeHud } from "./viewer/InkModeHud";
-import { partTrips, type PartTrip } from "./viewer/partTrips";
+import { partTrips, revealPlacements, type PartTrip } from "./viewer/partTrips";
 import {
   syncPartOverrides,
   useInkAvailableStudiesSync,
@@ -146,35 +153,100 @@ export function InkStageWorldSession({
   );
 }
 
-/** How often a part's flight is checked for having come to rest. */
-const CAMERA_SETTLE_MS = 120;
-
 function openModelFile(): string | null {
   const state = useInkViewerStore.getState().engineState;
   return state?.fileAbs || state?.file || null;
 }
 
-function cameraSettling(viewport: ViewportHandle): boolean {
-  const frame = playerFrame(viewport.player);
-  return Boolean(frame?.fly || frame?.zoomLeft);
+/** During a flight, test visibility and remember the way back at its destination. */
+function partCamera(viewport: ViewportHandle): CameraState | null {
+  if (isCapturingSnapshot(viewport)) return ownCamera(viewport);
+  const camera = viewport.player?.getCameraState?.();
+  const to = camera && playerFrame(viewport.player).fly?.to;
+  if (!to) return camera ?? null;
+  const { eye, center, yaw, pitch, radius } = to;
+  return { ...camera, eye, center, yaw, pitch, radius };
+}
+
+const asPose = ({ eye, center }: CameraState) => ({ eye, target: center });
+
+function stillVisiting(viewport: ViewportHandle, trip: PartTrip, camera: CameraState | null) {
+  return (
+    camera &&
+    !playerFrame(viewport.player).zoomLeft &&
+    !cameraPoseMoved(trip.destination, asPose(camera))
+  );
+}
+
+function returnToAssembly(home: CameraState | null) {
+  const { actions } = useInkViewerStore.getState();
+  if (home) actions.showCameraPose(home);
+  else actions.frameParts([]);
+}
+
+/** `visit` flies to a close-up, or lists the instances of a highlight to uncover. */
+function visitPart(
+  refs: InkStageRefs,
+  viewport: ViewportHandle,
+  paths: readonly string[],
+  visit: (() => void) | readonly number[],
+) {
+  const model = openModelFile();
+  const last = partTrips.get(refs);
+  const before = last?.model === model ? last : undefined;
+  const closeup = typeof visit === "function";
+  const camera = partCamera(viewport);
+  const continuing = before && stillVisiting(viewport, before, camera);
+  // The bill can widen one picked placement to its whole line, so any shared path is the same part.
+  const again = before?.paths.some((path) => paths.includes(path));
+  // A refreshed bill or model is not a new choice. A close-up follows its part through a
+  // rebuild only until the person moves the camera.
+  if (before && again && before.closeup === closeup && !(closeup && continuing)) return before;
+
+  // A view chosen during a highlight is the new way back from Show in 3D. One chosen in a
+  // close-up is not: stepping to the next placement keeps the way back to the assembly.
+  const home =
+    before && (continuing || (closeup && before.closeup))
+      ? before.home
+      : camera?.whole
+        ? null
+        : camera;
+  if (closeup) {
+    visit();
+  } else {
+    // Back to assembly reveals the highlight in the original view, unless the person
+    // has moved the camera in the close-up. Remember even an already clear highlight.
+    const leaving = before?.closeup && continuing;
+    const from = leaving ? home : before?.closeup && again ? null : camera;
+    if (from && revealPlacements(viewport, visit, from)) {
+      useInkViewerStore.getState().actions.noteOrbit();
+    } else if (leaving) {
+      returnToAssembly(home);
+    }
+  }
+  const destination = partCamera(viewport);
+  if (!destination) return;
+  const trip = { home, model, paths, closeup, destination: asPose(destination), timer: 0 };
+  partTrips.set(refs, trip);
+  return trip;
 }
 
 /** Flies home once the detail has really closed; an inspection in the same commit cancels it. */
-function scheduleHome(refs: InkStageRefs, trip: PartTrip) {
+function scheduleHome(refs: InkStageRefs, trip: PartTrip | undefined) {
+  if (!trip || partTrips.get(refs) !== trip) return;
   window.clearTimeout(trip.timer);
   trip.timer = window.setTimeout(() => {
     if (partTrips.get(refs) !== trip) return;
     partTrips.delete(refs);
     if (marksHoldView()) return;
     const shown = refs.viewportRef.current;
-    const now = readViewportCameraPose(shown);
-    if (!shown || !now || refs.loadedBundleKeyRef.current === null) return;
-    if (openModelFile() !== trip.model) return;
-    // After the flight landed, any move, even one still easing, is the person's own.
-    if (trip.landed && (cameraSettling(shown) || cameraPoseMoved(trip.landed, now))) return;
-    const { actions } = useInkViewerStore.getState();
-    if (trip.whole) actions.frameParts([]);
-    else actions.showCameraPose(trip.home);
+    if (!shown || refs.loadedBundleKeyRef.current === null || openModelFile() !== trip.model)
+      return;
+    const camera = partCamera(shown);
+    if (!stillVisiting(shown, trip, camera)) return;
+    // The highlight was already clear, so the camera never left.
+    if (trip.home ? !cameraPoseMoved(trip.destination, asPose(trip.home)) : camera?.whole) return;
+    returnToAssembly(trip.home);
   }, 0);
 }
 
@@ -192,40 +264,24 @@ export function usePartInspection(
   const waiting = held && nothingShown;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the Parts panel to the current imperative viewport for this scene only
   useLayoutEffect(() => {
-    const inspectPart: InspectPart = (query, name, focus) => {
-      // A trip home still pending waits for what this inspection finds.
+    // Hold a pending return across a rebuild or a change of placement.
+    const beginInspection = () => {
       const before = partTrips.get(refs);
       if (before) window.clearTimeout(before.timer);
-      const resumeTrip = () => {
-        if (before && partTrips.get(refs) === before) scheduleHome(refs, before);
-      };
-      const viewport = refs.viewportRef.current;
-      // A rebuild downloading, or a cover over the stage, keeps the trip for the bundle to come.
-      if (!viewport || !bundle || refs.loadedBundleKeyRef.current !== bundle) return resumeTrip;
-      if (holdViewForMarks()) return resumeTrip;
+      const viewport =
+        bundle && refs.loadedBundleKeyRef.current === bundle ? refs.viewportRef.current : null;
+      return { viewport, resumeTrip: () => scheduleHome(refs, before) };
+    };
+    const inspectPart: InspectPart = (query, name, focus) => {
+      const { viewport, resumeTrip } = beginInspection();
+      if (!viewport || holdViewForMarks()) return resumeTrip;
       const { player } = viewport;
       const found = resolvePart(player, query);
       // With nothing to show, a detail that was showing a part flies home.
-      if (!found) {
-        resumeTrip();
-        return;
-      }
-      const home = before?.home ?? readViewportCameraPose(viewport);
-      const whole = before?.whole ?? ownCamera(viewport) === null;
-      const model = before?.model ?? openModelFile();
-      partTrips.delete(refs);
-      focus(found.candidate);
-      const away: PartTrip | null = home ? { home, whole, model, landed: null, timer: 0 } : null;
-      if (away) partTrips.set(refs, away);
-      const watchLanding = () => {
-        const shown = refs.viewportRef.current;
-        if (!away || partTrips.get(refs) !== away || !shown) return;
-        if (cameraSettling(shown)) away.timer = window.setTimeout(watchLanding, CAMERA_SETTLE_MS);
-        else away.landed = readViewportCameraPose(shown);
-      };
-      if (away) away.timer = window.setTimeout(watchLanding, CAMERA_SETTLE_MS);
+      if (!found) return resumeTrip();
       const paths = player.getInstancePaths();
       const inspected = { name, paths: found.instances.flatMap((index) => paths[index] ?? []) };
+      const away = visitPart(refs, viewport, inspected.paths, () => focus(found.candidate));
       const show = (next: typeof inspected | null) => {
         useInkViewerStore.setState({ inspected: next });
         syncPartOverrides(refs);
@@ -233,20 +289,19 @@ export function usePartInspection(
       show(inspected);
       return () => {
         // Stepping to another placement inspects again before this fires, and keeps the trip.
-        if (away && partTrips.get(refs) === away) scheduleHome(refs, away);
+        scheduleHome(refs, away);
         if (useInkViewerStore.getState().inspected === inspected) show(null);
       };
     };
     const inspectParts = (placements: readonly string[], name: string) => {
-      const viewport = refs.viewportRef.current;
-      if (!viewport || !bundle || refs.loadedBundleKeyRef.current !== bundle) return;
-      if (!placements.length || holdViewForMarks()) return;
+      const { viewport, resumeTrip } = beginInspection();
+      if (!viewport || holdViewForMarks()) return resumeTrip;
       // BOM placements are paths. A fuzzy search for a missing screw-1 could show screw-10.
       const paths = viewport.player.getInstancePaths();
       const instances = paths.flatMap((path, index) =>
         placements.some((placement) => matchesPartPath(placement, path)) ? [index] : [],
       );
-      if (!instances.length) return;
+      if (!instances.length) return resumeTrip();
       const inspected = { name, paths: instances.map((index) => paths[index]!) };
       // Keep the pick, but leave isolation if it would fade any of this part's placements.
       const { isolated, selectedParts } = useInkViewerStore.getState();
@@ -259,7 +314,21 @@ export function usePartInspection(
       // Borrow only the outline. A real pick always takes priority and survives Back.
       const outline = !useInkViewerStore.getState().selectedPart;
       if (outline) viewport.selectInstances(instances);
+      const trip = visitPart(refs, viewport, inspected.paths, instances);
+      // Inspect opens Parts over the part it shows, and the panel can widen later.
+      const stopUncovering = subscribeStageFrame(() => {
+        if (refs.viewportRef.current !== viewport || refs.loadedBundleKeyRef.current !== bundle)
+          return;
+        const camera = partCamera(viewport);
+        if (!trip || !camera || !stillVisiting(viewport, trip, camera) || marksHoldView()) return;
+        const chosen = instances.filter((index) => trip.paths.includes(paths[index]!));
+        if (!revealPlacements(viewport, chosen, camera)) return;
+        useInkViewerStore.getState().actions.noteOrbit();
+        trip.destination = asPose(partCamera(viewport) ?? camera);
+      });
       return () => {
+        stopUncovering();
+        scheduleHome(refs, trip);
         const current = useInkViewerStore.getState();
         if (current.inspected !== inspected) return;
         if (

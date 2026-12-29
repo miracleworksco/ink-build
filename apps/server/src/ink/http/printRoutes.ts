@@ -11,6 +11,8 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { modelSlug, openStoredFile, type StoredServeFile } from "../exportFiles.ts";
 import {
+  defaultInkCatalogDirs,
+  exportSourcesMatch,
   formatInkError,
   inkSourceIdentity,
   isRecord,
@@ -18,7 +20,7 @@ import {
   runInkCli,
   type RunCli,
 } from "../inkUtil.ts";
-import { isEngineBuildHealthy } from "../requirements.ts";
+import { isEngineBuildHealthy, modelCliEnv } from "../requirements.ts";
 import { projectInput } from "../slicerBridge.ts";
 import { serveStoredFile } from "./overlaysAndExport.ts";
 import {
@@ -95,6 +97,8 @@ interface Slice {
   projectId: string | null;
   sessionId: string;
   source: string;
+  fingerprint: string | undefined;
+  imports: string | undefined;
   machine: string;
   material: string;
   intent: string;
@@ -183,7 +187,12 @@ export function makePrintRoutes(
     const { printer, job, machine, material, intent } = body;
     const call = (method: string, args: object) =>
       attempt((signal) => daemon(socket, method, args, signal)).pipe(
-        Effect.map((result) => json(result.body, result.status)),
+        Effect.map(({ body, status }) => {
+          // Older services reject the fingerprint. Never retry without it.
+          if (method === "slice" && isRecord(body) && body.error === "unknown request parameter")
+            return problem("Update and restart the local print service before queueing.", 409);
+          return json(body, status);
+        }),
         Effect.orElseSucceed(offline),
       );
     if (action === "printers" || action === "discover") return yield* call(action, {});
@@ -220,6 +229,8 @@ export function makePrintRoutes(
       (ctx.instanceId ?? null) !== body.instanceId
     )
       return changed();
+    if (ctx.showsFile === false)
+      return problem("Reset or apply the previewed values before printing.", 409);
     const root = workspaceRoot ?? ctx.project;
     const file = ctx.fileAbs;
     const input = yield* Effect.try({
@@ -228,6 +239,7 @@ export function makePrintRoutes(
     }).pipe(Effect.orElseSucceed(() => null));
     if (!input) return problem("Open an Ink model inside this project.", 409);
     if (!input.endsWith(".ink")) return problem("Choose an Ink model.");
+    const env = ctx.inkCli ? modelCliEnv(input, ctx.inkCli, process.env) : process.env;
     const identity = () =>
       JSON.stringify([
         input,
@@ -235,7 +247,8 @@ export function makePrintRoutes(
         part,
         ctx.instanceId,
         ctx.bundleRevision,
-        inkSourceIdentity(input, { includeAssets: true }),
+        ctx.sourceFingerprint,
+        inkSourceIdentity(input, { env, includeAssets: true }),
       ]);
     const source = identity();
     // The viewer can change selection while the CLI or printer service is busy,
@@ -251,6 +264,7 @@ export function makePrintRoutes(
           latest.fileAbs === file &&
           latest.target === ctx.target &&
           latest.bundleRevision === ctx.bundleRevision &&
+          latest.sourceFingerprint === ctx.sourceFingerprint &&
           identity() === source,
       ),
     );
@@ -260,6 +274,8 @@ export function makePrintRoutes(
       // The service re-slices the entire file. Never silently change the target or preset.
       if (!slice.wholeModel || slice.intent !== "everyday")
         return problem("Queue a whole model with the Everyday profile.", 409);
+      if (!slice.fingerprint)
+        return problem("Update Ink and slice again to verify the queued model.", 409);
       const registry = yield* attempt((signal) => daemon(socket, "printers", {}, signal)).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -272,7 +288,12 @@ export function makePrintRoutes(
       )
         return problem("Printer profile changed. Scan and slice again.", 409);
       if (!(yield* stillCurrent)) return changed();
-      return yield* call("slice", { printer, file: input });
+      return yield* call("slice", {
+        printer,
+        file: input,
+        sources: slice.fingerprint,
+        imports: slice.imports,
+      });
     }
     const cli = ctx.inkCli;
     if (!cli) return problem("Install Ink with print support to check or slice this model.", 503);
@@ -285,6 +306,7 @@ export function makePrintRoutes(
     const execute = (signal: AbortSignal) =>
       run(cli, args, {
         cwd: root,
+        env,
         timeoutMs: 300000,
         signal: AbortSignal.any([signal, shutdown.signal]),
       });
@@ -292,6 +314,7 @@ export function makePrintRoutes(
       const result = yield* attempt(execute).pipe(Effect.orElseSucceed(() => null));
       if (!(yield* stillCurrent)) return changed();
       const data = parseJsonEnvelope(result?.stdout ?? "");
+      if (data && !exportSourcesMatch(ctx.sourceFingerprint, data)) return changed();
       // A valid oversize report exits 1.
       return typeof data?.bed_fit === "boolean"
         ? json({ bed_fit: data.bed_fit, part_mm: data.part_mm, bed_mm: data.bed_mm })
@@ -346,12 +369,22 @@ export function makePrintRoutes(
               : "Slice or verification failed. Check the model and machine profile.",
             422,
           );
-        if (!(await runPromise(stillCurrent))) return changed();
+        if (!exportSourcesMatch(ctx.sourceFingerprint, data) || !(await runPromise(stillCurrent)))
+          return changed();
         if (shutdown.signal.aborted || signal.aborted) return offline();
+        // Import roots determine file names in the fingerprint. The service can have a
+        // different working directory or catalog, so keep the approved slice's paths.
+        const configured = env.INK_PATH?.split(NodePath.delimiter).filter(Boolean);
+        const imports = configured?.length
+          ? configured.map((dir) => NodePath.resolve(root, dir))
+          : defaultInkCatalogDirs(env, cli);
         remember(id, {
           projectId,
           sessionId,
           source,
+          fingerprint:
+            ctx.sourceFingerprint || (typeof data.sources === "string" ? data.sources : undefined),
+          imports: imports.join(NodePath.delimiter) || undefined,
           machine,
           material,
           intent,

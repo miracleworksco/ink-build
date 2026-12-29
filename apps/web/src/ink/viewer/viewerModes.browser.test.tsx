@@ -511,10 +511,20 @@ it("says of a selected wire that was refused that it is a guess, and why", async
   expect(said()).toBeUndefined();
 });
 
-it.each(IDS)(
-  "keeps %s legible with every other mode, and every one of them a way back to the plain model",
-  async (first) => {
-    await using stage = await openStage();
+it("keeps every mode pair legible, yields the selection pill to tools, and unwinds in Escape order", async () => {
+  await using stage = await openStage();
+  const escape = () =>
+    act(() => {
+      canvas().focus();
+      canvas().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+  const expectPill = (step: string) =>
+    expect(document.querySelector("[data-ink-selection]") !== null, `${step}: selection pill`).toBe(
+      isOn("selection") && !isOn("draw") && !isOn("measure"),
+    );
+  for (const first of IDS) {
     for (const second of IDS) {
       if (first === second) continue;
       const pair = `${first} + ${second}`;
@@ -524,6 +534,7 @@ it.each(IDS)(
         expect(isOn(second), pair).toBe(true);
         for (const [id] of activeViewerModes())
           if (!OWN_EXIT.includes(id)) expect(wayOut(id), `${pair}: ${id}`).not.toBeNull();
+        expectPill(pair);
         // A flow is meant to see through everything. Nothing else may fade the whole model.
         if (!isOn("overlay") || isOn("inspect") || isOn("isolate"))
           expect(stage.ghosted(), `${pair}: something stays solid`).toBeLessThan(PATHS.length);
@@ -531,25 +542,26 @@ it.each(IDS)(
       // Each press leaves exactly the next mode in the order, and one more leaves nothing.
       let left = activeViewerModes().map(([id]) => id);
       for (const id of ESCAPE_ORDER.filter((mode) => left.includes(mode))) {
-        await escapeFromCanvas();
+        await escape();
         left = left.filter((mode) => mode !== id);
-        await settle(() =>
+        await settle(() => {
           expect(
             activeViewerModes().map(([mode]) => mode),
             `${pair}: Escape leaves ${id}`,
-          ).toEqual(left),
-        );
+          ).toEqual(left);
+          expectPill(`${pair}: after ${id}`);
+        });
       }
-      await escapeFromCanvas();
+      await escape();
       expect(activeViewerModes().map(([id]) => id)).toEqual(left);
       expect(left.filter((id) => VIEWER_MODES[id].escape)).toEqual([]);
       for (const [id] of activeViewerModes()) await exitByButton(id);
       await settle(() => expect(stage.plain(), `plain after ${pair}`).toBe(true));
       expect(store().open, pair).toBe(true);
     }
-    expect(stage.stopAgent).not.toHaveBeenCalled();
-  },
-);
+  }
+  expect(stage.stopAgent).not.toHaveBeenCalled();
+});
 
 it("fits every mode at once beside Parts at 1280 × 800, and Show all brings the model back", async () => {
   await using _stage = await openStage();
@@ -1207,7 +1219,6 @@ it("opens one tool's controls at a time beside Parts on a 1280 × 800 screen", a
   // The words fit beside the selected part's icons.
   await expect.element(stage.screen.getByText("Isolate")).toBeVisible();
   await expect.element(stage.screen.getByText("Hide")).toBeVisible();
-  await page.screenshot({ path: "__screenshots__/viewer-1280x800.png" });
 
   // A wider screen has room for them all.
   await page.viewport(1600, 900);

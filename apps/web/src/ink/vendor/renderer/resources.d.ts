@@ -150,6 +150,8 @@ export declare abstract class RendererResources {
     selectedInst: number;
     playing: boolean;
     autoLoop: boolean;
+    /** Wake a sleeping viewport for any new picture, including late lighting or a tiled selection. */
+    requestFrame?: () => void;
     time: number;
     protected dirty: boolean;
     protected dirtyEpoch: number;

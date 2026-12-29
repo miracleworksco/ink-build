@@ -5,6 +5,7 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "send-feedback"
   | "find"
   | "popout"
   | "new-thread-on-branch"
@@ -106,6 +107,7 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  readonly canSendFeedback?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
@@ -693,6 +695,15 @@ export function buildThreadActionMenuItems(
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    ...(state.canSendFeedback
+      ? [
+          {
+            id: "send-feedback" as const,
+            label: resolve(msg("Send feedback…")),
+            icon: "message-square",
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

@@ -4,8 +4,7 @@
 
 [data-ink-stage="true"] [data-file-browser-panel],
 [data-ink-stage="true"] [data-surface-subheader],
-[data-ink-stage="true"] [data-preview-panel-mode] .flex-1.bg-background,
-[data-ink-stage="true"] [data-ink-chat-shade] {
+[data-ink-stage="true"] [data-preview-panel-mode] .flex-1.bg-background {
   background-color: transparent;
 }
 

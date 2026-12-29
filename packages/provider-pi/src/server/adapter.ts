@@ -10,7 +10,7 @@ import * as Predicate from "effect/Predicate";
 import {
   isDelegatedAppThread,
   ProviderDriverKind,
-  type ChatAttachment,
+  type AgentFeedbackMode,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
@@ -96,6 +96,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_FEEDBACK,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -138,6 +139,19 @@ export interface PiAdapterOptions {
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
+}
+
+const feedbackPrefix = (instructions: string) =>
+  `<ink_feedback_mode>${instructions}</ink_feedback_mode>\n\n`;
+
+function queuedUserText(text: string): string {
+  // The setting can change between queued messages. Remove only one known leading block.
+  for (const instructions of Object.values(AGENT_FEEDBACK_INSTRUCTIONS)) {
+    if (!instructions) continue;
+    const prefix = feedbackPrefix(instructions);
+    if (text.startsWith(prefix)) return text.slice(prefix.length);
+  }
+  return text;
 }
 
 function contentText(content: unknown): string {
@@ -683,6 +697,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      let feedbackAvailable: boolean | undefined;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -895,6 +910,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const replaceConnection = Effect.fnUntraced(function* () {
         yield* Scope.close(started.scope, Exit.void);
         yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
+        feedbackAvailable = undefined;
         started = yield* startConnection().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
@@ -1947,7 +1963,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 [
                   `Stop cleared ${cleared.length} queued ${cleared.length === 1 ? "message" : "messages"} Pi had not read:`,
                   // Image-only messages come back as empty text.
-                  ...cleared.filter((text) => text.length > 0),
+                  ...cleared.map(queuedUserText).filter((text) => text.length > 0),
                 ]
                   .join("\n\n")
                   .slice(0, 2_000),
@@ -2439,6 +2455,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
+          if (recordString(event, "statusKey") === PI_T3_FEEDBACK) {
+            feedbackAvailable = recordString(event, "statusText") === "on";
+            return;
+          }
           if (recordString(event, "statusKey") === PI_T3_COMPACTION_POINT_STATUS) {
             const point = Option.getOrUndefined(
               decodePiJson(recordString(event, "statusText") ?? ""),
@@ -4077,9 +4097,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (
-        text: string,
-        attachments: ReadonlyArray<ChatAttachment>,
+        { text, attachments }: ProviderAdapter.ProviderAdapterTurnMessage,
+        agentFeedback: AgentFeedbackMode | undefined,
       ) {
+        // A steer can change tools mid-turn. Wait for the bridge outside the session event permit.
+        // An unavailable catalog can retry on the next prompt without blocking chat.
+        if (mcpSession && agentFeedback !== undefined) {
+          const enabled = agentFeedback !== "off";
+          if (feedbackAvailable !== undefined && feedbackAvailable !== enabled) {
+            yield* request({
+              type: "prompt",
+              message: `/${PI_T3_FEEDBACK} ${enabled ? "on" : "off"}`,
+            }).pipe(Effect.ignore);
+          }
+          const feedback = AGENT_FEEDBACK_INSTRUCTIONS[agentFeedback];
+          if (feedback && !text.trimStart().startsWith("/")) {
+            text = feedbackPrefix(feedback) + text;
+          }
+        }
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
         const message = yield* providerMessageTextWithAttachmentPaths({
           text,
@@ -4241,18 +4276,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
-            const feedback =
-              mcpSession && !turnInput.message.text.trimStart().startsWith("/")
-                ? AGENT_FEEDBACK_INSTRUCTIONS[turnInput.agentFeedback ?? "off"]
-                : "";
             const payload =
               !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(
-                    feedback
-                      ? `<ink_feedback_mode>${feedback}</ink_feedback_mode>\n\n${turnInput.message.text}`
-                      : turnInput.message.text,
-                    turnInput.message.attachments,
-                  )
+                ? yield* resolvePromptPayload(turnInput.message, turnInput.agentFeedback)
                 : null;
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
@@ -4417,10 +4443,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const compactCommand = parsePiCompactCommand(steerInput.message.text);
             const payload =
               compactCommand === null
-                ? yield* resolvePromptPayload(
-                    steerInput.message.text,
-                    steerInput.message.attachments,
-                  )
+                ? yield* resolvePromptPayload(steerInput.message, steerInput.agentFeedback)
                 : null;
             // prompt with steer atomically queues or starts; fire-and-forget under the permit avoids dialog deadlocks.
             // /compact uses its RPC, which aborts the agent first.

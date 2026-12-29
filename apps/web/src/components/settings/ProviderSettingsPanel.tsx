@@ -1077,7 +1077,8 @@ export function EnvironmentProviderSettings({
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  disabled={isRefreshingProviders || !canRefreshProviders}
+                  disabled={!canRefreshProviders}
+                  aria-disabled={isRefreshingProviders || undefined}
                   aria-busy={isRefreshingProviders}
                   onClick={() => void refreshProviders()}
                 >

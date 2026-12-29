@@ -1853,7 +1853,7 @@ describe("InkEngineService", () => {
       fakeEngine,
       [
         "#!/bin/sh",
-        `printf '%s' "$RAYON_NUM_THREADS" > "${envDump}"`,
+        `printf '%s:%s' "$RAYON_NUM_THREADS" "$INK_BACKGROUND_RAYON_THREADS" > "${envDump}"`,
         'printf \'{"ready":true,"apiUrl":"http://127.0.0.1:1","apiToken":"a","mcpUrl":"http://127.0.0.1:2","mcpToken":"b"}\\n\'',
         "sleep 5",
       ].join("\n"),
@@ -1872,7 +1872,7 @@ describe("InkEngineService", () => {
         // Already exited.
       }
     });
-    expect(NodeFS.readFileSync(envDump, "utf8")).toBe("3");
+    expect(NodeFS.readFileSync(envDump, "utf8")).toBe("3:1");
   });
 
   it("keeps a silent exit free of argv and reports a missing executable", async () => {
@@ -2221,7 +2221,12 @@ describe("unified ink runtime launch", () => {
     NodeFS.writeFileSync(
       script,
       [
-        'process.stdin.on("end", () => process.exit(0)).resume();',
+        'process.stdin.on("end", () => {',
+        // Signal 0 only checks that the engine leads its own group. Otherwise
+        // quitting the desktop kills it along with the backend, before EOF.
+        '  if (process.platform !== "win32") process.kill(-process.pid, 0);',
+        "  process.exit(0);",
+        "}).resume();",
         'console.log(JSON.stringify({ready:true,apiUrl:"http://127.0.0.1:1",apiToken:"a",mcpUrl:"http://127.0.0.1:2/mcp",mcpToken:"b"}));',
         "setTimeout(() => process.exit(1), 5000);",
       ].join("\n"),

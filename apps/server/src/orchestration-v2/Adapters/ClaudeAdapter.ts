@@ -261,7 +261,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  AGENT_FEEDBACK_INSTRUCTIONS,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import { frozenShopProfileSnapshot } from "@t3tools/provider-core/server/inkShopProfile";
 import {
   mcpToolPresentation,
@@ -2741,6 +2744,7 @@ export function makeClaudeQueryOptions(input: {
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
+  readonly onUserPromptSubmit?: HookCallback;
   readonly onStop?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
@@ -2923,7 +2927,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onUserPromptSubmit !== undefined ||
+    input.onStop !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -2944,6 +2951,9 @@ export function makeClaudeQueryOptions(input: {
                   ],
                 }
               : {}),
+            ...(input.onUserPromptSubmit === undefined
+              ? {}
+              : { UserPromptSubmit: [{ hooks: [input.onUserPromptSubmit] }] }),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
         }
@@ -6009,6 +6019,7 @@ interface ClaudeLiveQueryContext {
   receivedInit: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpStartup: boolean;
+  feedbackDiscovery: "off" | "ready" | "failed";
   // From system/init; feature-detects control requests such as MCP Apps.
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
@@ -15277,6 +15288,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
 
+        const threadBusy = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          return (
+            (yield* Ref.get(activeTurn)) !== null ||
+            scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+            sessionCronNativeThreads.has(nativeThreadId) ||
+            ((yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages.length ?? 0) > 0 ||
+            (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0 ||
+            (yield* hasPendingBackgroundWorkForThread(providerThread, {
+              includeSubagents: true,
+            }))
+          );
+        });
+
         const openQuery = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           nativeThreadId: string,
@@ -15310,6 +15337,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          const feedbackToolEnabled = (turnInput.agentFeedback ?? "off") !== "off";
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             turnInput.runtimePolicy,
           );
@@ -15463,6 +15491,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }),
                 );
             }
+            // Reconnecting drops in-flight MCP calls, including a background agent's. Off is
+            // enforced by the server. Only refresh on opt-in, once the process is idle.
+            if (
+              mcpSession !== undefined &&
+              feedbackToolEnabled &&
+              existing.feedbackDiscovery === "off" &&
+              !(yield* threadBusy(nativeThreadId, turnInput.providerThread))
+            ) {
+              // A stuck CLI may block its own input until its native timeout. Don't retry each turn.
+              existing.feedbackDiscovery = "failed";
+              const refreshed = yield* existing.query
+                .reconnectMcpServer(CLAUDE_T3_MCP_SERVER)
+                .pipe(Effect.timeout("2 seconds"), Effect.isSuccess);
+              if (refreshed) existing.feedbackDiscovery = "ready";
+              else yield* Effect.logWarning("orchestration-v2.claude-feedback-refresh-failed");
+            }
             if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
               return existing;
             }
@@ -15549,8 +15593,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          // Claude freezes the system prompt. Scope feedback to one turn so earlier automatic
+          // reporting instructions in the transcript expire when the user switches it off.
+          const onUserPromptSubmit: HookCallback = () => {
+            // A task notification can prompt Claude after the launching turn has settled.
+            const live = Ref.getUnsafe(queryContext);
+            if (live?.feedbackDiscovery !== "ready") return Promise.resolve({});
+            const mode = live.lastTurn?.input.agentFeedback ?? "off";
+            if (mode === "off") return Promise.resolve({});
+            return Promise.resolve({
+              hookSpecificOutput: {
+                hookEventName: "UserPromptSubmit",
+                additionalContext: `Ink Build feedback for this turn only. ${AGENT_FEEDBACK_INSTRUCTIONS[mode]}`,
+              },
+            });
+          };
           const queryOptions = makeClaudeQueryOptions({
-            agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,
@@ -15601,6 +15659,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             canUseTool,
             onUserDialog,
             onElicitation,
+            ...(mcpSession === undefined ? {} : { onUserPromptSubmit }),
             onStop,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
@@ -15700,6 +15759,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             resumed: shouldResume,
             receivedInit: false,
             checkMcpStartup: false,
+            feedbackDiscovery: feedbackToolEnabled ? "ready" : "off",
             capabilities: new Set(),
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
@@ -16164,6 +16224,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   };
                 }
+                if ((turnInput.agentFeedback ?? "off") === "off")
+                  querySession.feedbackDiscovery = "off";
                 querySession.lastTurn = context;
                 return [true, current];
               });
@@ -17158,18 +17220,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Closing the source drops what its process still owes the agent, such as an idle
             // task outcome waiting for its wake turn.
-            const sourceBusy = Effect.gen(function* () {
-              return (
-                (yield* Ref.get(activeTurn)) !== null ||
-                scheduledWakeupsByNativeThread.has(source) ||
-                sessionCronNativeThreads.has(source) ||
-                ((yield* Ref.get(wakeBuffers)).get(source)?.messages.length ?? 0) > 0 ||
-                (yield* owedWakeTasksForNativeThread(source)).length > 0 ||
-                (yield* hasPendingBackgroundWorkForThread(providerThread, {
-                  includeSubagents: true,
-                }))
-              );
-            });
+            const sourceBusy = threadBusy(source, providerThread);
             if (yield* sourceBusy) return null;
             const copyTranscript = yield* readTranscript(prepared.nativeThreadId);
             const copyEntries =

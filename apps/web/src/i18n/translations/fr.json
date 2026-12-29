@@ -13830,7 +13830,6 @@
   "1afc6188772d29dd": "Impossible de reporter le fil",
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
-  "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
   "b80b9f86f2172c46": "Tous les projets",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
@@ -13841,87 +13840,10 @@
   "99b72aeecee88e20": "Échec du réveil du fil",
   "aaaf9d1c347e7d96": "Échec de l’épinglage du fil",
   "00659cc1f70ba570": "Échec du désépinglage du fil",
-  "b06495be9eda6e6c": "Échec du réordonnancement des fils actifs",
-  "dff11c9fb579760b": "Échec du réordonnancement des fils épinglés",
   "28aac5ae57d05f80": "Échec du report du fil",
-  "4155b76a259950e4": [
-    "Clore (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Reporter (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Personnalisé…",
-  "0dd9c50df357f591": [
-    "Marquer comme non lu (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Supprimer (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Échec du report de ",
-          [
-            "count"
-          ],
-          " fil"
-        ],
-        "other": [
-          "Échec du report de ",
-          [
-            "count"
-          ],
-          " fils"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Échec du report des fils",
   "f6781685f0d26730": "Ajouter à un groupe…",
   "78b96e6088c4cb45": "Retirer du groupe",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Supprimer ",
-          [
-            "count"
-          ],
-          " fil ?"
-        ],
-        "other": [
-          "Supprimer ",
-          [
-            "count"
-          ],
-          " fils ?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "Cela efface définitivement l’historique de conversation de ces fils.",
-  "2f1902bea5d4da3c": "Échec de la suppression des fils",
   "d8110806b37e275e": "Impossible de créer le fil",
   "d83ad0e030e11756": "Projet créé",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
@@ -13946,46 +13868,8 @@
   ],
   "58be89b53188dea6": "Cela efface définitivement l’historique de conversation de ce fil.",
   "2713f967f437f01d": "Échec de la suppression du fil",
-  "2a75a0477e58f02c": [
-    "Projets : ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Rechercher des projets",
   "c5411f9b4e5753a8": "Rechercher des projets...",
-  "a39800db88f2d5c6": [
-    "Paramètres du projet ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Résultats de la recherche de fils",
-  "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
-  "783b07af89f80cc1": "Aucun fil trouvé",
-  "ca631f58b4dc43da": "Aucun fil actif dans ces projets",
-  "90ed733a01d81862": [
-    "Aucun fil actif dans ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Pas encore de fil dans ces projets",
-  "cbe7b2d6bc34a814": [
-    "Pas encore de fil dans ",
-    [
-      "project"
-    ]
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14009,13 +13893,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Afficher moins",
-  "1c8202dc72ed807c": "Épinglés",
-  "3b9253caa570fffe": "Actifs",
-  "abfca5724188e907": "En cours",
-  "738ac7479292dfc6": "Reportés",
-  "663f4b255cfd45d7": "Clos",
   "3fa8f2db539948b2": "Chargement",
-  "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
   "d73a4d4d8056b856": [
     "Que devons-nous modifier dans ",
@@ -14026,7 +13904,6 @@
   ],
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
-  "84fa7d3765db7e84": "Aucun fil pour l’instant",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14060,7 +13937,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Certains fils n’ont pas pu être mis à jour",
-  "44ef83b3044fe629": "Le groupe du fil n’a pas pu être mis à jour",
   "69b4919df47f81df": "Vérifiez la connexion et réessayez.",
   "016a8894ec3445da": "Dissocier les fils",
   "3f6d72fd4277b411": "Ajouter à un groupe",
@@ -15092,6 +14968,7 @@
   "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
+  "8761beea7e07da25": "Envoyer un commentaire…",
   "53f81ff92ff07943": "ID du fil",
   "875235e18aff9e7e": "Archiver le fil",
   "22cdd22bba830acc": "Supprimer",
@@ -20421,6 +20298,8 @@
   "da42facd035a4101": "Le téléchargement depuis la source a échoué.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
+  "07b42a0474e01fad": "Je souhaite envoyer ce commentaire à l’équipe Ink Build. Utilise ink_feedback pour préparer un rapport à me soumettre pour approbation. Ne joins aucune information privée.",
+  "a151f5b72ec318be": "Terminez votre message ou votre réponse avant de rédiger votre commentaire.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build ne répond pas",
@@ -22036,8 +21915,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "Dans le modèle",
   "cfef624e4e2a84f2": "Inclus dans le total du panier",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Récupération des pièces de la commande…",
+  "aa75468561856762": "Création de la liste des pièces…",
+  "0f4c7f4168745be2": "En attente du modèle…",
   "1c874e5f3f9f71c8": [
     "Aucune pièce ne correspond à « ",
     [
@@ -22406,6 +22289,7 @@
   "3e7ac644de5ef747": "Rechercher des fichiers",
   "fa7de5b27d4622aa": "Ouvrir dans un nouvel onglet",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Liste des pièces précédente affichée",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Extension Ink BOM requise",
   "3aaf8b1b2537ad1a": "CLI Ink manquante",
@@ -30217,8 +30101,6 @@
   "1a37448f8fd26131": "En mode automatique, l’équipe Ink Build reçoit uniquement la catégorie du problème et la partie du produit concernée. Les rapports écrits nécessitent toujours votre accord. Aucune donnée de compte, aucun historique de discussion ni fichier joint.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
-  "36cb362e5532a52c": "Désactiver la barre latérale classique",
-  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
@@ -32948,7 +32830,19 @@
   "3ef224a6d1edb064": "Impossible de rechercher des mises à jour",
   "3bd99f4244a51051": "La recherche de mises à jour a échoué.",
   "a2574f8f3909bcee": "Télécharger",
+  "49267fe4d53b97c2": "Premier dièdre",
+  "98e61d017ce6e569": "Troisième dièdre",
+  "1215afca9f8fa0a9": "Ouvrir le PDF",
+  "670d204e2cb2d3db": "Télécharger le PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " ppp"
+  ],
   "bc1c0732cdf71880": "Ouvrir le SVG",
+  "e9ebba173b7304a9": "SVG · DXF de référence",
   "32b02146685a0e6a": "DXF de référence",
   "1435332acb76f538": "Avertissements d’exportation",
   "b06c68a05e31f624": "Notes sur le maillage",
@@ -36698,26 +36592,6 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " pièce jointe"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " pièces jointes"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Brouillon non envoyé",
   "90a349d827d1dcf5": "Abandonner le brouillon",
   "849be05c37ee95a4": "Déposer des dossiers nécessite l’app de bureau",
@@ -36842,49 +36716,13 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
-  "7737f15cc36390b8": ", a besoin de vous",
-  "47b0ec14afc8d78e": ", en échec",
-  "d65c42826207b5ea": ", terminé",
-  "ed6d7d499e49f776": ", en cours",
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
-  "0d3c18666db35887": [
-    "Actions du groupe ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Désépingler le groupe",
-  "9f574222c0dc9b59": "Épingler le groupe",
-  "d13b02f1d40e3334": "Rouvrir le groupe",
-  "dd34a9899eea60c4": "Clore le groupe",
-  "1a6b9a352e22522d": "Réactiver le groupe",
-  "4f6d4b853f5e7adc": "Mettre le groupe en veille",
-  "67f766e89d72d0c8": "Dissocier les fils",
-  "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
   "3054a3b9fe618eeb": [
     "Dans le groupe ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Nouveau fil (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Recherches récentes",
-  "864ca44018ff0359": "Effacer l'historique de recherche",
-  "fb3e47fd490abb12": "Effacer la recherche de fils",
-  "dc86c8aff6df73a3": [
-    "Nouveau fil dans le projet actuel : Shift+clic (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Nouveau fil dans le projet actuel : Shift+clic",
   "0470729a34dd357e": [
     "Utilise ",
     [
@@ -38281,7 +38119,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtrer les environnements",
   "05df841368f3c7ec": "Certains environnements n’ont pas pu signaler leur utilisation",
   "d66fb5526257009b": "Analyse…",
   "9e0cde6ba449c59f": "Prêt",
@@ -39787,6 +39624,8 @@
   "63e278724be339b0": "Corrige les problèmes détectés, puis reconstruis le modèle et vérifie-le à nouveau.",
   "78c4ba233b1b5997": "Dernière version valide affichée",
   "de533f3b7a625f7b": "Modèle indisponible",
+  "d6d988a007fdfd2b": "Dessin enregistré · lecture seule",
+  "aa4d6bd59819aed9": "Ink n’a pas pu reconstruire ce modèle. Les vérifications et les commandes sont suspendues.",
   "b163d9d1b6f85b43": "Contact perdu avec le moteur, nouvelle tentative en cours",
   "00be4a52595f7e44": "Cette image n’est peut-être plus à jour.",
   "2a1bb6d6e945a5e9": "Copier les détails",
@@ -40916,12 +40755,6 @@
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
-  "5ca008b1629ffacb": [
-    "Pull requests : ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organiser",
   "cdba86ce40c29852": "Transférer",
   "1957ad8996a70911": [
@@ -41051,6 +40884,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "Impossible de charger la liste complète des pièces.",
   "95f7539460ac740f": "Alerte de stock",
   "34a1dd54a2a13e79": "Totaux et actions pour toutes les pièces",
   "e33e4b06e8c1ec71": "Commande entière",
@@ -41143,7 +40977,6 @@
   "8e13d7c081a05ceb": "Modifier le groupe",
   "4ee6b4e9f9d6e111": "Modifiez le nom, l’icône et la couleur du groupe.",
   "6e2bc642c17e5d14": "Retirer l’icône",
-  "69d1141bccec3edb": "Modifier le groupe",
   "59ca3b2b117d0f54": "Travail",
   "afbbef0baf3004c3": "Code",
   "24d6ed67b6dcbe09": "Fichiers",

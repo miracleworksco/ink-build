@@ -101,6 +101,15 @@ export function parseTrailingJsonEnvelope(raw: string): Record<string, unknown> 
   return null;
 }
 
+/** An edit can be undone before either the watcher or the next disk check sees it.
+ * Compare the document the tool actually used. Older plugins omit this field. */
+export function exportSourcesMatch(
+  expected: string | null | undefined,
+  report: Record<string, unknown>,
+) {
+  return !expected || !("sources" in report) || report.sources === expected;
+}
+
 /** Writes via a sibling temp file and rename so readers never see a half-written file. */
 export function writeFileAtomic(
   filePath: string,
@@ -609,7 +618,10 @@ function scanInkSources(
     if (opened && ![opened, ...(importDirs ?? [])].some((dir) => isLexicallyInside(dir, real)))
       continue;
     if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
-    const stamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
+    const fileStamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
+    // A rename and undo can preserve mtime and size. Include the change time in
+    // checks of live files, including for older plugins without source reports.
+    const stamp = stampAssets ? `${fileStamp}\0${stat.ctimeMs}` : fileStamp;
     stamps.push(stamp);
     // Checks only need to notice asset writes. Let the kernel hash large meshes off the server thread.
     if (stampAssets && /\.(?:json|stl|ttf|otf)$/i.test(real)) continue;
@@ -708,7 +720,7 @@ export function buildInkSubprocessEnv(
 }
 
 /**
- * `RAYON_NUM_THREADS` for background thumbnail renders on every host, including big workstations
+ * `RAYON_NUM_THREADS` for background jobs on every host, including big workstations
  * where foreground workers run uncapped: 4 cores → 1, 8 → 2, 12 → 3, 16+ → 4.
  */
 export function computeInkBackgroundRayonThreads(cores: number = detectLogicalCores()): number {
@@ -716,7 +728,7 @@ export function computeInkBackgroundRayonThreads(cores: number = detectLogicalCo
   return Math.max(1, Math.min(4, Math.floor(cores / 4)));
 }
 
-/** Child env for background `ink render` thumbnails; an explicit user `RAYON_NUM_THREADS` wins. */
+/** Child env for background work; an explicit user `RAYON_NUM_THREADS` wins. */
 export function buildInkBackgroundSubprocessEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
   cores: number = detectLogicalCores(),

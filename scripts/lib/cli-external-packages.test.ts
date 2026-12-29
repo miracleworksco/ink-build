@@ -30,6 +30,17 @@ type PackageManifest = typeof PackageManifest.Type;
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest));
 
 describe("shouldBundleCliDependency", () => {
+  it("leaves Cursor to the user install but bundles Zod for other callers", () => {
+    assert.strictEqual(shouldBundleCliDependency("@cursor/sdk"), false);
+    assert.strictEqual(shouldBundleCliDependency("@cursor/sdk/sqlite"), false);
+    assert.strictEqual(shouldBundleCliDependency("zod"), true);
+    assert.strictEqual(shouldBundleCliDependency("zod/v4/core"), true);
+    assert.deepStrictEqual(
+      selectCliRuntimeExternalDependencies({ "@cursor/sdk": "1", zod: "4", undici: "8" }),
+      { undici: "8" },
+    );
+  });
+
   it("leaves native addons and their dlopen wrappers external", () => {
     for (const id of [
       "node-pty",

@@ -832,6 +832,31 @@ export function makeSlotHandle(
     proxyRequest,
     proxyJson: (method, subpath, body) =>
       proxyRequest({ method, subpath, ...(body !== undefined ? { body } : {}) }),
+    onBundleRetired: (engineInstance, revision, retire) => {
+      const slot = runtime.getSlot(canonicalRoot);
+      if (!slot?.endpoint || slot.engineInstance !== engineInstance) {
+        retire();
+        return undefined;
+      }
+      const { endpoint, child } = slot;
+      const wait = new AbortController();
+      child?.once("exit", retire);
+      void fetch(`${endpoint.apiUrl}/bundle/${revision}/retired`, {
+        method: "HEAD",
+        headers: { Authorization: `Bearer ${endpoint.apiToken}` },
+        signal: wait.signal,
+      }).then(
+        (response) => {
+          // Older engines have no such route. Only explicit retirement cancels the job.
+          if (response.status === 204 && !wait.signal.aborted) retire();
+        },
+        () => undefined,
+      );
+      return () => {
+        wait.abort();
+        child?.off("exit", retire);
+      };
+    },
     openEventsStream: () =>
       Effect.promise(async (signal) => {
         try {

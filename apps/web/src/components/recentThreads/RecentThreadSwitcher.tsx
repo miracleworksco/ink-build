@@ -35,7 +35,7 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { sidebarProviderEntriesAtom } from "../sidebarProviderEntries";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
 import {
   RelativeTimeLabel,

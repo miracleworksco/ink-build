@@ -12,6 +12,7 @@ import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_FEEDBACK,
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
@@ -239,6 +240,54 @@ describe("Pi MCP tool exposure", () => {
     model: { api: "anthropic-messages" },
     ui: { notify: () => undefined },
   };
+
+  it.each([true, false])(
+    "refreshes only feedback in a running session (modern Pi: %s)",
+    async (modern) => {
+      const bridge = await loadMcpBridge({
+        modern,
+        toolSearchAvailable: true,
+        activatesOnRegistration: true,
+      });
+      const statuses: string[] = [];
+      const ctx = {
+        model: { api: "openai-completions" },
+        ui: { notify: assert.fail, setStatus: (_key: string, text: string) => statuses.push(text) },
+      };
+      const turn = () => bridge.handlers.get("before_agent_start")!({ systemPrompt: "" }, ctx);
+      await bridge.handlers.get("session_start")!({ systemPrompt: "" }, ctx);
+      await turn();
+      const initial = bridge.declaredTools();
+      const feedback = "mcp__t3-code__ink_feedback";
+      const alias = "mcp__t3_code__ink_feedback";
+      const refresh = bridge.commands.get(PI_T3_FEEDBACK)!;
+      const tool = { ...bridge.catalog.at(-1)!, name: "ink_feedback" };
+      assert.deepEqual(statuses, ["off"]);
+      bridge.catalog.push(tool);
+      await refresh("on", ctx);
+      // A live steer gets no new before_agent_start hook.
+      assert.deepEqual(bridge.declaredTools(), [...initial, feedback]);
+      await refresh("off", ctx);
+      await turn();
+      assert.deepEqual(bridge.declaredTools(), initial);
+      assert.notInclude(bridge.callableTools(), feedback);
+      assert.isTrue((await bridge.callModelTool(alias, {})).isError);
+      // A stale command cannot grant a tool the server no longer lists.
+      bridge.catalog.pop();
+      await refresh("on", ctx);
+      await turn();
+      assert.deepEqual(bridge.declaredTools(), initial);
+      bridge.catalog.push(tool);
+      await refresh("on", ctx);
+      await turn();
+      assert.deepEqual(bridge.declaredTools(), [...initial, feedback]);
+      assert.deepEqual(statuses, ["off", "on", "off", "off", "on"]);
+      assert.lengthOf(
+        bridge.requests.filter((r) => r.method === "tools/list"),
+        4,
+      );
+    },
+  );
 
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({

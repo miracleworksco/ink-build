@@ -23,6 +23,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
+import { isWindowsPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -546,7 +547,7 @@ function ManagedCodexSetup({
             instanceId,
             flowId: auth.flowId,
           },
-          import.meta.env.DEV,
+          { development: import.meta.env.DEV, windows: isWindowsPlatform(navigator.platform) },
         )
       : null;
   const waitingControl = (

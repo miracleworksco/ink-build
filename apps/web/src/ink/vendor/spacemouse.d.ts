@@ -88,6 +88,7 @@ export declare class SpaceMouse {
     poll(): {
         axes: [number, number, number, number, number, number];
         actions: SpaceMouseAction[];
+        gamepad?: true;
     };
     destroy(): void;
 }

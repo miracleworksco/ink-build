@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "../index.css";
 
-import { render, stubGlobal } from "../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../test/render";
 import { PanelLayoutControls } from "../components/chat/PanelLayoutControls";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { PanelTabCloseButton } from "../components/ui/panel-tab-close-button";
@@ -16,7 +16,12 @@ import { InkPartsSurface } from "./InkPartsSurface";
 import { decodeBomReport, decodeOrderPacket } from "./inkProcurement.decode";
 import type { BomReport } from "./inkProcurement.types";
 import { makeBomReport, makeBuyItem, seedProcurementStore } from "./testHelpers";
-import { useInkProcurementStore, type InkOrderLayout } from "./useInkProcurement";
+import { useInkViewerStore } from "./viewer/viewerStore";
+import {
+  useInkProcurementStore,
+  useInkProcurementSync,
+  type InkOrderLayout,
+} from "./useInkProcurement";
 
 const SCREW_PATHS = ["root/gimbal/yoke/pivot-screw-0", "root/gimbal/yoke/pivot-screw-1"];
 
@@ -143,6 +148,106 @@ function partRowNames(container: HTMLElement): string[] {
 }
 
 describe("Parts surface in the right panel", () => {
+  it("keeps a model search through a rebuild and resolves the picked placement to its line", async () => {
+    using _offline = seed();
+    const viewer = useInkViewerStore.getState();
+    const inspectParts = vi.fn(() => vi.fn());
+    const built = {
+      build: { state: "ok" },
+      sceneForFile: true,
+      fileAbs: REPORT.source_file,
+      bundleRevision: 1,
+      parts: Array.from({ length: 8 }, (_, i) => ({
+        id: String(i),
+        path: `root/gimbal/yoke/pivot-screw-${i}`,
+      })),
+    } as const;
+    const update = useInkProcurementStore.setState;
+    try {
+      useInkViewerStore.setState({ engineState: built, inspectParts, open: true });
+      update({ revision: 1, bom: { status: "loading", previous: null } });
+      await using screen = await render(<Surface />);
+      const search = screen.getByRole("searchbox");
+      await search.fill("root");
+      expect(screen.container.querySelector("[data-model-part]")).toBeNull();
+      await search.fill("pivot screw");
+      await screen.rerender(<button>Printers</button>);
+      expect(useInkProcurementStore.getState().partsPanels).toBe(0);
+      await screen.rerender(<Surface />);
+      await expect.element(search).toHaveValue("pivot screw");
+      await search.click();
+      viewer.setEngineState({ ...built, parts: built.parts.toReversed() });
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(screen.getByRole("button", { name: /Pivot screw 7/ })).toHaveFocus();
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.element(search).toHaveFocus();
+      await userEvent.keyboard("{End}");
+      viewer.setEngineState({ ...built, build: { state: "building" } });
+      await expect.poll(() => screen.container.querySelector("[data-model-part]")).toBeNull();
+      await userEvent.keyboard(" 0");
+      viewer.setEngineState({ ...built, bundleRevision: 2 });
+      update({ revision: 2, bom: { status: "loading", previous: null } });
+      await expect.element(search).toHaveValue("pivot screw 0");
+      await userEvent.keyboard("{Enter}");
+      expect(inspectParts).toHaveBeenCalledWith([SCREW_PATHS[0]], "Pivot screw 0");
+      expect(screen.container.querySelector("[data-part-open]")).toBeNull();
+
+      update({ bom: { status: "ready", value: REPORT } });
+      const back = screen.getByRole("button", { name: "Parts" });
+      await expect.element(back).toHaveFocus();
+      await back.click();
+      await expect.element(screen.getByText(/No parts match/)).toBeVisible();
+      await expect.element(search).toHaveFocus();
+    } finally {
+      useInkViewerStore.setState(viewer);
+    }
+  });
+
+  it("finishes one slow list across focus changes and follows the latest pick", async () => {
+    const store = useInkProcurementStore.getState;
+    const viewer = useInkViewerStore.getState();
+    const list = Promise.withResolvers<Response>();
+    const bom = vi.fn(() => list.promise);
+    const plan = vi.fn(() => Response.json({}, { status: 503 }));
+    using _offline = stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/bom")) return bom();
+      if (url.includes("/buy/plan")) return plan();
+      return Response.json({});
+    });
+    function Panel() {
+      useInkProcurementSync(1);
+      return <Surface />;
+    }
+    store().setRevision(null);
+    try {
+      using _timers = fakeTimers();
+      await using screen = await render(<Panel />);
+      store().setPartKey("bearing");
+      await vi.advanceTimersByTimeAsync(250);
+      viewer.setSelectedPart({ part: SCREW_PATHS[0]!, instance: 0 });
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(67_000);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(screen.container.textContent).toMatch(/Building parts list…\d+s/);
+      expect(bom).toHaveBeenCalledOnce();
+      expect(plan).not.toHaveBeenCalled();
+      list.resolve(Response.json({ report: REPORT }));
+      await vi.advanceTimersByTimeAsync(0);
+      await expect
+        .element(screen.getByRole("heading", { name: "M3 × 8 socket head screw" }))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "Parts" }).click();
+      await screen.getByRole("button", { name: "Retry" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(plan).toHaveBeenCalledTimes(2);
+      expect(bom).toHaveBeenCalledOnce();
+    } finally {
+      viewer.setSelectedPart(null);
+      store().setRevision(null);
+    }
+  });
+
   it("withholds the total until the first count and dims it while recounting", async () => {
     using _offline = seed();
     const update = useInkProcurementStore.setState;
@@ -300,6 +405,7 @@ describe("Parts surface in the right panel", () => {
     // An edit: the order goes at once, and its parts stay in view until the next ones load.
     useInkProcurementStore.getState().retireRevision({ keepParts: true });
     await expect.element(copy).toBeDisabled();
+    await expect.element(screen.getByText("Showing previous parts")).toBeVisible();
     await expect.element(screen.getByText(items[0]!.name).first()).toBeVisible();
 
     // A part's page can be read, not copied or followed to a shop, and keeps the focus.
@@ -864,6 +970,25 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByRole("button", { name: "Parts list" })).toBeVisible();
   });
 
+  it("filters the existing lines without rereading the BOM on every key or layout change", async () => {
+    using _clock = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-14T18:00");
+    const readGroups = vi.fn(() => BIG_REPORT.buy_by_vendor);
+    using _offline = seed("vendor", {
+      ...BIG_REPORT,
+      get buy_by_vendor() {
+        return readGroups();
+      },
+    });
+    await using screen = await render(<Surface />);
+    const search = screen.getByRole("searchbox");
+    readGroups.mockClear();
+    await search.fill("bear");
+    await search.fill("bearing");
+    await screen.getByRole("button", { name: "Parts list" }).click();
+    expect(partRowNames(screen.container)).toEqual(["bom:McMaster-Carr:bearing"]);
+    expect(readGroups).not.toHaveBeenCalled();
+  });
+
   it("finds a part by name, part number or size, and says so when nothing matches", async () => {
     using _offline = seed("vendor", BIG_REPORT);
     await using screen = await render(<Surface />);
@@ -1056,6 +1181,34 @@ describe("Parts surface in the right panel", () => {
     await expect.element(search).toHaveFocus();
   });
 
+  it("keeps the filter across panel switches until Escape clears it", async () => {
+    using _offline = seed("sheet", BIG_REPORT);
+    await using screen = await render(<Surface />);
+    const search = screen.getByRole("searchbox");
+    await search.fill("pulley");
+    await screen.rerender(<button>Printers</button>);
+    expect(useInkProcurementStore.getState().partsPanels).toBe(0);
+    await screen.rerender(<Surface />);
+    expect(partRowNames(screen.container)).toEqual(["bom:McMaster-Carr:extra-3"]);
+    await expect.element(search).toHaveValue("pulley");
+    screen.container.querySelector<HTMLElement>("[data-part-open]")!.focus();
+    await userEvent.keyboard("/{Escape}");
+    await expect.element(search).toHaveFocus();
+    await expect.element(search).toHaveValue("");
+    expect(partRowNames(screen.container)).toHaveLength(8);
+  });
+
+  it("keeps typing out of chat when a failed build replaces search", async () => {
+    using _offline = seed("sheet", BIG_REPORT);
+    const panel = (modelMessage: string | null) => (
+      <InkPartsSidebarPanel onFocusPart={() => undefined} modelMessage={modelMessage} />
+    );
+    await using screen = await render(panel(null));
+    await screen.getByRole("searchbox").fill("pul");
+    await screen.rerender(panel("Fix the model error first"));
+    await expect.element(screen.getByRole("button", { name: "Print queue" })).toHaveFocus();
+  });
+
   it("drops a search when the model shrinks below the search threshold or changes", async () => {
     using _offline = seed("sheet", BIG_REPORT);
     await using screen = await render(<Surface />);
@@ -1099,6 +1252,56 @@ describe("Parts surface in the right panel", () => {
     await screen.getByRole("button", { name: "Back to assembly" }).click();
     expect(next.query()).toBeNull();
     await expect.element(screen.getByRole("button", { name: "Show in 3D" })).toBeVisible();
+  });
+
+  it("waits for the order to supply parts after a list timeout", async () => {
+    using _offline = seed();
+    const update = useInkProcurementStore.setState;
+    const timeout = { status: "error", error: "Timed out" } as const;
+    update({ bom: timeout, plan: { status: "idle" } });
+    await using screen = await render(<Surface />);
+    const loading = screen.getByRole("status", { name: "Loading" });
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await expect.element(loading).toBeVisible();
+    update({ plan: { status: "loading", previous: null } });
+    await expect.element(loading).toBeVisible();
+    await expect.element(loading).toHaveTextContent("Getting parts from the order…");
+    expect(retry.query()).toBeNull();
+    update({ plan: timeout });
+    await expect.element(retry).toBeVisible();
+    update({
+      plan: {
+        status: "ready",
+        value: { mode: "catalog", packet: decodeOrderPacket(oshCutPackets.catalog)! },
+      },
+    });
+    const nut = screen.getByRole("button", { name: "Details for M3 hex nut" });
+    await expect.element(nut).toBeVisible();
+    update({ bom: { status: "loading", previous: null } });
+    await expect.element(nut).toBeVisible();
+    expect(loading.query()).toBeNull();
+    expect(retry.query()).toBeNull();
+  });
+
+  it("retries only the missing list and keeps the recovered order", async () => {
+    using _offline = seed();
+    const { getState, setState } = useInkProcurementStore;
+    const packet = decodeOrderPacket({ summary: {}, handoffs: [] })!;
+    const plan = { status: "ready", value: { mode: "catalog", packet } } as const;
+    setState({ bom: { status: "error", error: "timeout" }, plan });
+    const response = Promise.withResolvers<Response>();
+    const fetch = vi.fn(() => response.promise);
+    using _server = stubGlobal("fetch", fetch);
+    await using screen = await render(<Surface />);
+    expect(screen.getByText("Nothing to order").query()).toBeNull();
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(getState().plan).toBe(plan);
+    const belt = { id: "belt", name: "GT2 belt", quantity: 2, reason: "No catalog record" };
+    const report = makeBomReport({ unclassified: [{ ...belt, envelope_mm: [80, 6, 2] }] });
+    response.resolve(Response.json({ report }));
+    await expect.element(screen.getByText("GT2 belt")).toBeVisible();
+    expect(getState().plan).toBe(plan);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("leaves the BOM usable when a vendor plan fails", async () => {

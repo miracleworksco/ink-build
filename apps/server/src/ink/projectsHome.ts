@@ -182,8 +182,7 @@ function fileLooksLikeAssembly(file: string): boolean {
  */
 const RENDERABLE_FORM_RE = /\((?:assembly|body|shape)[\s(]/i;
 const CONSTANT_FORM_RE = /\(\s*(?:def|const|let)\s/;
-function fileHasRenderableGeometry(file: string): boolean {
-  const text = readText(file);
+function hasRenderableGeometry(text: string | null): boolean {
   if (text === null || text.trim() === "") return true;
   if (RENDERABLE_FORM_RE.test(text)) return true;
   return !CONSTANT_FORM_RE.test(text);
@@ -194,8 +193,7 @@ function fileHasRenderableGeometry(file: string): boolean {
  * siblings count: imports under a subfolder or above the project root stay off the exclusion list
  * so a multi-folder project keeps every assembly on screen.
  */
-function siblingInkImports(file: string, siblingNames: ReadonlySet<string>): string[] {
-  const text = readText(file);
+function siblingInkImports(text: string | null, siblingNames: ReadonlySet<string>): string[] {
   if (text === null) return [];
   const imports: string[] = [];
   const IMPORT_RE = /\(\s*import\s+"([^"\n]+)"/g;
@@ -244,12 +242,14 @@ export function listProjectModels(projectDir: string): InkModelEntry[] {
   // only files the viewport can open.
   const topNames = new Set(topFiles.map((file) => NodePath.basename(file.path)));
   const importedSiblings = new Set<string>();
+  const candidates: ProjectEntry[] = [];
   for (const file of topFiles) {
-    for (const name of siblingInkImports(file.target, topNames)) importedSiblings.add(name);
+    const text = readText(file.target);
+    for (const name of siblingInkImports(text, topNames)) importedSiblings.add(name);
+    if (hasRenderableGeometry(text)) candidates.push(file);
   }
-  let visibleTopFiles = topFiles.filter(
-    (file) =>
-      !importedSiblings.has(NodePath.basename(file.path)) && fileHasRenderableGeometry(file.target),
+  let visibleTopFiles = candidates.filter(
+    (file) => !importedSiblings.has(NodePath.basename(file.path)),
   );
   // Studies of a design import it (its access, its assembly order): with no other main model, the
   // file named after the project is the one, not the first study.
@@ -513,7 +513,7 @@ function describeExampleFolder(
   const readme = projectText(dir, NodePath.join(dir, "README.md"));
   if (readme !== null) {
     return {
-      name: readmeTitle(dir) ?? prettifySlug(id),
+      name: titleFromReadme(readme) ?? prettifySlug(id),
       description: describeFromReadme(readme),
     };
   }

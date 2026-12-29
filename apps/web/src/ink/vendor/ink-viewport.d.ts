@@ -18,6 +18,8 @@ export interface ViewportOptions {
     keyboard?: boolean;
     /** Advance host animation before each frame, even while a previous step or capture is in progress. */
     onFrame?: FrameRequestCallback;
+    /** Opt into stopping the clock after the picture settles. A change to the player wakes it. */
+    canSleep?: () => boolean;
     /** Called whenever a user clicks a part (or null on background). */
     onPick?: (hit: PickResult | null) => void;
     /** Called when studio preset changes (useful for syncing host theme). */

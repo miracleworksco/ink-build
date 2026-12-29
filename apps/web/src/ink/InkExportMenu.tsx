@@ -15,7 +15,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
-import { InlineButton } from "../components/ui/button";
+import { Button, InlineButton } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Skeleton } from "../components/ui/skeleton";
@@ -32,6 +32,7 @@ import {
   exportCopyPath,
   orderExportOptions,
   primaryExportFile,
+  type InkDrawingChoice,
   type InkExportKind,
   type InkExportOption,
   type InkExportOptions,
@@ -207,7 +208,13 @@ function RunNote({
   const environmentId = useInkExportStore((store) => store.target?.environmentId ?? null);
   if (run?.status === "done") {
     const { files, warnings, drawing } = run.result;
-    const sheet = [drawing?.sheet, drawing?.scale].filter(Boolean).join(" · ");
+    const angle =
+      drawing?.projection === "first"
+        ? gt`First angle`
+        : drawing?.projection === "third"
+          ? gt`Third angle`
+          : null;
+    const sheet = [drawing?.sheet, drawing?.scale, angle].filter(Boolean).join(" · ");
     const missing = exportWarning(run.result);
     return (
       <>
@@ -231,34 +238,43 @@ function RunNote({
           <InlineButton tone="muted" onClick={() => onCopy(run.result)}>
             {copied ? gt`Copied` : gt`Copy path`}
           </InlineButton>
-          {files.map((file) => {
-            const href = resolveInkAssetUrl(environmentId, file.downloadUrl);
-            if (!href) return null;
-            const ext = file.name.split(".").at(-1)?.toUpperCase();
-            let label = file.openInline ? gt`Open` : gt`Download`;
-            if (run.result.kind === "drawing") {
-              if (ext === "SVG" && file.openInline) label = gt`Open SVG`;
-              if (ext === "DXF") label = gt`Reference DXF`;
-            }
-            return (
-              <span key={file.downloadUrl} className="inline-flex items-center gap-1.5">
-                <span aria-hidden>·</span>
-                <InlineButton
-                  tone="muted"
-                  render={
-                    <a
-                      href={href}
-                      {...(file.openInline
-                        ? { target: "_blank", rel: "noopener noreferrer" }
-                        : { download: file.name })}
-                    />
-                  }
-                >
-                  {label}
-                </InlineButton>
-              </span>
-            );
-          })}
+          <span
+            className={cn(
+              "flex flex-wrap items-center gap-y-1",
+              run.result.kind === "drawing" ? "w-full gap-x-3" : "gap-x-1.5",
+            )}
+          >
+            {files.map((file) => {
+              const href = resolveInkAssetUrl(environmentId, file.downloadUrl);
+              if (!href) return null;
+              const ext = file.name.split(".").at(-1)?.toUpperCase();
+              let label = file.openInline ? gt`Open` : gt`Download`;
+              if (run.result.kind === "drawing") {
+                if (ext === "PDF" && file.openInline) label = gt`Open PDF`;
+                if (ext === "PNG") label = gt`Download PNG`;
+                if (ext === "SVG" && file.openInline) label = gt`Open SVG`;
+                if (ext === "DXF") label = gt`Reference DXF`;
+              }
+              return (
+                <span key={file.downloadUrl} className="inline-flex items-center gap-1.5">
+                  {run.result.kind !== "drawing" && <span aria-hidden>·</span>}
+                  <InlineButton
+                    tone="muted"
+                    render={
+                      <a
+                        href={href}
+                        {...(file.openInline
+                          ? { target: "_blank", rel: "noopener noreferrer" }
+                          : { download: file.name })}
+                      />
+                    }
+                  >
+                    {label}
+                  </InlineButton>
+                </span>
+              );
+            })}
+          </span>
         </p>
         {sheet && (
           <p className="ps-9 pe-2 pb-1 text-xs wrap-anywhere text-muted-foreground">{sheet}</p>
@@ -362,7 +378,7 @@ function ExportRow({
   readonly option: InkExportOption;
   readonly run: InkExportRun | undefined;
   readonly copied: boolean;
-  readonly onRun: (kind: InkExportKind) => void;
+  readonly onRun: (kind: InkExportKind, choice?: InkDrawingChoice) => void;
   readonly onCopy: (result: InkExportResult) => void;
   readonly onFix: (kind: InkExportKind, error: string) => void;
 }) {
@@ -370,6 +386,30 @@ function ExportRow({
   const Icon = KIND_ICON[option.id];
   const running = run?.status === "running";
   const blocked = !option.available;
+  const [projection, setProjection] = useState<InkDrawingChoice["projection"]>(
+    run?.choice?.projection ?? "third",
+  );
+  const icon = running ? (
+    <Spinner size="md" />
+  ) : run?.status === "done" ? (
+    run.result.warnings.length ||
+    run.result.missingParts.length ||
+    run.result.coarseParts.length ||
+    run.result.drawing?.uncalledHoles.length ? (
+      <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
+    ) : (
+      <CheckIcon aria-hidden className="size-4 shrink-0 text-success-foreground" />
+    )
+  ) : (
+    <Icon
+      aria-hidden
+      className={cn(
+        "size-4 shrink-0",
+        option.recommended && !blocked ? "text-foreground/80" : "text-muted-foreground",
+      )}
+    />
+  );
+  const drawingHint = gt`Use folded STEP for bent parts and a 1:1 cut-only DXF for flat parts.`;
   const row = (
     <button
       type="button"
@@ -386,44 +426,71 @@ function ExportRow({
         if (!blocked && !running) onRun(option.id);
       }}
     >
-      {running ? (
-        <Spinner size="md" />
-      ) : run?.status === "done" ? (
-        run.result.warnings.length ||
-        run.result.missingParts.length ||
-        run.result.coarseParts.length ||
-        run.result.drawing?.uncalledHoles.length ? (
-          <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
-        ) : (
-          <CheckIcon aria-hidden className="size-4 shrink-0 text-success-foreground" />
-        )
-      ) : (
-        <Icon
-          aria-hidden
-          className={cn(
-            "size-4 shrink-0",
-            option.recommended && !blocked ? "text-foreground/80" : "text-muted-foreground",
-          )}
-        />
-      )}
+      {icon}
       <RowText
         label={option.label}
         detail={blocked && option.unavailableHint ? option.unavailableHint : option.detail}
       />
-      <span className="shrink-0 font-mono text-xs text-foreground/75">{option.format}</span>
+      <span
+        className={cn(
+          "text-xs text-foreground/75",
+          option.id === "drawing" ? "max-w-1/2 text-end" : "shrink-0 font-mono",
+        )}
+      >
+        {option.format}
+      </span>
     </button>
   );
   return (
     // Leave a line of overlap between arrow steps and room for the next warning.
     <li className="min-w-0 has-[~li>[role=status]]:[--export-detail-height:3.5lh]">
-      {blocked && option.unavailableHint ? (
+      {option.drawingDpi && !blocked ? (
+        <div data-export-kind="drawing" className="space-y-1.5 px-2 py-1.5">
+          <div className="flex items-center gap-2.5">
+            {icon}
+            <SharedTooltipTrigger
+              render={<span className="min-w-0 flex-1" />}
+              label={drawingHint}
+              side="left"
+            >
+              <RowText label={option.label} detail={gt`SVG · Reference DXF`} />
+            </SharedTooltipTrigger>
+            <select
+              aria-label={gt`Projection`}
+              className={cn(
+                INK_INSET_FOCUS_RING,
+                "h-7 max-w-2/3 cursor-pointer rounded-md border border-input bg-popover px-1 text-xs font-medium",
+              )}
+              disabled={running}
+              value={projection}
+              onChange={(e) => setProjection(e.currentTarget.value === "first" ? "first" : "third")}
+            >
+              <option value="first">{gt`First angle`}</option>
+              <option value="third">{gt`Third angle`}</option>
+            </select>
+          </div>
+          <div className="flex gap-1.5 ps-6.5">
+            {(["pdf", "png"] as const).map((format) => (
+              <Button
+                key={format}
+                size="compact"
+                variant="outline"
+                className="flex-1"
+                aria-disabled={running || undefined}
+                onClick={() => {
+                  if (!running) onRun("drawing", { projection, format });
+                }}
+              >
+                <DownloadIcon aria-hidden />
+                {format === "pdf" ? "PDF" : gt`PNG · ${{ dpi: option.drawingDpi }} dpi`}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : blocked && option.unavailableHint ? (
         <SharedTooltipTrigger render={row} label={option.unavailableHint} side="left" />
       ) : option.id === "drawing" ? (
-        <SharedTooltipTrigger
-          render={row}
-          label={gt`Use folded STEP for bent parts and a 1:1 cut-only DXF for flat parts.`}
-          side="left"
-        />
+        <SharedTooltipTrigger render={row} label={drawingHint} side="left" />
       ) : (
         row
       )}
@@ -431,7 +498,7 @@ function ExportRow({
         run={run}
         copied={copied}
         onCopy={onCopy}
-        onRetry={() => onRun(option.id)}
+        onRetry={() => onRun(option.id, run?.choice)}
         onFix={(error) => onFix(option.id, error)}
       />
     </li>
@@ -478,7 +545,7 @@ export function InkExportList({
 }: {
   readonly state: InkExportOptionsState;
   readonly runs: Partial<Record<InkExportKind, InkExportRun>>;
-  readonly onRun: (kind: InkExportKind) => void;
+  readonly onRun: (kind: InkExportKind, choice?: InkDrawingChoice) => void;
   /** Asks the bot to change the model so a refused export succeeds. */
   readonly onFix: (kind: InkExportKind, error: string) => void;
   readonly onReload: () => void;
@@ -508,7 +575,7 @@ export function InkExportList({
                 run={entry}
                 copied={copied === kind}
                 onCopy={(result) => copy(kind, exportCopyPath(result))}
-                onRetry={() => onRun(kind)}
+                onRetry={() => onRun(kind, entry.choice)}
                 onFix={(error) => onFix(kind, error)}
               />
             </li>
@@ -657,6 +724,7 @@ export function InkExportControl() {
     kind: InkExportKind,
     outcome: InkExportOutcome,
     startedOption: InkExportOption | null,
+    choice?: InkDrawingChoice,
   ) => {
     if (outcome.status === "skipped") return;
     // Suppress only when the open popover is still showing the same model (either in the options
@@ -723,7 +791,7 @@ export function InkExportControl() {
           toastManager.close(toastId);
           if (!isCurrentExportScope(scope)) return;
           if (refused) askToFix(kind, error, scope.live.modelName, displayOption);
-          else runAndReport(kind);
+          else runAndReport(kind, choice);
         },
       },
     });
@@ -734,9 +802,9 @@ export function InkExportControl() {
     });
   };
 
-  const runAndReport = (kind: InkExportKind) => {
+  const runAndReport = (kind: InkExportKind, choice?: InkDrawingChoice) => {
     const startedOption = optionOf(kind);
-    void run(kind).then((outcome) => report(kind, outcome, startedOption));
+    void run(kind, choice).then((outcome) => report(kind, outcome, startedOption, choice));
   };
 
   return (

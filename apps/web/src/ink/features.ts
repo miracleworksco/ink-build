@@ -11,8 +11,6 @@ export const INK_UI_FEATURES = {
   terminalDrawer: true,
   /** The drawer's top bar toggle; Ink Build keeps the bar calm and leaves the drawer on its shortcut. */
   terminalDrawerButton: false,
-  /** Project-scoped bot roster in place of T3's thread list sidebar. */
-  botSidebar: true,
   /** Projects Home gallery on `/` in place of starting a blank draft thread. */
   projectsHome: true,
   /** Live WebGPU 3D viewer mounted behind frosted translucent chat, with smooth focus-pull switch. */

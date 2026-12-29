@@ -16,6 +16,7 @@ import {
   decodeExportOptions,
   decodeExportResult,
   primaryExportFile,
+  type InkDrawingChoice,
   type InkExportKind,
   type InkExportOptions,
   type InkExportResult,
@@ -29,7 +30,7 @@ export type InkExportOptionsState =
   | { readonly status: "ready"; readonly value: InkExportOptions }
   | { readonly status: "error"; readonly error: string };
 
-export type InkExportRun =
+export type InkExportRun = { readonly choice?: InkDrawingChoice } & (
   | { readonly status: "running" }
   | {
       readonly status: "done";
@@ -47,7 +48,8 @@ export type InkExportRun =
       /** Format label and extension captured at start, for fallback display and bot prompts. */
       readonly label?: string;
       readonly format?: string;
-    };
+    }
+);
 
 interface LiveEngineModel {
   readonly instanceId: string | null;
@@ -120,7 +122,7 @@ interface InkExportStore {
    * Exports one format and, once it is written, downloads its primary file unless the project or
    * model changed meanwhile.
    */
-  readonly run: (kind: InkExportKind) => Promise<InkExportOutcome>;
+  readonly run: (kind: InkExportKind, choice?: InkDrawingChoice) => Promise<InkExportOutcome>;
 }
 
 /** A failed or unfinished rebuild can still display the last good bundle. */
@@ -183,22 +185,23 @@ export const useInkExportStore = create<InkExportStore>((set, get) => ({
     }
   },
 
-  run: async (kind) => {
+  run: async (kind, choice) => {
     const { openingModelPath, engineState } = useInkViewerStore.getState();
     if (openingModelPath || exportBlocked(engineState) || get().runs[kind]?.status === "running") {
       return { status: "skipped" };
     }
-    const scope: InkExportScope = {
+    const currentScope = (): InkExportScope => ({
       generation: get().scopeGeneration,
       target: get().target,
       revision: get().revision,
       live: readLiveEngineModel(),
-    };
+    });
+    const scope = currentScope();
     const startedOption =
       exportOptionsOf(get().options)?.options.find((option) => option.id === kind) ?? null;
-    const settle = (next: InkExportRun) => {
-      if (!isCurrentExportScope(scope)) return;
-      set((state) => ({ runs: { ...state.runs, [kind]: next } }));
+    const settle = (next: InkExportRun, forScope = scope) => {
+      if (!isCurrentExportScope(forScope)) return;
+      set((state) => ({ runs: { ...state.runs, [kind]: choice ? { ...next, choice } : next } }));
     };
     settle({ status: "running" });
     const key = [
@@ -211,6 +214,7 @@ export const useInkExportStore = create<InkExportStore>((set, get) => ({
     try {
       const expectedRevision = scope.live.bundleRevision ?? scope.revision;
       const payload: Record<string, unknown> = { kind };
+      if (choice) payload.projection = choice.projection;
       if (scope.live.fileAbs) {
         payload.expectedFileAbs = scope.live.fileAbs;
         payload.expectedTarget = scope.live.target;
@@ -223,7 +227,7 @@ export const useInkExportStore = create<InkExportStore>((set, get) => ({
         timeoutMs: kind === "step" ? 960_000 : 300_000,
       });
       if (pendingExports.get(key) !== scope) return { status: "skipped" };
-      const result = answer.ok ? decodeExportResult(answer.body) : null;
+      const result = answer.ok ? decodeExportResult(answer.body, choice) : null;
       if (!result) {
         const error = inkAnswerError(answer);
         const failed: Extract<InkExportRun, { status: "failed" }> = {
@@ -233,8 +237,19 @@ export const useInkExportStore = create<InkExportStore>((set, get) => ({
           ...(scope.live.modelName ? { modelName: scope.live.modelName } : {}),
           ...(startedOption ? { label: startedOption.label, format: startedOption.format } : {}),
         };
-        settle(failed);
-        return { ...failed, scope };
+        // Undo can restore the requested model under a newer revision. Attach
+        // Retry to that revision so both the open menu and the toast can use it.
+        const viewer = useInkViewerStore.getState();
+        const retryScope =
+          (kind === "drawing" || answer.status === 409) &&
+          !failed.refused &&
+          !viewer.openingModelPath &&
+          !exportBlocked(viewer.engineState) &&
+          showsExportedSources(scope)
+            ? currentScope()
+            : scope;
+        settle(failed, retryScope);
+        return { ...failed, scope: retryScope };
       }
       settle({
         status: "done",

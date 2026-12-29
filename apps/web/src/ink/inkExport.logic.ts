@@ -9,6 +9,11 @@ import { isRecord } from "./inkUtil";
 export type InkExportKind = "step" | "drawing" | "gcode-3mf" | "3mf" | "stl";
 export type InkProjectArtifactKind = "wiring-sheet" | "assembly-manual" | "drawing";
 
+export interface InkDrawingChoice {
+  readonly projection: "first" | "third";
+  readonly format: "pdf" | "png";
+}
+
 export interface InkExportPrinter {
   readonly id: string;
   readonly name: string;
@@ -21,6 +26,7 @@ export interface InkExportOption {
   readonly id: InkExportKind;
   readonly label: string;
   readonly format: string;
+  readonly drawingDpi?: number;
   readonly detail: string;
   readonly available: boolean;
   readonly recommended: boolean;
@@ -76,6 +82,7 @@ export interface InkExportResult {
   readonly meshNotes: readonly string[];
   readonly drawing?: {
     readonly sheet: string | null;
+    readonly projection?: InkDrawingChoice["projection"];
     readonly scale: string | null;
     readonly callouts: readonly string[];
     readonly uncalledHoles: readonly string[];
@@ -119,6 +126,7 @@ function decodeOption(raw: unknown): InkExportOption | null {
     id: id as InkExportKind,
     label,
     format: text(r.format) ?? "",
+    ...(id === "drawing" && typeof r.drawingDpi === "number" ? { drawingDpi: r.drawingDpi } : {}),
     detail: text(r.detail) ?? "",
     available: r.available === true,
     recommended: r.recommended === true,
@@ -197,12 +205,19 @@ function isBend(value: unknown): value is DrawingBend {
   );
 }
 
-export function decodeExportResult(raw: unknown): InkExportResult | null {
+export function decodeExportResult(
+  raw: unknown,
+  choice?: InkDrawingChoice,
+): InkExportResult | null {
   const r = isRecord(raw) ? raw : null;
   const kind = text(r?.kind);
   if (!r || r.ok !== true || !kind || !EXPORT_KINDS.has(kind)) return null;
   const files = list(r.files, decodeFile);
   if (files.length === 0) return null;
+  // Both downloads belong to one run. Copy path and the toast follow the chosen file too.
+  const selected = choice && files.find((file) => file.name.endsWith(`.${choice.format}`));
+  if (choice && (!selected || !isRecord(r.drawing) || r.drawing.projection !== choice.projection))
+    return null;
   return {
     kind: kind as InkExportKind,
     relativeDir: text(r.relativeDir) ?? "exports",
@@ -213,6 +228,9 @@ export function decodeExportResult(raw: unknown): InkExportResult | null {
       ? {
           drawing: {
             sheet: text(r.drawing.sheet),
+            ...(r.drawing.projection === "first" || r.drawing.projection === "third"
+              ? { projection: r.drawing.projection }
+              : {}),
             scale: text(r.drawing.scale),
             callouts: uniqueMessages(r.drawing.callouts),
             uncalledHoles: uniqueMessages(r.drawing.uncalledHoles),
@@ -228,7 +246,11 @@ export function decodeExportResult(raw: unknown): InkExportResult | null {
     missingParts: uniqueMessages(r.missingParts),
     coarseParts: uniqueMessages(r.coarseParts),
     meshNotes: uniqueMessages(r.meshNotes),
-    primaryDownloadUrl: sameOriginPath(r.primaryDownloadUrl) ?? files[0]?.downloadUrl ?? null,
+    primaryDownloadUrl:
+      selected?.downloadUrl ??
+      sameOriginPath(r.primaryDownloadUrl) ??
+      files[0]?.downloadUrl ??
+      null,
   };
 }
 

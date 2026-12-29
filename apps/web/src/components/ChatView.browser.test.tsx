@@ -2261,3 +2261,65 @@ it.each([
     expect(await measure(false), `${width}px at ${size}px`).toBe(chat);
   }
 });
+
+it.each(["off", "on-request", "auto"])("respects %s when starting Send feedback", async (mode) => {
+  await using _viewport = await chatViewport();
+  const thread = threadWithHistory(`report-${mode}`, 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: { inkFeedback: { mode } },
+  });
+  using _viewer = restoreViewer();
+  useInkViewerStore.getState().setOpen(mode === "auto");
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const menu = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
+  await menu.click();
+  await expect.element(page.getByText("Project settings", { exact: true })).toBeVisible();
+  const feedback = page.getByText("Send feedback…", { exact: true });
+  if (mode === "off") {
+    await expect.element(feedback).not.toBeInTheDocument();
+    return;
+  }
+
+  await feedback.click();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  expect(useInkViewerStore.getState().open).toBe(false);
+  await vi.waitFor(() => expect(editorText()).toMatch(/Ink\sBuild.*ink_feedback.*approval/s));
+  await insertText("The viewer stays blank.");
+  await vi.waitFor(() => expect(editorText().trim()).toMatch(/The viewer stays blank\.$/));
+  const draft = editorText();
+  await menu.click();
+  await feedback.click();
+  await expect.element(page.getByText(/Finish your current message or reply/)).toBeVisible();
+  expect(editorText()).toBe(draft);
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+});
+
+it("restores a failed message even if Send feedback was clicked while sending", async () => {
+  await using _viewport = await chatViewport();
+  const thread = threadWithHistory("pending-feedback", 1);
+  using _environment = installCenteredChat([thread], {
+    acceptCommands: true,
+    settings: { inkFeedback: { mode: "on-request" } },
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  const { app } = await renderApp(thread.id);
+  await using _app = app;
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await insertText("Keep this draft");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await vi.waitFor(() => expect(editorText().trim()).toBe(""));
+  await page.getByRole("button", { name: `Thread actions for ${thread.title}` }).click();
+  await page.getByText("Send feedback…", { exact: true }).click();
+  await rejectPendingCommand("The provider is unavailable.");
+  await expect.element(page.getByText("The provider is unavailable.")).toBeVisible();
+  await vi.waitFor(() => expect(editorText().trim()).toBe("Keep this draft"));
+});

@@ -767,6 +767,10 @@ describe("DesktopBackendConfiguration", () => {
       assert.equal(primary.env.INK_BOM_BIN, path.join(binDir, "ink-bom"));
       assert.equal(primary.env.INK_PLUGINS, pluginsDir);
       assert.equal(primary.env.INK_PATH, catalogDir);
+      assert.equal(
+        primary.env.INK_BUILD_PART_HISTORY,
+        path.join(baseDir, "userdata", "part-history"),
+      );
       assert.equal(primary.env.INK_SKILL_PATH, skillFile);
       assert.equal(primary.env.PATH, `${binDir}:/usr/bin:/bin`);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

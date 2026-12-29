@@ -151,6 +151,35 @@ it("retains unrelated checklist entries and isolates projects", () => {
   expect(checklist(dir, "a", "washer").state).toBe("onHand");
   expect(() => checklist(dir, "a", "washer", "invalid")).toThrow();
 });
+it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "rejects a local slice of a project file that has since reverted",
+  async () => {
+    const dir = temp();
+    const bin = NodePath.join(dir, "ink-slicer");
+    NodeFS.writeFileSync(
+      bin,
+      `#!/bin/sh
+if [ "$1" = fit ]; then
+  echo '{"sources":"current"}'
+else
+  for output do :; done
+  echo gcode > "$output"
+  echo '{"passed":true,"verification":{},"sources":"discarded"}'
+fi`,
+      { mode: 0o755 },
+    );
+    NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
+    vi.stubEnv("INK_SLICER_BIN", bin);
+    const hub = makePrinterHub(dir, dir);
+    try {
+      await expect(hub.dryRun(dir, "part.ink", { model: "A1" }, "pla")).rejects.toThrow(/changed/);
+    } finally {
+      vi.unstubAllEnvs();
+      hub.dispose();
+    }
+  },
+);
+
 it("cancels an in-flight local slicer when the printer hub closes", async () => {
   const dir = temp();
   const bin = NodePath.join(dir, "ink-slicer");

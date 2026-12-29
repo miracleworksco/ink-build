@@ -132,10 +132,8 @@ function requestProjectSync(
 }
 
 /**
- * The last model this tab saw an engine build. While another model builds or fails, the engine
- * still serves that one's scene under the new file's name and never says whose it is, so only a
- * tab that saw the scene built can tell. This outlives the stage: a visit to Home must not bring
- * the wrong model back, nor cost a failing edit its last good scene.
+ * Older engines can serve the last scene under another model's name. Remember what this
+ * tab actually saw built across visits to Home.
  */
 const builtByEngine = new Map<
   string,
@@ -145,27 +143,37 @@ const builtByEngine = new Map<
   }
 >();
 
-/**
- * Whether the scene a state offers is its own model's. A building or failed model this tab never
- * saw built gets none, because its scene cannot be told from the last model's. A building model
- * that is refining serves its own preview: the engine clears `refining` when a load begins.
- */
 function showsOwnScene(state: InkEngineStateSummary): boolean {
+  if (!hasRenderableScene(state)) return false;
+  // A restarted engine can recover this file's drawing before the tab has seen it build.
+  if (state.sceneForFile !== undefined) return state.sceneForFile;
   const lastBuilt = state.instanceId ? builtByEngine.get(state.instanceId) : undefined;
   return (
-    hasRenderableScene(state) &&
-    (isInkBuildReady(state) ||
-      (state.refining === true && state.build?.state === "building") ||
-      (lastBuilt !== undefined &&
-        lastBuilt.revision === state.bundleRevision &&
-        isSamePath(lastBuilt.file, state.fileAbs || state.file)))
+    isInkBuildReady(state) ||
+    (state.refining === true && state.build?.state === "building") ||
+    (lastBuilt !== undefined &&
+      lastBuilt.revision === state.bundleRevision &&
+      isSamePath(lastBuilt.file, state.fileAbs || state.file))
   );
+}
+
+function modelFailure(state: InkEngineStateSummary, copy: ViewportCopy): StageError {
+  const modelName = engineModelName(state);
+  return {
+    kind: "build",
+    savedDrawing: state.older === true && showsOwnScene(state),
+    title: modelName ? copy.buildFailedNamed(modelName) : copy.buildFailedTitle,
+    detail: state.build?.state === "failed" ? state.build.message?.trim() || null : null,
+    modelName,
+    modelPath: state.fileAbs || state.file || null,
+  };
 }
 
 function sameStageError(a: StageError | null, b: StageError): boolean {
   return (
     a !== null &&
     a.kind === b.kind &&
+    a.savedDrawing === b.savedDrawing &&
     a.title === b.title &&
     (a.detail ?? null) === (b.detail ?? null) &&
     (a.modelName ?? null) === (b.modelName ?? null) &&
@@ -738,18 +746,9 @@ export function useInkViewportLifecycle({
       if (!renderable) forgetScene();
       if (state.build?.state === "failed") {
         if (renderable) void bundles.loadEngineScene(state);
-        const modelName = engineModelName(state);
-        const failure: StageError = {
-          kind: "build",
-          title: modelName
-            ? copyRef.current.buildFailedNamed(modelName)
-            : copyRef.current.buildFailedTitle,
-          detail: state.build.message?.trim() || null,
-          modelName,
-          modelPath: stateModelPath,
-        };
+        const failure = modelFailure(state, copyRef.current);
         const failureKey = buildFailureKey(failure);
-        if (dismissedBuildFailureRef.current?.key !== failureKey) {
+        if (failure.savedDrawing || dismissedBuildFailureRef.current?.key !== failureKey) {
           dismissedBuildFailureRef.current = null;
           setStageError((prev) => (sameStageError(prev, failure) ? prev : failure));
         }
@@ -786,7 +785,7 @@ export function useInkViewportLifecycle({
         if (!shown && !refined) bundles.forgetFile();
         lastReady = model;
         previewed = null;
-        if (state.instanceId) {
+        if (state.instanceId && state.sceneForFile === undefined) {
           // Keep each recent project's last good revision, never the scenes themselves.
           builtByEngine.delete(state.instanceId);
           builtByEngine.set(state.instanceId, {
@@ -1212,6 +1211,8 @@ export function useInkViewportLifecycle({
       try {
         const handleOrTimeout = await bootInkViewport(canvas, {
           theme: resolvedThemeRef.current,
+          // Starting playback calls setPlaying(false), waking the clock for the first host tick.
+          canSleep: () => !drawing && refs.motionFrameRef.current === null,
           onFrame: (now) => {
             if (superseded()) return;
             const viewport = viewportRef.current;
@@ -1379,7 +1380,15 @@ export function useInkViewportLifecycle({
     sceneRevision,
     loadingBundle,
     awaitingFrame,
-    stageError,
+    // Dismissing an unrelated error must not leave a saved picture looking current.
+    stageError:
+      stageError ??
+      (engineState?.older &&
+      engineState.build?.state === "failed" &&
+      engineStateBelongsToProject(engineState, projectRoot) &&
+      showsOwnScene(engineState)
+        ? modelFailure(engineState, copy)
+        : null),
     dismissStageError: () => {
       if (stageError?.kind === "build") {
         dismissedBuildFailureRef.current = {

@@ -136,6 +136,58 @@ describe("procurement bridge", () => {
     expect(cli.work()).toHaveLength(2);
   });
 
+  it("retires a shared Parts run without another request and releases the wait", async () => {
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const finish = Promise.withResolvers<void>();
+    const bridge = makeProcurementBridge(async (_, args, { signal }) => {
+      if (args[1] === "--version") return ok();
+      started.resolve(signal);
+      await finish.promise;
+      return ok(JSON.stringify({ buy_by_vendor: [] }));
+    });
+    const release = vi.fn();
+    const watch = vi.fn((_engine: number, _revision: number, _retire: () => void) => release);
+    const request = () =>
+      bridge.bom({ ...ctx, engineInstance: 3 }, parseBomQuery(new URLSearchParams()), watch);
+    const pair = Promise.all([request(), request()]);
+    const signal = await started.promise;
+    expect(watch).toHaveBeenCalledExactlyOnceWith(3, 7, expect.any(Function));
+    watch.mock.calls[0]![2]();
+    expect(signal?.aborted).toBe(true);
+    finish.resolve();
+    expect((await pair).map((answer) => answer.status)).toEqual([409, 409]);
+    expect(release).toHaveBeenCalledOnce();
+    expect((await request()).status).toBe(200);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops a superseded Parts list only for the engine that moved on", async () => {
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const finish = Promise.withResolvers<void>();
+    const bridge = makeProcurementBridge(async (_, args, { signal }) => {
+      if (args[1] === "--version") return ok();
+      if (args[1] === ctx.fileAbs) {
+        started.resolve(signal);
+        await finish.promise;
+      }
+      return ok(JSON.stringify({ buy_by_vendor: [] }));
+    });
+    const query = parseBomQuery(new URLSearchParams());
+    const old = bridge.bom({ ...ctx, engineInstance: 1 }, query);
+    const signal = await started.promise;
+    const next = { ...ctx, fileAbs: "/work/other.ink", bundleRevision: 8 };
+    await bridge.bom({ ...next, engineInstance: 2 }, query);
+    const late = await bridge.bom({ ...next, engineInstance: 1, bundleRevision: 6 }, query);
+    expect(late.status).toBe(409);
+    expect(signal?.aborted).toBe(false);
+    const current = await bridge.bom({ ...next, engineInstance: 1 }, query);
+    expect(signal?.aborted).toBe(true);
+    // Even a successful exit racing the cancellation cannot publish an obsolete report.
+    finish.resolve();
+    expect((await old).status).toBe(409);
+    expect(current.body).toMatchObject({ revision: 8, report: { buy_by_vendor: [] } });
+  });
+
   it.effect(
     "hands ink buy and ink bom the open project's own Shop Profile, not the global one",
     () =>
@@ -194,6 +246,68 @@ describe("procurement bridge", () => {
         ]);
       }),
   );
+
+  it("pins an unselected profile to no stock even if the home directory changes", async () => {
+    const home = makeTempDir();
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("INK_SHOP_PROFILE", "");
+    vi.stubEnv("INK_BENCH", "");
+    const project = makeTempDir();
+    const fileAbs = NodePath.join(project, "shade.ink");
+    const shop = NodePath.join(home, ".ink", "profiles", "default.md");
+    const model = { ...ctx, project, fileAbs, benchPath: shop };
+    NodeFS.mkdirSync(NodePath.dirname(shop), { recursive: true });
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const cli = fakeCli(async (args) => {
+      if (args[0] === "buy") return ok(packetEnvelope(true));
+      started.resolve();
+      await finish.promise;
+      return ok(JSON.stringify({ buy_by_vendor: [] }));
+    });
+    const bridge = makeProcurementBridge(cli.run);
+    const query = parseBomQuery(new URLSearchParams());
+    const first = bridge.bom(model, query);
+    await started.promise;
+    NodeFS.writeFileSync(NodePath.join(home, ".history"), "echo hello");
+    const again = bridge.bom(model, query);
+    finish.resolve();
+    await Promise.all([first, again]);
+    await bridge.bom(model, query);
+    await bridge.plan(model, parsePlanRequest({}));
+    const calls = () => cli.work().map((call) => call.args);
+    expect(calls()).toEqual([
+      ["bom", fileAbs, "--json", "--no-bench"],
+      ["buy", "plan", "--bom", "-", "--json", "--no-bench"],
+    ]);
+
+    NodeFS.writeFileSync(shop, "- M3 screws\n");
+    await bridge.plan(model, parsePlanRequest({}));
+    await bridge.bom(model, query);
+    expect(calls().slice(2)).toEqual([
+      ["buy", "plan", fileAbs, "--json", "--bench", shop],
+      ["bom", fileAbs, "--json", "--bench", shop],
+    ]);
+  });
+
+  it("rejects a different profile between the plugin probe and pricing", async () => {
+    const shop = NodePath.join(makeTempDir(), "shop.md");
+    const model = { ...ctx, benchPath: shop };
+    const probing = makeProcurementBridge(async (_, args) => {
+      if (args[1] === "--version") {
+        NodeFS.writeFileSync(shop, "- M3 screws\n");
+        return ok();
+      }
+      // Reading transient stock here would leave the original path absent again.
+      NodeFS.unlinkSync(shop);
+      return ok(packetEnvelope(true));
+    });
+    expect(await probing.plan(model, parsePlanRequest({}))).toMatchObject({
+      status: 409,
+      body: { stalePlan: true },
+    });
+  });
 
   it("keys BOMs and plans by the effective Shop Profile's path and content", async () => {
     const dir = makeTempDir();
@@ -1416,7 +1530,7 @@ describe("procurement bridge", () => {
     });
   });
 
-  it("prewarms custom part thumbnails after a BOM and keeps them on disk across restarts", async () => {
+  it("renders custom part thumbnails only on demand and keeps them on disk across restarts", async () => {
     const dir = makeTempDir();
     const baseDir = makeTempDir();
     const fileAbs = NodePath.join(dir, "shade.ink");
@@ -1427,16 +1541,22 @@ describe("procurement bridge", () => {
     };
     const cli = fakeCli((args) => {
       if (args[0] === "bom") return ok(JSON.stringify(report));
+      if (args[0] === "buy") return ok(packetEnvelope(false));
       NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, `png:${args[3]}`);
       return ok("");
     });
     const model = { ...ctx, project: dir, fileAbs };
     const bridge = makeProcurementBridge(cli.run, Date.now, { baseDir });
     await bridge.bom(model, parseBomQuery(new URLSearchParams()));
+    await bridge.plan(model, parsePlanRequest({ liveCatalog: true }));
     const renders = () => cli.work().filter((call) => call.args[0] === "render");
-    // Prewarm renders one part at a time, leaving the other slot free for a clicked part.
-    expect(renders().map((call) => call.args[3])).toEqual(["bracket"]);
-    const bracket = await bridge.partThumbnail(model, "bracket");
+    expect(renders()).toHaveLength(0);
+
+    const [bracket, duplicate] = await Promise.all([
+      bridge.partThumbnail(model, "bracket"),
+      bridge.partThumbnail(model, "bracket"),
+    ]);
+    expect(bracket).toEqual(duplicate);
     expect(new TextDecoder().decode(bracket!.png)).toBe("png:bracket");
     expect(await bridge.partThumbnail(model, "cap")).not.toBeNull();
     expect(renders().map((call) => call.args[3])).toEqual(["bracket", "cap"]);
@@ -1503,64 +1623,5 @@ describe("procurement bridge", () => {
     expect(await bridge.partThumbnail(ctx, "--out")).toBeNull();
     expect(await bridge.partThumbnail(ctx, "-v")).toBeNull();
     expect(cli.work()).toHaveLength(0);
-  });
-
-  it("deduplicates pending part-thumbnail prewarms across repeated BOM responses", async () => {
-    const dir = makeTempDir();
-    const fileAbs = NodePath.join(dir, "brace.ink");
-    const sentinelFile = NodePath.join(dir, "sentinel.ink");
-    NodeFS.writeFileSync(fileAbs, "(assembly brace)");
-    NodeFS.writeFileSync(sentinelFile, "(assembly sentinel)");
-    const twoPartBom = JSON.stringify({
-      buy_by_vendor: [],
-      make: [{ id: "custom:arm-1" }, { id: "custom:hub-1" }],
-    });
-    const sentinelBom = JSON.stringify({
-      buy_by_vendor: [],
-      make: [{ id: "custom:cap-1" }],
-    });
-
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    const renderedTargets: string[] = [];
-    let clockReads = 0;
-
-    const runCli: RunCli = async (_cli, args) => {
-      if (args[1] === "--version") return ok("0.3.0");
-      if (args[0] === "bom") return ok(args.includes(sentinelFile) ? sentinelBom : twoPartBom);
-      if (args[0] === "render") {
-        const target = args[args.indexOf("--target") + 1]!;
-        renderedTargets.push(target);
-        if (target === "arm-1") await firstGate;
-        NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, `png:${target}`);
-        return ok("");
-      }
-      return ok("");
-    };
-
-    const bridge = makeProcurementBridge(runCli, () => {
-      clockReads += 1;
-      return 1_000_000;
-    });
-    const model = { ...ctx, project: dir, fileAbs, engineInstance: 1, bundleRevision: 1 };
-    for (let i = 0; i < 20; i += 1) {
-      const answer = await bridge.bom(model, { bench: false, volume: false });
-      expect(answer.status).toBe(200);
-    }
-    await vi.waitFor(() => expect(renderedTargets).toEqual(["arm-1"]));
-    // Queue a sentinel prewarm on a second model; when cap-1 renders, every earlier FIFO entry
-    // for brace.ink has already finished.
-    await bridge.bom(
-      { ...model, fileAbs: sentinelFile, bundleRevision: 2 },
-      { bench: false, volume: false },
-    );
-    clockReads = 0;
-    releaseFirst();
-    await vi.waitFor(() => expect(renderedTargets).toEqual(["arm-1", "hub-1", "cap-1"]));
-    // Without prewarm deduplication, 19 duplicate pairs (38 entries) would each enter
-    // partThumbnail and read the clock before hitting the cache.
-    expect(clockReads).toBeLessThanOrEqual(6);
   });
 });

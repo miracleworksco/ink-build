@@ -8,6 +8,7 @@ import type { ResolvedMcpServer } from "@t3tools/contracts";
 
 import type { ServerConfig } from "../../config.ts";
 import {
+  buildInkBackgroundSubprocessEnv,
   buildInkSubprocessEnv,
   isDir,
   isInkCliBinaryName,
@@ -327,7 +328,14 @@ export function spawnInkEngine(
   readonly endpoint: InkEngineEndpoint;
 }> {
   const { platform } = options;
-  const env = buildInkSubprocessEnv(options.env ?? process.env, options.logicalCores);
+  const base = options.env ?? process.env;
+  const env: NodeJS.ProcessEnv = {
+    ...buildInkSubprocessEnv(base, options.logicalCores),
+    // Only automatic checks and mass share the background budget. Keep the
+    // viewer's own threads available for opening and editing the model.
+    INK_BACKGROUND_RAYON_THREADS: buildInkBackgroundSubprocessEnv(base, options.logicalCores)
+      .RAYON_NUM_THREADS,
+  };
   const startupTimeoutMs = options.startupTimeoutMs ?? resolveStartupTimeoutMs(env, platform);
   const stderrBuffer = options.stderrBuffer ?? createStderrRingBuffer();
   const startedAt = performance.now();
@@ -381,9 +389,10 @@ export function spawnInkEngine(
       args.push("--model", stripSurroundingQuotes(initialModel));
     }
 
-    // Keep stdin piped (not ignored) so parent process death closes the pipe and the engine exits cleanly.
-    // windowsHide prevents console window flashes / focus theft on Windows.
+    // Desktop signals the whole backend process group on quit. Give the engine
+    // its own group so it sees EOF and can stop its checks and mass workers.
     const child = NodeChildProcess.spawn(binary, args, {
+      detached: platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
       env,
       windowsHide: true,

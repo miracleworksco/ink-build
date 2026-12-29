@@ -398,6 +398,27 @@ describe("useInkExportStore", () => {
     expect(downloadUrl).toHaveBeenCalledWith("/api/ink/export/file?id=f1", "gimbal.stl");
   });
 
+  it("downloads the chosen PNG even though the drawing lists its PDF first", async () => {
+    fetchMock.mockImplementation(() =>
+      answer(200, {
+        ok: true,
+        kind: "drawing",
+        drawing: { projection: "first" },
+        files: ["pdf", "png"].map((ext) => ({
+          name: "plate." + ext,
+          downloadUrl: "/api/ink/export/file?id=" + ext,
+        })),
+        primaryDownloadUrl: "/api/ink/export/file?id=pdf",
+      }),
+    );
+    await useInkExportStore.getState().run("drawing", { projection: "first", format: "png" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      kind: "drawing",
+      projection: "first",
+    });
+    expect(downloadUrl).toHaveBeenCalledExactlyOnceWith("/api/ink/export/file?id=png", "plate.png");
+  });
+
   it("pins export to the viewed target and engine even if the revision number is reused", async () => {
     const viewer = useInkViewerStore.getState();
     const scene = {
@@ -418,6 +439,28 @@ describe("useInkExportStore", () => {
         expectedInstanceId: "session",
         expectedSourceFingerprint: "abc",
       });
+    } finally {
+      viewer.setEngineState(null);
+    }
+  });
+
+  it("keeps Retry when undo restores the requested mesh under a new revision", async () => {
+    const viewer = useInkViewerStore.getState();
+    const model = { fileAbs: "/work/plate.ink", sourceFingerprint: "shown", bundleRevision: 7 };
+    viewer.setEngineState(model);
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    try {
+      const run = useInkExportStore.getState().run("stl");
+      viewer.setEngineState({ ...model, sourceFingerprint: "edited", bundleRevision: 8 });
+      viewer.setEngineState({ ...model, bundleRevision: 9 });
+      pending.resolve(Response.json({ error: "Model changed" }, { status: 409 }));
+      await run;
+      expect(useInkExportStore.getState().runs.stl).toMatchObject({
+        status: "failed",
+        error: "Model changed",
+      });
+      expect(downloadUrl).not.toHaveBeenCalled();
     } finally {
       viewer.setEngineState(null);
     }

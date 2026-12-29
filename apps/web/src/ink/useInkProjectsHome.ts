@@ -9,11 +9,13 @@ import { msg } from "gt-react";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 
+import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { m } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
 import {
   readProjects,
+  readThreadShell,
   subscribeProjects,
   useDelegatedUnderParent,
   useVisibleThreadShells,
@@ -131,10 +133,13 @@ export function resetInkHomeStoreForTests(): void {
 }
 
 function updateHome(key: string, update: (snapshot: InkHomeSnapshot) => Partial<InkHomeSnapshot>) {
-  useInkHomeStore.setState((store) => {
-    const current = store.environments[key] ?? EMPTY_HOME;
-    return { environments: { ...store.environments, [key]: { ...current, ...update(current) } } };
-  });
+  const { environments } = useInkHomeStore.getState();
+  const current = environments[key] ?? EMPTY_HOME;
+  const change = update(current);
+  useInkHomeStore.setState({ environments: { ...environments, [key]: { ...current, ...change } } });
+  if (change.summaries || change.discovered || change.examples !== undefined) {
+    saveHomeSnapshot();
+  }
 }
 
 function useInkHome<T>(
@@ -145,10 +150,10 @@ function useInkHome<T>(
   return useInkHomeStore((store) => select(store.environments[key] ?? EMPTY_HOME));
 }
 
-useInkHomeStore.subscribe((store) => {
+function saveHomeSnapshot() {
   try {
     const environments: Record<string, unknown> = {};
-    for (const [key, snapshot] of Object.entries(store.environments)) {
+    for (const [key, snapshot] of Object.entries(useInkHomeStore.getState().environments)) {
       environments[key] = {
         summaries: Object.values(snapshot.summaries),
         discovered: snapshot.discovered,
@@ -160,7 +165,7 @@ useInkHomeStore.subscribe((store) => {
   } catch {
     // Storage full or blocked: Home still refreshes from the server.
   }
-});
+}
 
 /** What the server answered, of an error `requestJson` threw for it. */
 const errorAnswer = (error: unknown) =>
@@ -208,6 +213,7 @@ async function requestJson(
 export interface InkHomeFolder {
   readonly environmentId: EnvironmentId | null;
   readonly root: string;
+  readonly archived?: boolean;
 }
 
 /** This computer's environment: its Home lists come from the same-origin server, not a remote host. */
@@ -224,16 +230,26 @@ export { useInkHomeRequestHost };
 export function useInkProjectSummaries(folders: readonly InkHomeFolder[]) {
   const environments = useInkHomeStore((store) => store.environments);
   const localRequestHost = useInkHomeRequestHost(null);
-  const rootsByHost = new Map<EnvironmentId | null, string[]>();
-  for (const { environmentId, root } of folders) {
-    const roots = rootsByHost.get(environmentId);
-    if (roots) roots.push(root);
-    else rootsByHost.set(environmentId, [root]);
-  }
-  const key = JSON.stringify([...rootsByHost]);
+  // Ignore changes in display order, but refresh a restored card even if its folder
+  // stayed in the list as an archived alias. Preserve priority above the server's cap.
+  const key = JSON.stringify(
+    folders.length > 200
+      ? folders
+      : folders.toSorted(
+          (a, b) =>
+            homeKeyOf(a.environmentId).localeCompare(homeKeyOf(b.environmentId)) ||
+            a.root.localeCompare(b.root),
+        ),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads project folders from each environment's server whenever the listed projects change
   useEffect(() => {
-    const hosts: Array<[EnvironmentId | null, string[]]> = JSON.parse(key);
+    const requested: InkHomeFolder[] = JSON.parse(key);
+    const hosts = new Map<EnvironmentId | null, string[]>();
+    for (const { environmentId, root } of requested) {
+      const roots = hosts.get(environmentId);
+      if (roots) roots.push(root);
+      else hosts.set(environmentId, [root]);
+    }
     const controller = new AbortController();
     for (const [environmentId, roots] of hosts) {
       const requestHost = environmentId ?? localRequestHost;
@@ -424,6 +440,30 @@ export interface InkFolderRequest {
   readonly model?: string | null;
 }
 
+// Until the first send there is no bot in the roster. Older versions could
+// leave the user's draft behind a newer, empty one when reopening from Home.
+function unsentFirstMessage(project: EnvironmentProject): DraftId | null {
+  const store = useComposerDraftStore.getState();
+  let latest: { id: DraftId; createdAt: string } | null = null;
+  for (const [id, draft] of Object.entries(store.draftThreadsByThreadKey)) {
+    if (
+      draft.environmentId !== project.environmentId ||
+      draft.projectId !== project.id ||
+      draft.group ||
+      draft.promotedTo ||
+      store.sendingDraftsByThreadKey[id] ||
+      !composerDraftHasUserContent(store.draftsByThreadKey[id]) ||
+      readThreadShell(scopeThreadRef(draft.environmentId, draft.threadId))
+    ) {
+      continue;
+    }
+    if (!latest || draft.createdAt >= latest.createdAt) {
+      latest = { id: DraftId.make(id), createdAt: draft.createdAt };
+    }
+  }
+  return latest?.id ?? null;
+}
+
 /**
  * Opening projects from Home: make the project active for the sidebar and ink-engine, then land
  * on its primary bot (or a fresh one).
@@ -468,6 +508,11 @@ export function useInkProjectOpener() {
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(primary.environmentId, primary.id)),
       });
+      return;
+    }
+    const draftId = unsentFirstMessage(project);
+    if (draftId) {
+      await router.navigate({ to: "/draft/$draftId", params: { draftId } });
       return;
     }
     const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id));

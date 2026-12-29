@@ -80,6 +80,7 @@ const state = {
   caseRevision: 0,
   refining: false,
   older: false,
+  sceneForFile: true,
   mcpUrl: "http://127.0.0.1:0/mcp",
   showsFile: true,
 } satisfies EngineStateDto;

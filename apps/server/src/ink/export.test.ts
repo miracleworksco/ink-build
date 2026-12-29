@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses temp files to test ink export bridge.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -26,8 +27,12 @@ import { cliRun, createTempDirTracker } from "./testHelpers.ts";
 const { makeTempDir, cleanup } = createTempDirTracker("ink-export-");
 afterEach(cleanup);
 
-/** What `ink drawing --out DIR/STEM.pdf` writes: the sheet three ways, or those of them named. */
-function writeDrawing(args: readonly string[], text = "sheet", kinds = ["pdf", "svg", "dxf"]) {
+/** What `ink drawing --out DIR/STEM.pdf` writes: the sheet and its companions. */
+function writeDrawing(
+  args: readonly string[],
+  text = "sheet",
+  kinds = ["pdf", "svg", "dxf", ...(args.includes("--dpi") ? ["png"] : [])],
+) {
   const pdf = args[args.indexOf("--out") + 1]!;
   expect(NodePath.extname(pdf)).toBe(".pdf");
   for (const kind of kinds) NodeFS.writeFileSync(pdf.replace(/pdf$/, kind), text);
@@ -1059,6 +1064,205 @@ capabilities: [3d-printer]
       NodeFS.chmodSync(file, 0o000);
       expect(await bridge.openStoredFile(stored(file))).toBeNull();
     }
+  });
+
+  it.each(["stl", "3mf", "step", "gcode-3mf"] as const)(
+    "keeps the previous %s if only the exporter saw an undone edit",
+    async (kind) => {
+      const dir = makeTempDir();
+      const file = NodePath.join(dir, "bracket.ink");
+      const benchPath = NodePath.join(dir, "shop.md");
+      NodeFS.writeFileSync(benchPath, "- Prusa MK4S");
+      NodeFS.writeFileSync(file, "96 mm");
+      const ctx = modelCtx(file, { benchPath, sourceFingerprint: "shown" });
+      let sources: string | undefined;
+      const bridge = makeExportBridge({
+        runCli: async (_, args) => {
+          if (args[0] === "check") return cliRun('{"ok":true,"sources":"shown"}');
+          if (args[0] === "slicer") expect(args).toContain("--json");
+          const output =
+            args[0] === "step"
+              ? args[3]
+              : args[args.indexOf(args[0] === "slicer" ? "--gcode" : "--out") + 1];
+          NodeFS.writeFileSync(output!, sources ? "132 mm" : "96 mm");
+          return cliRun(JSON.stringify({ passed: true, sources }));
+        },
+      });
+      expect((await bridge.run({ ...ctx, showsFile: false }, kind)).status).toBe(409);
+      // Previous versions did not report sources.
+      const first = await bridge.run(ctx, kind);
+      expect(first.status).toBe(200);
+      const saved = (first.body as InkExportRunResponse).files[0]!;
+      sources = "discarded";
+      expect((await bridge.run(ctx, kind)).status).toBe(409);
+      expect(NodeFS.readFileSync(saved.absPath, "utf8")).toBe("96 mm");
+    },
+  );
+
+  it("preserves all four files when the drawing read an edit that was undone", async () => {
+    const dir = makeTempDir("ink-export-undo-");
+    const file = NodePath.join(dir, "clamp.ink");
+    const record = NodePath.join(dir, "plate.json");
+    NodeFS.writeFileSync(file, "96 mm");
+    NodeFS.writeFileSync(record, '{"thread":"M6"}');
+    const ctx = modelCtx(file, { sourceFingerprint: "original" });
+    let edit: string | undefined;
+    const bridge = makeExportBridge({
+      runCli: async (_cli, args) => {
+        if (args[0] === "help") return cliRun("drawing --dpi N, projection first|third");
+        if (args[0] === "check") return cliRun('{"ok":true,"sources":"original"}');
+        // Undo by rename leaves the same file, size and modification time.
+        if (edit) {
+          NodeFS.renameSync(edit, edit + ".saved");
+          NodeFS.writeFileSync(edit, edit === file ? "132 mm" : '{"thread":"M5"}');
+        }
+        const width = NodeFS.readFileSync(file, "utf8");
+        const part = NodeFS.readFileSync(record, "utf8");
+        writeDrawing(args, width + part);
+        if (edit) NodeFS.renameSync(edit + ".saved", edit);
+        return cliRun(
+          JSON.stringify({
+            projection: "third",
+            sheet: "A3",
+            sources: width === "96 mm" ? "original" : "edited",
+            record_sources: { "plate.json": NodeCrypto.hash("sha256", part) },
+          }),
+        );
+      },
+    });
+    const draw = () => bridge.run(ctx, "drawing", undefined, undefined, "third");
+    const first = await draw();
+    expect(first.status).toBe(200);
+    const { files } = first.body as InkExportRunResponse;
+    expect(files).toHaveLength(4);
+    for (edit of [file, record]) {
+      expect((await draw()).status).toBe(409);
+      for (const output of files) {
+        expect(NodeFS.readFileSync(output.absPath, "utf8")).toBe('96 mm{"thread":"M6"}');
+      }
+    }
+  });
+
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "accepts an unreadable optional record only while it stays unreadable",
+    async () => {
+      const dir = makeTempDir();
+      const ctx = modelCtx(NodePath.join(dir, "main.ink"));
+      const record = NodePath.join(dir, "plate.json");
+      NodeFS.symlinkSync("plate.json", record);
+      const bridge = makeExportBridge({
+        runCli: async (_, args) => {
+          if (args[0] === "drawing") writeDrawing(args);
+          return cliRun('{"record_sources":{"plate.json":null}}');
+        },
+      });
+      expect((await bridge.run(ctx, "drawing")).status).toBe(200);
+      NodeFS.unlinkSync(record);
+      NodeFS.writeFileSync(record, '{"thread":"M6"}');
+      expect((await bridge.run(ctx, "drawing")).status).toBe(409);
+    },
+  );
+
+  it("keeps the drawing but flags missing dimensions even without a named frame", async () => {
+    const ctx = modelCtx(NodePath.join(makeTempDir(), "plate.ink"));
+    const draw = async (report: object) => {
+      const bridge = makeExportBridge({
+        runCli: async (_, args) => {
+          if (args[0] === "drawing") writeDrawing(args);
+          return cliRun(JSON.stringify(report));
+        },
+      });
+      const result = await bridge.run(ctx, "drawing");
+      expect(result.status).toBe(200);
+      return result.body as InkExportRunResponse;
+    };
+    const broken = await draw({
+      passed: false,
+      uncalled_holes: [{ frame: null, view: "top", at: [40, -2, 0], broken: true }],
+    });
+    expect(broken.drawing?.uncalledHoles).toEqual(["(40, -2, 0) mm"]);
+    const notch = await draw({ passed: true, uncalled_cutouts: [{ at: [17, 0, 3] }] });
+    expect(notch.warnings).toEqual(["Missing cutout dimension at (17, 0, 3) mm."]);
+    expect((await draw({ passed: false })).warnings).toHaveLength(1);
+  });
+
+  it("keeps both 300 dpi projections on disk and rejects incomplete or mismatched sheets", async () => {
+    const ctx = modelCtx(NodePath.join(makeTempDir(), "bracket.ink"));
+    const draws: string[] = [];
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        if (args[0] === "help") return cliRun("drawing --dpi N, projection first|third");
+        if (!args.includes("--projection")) {
+          writeDrawing(args, "legacy");
+          return cliRun("{}");
+        }
+        const angle = args[args.indexOf("--projection") + 1]!;
+        draws.push(angle);
+        expect(args[args.indexOf("--dpi") + 1]).toBe("300");
+        const projection = draws.length === 4 ? "third" : angle;
+        writeDrawing(args, projection, draws.length === 3 ? ["pdf", "svg", "dxf"] : undefined);
+        return cliRun(JSON.stringify({ sheet: "A3", projection }));
+      },
+    });
+    const options = (await bridge.options(ctx)).body as InkExportOptionsResponse;
+    expect(options.options.find((o) => o.id === "drawing")).toMatchObject({
+      format: ".pdf / .png / .svg / .dxf",
+      drawingDpi: 300,
+    });
+    const [first, third] = await Promise.all([
+      bridge.run(ctx, "drawing", undefined, undefined, "first"),
+      bridge.run(ctx, "drawing", undefined, undefined, "third"),
+    ]);
+    expect(draws.toSorted()).toEqual(["first", "third"]);
+    expect(await downloadText(bridge, first)).toBe("first");
+    expect(await downloadText(bridge, third)).toBe("third");
+    // Neither an incomplete sheet nor the wrong angle can replace the first set.
+    const retry = () => bridge.run(ctx, "drawing", undefined, undefined, "first");
+    expect((await retry()).status).toBe(502);
+    expect((await retry()).status).toBe(502);
+    expect((await bridge.run(ctx, "drawing")).status).toBe(200);
+    for (const [result, projection] of [
+      [first, "first"],
+      [third, "third"],
+    ] as const) {
+      expect(result.status).toBe(200);
+      const sheet = result.body as InkExportRunResponse;
+      expect(sheet.drawing).toMatchObject({ projection });
+      expect(sheet.files.map((f) => f.name)).toEqual(
+        ["pdf", "png", "svg", "dxf"].map((ext) => `bracket-${projection}-angle.${ext}`),
+      );
+      expect(sheet.files[1]).toMatchObject({ contentType: "image/png", openInline: false });
+      for (const file of sheet.files) {
+        expect(NodePath.basename(file.absPath)).toBe(file.name);
+        expect(NodeFS.readFileSync(file.absPath, "utf8")).toBe(projection);
+      }
+    }
+  });
+
+  it("checks previews at the click and keeps legacy three-file drawing support", async () => {
+    const file = NodePath.join(makeTempDir(), "clamp.ink");
+    NodeFS.writeFileSync(file, "(param width 96 (limits 60 150))");
+    const ctx = modelCtx(file, { sourceFingerprint: "same" });
+    const preview = { ...ctx, showsFile: false, bundleRevision: 2 };
+    let shown = ctx;
+    const bridge = makeExportBridge({
+      runCli: async (_cli, args) => {
+        if (args[0] === "help") return cliRun("drawing");
+        if (args[0] === "check") return cliRun('{"ok":true,"sources":"same"}');
+        writeDrawing(args);
+        shown = preview;
+        return cliRun('{"sheet":"A3","projection":"third"}');
+      },
+    });
+    // A slider moved while the saved file is drawn does not make its sheet wrong.
+    expect((await bridge.run(ctx, "drawing", async () => shown)).status).toBe(200);
+    expect((await bridge.run(preview, "drawing")).body).toMatchObject({
+      error: expect.stringContaining("preview"),
+    });
+    // A projected sheet must identify the document it drew.
+    expect((await bridge.run(ctx, "drawing", undefined, undefined, "third")).body).toMatchObject({
+      error: expect.stringContaining("Update Ink Drawings"),
+    });
   });
 
   it("never replaces a previous sheet with part of a drawing", async () => {

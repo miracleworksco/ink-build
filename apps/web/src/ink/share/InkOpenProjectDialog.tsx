@@ -30,6 +30,11 @@ import { askToOpenInkProject, useInkOpenProjectStore } from "./inkOpenProject";
 
 /** Asks before a published project is downloaded, whether a link or a pasted address named it. */
 export function InkOpenProjectDialogHost() {
+  const open = useInkOpenProjectStore((store) => store.request !== null);
+  return open ? <ConnectedProjectDialog /> : null;
+}
+
+function ConnectedProjectDialog() {
   const { openFolder, canOpenFolder } = useInkProjectOpener();
   return <InkOpenProjectDialog openFolder={openFolder} canOpenFolder={canOpenFolder} />;
 }

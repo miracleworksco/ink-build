@@ -115,7 +115,7 @@ def reducer_interfaces(table, inputs):
             "body-radius", "body-length", "terminal-width", "terminal-length", "terminal-height", "terminal-z",
         ))
     return {size: {"geometry": {key: table["motors"][size]["geometry"][key] for key in sorted(keys)}}
-            for size, keys in inputs.items()}
+            for size, keys in sorted(inputs.items())}
 
 
 def prune(catalog, on_demand=False, hosted=False):

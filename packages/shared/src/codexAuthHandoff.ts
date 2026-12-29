@@ -64,8 +64,13 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
   return callback;
 }
 
-export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t3code-dev" : "t3code"}://auth/codex`);
+export function codexAuthHandoffUrl(
+  input: CodexAuthHandoff,
+  options: { readonly development?: boolean; readonly windows?: boolean } = {},
+) {
+  // Windows routes t3code: to T3 Code. Ink Build normalizes its branded link on receipt.
+  const scheme = options.development ? "t3code-dev" : options.windows ? "inkbuild" : "t3code";
+  const url = new URL(`${scheme}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }

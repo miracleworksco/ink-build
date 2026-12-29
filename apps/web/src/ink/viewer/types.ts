@@ -1,6 +1,7 @@
 import type { InkJointDescriptor } from "@t3tools/shared/inkJoints";
 import type { RefObject } from "react";
 
+import type { CameraState } from "./stageFrame";
 import type { InkApiTarget } from "../inkApi";
 import type { InkRequirementItem } from "../inkEvidence.logic";
 import type { InkCheckSummary } from "../inkChecks.logic";
@@ -165,7 +166,7 @@ export interface InkStageActions {
   /** Frame these parts, or with none the whole model, without selecting them. */
   readonly frameParts: (parts: readonly InkSelectionSummary[]) => void;
   /** Fly back to a view the stage showed earlier (where Parts found the camera before a part). */
-  readonly showCameraPose: (pose: CameraPosePayload) => void;
+  readonly showCameraPose: (pose: CameraState) => void;
 }
 
 export const NOOP_ACTIONS: InkStageActions = {
@@ -194,6 +195,7 @@ export const NOOP_ACTIONS: InkStageActions = {
  */
 export interface StageError {
   readonly kind: "build" | "bundle" | "overlay" | "webgpu" | "open";
+  readonly savedDrawing?: boolean;
   readonly title: string;
   readonly detail?: string | null;
   readonly modelName?: string | null;

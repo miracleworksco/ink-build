@@ -46,50 +46,6 @@ import {
 const stillRendering = () =>
   HttpServerResponse.empty({ status: 202, headers: { ...NO_STORE, "retry-after": "1" } });
 
-/**
- * Collects Home card model paths on server startup in display priority order:
- * active registered projects (newest first), discovered managed projects (newest first), then
- * bundled starter examples (flagships first).
- */
-export function collectStartupThumbnailModels(input: {
-  readonly registeredProjectRoots: readonly string[];
-  readonly stateDir: string;
-  readonly homeDir: string;
-  readonly near: ReadonlyArray<string | null | undefined>;
-  readonly inkCli: string | null;
-}): string[] {
-  const env = process.env;
-  const seen = new Set<string>();
-  const models: string[] = [];
-  const push = (modelPath: string | null | undefined) => {
-    if (!modelPath || seen.has(modelPath)) return;
-    seen.add(modelPath);
-    models.push(modelPath);
-  };
-
-  for (const root of input.registeredProjectRoots) {
-    push(summarizeProject(root).primaryModelPath);
-  }
-  const managedDir = defaultProjectsParent(input.homeDir, env);
-  for (const project of discoverManagedProjects(managedDir)) {
-    push(project.primaryModelPath);
-  }
-  const examples = listStarterExamples({
-    engineExamples: [],
-    exampleDirs: resolveExampleDirs({
-      env,
-      near: input.near,
-      inkCli: input.inkCli,
-      homeDir: input.homeDir,
-      packaged: bundledInkRoots(env).length > 0,
-    }),
-  });
-  for (const example of bundledStarterExamples(examples, input.stateDir, env)) {
-    push(example.modelPath);
-  }
-  return models;
-}
-
 export function makeProjectRoutes(deps: InkHttpDeps) {
   const { auth, engine, config, homeDir, externalLauncher, thumbnails, processRunner } = deps;
   const withGit = Effect.provideService(ProcessRunner.ProcessRunner, processRunner);
@@ -153,19 +109,9 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
   // Home spans multiple projects. Keep the root from discovery, never infer it from
   // a thumbnail URL that could itself name a linked intermediate directory.
   const modelRoots = new Map<string, string>();
-  const homeModel = (root: string, path: string | null) => {
-    if (!path) return null;
-    rememberBounded(modelRoots, path, root, 1024);
-    return validateInkModelPath(path, root);
+  const rememberModelRoot = (root: string, path: string | null) => {
+    if (path) rememberBounded(modelRoots, path, root, 1024);
   };
-
-  /** Queues background renders of missing Home card thumbnails so cards rarely see a 202; returns at once. */
-  const prewarmThumbnails = (modelPaths: ReadonlyArray<string | null>, prioritize = false) =>
-    thumbnails.prewarm(
-      modelPaths.filter((path): path is string => path !== null),
-      engine.status().inkCli,
-      prioritize ? { prioritize: true } : undefined,
-    );
 
   const modelThumbnail = Effect.fn("ink.http.modelThumbnail")(function* (request: Request) {
     // Unsigned, it renders any model path it is given: a disk read like `/home/projects`.
@@ -241,10 +187,8 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
             }
             for (const example of examples) {
               rememberBounded(listedModels, example.id, example.modelPath, 1024);
+              rememberModelRoot(example.dirPath, example.modelPath);
             }
-            prewarmThumbnails(
-              examples.map((example) => homeModel(example.dirPath, example.modelPath)),
-            );
             // A source build without Ink has no starters and no viewer; Home says how to get both.
             const viewerMissing = viewerEngineMissing(engine.status());
             const answer = { status: 200, body: { examples, viewerMissing } };
@@ -277,10 +221,7 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
         Effect.sync(() => {
           const managedDir = defaultProjectsParent(homeDir, process.env);
           const projects = discoverManagedProjects(managedDir);
-          prewarmThumbnails(
-            projects.map((project) => homeModel(project.root, project.primaryModelPath)),
-            true,
-          );
+          for (const project of projects) rememberModelRoot(project.root, project.primaryModelPath);
           return { status: 200, body: { managedDir, projects } };
         }),
       ),
@@ -294,10 +235,7 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
           const roots = parseProjectRoots(body);
           if (!roots) return bridgeFailure(400, "Expected { roots: string[] }");
           const projects = roots.map(summarizeProject);
-          prewarmThumbnails(
-            projects.map((project) => homeModel(project.root, project.primaryModelPath)),
-            true,
-          );
+          for (const project of projects) rememberModelRoot(project.root, project.primaryModelPath);
           return { status: 200, body: { projects } };
         }),
       ),
@@ -333,7 +271,9 @@ export function makeProjectRoutes(deps: InkHttpDeps) {
               const listed = listedModels.get(sourceExample.id) ?? sourceExample.modelPath;
               thumbnails.seedLatest(targetModel, listed);
             }
-            if (targetModel) prewarmThumbnails([targetModel], true);
+            if (typeof answer.body.path === "string") {
+              rememberModelRoot(answer.body.path, targetModel);
+            }
           }
           return answer;
         }),

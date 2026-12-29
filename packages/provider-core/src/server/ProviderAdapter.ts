@@ -692,6 +692,7 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
 }
 
 export interface ProviderAdapterSteerInput {
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly providerThread: OrchestrationV2ProviderThread;

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "../index.css";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
@@ -7,6 +8,7 @@ import { usePartInspection } from "./InkViewerOverlay";
 import { makeBomReport, seedProcurementStore } from "./testHelpers";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { WebGpuPlayer, type PartOverride } from "./vendor/ink-viewport.js";
+import { InkStageFrameProbe } from "./viewer/stageFrame";
 import { makeTestStage } from "./viewer/stageTestHelpers";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
@@ -50,9 +52,15 @@ function setup() {
   const selectInstances = vi.fn();
   const setOverrides = vi.fn((entries: Iterable<[number, PartOverride]>) => new Map(entries));
   const clearOverrides = vi.fn();
+  const instances = paths.map((path) => ({ path, body: 0 }));
+  const bodies = [{ bounds_lo: [-1, -1, -1], bounds_hi: [1, 1, 1] }];
   const player = Object.assign(Object.create(WebGpuPlayer.prototype), {
     state: {
-      bundle: { manifest: { instances: paths.map((path) => ({ path })) } },
+      bundle: { manifest: { instances, bodies } },
+      instances,
+      shown: [0],
+      drawnAs: (index: number) => [index],
+      xf: paths.flatMap(() => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]),
       setOverrides,
       clearOverrides,
       carriedWires: () => [],
@@ -60,7 +68,8 @@ function setup() {
     focusInstances,
     selectInstances,
     overridesChanged: vi.fn(),
-    getCameraState: () => ({ ...camera }),
+    getCameraState: () => ({ ...camera, yaw: 0, pitch: 0 }),
+    flyTo: ({ eye, center }: typeof camera) => setCameraPose(eye, center),
     fitView,
   }) as WebGpuPlayer;
   const { refs, actions } = makeTestStage(
@@ -128,6 +137,7 @@ describe("Part detail in the viewer", () => {
     const previous = report("custom:old.arm");
     const requests: unknown[] = [];
     using _offline = stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.includes("/bom?")) return Response.json({ report: previous });
       if (!url.includes("/print/")) return Response.json({});
       const action = url.split("/").at(-1);
       requests.push({ action, ...JSON.parse(String(init?.body)) });
@@ -236,6 +246,105 @@ describe("Part detail in the viewer", () => {
     expect(stage.selectInstances).toHaveBeenLastCalledWith([4]);
     await screen.unmount();
     expect(stage.clearOverrides).toHaveBeenCalledTimes(4);
+  });
+
+  it("slides only a covered highlight clear of Parts and yields to a pan before Back", async () => {
+    await page.viewport(1100, 780);
+    using stage = setup();
+    const { Panel, camera } = stage;
+    camera.eye = [100, -20, 0];
+    const stageWithParts = (bundle: string | null) => (
+      <>
+        <div className="pointer-events-none fixed inset-y-0 left-[408px] right-[360px]">
+          <InkStageFrameProbe bottomOffsetPx={20} />
+        </div>
+        <Panel bundle={bundle} />
+      </>
+    );
+    await using screen = await render(stageWithParts("engine:1"));
+    using _timers = fakeTimers();
+    const press = async (name: string) => {
+      await act(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
+      await act(() => vi.advanceTimersByTime(1));
+    };
+    await press("Details for Motor");
+    // Looking down -X, the origin started at x=841 behind Parts. The lane centers on x=574.
+    expect(camera.eye[1]).toBeCloseTo((-24 * 200 * Math.tan(Math.PI / 12)) / 780, 1);
+    expect(camera.eye[0]).toBe(100);
+    expect(stage.focusInstances).not.toHaveBeenCalled();
+    const preview = camera.eye;
+    await act(() => screen.rerender(stageWithParts(null)));
+    await act(() => vi.advanceTimersByTime(500));
+    expect(camera.eye).toEqual(preview);
+    stage.refs.loadedBundleKeyRef.current = "engine:2";
+    await act(() => screen.rerender(stageWithParts("engine:2")));
+    expect(stage.setCameraPose).toHaveBeenCalledOnce();
+    await press("Show in 3D");
+    expect(camera.eye).toEqual([10, 10, 10]);
+    await press("Back to assembly");
+    expect(camera.eye).toEqual(preview);
+    await press("Parts");
+    expect(camera.eye).toEqual([100, -20, 0]);
+
+    // A view chosen during the highlight becomes the way back from the close-up.
+    await press("Details for Motor");
+    camera.eye = [100, 2, 0];
+    await press("Show in 3D");
+    await press("Back to assembly");
+    expect(camera.eye).toEqual([100, 2, 0]);
+    await press("Parts");
+    await press("Details for Motor");
+    expect(camera.eye).toEqual([100, 2, 0]);
+
+    // A refreshed bill must respect a pan, but choosing a different part reveals it.
+    camera.eye = [100, -20, 0];
+    await act(() => useInkProcurementStore.setState(({ bom }) => ({ bom: structuredClone(bom) })));
+    expect(camera.eye).toEqual([100, -20, 0]);
+    await act(() => useInkViewerStore.getState().setSelectedPart({ part: paths[3]!, instance: 3 }));
+    expect(camera.eye).toEqual(preview);
+    await press("Parts");
+    expect(camera.eye).toEqual([100, -20, 0]);
+  });
+
+  it("keeps a chosen view as the bill widens a pick, steps from a turned close-up, and clears an opening panel", async () => {
+    await page.viewport(1100, 780);
+    using stage = setup();
+    const { Panel, camera } = stage;
+    const covered = [100, -20, 0];
+    camera.eye = covered;
+    const withParts = (right: number) => (
+      <>
+        <div className="pointer-events-none fixed inset-y-0 left-[408px]" style={{ right }}>
+          <InkStageFrameProbe bottomOffsetPx={20} />
+        </div>
+        <Panel />
+      </>
+    );
+    await using screen = await render(withParts(0));
+    const press = (name: string) =>
+      act(() => (screen.getByRole("button", { name }).element() as HTMLElement).click());
+    // Inspect opens Parts over the part it shows.
+    await press("Details for Screw");
+    expect(camera.eye).toEqual(covered);
+    await screen.rerender(withParts(360));
+    await vi.waitFor(() => expect(camera.eye[1]).toBeCloseTo(-1.65, 1));
+    const shown = camera.eye;
+    await press("Show in 3D");
+    camera.eye = [12, 9, 10];
+    await press("Show next in 3D 1 of 2");
+    await press("Back to assembly");
+    expect(camera.eye).toEqual(shown);
+    await press("Parts");
+    await vi.waitFor(() => expect(camera.eye).toEqual(covered));
+
+    // One placement picked before the bill becomes its whole line when the bill arrives.
+    const { inspectParts } = useInkViewerStore.getState();
+    const leavePick = inspectParts!(["root/screw-a"], "Screw a")!;
+    camera.eye = covered;
+    leavePick();
+    const leaveLine = inspectParts!(["root/screw-a", "root/screw-b"], "Screw")!;
+    expect(camera.eye).toEqual(covered);
+    leaveLine();
   });
 
   it("flies back to the view it left when the detail closes, unless the person moved the camera", async () => {

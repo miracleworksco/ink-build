@@ -15,8 +15,6 @@ import { modelThumbnailUrl } from "./inkProjectsHome.logic";
 const STALE_HEADER = "x-ink-thumbnail-stale";
 /** Quick first retries so a render that finishes soon after the server starts it shows at once. */
 const POLL_MS = [250, 500, 750, 1_000] as const;
-/** Roughly five minutes of polling, enough for the biggest assemblies' cold render. */
-const MAX_POLLS = 300;
 const RETRY_FAILED_MS = 60_000;
 const REVOKE_OLD_URL_DELAY_MS = 10_000;
 
@@ -121,7 +119,9 @@ export function useModelThumbnail(
           await show(await response.blob(), responseEtag, true);
           return;
         }
-        if ((response.status === 202 || stale) && polls < MAX_POLLS) {
+        // Polls keep a mounted card's job alive, including its time in the queue.
+        // The server owns the render deadline. Unmount cancels the next poll.
+        if (response.status === 202 || stale) {
           // Display the server's previous render immediately and retain its ETag so follow-up polls get 202s.
           if (stale && (!known || (responseEtag !== null && known.etag !== responseEtag))) {
             await show(await response.blob(), responseEtag, false);

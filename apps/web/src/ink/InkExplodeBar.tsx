@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
-import { RotateCcwIcon, XIcon } from "lucide-react";
-import { useRef, type SVGProps } from "react";
+import { createLucideIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { useRef } from "react";
 
 import { ViewerToolButton, rangeProgress } from "./viewer/ViewerToolbar";
 import { clampExplode, formatExplode } from "./inkExplode.logic";
@@ -71,23 +71,8 @@ export function InkExplodeBar() {
   );
 }
 
-/** A cube coming apart into its three faces, on Lucide's grid and stroke so it sits with the others. */
-export function ExplodeIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      {...props}
-    >
-      <path d="M12 2.5 18 6l-6 3.5L6 6Z" fill="currentColor" fillOpacity=".3" />
-      <path d="M4.5 9.5 10.5 13v7.5l-6-3.5Z" />
-      <path d="M13.5 13l6-3.5V17l-6 3.5Z" />
-    </svg>
-  );
-}
+/** The same three faces as Section cut, pulled apart. */
+export const ExplodeIcon = createLucideIcon("explode", [
+  ["path", { d: "M12 2 19 6 12 10 5 6Z", fill: "currentColor", fillOpacity: ".3", key: "top" }],
+  ["path", { d: "M3 10l7 4v8l-7-4Z M14 14l7-4v8l-7 4Z", key: "sides" }],
+]);

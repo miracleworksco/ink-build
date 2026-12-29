@@ -265,13 +265,19 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
+// The device opening a link can run a different OS from the server.
+export const formatPairingLinks = (pairingUrl: string) => [
+  `Pairing URL: ${pairingUrl}`,
+  `Ink Build link: ${buildPairingAppLink(pairingUrl, "inkbuild")}`,
+  `App link: ${buildPairingAppLink(pairingUrl)}`,
+];
+
 const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
     "Ink Build server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
-    `Pairing URL: ${accessInfo.pairingUrl}`,
-    `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
+    ...formatPairingLinks(accessInfo.pairingUrl),
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []

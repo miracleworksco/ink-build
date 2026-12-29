@@ -23,18 +23,12 @@ export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
-// Ink Build's branded link scheme. `t3code` stays the renderer origin, so stored sessions and
-// registered sign-in callbacks keep working; an `inkbuild:` link opens the same page.
+// Ink Build uses its own callback scheme while stored sessions stay on the t3code: renderer origin.
 const DESKTOP_PRODUCTION_ALIAS_SCHEME = "inkbuild";
 const DESKTOP_DEVELOPMENT_ALIAS_SCHEME = "inkbuild-dev";
 
 export function getDesktopAliasScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_ALIAS_SCHEME : DESKTOP_PRODUCTION_ALIAS_SCHEME;
-}
-
-/** Every link scheme this build answers, the renderer origin's first. */
-export function getDesktopLinkSchemes(isDevelopment: boolean): ReadonlyArray<string> {
-  return [getDesktopScheme(isDevelopment), getDesktopAliasScheme(isDevelopment)];
 }
 
 /** Rewrites this build's `inkbuild:` link to the `t3code:` link every handler reads; others pass through. */

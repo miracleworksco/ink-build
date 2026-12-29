@@ -13871,7 +13871,6 @@
   "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
-  "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
   "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
@@ -13882,83 +13881,10 @@
   "99b72aeecee88e20": "Thread konnte nicht geweckt werden",
   "aaaf9d1c347e7d96": "Thread konnte nicht angeheftet werden",
   "00659cc1f70ba570": "Thread konnte nicht losgelöst werden",
-  "b06495be9eda6e6c": "Aktive Threads konnten nicht neu sortiert werden",
-  "dff11c9fb579760b": "Angeheftete Threads konnten nicht neu sortiert werden",
   "28aac5ae57d05f80": "Thread konnte nicht zurückgestellt werden",
-  "4155b76a259950e4": [
-    "Erledigen (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Zurückstellen (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Benutzerdefiniert…",
-  "0dd9c50df357f591": [
-    "Als ungelesen markieren (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Löschen (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Thread konnte nicht zurückgestellt werden"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Threads konnten nicht zurückgestellt werden"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Threads konnten nicht zurückgestellt werden",
   "f6781685f0d26730": "Zur Gruppe hinzufügen…",
   "78b96e6088c4cb45": "Aus Gruppe entfernen",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Thread löschen?"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Threads löschen?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
-  "2f1902bea5d4da3c": "Threads konnten nicht gelöscht werden",
   "d8110806b37e275e": "Thread konnte nicht erstellt werden",
   "d83ad0e030e11756": "Projekt erstellt",
   "34a59f5a86403a52": "Thread konnte nicht in ein Projekt umgewandelt werden",
@@ -13983,46 +13909,8 @@
   ],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
-  "2a75a0477e58f02c": [
-    "Projekte: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
-  "a39800db88f2d5c6": [
-    "Projekteinstellungen für ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Suchergebnisse für Threads",
-  "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
-  "783b07af89f80cc1": "Keine Threads gefunden",
-  "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
-  "90ed733a01d81862": [
-    "Keine aktiven Threads in ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
-  "cbe7b2d6bc34a814": [
-    "Noch keine Threads in ",
-    [
-      "project"
-    ]
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14044,13 +13932,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
-  "1c8202dc72ed807c": "Angeheftet",
-  "3b9253caa570fffe": "Aktiv",
-  "abfca5724188e907": "In Arbeit",
-  "738ac7479292dfc6": "Zurückgestellt",
-  "663f4b255cfd45d7": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
-  "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "d73a4d4d8056b856": [
     "Was sollen wir in ",
@@ -14061,7 +13943,6 @@
   ],
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
-  "84fa7d3765db7e84": "Noch keine Threads",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14096,7 +13977,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Einige Threads konnten nicht aktualisiert werden",
-  "44ef83b3044fe629": "Thread-Gruppe konnte nicht aktualisiert werden",
   "69b4919df47f81df": "Prüfe die Verbindung und versuche es erneut.",
   "016a8894ec3445da": "Gruppierung aufheben",
   "3f6d72fd4277b411": "Zur Gruppe hinzufügen",
@@ -15209,6 +15089,7 @@
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
+  "8761beea7e07da25": "Feedback senden…",
   "53f81ff92ff07943": "Thread-ID",
   "875235e18aff9e7e": "Thread archivieren",
   "22cdd22bba830acc": "Löschen",
@@ -20600,6 +20481,8 @@
   "da42facd035a4101": "Der Download aus der Quelle ist fehlgeschlagen.",
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
+  "07b42a0474e01fad": "Ich möchte dieses Feedback an das Ink Build-Team senden. Erstelle mit ink_feedback einen Bericht, den ich vor dem Senden freigeben kann. Lass private Angaben weg.",
+  "a151f5b72ec318be": "Schließe zuerst deine aktuelle Nachricht oder Antwort ab, bevor du Feedback gibst.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build reagiert nicht",
@@ -22219,8 +22102,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "Im Modell",
   "cfef624e4e2a84f2": "Im Warenkorb-Gesamtpreis",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Teile werden aus der Bestellung geladen…",
+  "aa75468561856762": "Stückliste wird erstellt…",
+  "0f4c7f4168745be2": "Warten auf das Modell…",
   "1c874e5f3f9f71c8": [
     "Keine Teile passen zu „",
     [
@@ -22591,6 +22478,7 @@
   "3e7ac644de5ef747": "Dateien durchsuchen",
   "fa7de5b27d4622aa": "In neuem Tab öffnen",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Vorherige Stückliste wird angezeigt",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Ink BOM-Plugin erforderlich",
   "3aaf8b1b2537ad1a": "Ink-CLI fehlt",
@@ -30428,8 +30316,6 @@
   "1a37448f8fd26131": "Im automatischen Modus erhält das Ink Build-Team nur die Problemkategorie und den Produktbereich. Textberichte erfordern immer deine Zustimmung. Kontodaten, Chatverlauf und Dateien werden nicht angehängt.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
-  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
-  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
@@ -33140,7 +33026,19 @@
   "3ef224a6d1edb064": "Es konnte nicht nach Updates gesucht werden",
   "3bd99f4244a51051": "Suche nach Updates fehlgeschlagen.",
   "a2574f8f3909bcee": "Herunterladen",
+  "49267fe4d53b97c2": "Methode 1",
+  "98e61d017ce6e569": "Methode 3",
+  "1215afca9f8fa0a9": "PDF öffnen",
+  "670d204e2cb2d3db": "PNG herunterladen",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " dpi"
+  ],
   "bc1c0732cdf71880": "SVG öffnen",
+  "e9ebba173b7304a9": "SVG · Referenz-DXF",
   "32b02146685a0e6a": "Referenz-DXF",
   "1435332acb76f538": "Exportwarnungen",
   "b06c68a05e31f624": "Hinweise zum Netz",
@@ -36900,26 +36798,6 @@
   "5d79960ab601b701": "Tastenkürzel wählen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " Anhang"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " Anhänge"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Nicht gesendeter Entwurf",
   "90a349d827d1dcf5": "Entwurf verwerfen",
   "849be05c37ee95a4": "Ordner ablegen erfordert die Desktop-App",
@@ -37044,49 +36922,13 @@
   "4845d80ee1fe19a3": "Bis es behoben ist",
   "8ecce321b138f497": "Für 1 Stunde",
   "ade891d044b9530c": "Bis morgen",
-  "7737f15cc36390b8": ", braucht dich",
-  "47b0ec14afc8d78e": ", fehlgeschlagen",
-  "d65c42826207b5ea": ", fertig",
-  "ed6d7d499e49f776": ", arbeitet",
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
-  "0d3c18666db35887": [
-    "Gruppenaktionen für ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Gruppe loslösen",
-  "9f574222c0dc9b59": "Gruppe anheften",
-  "d13b02f1d40e3334": "Gruppe wieder öffnen",
-  "dd34a9899eea60c4": "Gruppe abschließen",
-  "1a6b9a352e22522d": "Gruppe reaktivieren",
-  "4f6d4b853f5e7adc": "Gruppe zurückstellen",
-  "67f766e89d72d0c8": "Gruppierung aufheben",
-  "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
   "3054a3b9fe618eeb": [
     "In Gruppe ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Neuer Thread (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Letzte Suchanfragen",
-  "864ca44018ff0359": "Suchverlauf löschen",
-  "fb3e47fd490abb12": "Thread-Suche leeren",
-  "dc86c8aff6df73a3": [
-    "Neuer Thread im aktuellen Projekt: Shift+Klick (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
   "0470729a34dd357e": [
     "Belegt ",
     [
@@ -38485,7 +38327,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Umgebungen filtern",
   "05df841368f3c7ec": "Einige Umgebungen konnten keine Nutzung melden",
   "d66fb5526257009b": "Wird gescannt…",
   "9e0cde6ba449c59f": "Bereit",
@@ -39980,6 +39821,8 @@
   "63e278724be339b0": "Behebe die bei der Modellprüfung gefundenen Probleme, erstelle das Modell neu und prüfe es erneut.",
   "78c4ba233b1b5997": "Letzte funktionierende Version wird angezeigt",
   "de533f3b7a625f7b": "Modell nicht verfügbar",
+  "d6d988a007fdfd2b": "Gespeicherte Zeichnung · nur ansehen",
+  "aa4d6bd59819aed9": "Ink konnte dieses Modell nicht neu erstellen. Prüfungen und Bestellungen sind vorübergehend nicht verfügbar.",
   "b163d9d1b6f85b43": "Verbindung zur Engine verloren, neuer Versuch läuft",
   "00be4a52595f7e44": "Dieses Bild ist möglicherweise nicht mehr aktuell.",
   "2a1bb6d6e945a5e9": "Details kopieren",
@@ -41112,12 +40955,6 @@
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
-  "5ca008b1629ffacb": [
-    "Pull Requests: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organisieren",
   "cdba86ce40c29852": "Übergeben",
   "1957ad8996a70911": [
@@ -41246,6 +41083,7 @@
     ],
     " nicht zuschneiden"
   ],
+  "8a355c887dd0747e": "Die vollständige Stückliste konnte nicht geladen werden.",
   "95f7539460ac740f": "Bestandswarnung",
   "34a1dd54a2a13e79": "Summen und Aktionen gelten für alle Teile",
   "e33e4b06e8c1ec71": "Gesamte Bestellung",
@@ -41339,7 +41177,6 @@
   "8e13d7c081a05ceb": "Gruppe bearbeiten",
   "4ee6b4e9f9d6e111": "Ändere Name, Symbol und Farbe der Gruppe.",
   "6e2bc642c17e5d14": "Symbol entfernen",
-  "69d1141bccec3edb": "Gruppe bearbeiten",
   "59ca3b2b117d0f54": "Arbeit",
   "afbbef0baf3004c3": "Code",
   "24d6ed67b6dcbe09": "Dateien",

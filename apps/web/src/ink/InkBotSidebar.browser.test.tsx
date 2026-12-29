@@ -8,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
 
 import { availableUpdate, signedInAccount } from "../../test/inkAccount";
+import { planAdvanceToNextThread } from "../advanceToNextThread";
 import { useInkAccount } from "../cloud/inkAccount";
 import { hasInkAccountConfig } from "../cloud/publicConfig";
 import { useDesktopUpdateState } from "../state/desktopUpdate";
@@ -234,6 +235,34 @@ it.each([false, true])(
     });
   },
 );
+
+it("sends on to the next bot shown, and to a new one after the last", async () => {
+  await using _viewport = await rosterViewport();
+  const { projectKey } = setUpRoster(1);
+  using _restore = {
+    [Symbol.dispose]: () => useBotRosterStore.setState({ rosters: {}, activeProjectKey: null }),
+  };
+  await using screen = await render(
+    <SidebarProvider>
+      <InkBotSidebar />
+    </SidebarProvider>,
+    { router: "/local/bot-1" },
+  );
+  await expect.element(screen.getByRole("button", { name: "Nib Bot 0" })).toBeVisible();
+  const after = (id: string) =>
+    planAdvanceToNextThread(scopeThreadRef(ENVIRONMENT, ThreadId.make(id)));
+  // Shown as the primary bot-1, then bot-0 and bot-2. Null opens a new bot.
+  expect(after("bot-2")).toBeNull();
+  const advance = after("bot-1");
+  // The plan is made before the turn starts; a roster change meanwhile does not redirect it.
+  await act(() => {
+    useBotRosterStore.getState().hideBot(projectKey, ThreadId.make("bot-2"));
+  });
+  expect(after("bot-0")).toBeNull();
+  expect(after("bot-2")).toBeNull();
+  await act(() => advance?.());
+  await expect.poll(() => screen.router?.state.location.pathname).toBe("/local/bot-0");
+});
 
 it("renames a specialist from its menu, ignoring IME Enter, and hands focus back to its row", async () => {
   await using _viewport = await rosterViewport();

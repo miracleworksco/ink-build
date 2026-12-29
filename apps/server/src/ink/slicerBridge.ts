@@ -16,7 +16,14 @@ import {
   refusal,
   type Printer,
 } from "./printersStore.ts";
-import { inkTreeDetached, isRecord, parseJsonEnvelope, stopInkTree } from "./inkUtil.ts";
+import {
+  inkSourceIdentity,
+  inkTreeDetached,
+  isRecord,
+  parseJsonEnvelope,
+  runInkCli,
+  stopInkTree,
+} from "./inkUtil.ts";
 import { findOnPath, resolveExecutablePath, stripSurroundingQuotes } from "./toolbelt.ts";
 
 /**
@@ -190,7 +197,7 @@ function finite(value: unknown): number | null {
 }
 
 /** Reads `ink-slicer --json` output: layers, time, filament and risk counts. */
-function inkSlicerStats(stdout: string): Omit<SliceStats, "slicer"> | null {
+function inkSlicerStats(stdout: string) {
   const data = parseJsonEnvelope(stdout);
   if (!data) return null;
   const summary = isRecord(data.summary) ? data.summary : {};
@@ -208,6 +215,7 @@ function inkSlicerStats(stdout: string): Omit<SliceStats, "slicer"> | null {
       typeof data.error === "string" ? data.error.slice(0, 300) : "G-code verification failed",
     );
   return {
+    sources: data.sources,
     minutes: seconds === null ? null : Math.max(1, Math.round(seconds / 60)),
     grams: grams === null ? null : Math.round(grams * 10) / 10,
     layers: layers === null ? null : Math.round(layers),
@@ -348,6 +356,8 @@ export async function slice(
           ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
           : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here. Give the .ink file instead: Ink slices it itself."),
     );
+  const identity = () => inkSourceIdentity(input, { includeAssets: true });
+  const source = identity();
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-slice-"));
   const dispose = () => NodeFS.rmSync(dir, { recursive: true, force: true });
   try {
@@ -470,6 +480,26 @@ export async function slice(
     const hash = NodeCrypto.createHash("md5");
     for await (const chunk of NodeFS.createReadStream(output)) hash.update(chunk);
     signal?.throwIfAborted();
+    // The Printers panel takes a project path, with no viewer revision. Ask the
+    // same slicer to load it again without slicing, including its imports.
+    const changed = () => refusal("The model changed. Check the file and slice again.");
+    if (direct && !reported) throw sliceFailed(["Ink Slicer did not return a report."]);
+    if (reported?.sources !== undefined) {
+      const fit = await runInkCli(bin, ["fit", input, "--machine", machine], {
+        cwd: dir,
+        timeoutMs: 180000,
+        ...(signal && { signal }),
+      });
+      signal?.throwIfAborted();
+      if (
+        fit.code !== 0 ||
+        typeof reported.sources !== "string" ||
+        !reported.sources ||
+        parseJsonEnvelope(fit.stdout)?.sources !== reported.sources
+      )
+        throw changed();
+    }
+    if (!source || projectInput(root, file) !== input || identity() !== source) throw changed();
     return {
       id,
       printer: printer?.id,

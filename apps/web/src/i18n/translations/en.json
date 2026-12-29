@@ -13972,7 +13972,6 @@
   "1afc6188772d29dd": "Could not snooze thread",
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
@@ -13983,87 +13982,10 @@
   "99b72aeecee88e20": "Failed to wake thread",
   "aaaf9d1c347e7d96": "Failed to pin thread",
   "00659cc1f70ba570": "Failed to unpin thread",
-  "b06495be9eda6e6c": "Failed to reorder active threads",
-  "dff11c9fb579760b": "Failed to reorder pinned threads",
   "28aac5ae57d05f80": "Failed to snooze thread",
-  "4155b76a259950e4": [
-    "Settle (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Snooze (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Custom…",
-  "0dd9c50df357f591": [
-    "Mark unread (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Delete (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Failed to snooze ",
-          [
-            "count"
-          ],
-          " thread"
-        ],
-        "other": [
-          "Failed to snooze ",
-          [
-            "count"
-          ],
-          " threads"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
   "f6781685f0d26730": "Add to group…",
   "78b96e6088c4cb45": "Remove from group",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Delete ",
-          [
-            "count"
-          ],
-          " thread?"
-        ],
-        "other": [
-          "Delete ",
-          [
-            "count"
-          ],
-          " threads?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
   "d8110806b37e275e": "Could not create thread",
   "d83ad0e030e11756": "Project created",
   "34a59f5a86403a52": "Could not turn thread into a project",
@@ -14088,47 +14010,8 @@
   ],
   "58be89b53188dea6": "This permanently clears conversation history for this thread.",
   "2713f967f437f01d": "Failed to delete thread",
-  "2a75a0477e58f02c": [
-    "Projects: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Search projects",
   "c5411f9b4e5753a8": "Search projects...",
-  "a39800db88f2d5c6": [
-    "Project settings for ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Thread search results",
-  "234faf7d865dd9e7": "Couldn't search thread messages",
-  "783b07af89f80cc1": "No threads found",
-  "ca631f58b4dc43da": "No active threads in these projects",
-  "90ed733a01d81862": [
-    "No active threads in ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "No threads in these projects yet",
-  "cbe7b2d6bc34a814": [
-    "No threads in ",
-    [
-      "project"
-    ],
-    " yet"
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14152,13 +14035,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Show less",
-  "1c8202dc72ed807c": "Pinned",
-  "3b9253caa570fffe": "Active",
-  "abfca5724188e907": "Working",
-  "738ac7479292dfc6": "Snoozed",
-  "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Loading",
-  "b655b62eded46c1a": "Could not load older threads. Retry",
   "08ff4b5e32bc46b8": "No matching projects.",
   "d73a4d4d8056b856": [
     "What should we change in ",
@@ -14169,7 +14046,6 @@
   ],
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
-  "84fa7d3765db7e84": "No threads yet",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14203,7 +14079,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Some threads could not be updated",
-  "44ef83b3044fe629": "Failed to update the thread group",
   "69b4919df47f81df": "Check the connection and try again.",
   "016a8894ec3445da": "Ungroup threads",
   "3f6d72fd4277b411": "Add to group",
@@ -15235,6 +15110,7 @@
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
+  "8761beea7e07da25": "Send feedback…",
   "53f81ff92ff07943": "Thread ID",
   "875235e18aff9e7e": "Archive thread",
   "22cdd22bba830acc": "Delete",
@@ -20592,6 +20468,8 @@
   "da42facd035a4101": "Downloading it from the source failed.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
+  "07b42a0474e01fad": "I want to send this feedback to the Ink Build team. Use ink_feedback to draft a report for my approval. Leave out private details.",
+  "a151f5b72ec318be": "Finish your current message or reply before starting feedback.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build isn’t responding",
@@ -22204,8 +22082,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "In the model",
   "cfef624e4e2a84f2": "In the cart total",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Getting parts from the order…",
+  "aa75468561856762": "Building parts list…",
+  "0f4c7f4168745be2": "Waiting for the model…",
   "1c874e5f3f9f71c8": [
     "No parts match “",
     [
@@ -22573,6 +22455,7 @@
   "3e7ac644de5ef747": "Search files",
   "fa7de5b27d4622aa": "Open in new tab",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Showing previous parts",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Ink BOM plugin required",
   "3aaf8b1b2537ad1a": "Ink CLI missing",
@@ -30420,8 +30303,6 @@
   "1a37448f8fd26131": "Share only the problem category and product area with the Ink Build team automatically. Written details need approval. No account, chat history or files are attached.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-  "36cb362e5532a52c": "Turn off boring sidebar",
-  "2538540e3b2f58ed": "Turn on boring sidebar",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
@@ -33156,7 +33037,19 @@
   "3ef224a6d1edb064": "Could not check for updates",
   "3bd99f4244a51051": "Update check failed.",
   "a2574f8f3909bcee": "Download",
+  "49267fe4d53b97c2": "First angle",
+  "98e61d017ce6e569": "Third angle",
+  "1215afca9f8fa0a9": "Open PDF",
+  "670d204e2cb2d3db": "Download PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " dpi"
+  ],
   "bc1c0732cdf71880": "Open SVG",
+  "e9ebba173b7304a9": "SVG · Reference DXF",
   "32b02146685a0e6a": "Reference DXF",
   "1435332acb76f538": "Export warnings",
   "b06c68a05e31f624": "Mesh notes",
@@ -36918,26 +36811,6 @@
   "5d79960ab601b701": "Choose shortcut",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " attachment"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " attachments"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Unsent draft",
   "90a349d827d1dcf5": "Discard draft",
   "849be05c37ee95a4": "Dropping folders needs the desktop app",
@@ -37060,49 +36933,13 @@
   "4845d80ee1fe19a3": "Until it clears",
   "8ecce321b138f497": "For 1 hour",
   "ade891d044b9530c": "Until tomorrow",
-  "7737f15cc36390b8": ", needs you",
-  "47b0ec14afc8d78e": ", failed",
-  "d65c42826207b5ea": ", done",
-  "ed6d7d499e49f776": ", working",
   "e2d530b6975f1016": "Dismiss provider update notice",
-  "0d3c18666db35887": [
-    "Group actions for ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Unpin group",
-  "9f574222c0dc9b59": "Pin group",
-  "d13b02f1d40e3334": "Reopen group",
-  "dd34a9899eea60c4": "Settle group",
-  "1a6b9a352e22522d": "Wake group",
-  "4f6d4b853f5e7adc": "Snooze group",
-  "67f766e89d72d0c8": "Ungroup threads",
-  "fff4e0dabbb7668d": "New thread in group",
   "3054a3b9fe618eeb": [
     "In group ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "New thread (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Recent searches",
-  "864ca44018ff0359": "Clear search history",
-  "fb3e47fd490abb12": "Clear thread search",
-  "dc86c8aff6df73a3": [
-    "New thread in current project: Shift+click (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "New thread in current project: Shift+click",
   "0470729a34dd357e": [
     "Using ",
     [
@@ -38503,7 +38340,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filter environments",
   "05df841368f3c7ec": "Some environments could not report usage",
   "d66fb5526257009b": "Scanning…",
   "9e0cde6ba449c59f": "Ready",
@@ -40011,6 +39847,8 @@
   "63e278724be339b0": "Fix the issues in the model checks, then rebuild and check again.",
   "78c4ba233b1b5997": "Showing last good version",
   "de533f3b7a625f7b": "Model unavailable",
+  "d6d988a007fdfd2b": "Saved drawing · view only",
+  "aa4d6bd59819aed9": "Ink couldn’t rebuild this model. Checks and ordering are paused.",
   "b163d9d1b6f85b43": "Lost contact with the engine, trying again",
   "00be4a52595f7e44": "This picture may be out of date.",
   "2a1bb6d6e945a5e9": "Copy details",
@@ -41153,12 +40991,6 @@
   "1d0c0c1419decff5": "Pin",
   "aefb74928bd5de6a": "Settle",
   "4412f47232ce48f8": "Hand off",
-  "5ca008b1629ffacb": [
-    "Pull requests: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",
   "1957ad8996a70911": [
@@ -41287,6 +41119,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "Couldn’t load the full parts list.",
   "95f7539460ac740f": "Stock warning",
   "34a1dd54a2a13e79": "Totals and actions cover all parts",
   "e33e4b06e8c1ec71": "Whole order",
@@ -41379,7 +41212,6 @@
   "8e13d7c081a05ceb": "Edit group",
   "4ee6b4e9f9d6e111": "Change the group's name, icon, and color.",
   "6e2bc642c17e5d14": "Remove icon",
-  "69d1141bccec3edb": "Edit group",
   "59ca3b2b117d0f54": "Work",
   "afbbef0baf3004c3": "Code",
   "24d6ed67b6dcbe09": "Files",

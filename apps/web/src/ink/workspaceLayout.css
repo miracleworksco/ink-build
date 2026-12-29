@@ -28,8 +28,6 @@
   color: var(--foreground);
   background: var(--sidebar-row-selected);
 }
-/* Glass belongs to the sidebar and the full-window stage. The moving
-   conversation stays transparent over both, including during the handoff. */
 [data-slot="sidebar-wrapper"]:has([data-ink-workspace]) [data-slot="sidebar-inner"].surface-glass {
   background: color-mix(in srgb, var(--background) 76%, transparent);
 }
@@ -95,6 +93,7 @@
   }
 }
 [data-ink-dock-conversation] {
+  background: var(--background);
   position: fixed;
   top: 0;
   /* Animate left with width in layout so reversing mid-slide can't advance

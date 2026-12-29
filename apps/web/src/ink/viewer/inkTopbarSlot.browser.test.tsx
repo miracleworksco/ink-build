@@ -86,6 +86,14 @@ describe("Viewer tools in the top bar", () => {
       const toggleStyle = getComputedStyle(panelToggle.element());
       expect(toolStyle.borderRadius).toBe(toggleStyle.borderRadius);
       expect(toolStyle.backgroundColor).toBe(toggleStyle.backgroundColor);
+
+      const icon = getComputedStyle(tool.element().querySelector("svg")!);
+      const panelIcon = getComputedStyle(panelToggle.element().querySelector("svg")!);
+      expect(icon.width).toBe(panelIcon.width);
+      expect(icon.height).toBe(panelIcon.height);
+      expect(icon.strokeWidth).toBe(panelIcon.strokeWidth);
+      expect(icon.stroke).toBe(panelIcon.stroke);
+      expect(icon.opacity).toBe(panelIcon.opacity);
     }
     const primary = slot.querySelector<HTMLElement>("[data-ink-markup-primary]")!;
     for (let element: HTMLElement | null = section.element() as HTMLElement; element !== slot;) {

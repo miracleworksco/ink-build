@@ -22,8 +22,8 @@ export interface InkStageFrame {
 const FALLBACK_FIT_INSETS: Required<FitInsets> = { top: 0.06, right: 0, bottom: 0.23, left: 0.09 };
 /** The viewport's own per-side limit; past it the fit box would shift instead of shrink. */
 const MAX_SIDE_INSET = 0.45;
-/** Opposite sides together leave at least this much of the stage for the model. */
-const MAX_AXIS_INSETS = 0.65;
+/** fitPose reserves at least a quarter of each axis for the model. */
+const MAX_AXIS_INSETS = 0.75;
 /** Minimum unobstructed width before fixed top overlays clamp to the probe instead of full width. */
 const MIN_OVERLAY_LANE_WIDTH_PX = 320;
 /** The chat shade toggle (`h-7`) and the gap kept above the bottom chrome. */

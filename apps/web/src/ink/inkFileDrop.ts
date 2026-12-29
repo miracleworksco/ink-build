@@ -16,6 +16,12 @@ import { useBotRosterStore } from "./botRosterStore";
 import { useWorkspaceDock } from "./workspaceDock";
 import { projectKeyOf } from "./useActiveInkProject";
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    sidebarFileDropId?: string;
+  }
+}
+
 /** An outline, because a selected bot's own background would cover T3's inset ring. */
 export const FILE_DROP_OUTLINE = "outline-1 -outline-offset-1 outline-solid outline-primary/70";
 

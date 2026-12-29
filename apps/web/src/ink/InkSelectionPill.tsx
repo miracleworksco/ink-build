@@ -13,13 +13,14 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
+import { INK_UI_FEATURES } from "./features";
 import { InkClampedText } from "./InkClampedText";
 import { shortPartName } from "./inkMarkup.logic";
 import { readablePartName } from "./inkPartLabels";
 import { distance, mm } from "./inkMeasure.logic";
 import { lineAtPath, partKeyOf, useInkOrder } from "./InkOrderControls";
 import { useInkProcurementStore } from "./useInkProcurement";
-import { currentStageFrame, stageDetailsRect } from "./viewer/stageFrame";
+import { currentStageFrame, stageDetailsRect, subscribeStageFrame } from "./viewer/stageFrame";
 import { hideParts, toggleIsolation } from "./viewer/viewerModes";
 import { useInkViewerStore } from "./viewer/viewerStore";
 import type { InkStageRefs } from "./viewer/types";
@@ -60,14 +61,23 @@ function Action({
   );
 }
 
-/** `useOpenInParts(…)(path)`: opens that part's detail in Parts, or null where Parts has no such line. */
+/**
+ * `useOpenInParts(…)(path)`: opens that part's detail in Parts. When the current order has not
+ * loaded yet, opens Parts with the picked path so selecting a part in 3D does not run BOM in the
+ * background; once the order has loaded, returns null when Parts has no matching line.
+ */
 export function useOpenInParts(environmentId: EnvironmentId, threadId: string | null) {
-  const { everyLine, view } = useInkOrder();
+  const { everyLine, view, bomState, planState, actions } = useInkOrder();
+  const settled =
+    !actions.outdated && (bomState.status === "ready" || planState.status === "ready");
+  const unavailable = bomState.status === "unavailable";
   return (path: string) => {
-    const match = threadId && lineAtPath([...everyLine, ...view.bench], path);
-    if (!match) return null;
+    if (!threadId || !INK_UI_FEATURES.procurement || unavailable) return null;
+    const match = lineAtPath([...everyLine, ...view.bench], path);
+    if (settled && !match) return null;
+    const key = match && !actions.outdated ? partKeyOf(match) : path;
     return () => {
-      useInkProcurementStore.getState().setPartKey(partKeyOf(match));
+      useInkProcurementStore.getState().setPartKey(key);
       useRightPanelStore
         .getState()
         .open({ environmentId, threadId: ThreadId.make(threadId) }, "parts");
@@ -87,7 +97,8 @@ export function useToolLane(visible: boolean, aboveComposer: boolean) {
     let lastRight: number | undefined;
     const place = () => {
       const bounds = currentStageFrame();
-      frame = requestAnimationFrame(place);
+      // Only the upper tools also follow the floating Details card outside the measured lane.
+      if (!aboveComposer) frame = requestAnimationFrame(place);
       const doc = element.ownerDocument;
       const width = bounds?.width ?? doc.documentElement.clientWidth;
       const card = aboveComposer ? null : stageDetailsRect(doc);
@@ -102,8 +113,10 @@ export function useToolLane(visible: boolean, aboveComposer: boolean) {
       element.style.bottom = bottom + "px";
     };
     place();
+    const unsubscribe = aboveComposer ? subscribeStageFrame(place) : null;
     return () => {
-      cancelAnimationFrame(frame);
+      unsubscribe?.();
+      if (frame) cancelAnimationFrame(frame);
       element.style.left = "";
       element.style.right = "";
     };

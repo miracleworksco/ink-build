@@ -5,7 +5,7 @@ import {
   isMacPlatform,
 } from "@t3tools/shared/keybindings";
 import { AtomRegistry } from "effect/reactivity";
-import type { KeybindingRule } from "@t3tools/contracts";
+import { EnvironmentId, type KeybindingRule } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -21,12 +21,14 @@ import { useInkSectionCutStore } from "./inkSectionCut";
 import { installMiddleClickPasteGuard } from "./inkMiddleClickGuard";
 import { InkModelLoadingBar } from "./InkModelLoadingBar";
 import { InkPartsSurface } from "./InkPartsSurface";
+import { InkSelectionPill } from "./InkSelectionPill";
 import { InkStepFiles } from "./InkStepFiles";
 import { InkMotionSection } from "./InkMotionSection";
 import { makeBomReport } from "./testHelpers";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { exportOptionsOf, useInkExportStore } from "./useInkExport";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
+import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkChatShadeToggle, useInkThreadDetailsSection } from "./viewer/InkStageChrome";
 import { NOOP_ACTIONS, type InkEngineStateSummary, type InkStageRefs } from "./viewer/types";
 import { useInkMotionController } from "./viewer/useInkMotionController";
@@ -240,6 +242,209 @@ describe("Ink Build viewer chrome", () => {
       await expect.element(screen.getByText("Choose a model")).not.toBeInTheDocument();
     } finally {
       viewer.setEngineState(null);
+    }
+  });
+
+  it("leaves the order alone until Parts opens, even when a part is selected or the model changes", async () => {
+    const bomReport = makeBomReport({
+      print_3d: [
+        {
+          id: "foot",
+          line_id: "base-plate",
+          name: "Base plate",
+          instance_paths: ["root/Base"],
+          quantity: 1,
+          material: "PETG",
+          material_inferred: false,
+          envelope_mm: [10, 20, 30],
+          estimation_assumptions: "",
+          classification_reason: "",
+        },
+        {
+          id: "arm",
+          line_id: "swing-arm",
+          name: "Swing arm",
+          instance_paths: ["root/Arm"],
+          quantity: 1,
+          material: "PETG",
+          material_inferred: false,
+          envelope_mm: [10, 20, 30],
+          estimation_assumptions: "",
+          classification_reason: "",
+        },
+      ],
+    });
+    const pendingBoms: Array<() => void> = [];
+    const bom = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          pendingBoms.push(() => resolve(Response.json({ report: bomReport })));
+        }),
+    );
+    const shop = vi.fn(() => Response.json({}));
+    const plan = vi.fn(() => Response.json({ packet: null }));
+    using _server = stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url.includes("/bom")
+          ? bom()
+          : Promise.resolve(
+              url.includes("/shop-profile")
+                ? shop()
+                : url.includes("/buy/plan")
+                  ? plan()
+                  : new Response("{}", { status: 503 }),
+            ),
+      ),
+    );
+    const viewer = useInkViewerStore.getState();
+    const scene = {
+      project: "/work/gimbal",
+      fileAbs: "/work/gimbal/gimbal.ink",
+      bundleRevision: 2,
+    };
+    const canvasRef = { current: null };
+    const envId = EnvironmentId.make("local");
+    const StageWithParts = ({ showParts }: { readonly showParts: boolean }) => (
+      <>
+        <ModelDetails />
+        <InkSelectionPill
+          environmentId={envId}
+          threadId="thread"
+          viewportRef={STAGE_REFS.viewportRef}
+        />
+        <InkCanvasMenu
+          environmentId={envId}
+          threadId="thread"
+          viewportRef={STAGE_REFS.viewportRef}
+          canvasRef={canvasRef}
+        />
+        {showParts ? <InkPartsSurface /> : null}
+      </>
+    );
+    viewer.setEngineState(scene);
+    try {
+      using _timers = fakeTimers();
+      await using panel = await render(<StageWithParts showParts={false} />);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).not.toHaveBeenCalled();
+
+      // Selecting or right-clicking a part with Parts closed must not run BOM, shop or plan.
+      await act(() => viewer.setSelectedPart({ part: "root/Base", instance: 0 }));
+      await vi.advanceTimersByTimeAsync(500);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(500);
+      await act(() =>
+        useInkViewerStore.setState({
+          canvasMenu: { parts: [{ part: "root/Base", instance: 0 }], x: 10, y: 10, revision: 2 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).not.toHaveBeenCalled();
+      expect(shop).not.toHaveBeenCalled();
+      expect(plan).not.toHaveBeenCalled();
+
+      // Right-click "Open in Parts" works before the list loads, and changing selection while
+      // loading redirects the waiting Inspect request to the newly picked part.
+      await page.getByRole("menuitem", { name: "Open in Parts" }).click();
+      expect(useInkProcurementStore.getState().partKey).toBe("root/Base");
+      await panel.rerender(<StageWithParts showParts />);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).toHaveBeenCalledOnce();
+      await act(() => viewer.setSelectedPart({ part: "root/Arm", instance: 1 }));
+      expect(useInkProcurementStore.getState().partKey).toBe("root/Arm");
+      // An edit to the same model mid-load preserves the waiting Inspect target.
+      await act(() =>
+        viewer.setEngineState({ ...scene, bundleRevision: 3, build: { state: "building" } }),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(useInkProcurementStore.getState().partKey).toBe("root/Arm");
+      await act(() =>
+        viewer.setEngineState({ ...scene, bundleRevision: 3, build: { state: "ok" } }),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).toHaveBeenCalledTimes(2);
+      pendingBoms.shift()?.();
+      pendingBoms.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect.element(panel.getByRole("heading", { name: "Swing arm" })).toBeVisible();
+      // Re-indexing the selected part during a reload (while inspected is null) must not jump an
+      // open detail to the selected part.
+      await act(() => {
+        useInkViewerStore.setState({ inspected: null });
+        viewer.setSelectedPart({ part: "root/Base", instance: 9 });
+      });
+      await expect.element(panel.getByRole("heading", { name: "Swing arm" })).toBeVisible();
+      await panel.getByRole("button", { name: "Parts" }).click();
+      await expect
+        .element(panel.getByRole("button", { name: "Details for Swing arm" }))
+        .toHaveFocus();
+
+      // Once the order is loaded, a non-orderable part offers no Inspect action.
+      await act(() => viewer.setSelectedPart({ part: "root/NotInBom", instance: 2 }));
+      expect(panel.getByRole("button", { name: "Inspect" }).query()).toBeNull();
+
+      // Closing Parts keeps the order idle across focus and model edits.
+      await panel.rerender(<StageWithParts showParts={false} />);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).toHaveBeenCalledTimes(2);
+      await act(() => viewer.setEngineState({ ...scene, bundleRevision: 4 }));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(bom).toHaveBeenCalledTimes(2);
+
+      // Re-indexing an already-selected part while waiting on a right-clicked Open in Parts must
+      // not replace the waiting target, and clearing selection cancels a waiting Inspect.
+      await act(() =>
+        viewer.setEngineState({
+          ...scene,
+          fileAbs: "/work/gimbal/other.ink",
+          bundleRevision: 1,
+        }),
+      );
+      await act(() => viewer.setSelectedPart({ part: "root/Base", instance: 0 }));
+      await act(() =>
+        useInkViewerStore.setState({
+          canvasMenu: { parts: [{ part: "root/Arm", instance: 1 }], x: 10, y: 10, revision: 1 },
+        }),
+      );
+      await page.getByRole("menuitem", { name: "Open in Parts" }).click();
+      await panel.rerender(<StageWithParts showParts />);
+      await vi.advanceTimersByTimeAsync(500);
+      await act(() => viewer.setSelectedPart({ part: "root/Base", instance: 7 }));
+      expect(useInkProcurementStore.getState().partKey).toBe("root/Arm");
+      await act(() => viewer.setSelectedPart(null));
+      expect(useInkProcurementStore.getState().partKey).toBeNull();
+      pendingBoms.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect
+        .element(panel.getByRole("button", { name: "Details for Base plate" }))
+        .toBeVisible();
+
+      // Inspecting a non-orderable part before the list loads settles cleanly to the full list.
+      await panel.rerender(<StageWithParts showParts={false} />);
+      await act(() =>
+        viewer.setEngineState({
+          ...scene,
+          fileAbs: "/work/gimbal/third.ink",
+          bundleRevision: 1,
+        }),
+      );
+      await act(() => viewer.setSelectedPart({ part: "root/NotInBom", instance: 2 }));
+      await panel.getByRole("button", { name: "Inspect" }).click();
+      await panel.rerender(<StageWithParts showParts />);
+      await vi.advanceTimersByTimeAsync(500);
+      pendingBoms.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect.poll(() => useInkProcurementStore.getState().partKey).toBeNull();
+      await expect
+        .element(panel.getByRole("button", { name: "Details for Base plate" }))
+        .toBeVisible();
+    } finally {
+      useInkViewerStore.setState({ canvasMenu: null });
+      viewer.setSelectedPart(null);
+      viewer.setEngineState(null);
+      useInkProcurementStore.getState().setRevision(null);
     }
   });
 
@@ -600,6 +805,43 @@ describe("Ink Build viewer chrome", () => {
     await expect.element(page.getByText(missing)).toBeVisible();
     await expect.element(page.getByText(warning)).toBeVisible();
     await expect.element(page.getByRole("link", { name: "Download" })).toBeVisible();
+  });
+
+  it("offers Retry for a drawing when undo has restored the requested model", async () => {
+    const viewer = useInkViewerStore.getState();
+    const model = { fileAbs: "/work/gimbal.ink", sourceFingerprint: "original", bundleRevision: 6 };
+    const drawing = {
+      ...EXPORT_OPTIONS.options[0]!,
+      id: "drawing",
+      label: "Annotated drawing",
+      format: ".pdf / .png / .svg / .dxf",
+      drawingDpi: 300,
+    };
+    using server = stubExportRequests({ ...EXPORT_OPTIONS, options: [drawing] });
+    viewer.setEngineState(model);
+    try {
+      await using screen = await render(<InkExportControl />);
+      await screen.getByRole("button", { name: "Export…" }).click();
+      await page.getByRole("button", { name: /PNG · 300 dpi/ }).click();
+      await expect.element(page.getByRole("status").first()).toBeVisible();
+      viewer.setEngineState({ ...model, sourceFingerprint: "edit", bundleRevision: 7 });
+      viewer.setEngineState({ ...model, bundleRevision: 8 });
+      const error = "Model changed during export. Export again.";
+      server.finish(Response.json({ error }, { status: 409 }));
+      await expect.element(page.getByText(error)).toBeVisible();
+      await page.getByRole("button", { name: "Retry" }).click();
+      await vi.waitFor(() => expect(server.pending).toHaveLength(1));
+      expect(useInkExportStore.getState().runs.drawing).toMatchObject({
+        status: "running",
+        choice: { format: "png", projection: "third" },
+      });
+      server.finish(Response.json({ error }, { status: 409 }));
+      await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+      viewer.setEngineState({ ...model, sourceFingerprint: "different", bundleRevision: 9 });
+      await expect.element(page.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    } finally {
+      viewer.setEngineState(null);
+    }
   });
 
   it("retires an unfinished export when a rebuild fails on the same model", async () => {

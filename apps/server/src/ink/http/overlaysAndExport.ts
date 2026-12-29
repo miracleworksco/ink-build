@@ -359,7 +359,16 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
           ) {
             return Promise.resolve(bridgeFailure(409, "Model changed before export started"));
           }
-          return exporter.run(ctx, kind, current, signal);
+          const projection = body.projection;
+          if (
+            projection !== undefined &&
+            (kind !== "drawing" || (projection !== "first" && projection !== "third"))
+          ) {
+            return Promise.resolve(
+              bridgeFailure(400, "Choose first or third angle for a drawing."),
+            );
+          }
+          return exporter.run(ctx, kind, current, signal, projection);
         },
         "export",
       ),
@@ -425,7 +434,7 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
         handle,
         projectId,
         request,
-        (ctx, req) => procurement.bom(ctx, parseBomQuery(queryParams(req))),
+        (ctx, req) => procurement.bom(ctx, parseBomQuery(queryParams(req)), handle.onBundleRetired),
         "procurement",
       ),
     buyPlan: (handle: EngineHandle, projectId: string | null, request: Request) =>

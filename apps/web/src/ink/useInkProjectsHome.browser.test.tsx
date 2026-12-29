@@ -1,4 +1,5 @@
 import { RegistryProvider } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { createContext, use } from "react";
@@ -6,6 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentHttpBaseUrl } from "../state/environments";
@@ -308,20 +310,35 @@ it("asks each host about only its own folders, even when two hosts share a path"
   resetHomeTestState();
   const requests = holdRequests();
 
-  function Probe() {
-    const summariesOn = useInkProjectSummaries([
+  function Probe({ reverse = false, archived = false }) {
+    const folders = [
       { environmentId: null, root: "/work/arm" },
+      { environmentId: null, root: "/work/base", archived },
       { environmentId: HOST_A, root: "/work/arm" },
-    ]);
+    ];
+    const summariesOn = useInkProjectSummaries(reverse ? folders.reverse() : folders);
     return <output>{Object.keys(summariesOn(HOST_A)).join()}</output>;
   }
 
   try {
     await using screen = await render(<Probe />);
-    expect(requests.seen).toContainEqual({ environmentId: null, body: { roots: ["/work/arm"] } });
+    expect(requests.seen).toContainEqual({
+      environmentId: null,
+      body: { roots: ["/work/arm", "/work/base"] },
+    });
     expect(requests.seen).toContainEqual({ environmentId: HOST_A, body: { roots: ["/work/arm"] } });
+    const count = requests.seen.length;
+    await screen.rerender(<Probe reverse />);
+    expect(requests.seen).toHaveLength(count);
     requests.answer(HOST_A);
     await expect.element(screen.getByRole("status")).toHaveTextContent("/host-a/summary");
+    await screen.rerender(<Probe archived />);
+    const beforeUndo = requests.seen.length;
+    await screen.rerender(<Probe />);
+    expect(requests.seen.slice(beforeUndo)).toContainEqual({
+      environmentId: null,
+      body: { roots: ["/work/arm", "/work/base"] },
+    });
   } finally {
     requests.drain();
     vi.mocked(inkJsonRequest).mockReset();
@@ -441,6 +458,58 @@ it("lands on a project's bot without waiting for its engine, and drops a replace
     viewer.setOpen(viewer.open);
     requests.drain();
     vi.mocked(inkJsonRequest).mockReset();
+    vi.mocked(useVisibleThreadShells).mockReset();
+    vi.mocked(useDelegatedUnderParent).mockReset();
+    vi.mocked(resolveBotRoster).mockReset();
+  }
+});
+
+it("reopens the unsent first message even after a previous launch left a blank draft", async () => {
+  resetHomeTestState();
+  const requests = holdRequests();
+  const arm = homeProject(HOST_A, "arm");
+  vi.mocked(useVisibleThreadShells).mockReturnValue([]);
+  vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+  vi.mocked(resolveBotRoster).mockReturnValue({ primary: null, owners: [], hidden: [] } as never);
+  const start = vi.fn().mockResolvedValue({ draftId: "another" });
+  vi.mocked(useNewThreadHandler).mockReturnValue(start);
+  function Probe() {
+    const { openProject } = useInkProjectOpener();
+    return (
+      <button type="button" onClick={() => void openProject(arm)}>
+        Open arm
+      </button>
+    );
+  }
+  const viewer = useInkViewerStore.getState();
+  const drafts = useComposerDraftStore.getState();
+  try {
+    const local = scopeProjectRef(HOST_A, arm.id);
+    const draftId = DraftId.make("unsent");
+    drafts.setProjectDraftThreadId(local, draftId);
+    drafts.setPrompt(draftId, "Is the axis lead long enough?");
+    drafts.setProjectDraftThreadId(local, DraftId.make("blank"));
+    const other = DraftId.make("other-host");
+    drafts.setProjectDraftThreadId(scopeProjectRef(HOST_B, arm.id), other);
+    drafts.setPrompt(other, "Fit a longer lead on the other machine.");
+    await using screen = await render(<Probe />);
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await screen.getByRole("button", { name: "Open arm" }).click();
+    expect(start).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith({ to: "/draft/$draftId", params: { draftId } });
+    expect(drafts.getComposerDraft(draftId)?.prompt).toBe("Is the axis lead long enough?");
+
+    // A send in progress no longer belongs in an unsent composer.
+    drafts.markDraftThreadPromoting(draftId);
+    await screen.getByRole("button", { name: "Open arm" }).click();
+    expect(start).toHaveBeenCalledExactlyOnceWith(local);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  } finally {
+    useComposerDraftStore.setState(drafts);
+    viewer.setOpen(viewer.open);
+    requests.drain();
+    vi.mocked(inkJsonRequest).mockReset();
+    vi.mocked(useNewThreadHandler).mockReset();
     vi.mocked(useVisibleThreadShells).mockReset();
     vi.mocked(useDelegatedUnderParent).mockReset();
     vi.mocked(resolveBotRoster).mockReset();

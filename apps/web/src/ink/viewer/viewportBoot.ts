@@ -135,6 +135,7 @@ export function prepareInkViewport(): () => void {
 interface BootInkViewportInput {
   readonly theme: string;
   readonly onFrame: FrameRequestCallback;
+  readonly canSleep: () => boolean;
   readonly onPick: (hit: PickResult | null) => void;
   readonly onError: (message: string) => void;
   readonly onUndrawn: (paths: readonly string[]) => void;
@@ -161,6 +162,7 @@ export async function bootInkViewport(
       ...inkViewportQualityOptions(),
       keyboard: false,
       onFrame: input.onFrame,
+      canSleep: input.canSleep,
       onPick: input.onPick,
       onError: input.onError,
       onUndrawn: input.onUndrawn,

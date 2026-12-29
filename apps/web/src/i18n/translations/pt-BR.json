@@ -13948,7 +13948,6 @@
   "1afc6188772d29dd": "Não foi possível adiar a thread",
   "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
-  "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
   "b80b9f86f2172c46": "Todos os projetos",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
@@ -13959,87 +13958,10 @@
   "99b72aeecee88e20": "Falha ao despertar a thread",
   "aaaf9d1c347e7d96": "Falha ao fixar a thread",
   "00659cc1f70ba570": "Falha ao desafixar a thread",
-  "b06495be9eda6e6c": "Falha ao reordenar as threads ativas",
-  "dff11c9fb579760b": "Falha ao reordenar as threads fixadas",
   "28aac5ae57d05f80": "Falha ao adiar a thread",
-  "4155b76a259950e4": [
-    "Concluir (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Adiar (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Personalizado…",
-  "0dd9c50df357f591": [
-    "Marcar como não lida (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Excluir (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Falha ao adiar ",
-          [
-            "count"
-          ],
-          " thread"
-        ],
-        "other": [
-          "Falha ao adiar ",
-          [
-            "count"
-          ],
-          " threads"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Falha ao adiar as threads",
   "f6781685f0d26730": "Adicionar ao grupo…",
   "78b96e6088c4cb45": "Remover do grupo",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Excluir ",
-          [
-            "count"
-          ],
-          " thread?"
-        ],
-        "other": [
-          "Excluir ",
-          [
-            "count"
-          ],
-          " threads?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "Isso apaga permanentemente o histórico de conversa dessas threads.",
-  "2f1902bea5d4da3c": "Falha ao excluir as threads",
   "d8110806b37e275e": "Não foi possível criar a thread",
   "d83ad0e030e11756": "Projeto criado",
   "34a59f5a86403a52": "Não foi possível transformar a thread em projeto",
@@ -14064,46 +13986,8 @@
   ],
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
-  "2a75a0477e58f02c": [
-    "Projetos: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
-  "a39800db88f2d5c6": [
-    "Configurações do projeto ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Resultados da pesquisa de threads",
-  "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
-  "783b07af89f80cc1": "Nenhuma thread encontrada",
-  "ca631f58b4dc43da": "Nenhuma thread ativa nestes projetos",
-  "90ed733a01d81862": [
-    "Nenhuma thread ativa em ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Ainda não há threads nestes projetos",
-  "cbe7b2d6bc34a814": [
-    "Ainda não há threads em ",
-    [
-      "project"
-    ]
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14125,13 +14009,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "1c8202dc72ed807c": "Fixadas",
-  "3b9253caa570fffe": "Ativas",
-  "abfca5724188e907": "Trabalhando",
-  "738ac7479292dfc6": "Adiadas",
-  "663f4b255cfd45d7": "Concluídas",
   "3fa8f2db539948b2": "Carregando",
-  "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "08ff4b5e32bc46b8": "Nenhum projeto correspondente.",
   "d73a4d4d8056b856": [
     "O que vamos mudar em ",
@@ -14142,7 +14020,6 @@
   ],
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
-  "84fa7d3765db7e84": "Nenhuma thread ainda",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14176,7 +14053,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Não foi possível atualizar algumas threads",
-  "44ef83b3044fe629": "Não foi possível atualizar o grupo da thread",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
   "016a8894ec3445da": "Desagrupar threads",
   "3f6d72fd4277b411": "Adicionar ao grupo",
@@ -15240,6 +15116,7 @@
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "8f769eaef1b7d7e8": "Nunca",
+  "8761beea7e07da25": "Enviar feedback…",
   "53f81ff92ff07943": "ID da thread",
   "875235e18aff9e7e": "Arquivar thread",
   "22cdd22bba830acc": "Excluir",
@@ -20572,6 +20449,8 @@
   "da42facd035a4101": "Falha ao baixá-lo da origem.",
   "0eb20c05c6f7254f": "O limite de anexos foi atingido.",
   "ee0fa654072fd5eb": "O rascunho rejeitou este anexo (duplicado ou limite de anexos atingido).",
+  "07b42a0474e01fad": "Quero enviar este feedback à equipe do Ink Build. Use ink_feedback para preparar um relatório para minha aprovação. Omita informações privadas.",
+  "a151f5b72ec318be": "Termine a mensagem ou resposta atual antes de escrever o feedback.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "O Ink Build não está respondendo",
@@ -22190,8 +22069,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "No modelo",
   "cfef624e4e2a84f2": "No total do carrinho",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Obtendo as peças do pedido…",
+  "aa75468561856762": "Criando a lista de peças…",
+  "0f4c7f4168745be2": "Aguardando o modelo…",
   "1c874e5f3f9f71c8": [
     "Nenhuma peça corresponde a “",
     [
@@ -22561,6 +22444,7 @@
   "3e7ac644de5ef747": "Pesquisar arquivos",
   "fa7de5b27d4622aa": "Abrir em uma nova aba",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Exibindo a lista de peças anterior",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Plugin Ink BOM necessário",
   "3aaf8b1b2537ad1a": "CLI do Ink ausente",
@@ -30385,8 +30269,6 @@
   "1a37448f8fd26131": "No modo automático, a equipe do Ink Build recebe apenas a categoria do problema e a área do produto. Relatórios escritos sempre exigem sua aprovação. Dados da conta, histórico de conversa e arquivos não são anexados.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
-  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
-  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "163de303cac06994": "Na barra lateral, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” (em “Organizar”, se aparecer). Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
@@ -33119,7 +33001,19 @@
   "3ef224a6d1edb064": "Não foi possível verificar atualizações",
   "3bd99f4244a51051": "A verificação de atualizações falhou.",
   "a2574f8f3909bcee": "Baixar",
+  "49267fe4d53b97c2": "1º diedro",
+  "98e61d017ce6e569": "3º diedro",
+  "1215afca9f8fa0a9": "Abrir PDF",
+  "670d204e2cb2d3db": "Baixar PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " dpi"
+  ],
   "bc1c0732cdf71880": "Abrir SVG",
+  "e9ebba173b7304a9": "SVG · DXF de referência",
   "32b02146685a0e6a": "DXF de referência",
   "1435332acb76f538": "Avisos de exportação",
   "b06c68a05e31f624": "Notas da malha",
@@ -36866,26 +36760,6 @@
   "5d79960ab601b701": "Escolher atalho",
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " anexo"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " anexos"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Rascunho não enviado",
   "90a349d827d1dcf5": "Descartar rascunho",
   "849be05c37ee95a4": "Soltar pastas exige o app desktop",
@@ -37010,49 +36884,13 @@
   "4845d80ee1fe19a3": "Até resolver",
   "8ecce321b138f497": "Por 1 hora",
   "ade891d044b9530c": "Até amanhã",
-  "7737f15cc36390b8": ", precisa de você",
-  "47b0ec14afc8d78e": ", falhou",
-  "d65c42826207b5ea": ", pronto",
-  "ed6d7d499e49f776": ", trabalhando",
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
-  "0d3c18666db35887": [
-    "Ações do grupo ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Desafixar grupo",
-  "9f574222c0dc9b59": "Fixar grupo",
-  "d13b02f1d40e3334": "Reabrir grupo",
-  "dd34a9899eea60c4": "Concluir grupo",
-  "1a6b9a352e22522d": "Reativar grupo",
-  "4f6d4b853f5e7adc": "Adiar grupo",
-  "67f766e89d72d0c8": "Desagrupar threads",
-  "fff4e0dabbb7668d": "Nova thread no grupo",
   "3054a3b9fe618eeb": [
     "No grupo ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Nova thread (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Pesquisas recentes",
-  "864ca44018ff0359": "Limpar histórico de pesquisa",
-  "fb3e47fd490abb12": "Limpar pesquisa de threads",
-  "dc86c8aff6df73a3": [
-    "Nova thread no projeto atual: Shift+clique (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Nova thread no projeto atual: Shift+clique",
   "0470729a34dd357e": [
     "Usando ",
     [
@@ -38451,7 +38289,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtrar ambientes",
   "05df841368f3c7ec": "Alguns ambientes não conseguiram informar o uso",
   "d66fb5526257009b": "Verificando…",
   "9e0cde6ba449c59f": "Pronto",
@@ -39956,6 +39793,8 @@
   "63e278724be339b0": "Corrija os problemas detectados, gere o modelo novamente e repita a verificação.",
   "78c4ba233b1b5997": "Exibindo a última versão válida",
   "de533f3b7a625f7b": "Modelo indisponível",
+  "d6d988a007fdfd2b": "Desenho salvo · somente leitura",
+  "aa4d6bd59819aed9": "O Ink não conseguiu recriar este modelo. As verificações e os pedidos estão em pausa.",
   "b163d9d1b6f85b43": "Contato com o motor perdido, tentando novamente",
   "00be4a52595f7e44": "Esta imagem pode estar desatualizada.",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
@@ -41093,12 +40932,6 @@
   "1d0c0c1419decff5": "Fixar",
   "aefb74928bd5de6a": "Concluir",
   "4412f47232ce48f8": "Transferir",
-  "5ca008b1629ffacb": [
-    "Pull requests: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "1957ad8996a70911": [
@@ -41228,6 +41061,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "Não foi possível carregar a lista completa de peças.",
   "95f7539460ac740f": "Aviso de estoque",
   "34a1dd54a2a13e79": "Totais e ações incluem todas as peças",
   "e33e4b06e8c1ec71": "Pedido inteiro",
@@ -41320,7 +41154,6 @@
   "8e13d7c081a05ceb": "Editar grupo",
   "4ee6b4e9f9d6e111": "Altere o nome, o ícone e a cor do grupo.",
   "6e2bc642c17e5d14": "Remover ícone",
-  "69d1141bccec3edb": "Editar grupo",
   "59ca3b2b117d0f54": "Trabalho",
   "afbbef0baf3004c3": "Código",
   "24d6ed67b6dcbe09": "Arquivos",

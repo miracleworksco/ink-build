@@ -13956,7 +13956,6 @@
   "1afc6188772d29dd": "Kunde inte snooza tråden",
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
-  "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
   "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
@@ -13967,87 +13966,10 @@
   "99b72aeecee88e20": "Det gick inte att väcka tråden",
   "aaaf9d1c347e7d96": "Det gick inte att fästa tråden",
   "00659cc1f70ba570": "Det gick inte att lossa tråden",
-  "b06495be9eda6e6c": "Det gick inte att ändra ordningen på aktiva trådar",
-  "dff11c9fb579760b": "Det gick inte att ändra ordningen på fästa trådar",
   "28aac5ae57d05f80": "Det gick inte att snooza tråden",
-  "4155b76a259950e4": [
-    "Markera som klar (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Snooza (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Anpassat…",
-  "0dd9c50df357f591": [
-    "Markera som oläst (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Ta bort (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Det gick inte att snooza ",
-          [
-            "count"
-          ],
-          " tråd"
-        ],
-        "other": [
-          "Det gick inte att snooza ",
-          [
-            "count"
-          ],
-          " trådar"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Det gick inte att snooza trådarna",
   "f6781685f0d26730": "Lägg till i grupp…",
   "78b96e6088c4cb45": "Ta bort från grupp",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Ta bort ",
-          [
-            "count"
-          ],
-          " tråd?"
-        ],
-        "other": [
-          "Ta bort ",
-          [
-            "count"
-          ],
-          " trådar?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "Det här rensar konversationshistoriken för de här trådarna permanent.",
-  "2f1902bea5d4da3c": "Det gick inte att ta bort trådarna",
   "d8110806b37e275e": "Kunde inte skapa tråd",
   "d83ad0e030e11756": "Projektet skapades",
   "34a59f5a86403a52": "Kunde inte göra om tråden till ett projekt",
@@ -14072,47 +13994,8 @@
   ],
   "58be89b53188dea6": "Det här rensar konversationshistoriken för den här tråden permanent.",
   "2713f967f437f01d": "Det gick inte att ta bort tråden",
-  "2a75a0477e58f02c": [
-    "Projekt: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Sök projekt",
   "c5411f9b4e5753a8": "Sök projekt...",
-  "a39800db88f2d5c6": [
-    "Projektinställningar för ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Sökresultat för trådar",
-  "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
-  "783b07af89f80cc1": "Inga trådar hittades",
-  "ca631f58b4dc43da": "Inga aktiva trådar i de här projekten",
-  "90ed733a01d81862": [
-    "Inga aktiva trådar i ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Inga trådar i de här projekten än",
-  "cbe7b2d6bc34a814": [
-    "Inga trådar i ",
-    [
-      "project"
-    ],
-    " än"
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -14136,13 +14019,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Visa mindre",
-  "1c8202dc72ed807c": "Fästa",
-  "3b9253caa570fffe": "Aktiva",
-  "abfca5724188e907": "Arbetar",
-  "738ac7479292dfc6": "Snoozade",
-  "663f4b255cfd45d7": "Klara",
   "3fa8f2db539948b2": "Läser in",
-  "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
   "d73a4d4d8056b856": [
     "Vad ska vi ändra i ",
@@ -14153,7 +14030,6 @@
   ],
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
-  "84fa7d3765db7e84": "Inga trådar än",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -14187,7 +14063,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Vissa trådar kunde inte uppdateras",
-  "44ef83b3044fe629": "Trådens grupp kunde inte uppdateras",
   "69b4919df47f81df": "Kontrollera anslutningen och försök igen.",
   "016a8894ec3445da": "Dela upp gruppen",
   "3f6d72fd4277b411": "Lägg till i grupp",
@@ -15219,6 +15094,7 @@
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
+  "8761beea7e07da25": "Skicka feedback…",
   "53f81ff92ff07943": "Tråd-ID",
   "875235e18aff9e7e": "Arkivera tråd",
   "22cdd22bba830acc": "Ta bort",
@@ -20565,6 +20441,8 @@
   "da42facd035a4101": "Det gick inte att ladda ned den från källan.",
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
+  "07b42a0474e01fad": "Jag vill skicka den här feedbacken till Ink Build-teamet. Använd ink_feedback för att skriva ett utkast till en rapport som jag får godkänna. Utelämna privata uppgifter.",
+  "a151f5b72ec318be": "Skriv klart ditt meddelande eller svar innan du börjar ge feedback.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build svarar inte",
@@ -22185,8 +22063,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "I modellen",
   "cfef624e4e2a84f2": "I varukorgens total",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Hämtar delar från beställningen…",
+  "aa75468561856762": "Skapar dellista…",
+  "0f4c7f4168745be2": "Väntar på modellen…",
   "1c874e5f3f9f71c8": [
     "Inga delar matchar ”",
     [
@@ -22554,6 +22436,7 @@
   "3e7ac644de5ef747": "Sök filer",
   "fa7de5b27d4622aa": "Öppna i ny flik",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Visar föregående dellista",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Insticksprogrammet Ink BOM krävs",
   "3aaf8b1b2537ad1a": "Ink CLI saknas",
@@ -30383,8 +30266,6 @@
   "1a37448f8fd26131": "I automatiskt läge får Ink Build-teamet bara problemkategori och produktområde. Skriftliga rapporter kräver alltid ditt godkännande. Inga kontouppgifter, ingen chatthistorik och inga filer bifogas.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
-  "36cb362e5532a52c": "Stäng av enkelt sidofält",
-  "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
@@ -33112,7 +32993,19 @@
   "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
   "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
   "a2574f8f3909bcee": "Ladda ned",
+  "49267fe4d53b97c2": "Första kvadranten",
+  "98e61d017ce6e569": "Tredje kvadranten",
+  "1215afca9f8fa0a9": "Öppna PDF",
+  "670d204e2cb2d3db": "Ladda ner PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " dpi"
+  ],
   "bc1c0732cdf71880": "Öppna SVG",
+  "e9ebba173b7304a9": "SVG · DXF för referens",
   "32b02146685a0e6a": "DXF för referens",
   "1435332acb76f538": "Exportvarningar",
   "b06c68a05e31f624": "Anmärkningar om nätet",
@@ -36866,26 +36759,6 @@
   "5d79960ab601b701": "Välj kortkommando",
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " bilaga"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " bilagor"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Ej skickat utkast",
   "90a349d827d1dcf5": "Kasta utkast",
   "849be05c37ee95a4": "Att släppa mappar kräver skrivbordsappen",
@@ -37009,49 +36882,13 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
-  "7737f15cc36390b8": ", behöver dig",
-  "47b0ec14afc8d78e": ", misslyckades",
-  "d65c42826207b5ea": ", klar",
-  "ed6d7d499e49f776": ", arbetar",
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
-  "0d3c18666db35887": [
-    "Gruppåtgärder för ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Lossa grupp",
-  "9f574222c0dc9b59": "Fäst grupp",
-  "d13b02f1d40e3334": "Öppna gruppen igen",
-  "dd34a9899eea60c4": "Avsluta grupp",
-  "1a6b9a352e22522d": "Väck grupp",
-  "4f6d4b853f5e7adc": "Pausa grupp",
-  "67f766e89d72d0c8": "Dela upp gruppen",
-  "fff4e0dabbb7668d": "Ny tråd i gruppen",
   "3054a3b9fe618eeb": [
     "I gruppen ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Ny tråd (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Senaste sökningar",
-  "864ca44018ff0359": "Rensa sökhistorik",
-  "fb3e47fd490abb12": "Rensa trådsökningen",
-  "dc86c8aff6df73a3": [
-    "Ny tråd i aktuellt projekt: Shift+klick (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Ny tråd i aktuellt projekt: Shift+klick",
   "0470729a34dd357e": [
     "Använder ",
     [
@@ -38430,7 +38267,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtrera miljöer",
   "05df841368f3c7ec": "Vissa miljöer kunde inte rapportera användning",
   "d66fb5526257009b": "Genomsöker…",
   "9e0cde6ba449c59f": "Klar",
@@ -39924,6 +39760,8 @@
   "63e278724be339b0": "Åtgärda problemen som modellkontrollen hittade, bygg om modellen och kontrollera igen.",
   "78c4ba233b1b5997": "Visar den senaste fungerande versionen",
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
+  "d6d988a007fdfd2b": "Sparad ritning · skrivskyddad",
+  "aa4d6bd59819aed9": "Ink kunde inte bygga om modellen. Kontroller och beställningar har pausats.",
   "b163d9d1b6f85b43": "Tappade kontakten med motorn, försöker igen",
   "00be4a52595f7e44": "Bilden kan vara inaktuell.",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
@@ -41059,12 +40897,6 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
-  "5ca008b1629ffacb": [
-    "Pull requests: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organisera",
   "cdba86ce40c29852": "Lämna över",
   "1957ad8996a70911": [
@@ -41193,6 +41025,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "Det gick inte att läsa in hela dellistan.",
   "95f7539460ac740f": "Lagervarning",
   "34a1dd54a2a13e79": "Summor och åtgärder gäller alla delar",
   "e33e4b06e8c1ec71": "Hela beställningen",
@@ -41285,7 +41118,6 @@
   "8e13d7c081a05ceb": "Redigera grupp",
   "4ee6b4e9f9d6e111": "Ändra gruppens namn, ikon och färg.",
   "6e2bc642c17e5d14": "Ta bort ikon",
-  "69d1141bccec3edb": "Redigera grupp",
   "59ca3b2b117d0f54": "Arbete",
   "afbbef0baf3004c3": "Kod",
   "24d6ed67b6dcbe09": "Filer",

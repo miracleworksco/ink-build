@@ -42,9 +42,14 @@ type AgentStartHook = (
   },
   ctx: {
     model?: { api: string };
-    ui: { notify: (message: string, severity: string) => void };
+    ui: {
+      notify: (message: string, severity: string) => void;
+      setStatus?: (key: string, text: string) => void;
+    };
   },
 ) => Promise<{ systemPrompt: string } | undefined>;
+
+type CommandHandler = (args: string, ctx: Parameters<AgentStartHook>[1]) => Promise<void>;
 
 function activatesOnRegistration(tool: RegisteredTool) {
   return (
@@ -67,6 +72,7 @@ export async function loadMcpBridge(
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
+  const commands = new Map<string, CommandHandler>();
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
@@ -143,7 +149,8 @@ export async function loadMcpBridge(
     },
     pi: {
       on: (name: string, handler: AgentStartHook) => handlers.set(name, handler),
-      registerCommand: () => {},
+      registerCommand: (name: string, command: { handler: CommandHandler }) =>
+        commands.set(name, command.handler),
       registerTool: (tool: RegisteredTool) => {
         if (options.allowsTool && !options.allowsTool(tool.name)) return;
         const index = tools.findIndex((current) => current.name === tool.name);
@@ -207,6 +214,8 @@ export async function loadMcpBridge(
   };
   return {
     handlers,
+    catalog,
+    commands,
     tools,
     declaredTools: () => projectDeclarations(modelTools().map((tool) => tool.name)),
     projectDeclarations,

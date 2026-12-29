@@ -2156,7 +2156,47 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     expect(canvasShown()).toBe(true);
   });
 
-  it("shows a building or failed model's scene only once it has seen that model built", async () => {
+  it("shows a recovered drawing after restart only for its own file", async () => {
+    using _engine = freshEngine();
+    await using screen = await render(stage(LIMESTONE));
+    await waitForStage(1, 1);
+    useInkViewerStore.getState().setOpen(true);
+    const recovered: InkEngineStateSummary = {
+      ...LIMESTONE_BUILT,
+      instanceId: "restarted-engine",
+      build: { state: "failed", message: "Missing part" },
+      older: true,
+      sceneForFile: true,
+    };
+    emitState(lastStream(), { ...recovered, sceneForFile: false, older: false, bundleRevision: 0 });
+    await screen.getByRole("button", { name: "Model unavailable" }).click();
+    await screen.getByRole("button", { name: "Dismiss error" }).click();
+    emitState(lastStream(), recovered);
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
+    engine.bundles[0]!.resolve(recovered.bundleRevision!);
+    const label = screen.getByRole("button", { name: "Saved drawing · view only" });
+    await label.click();
+    await expect
+      .element(screen.getByText("Ink couldn’t rebuild this model. Checks and ordering are paused."))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Dismiss error" }).click();
+    await expect.element(label).toBeVisible();
+    engine.heldOpens = [];
+    useInkViewerStore.getState().actions.openModel(`${LIMESTONE_ROOT}/arm.ink`);
+    await vi.waitFor(() => expect(engine.heldOpens).toHaveLength(1));
+    engine.heldOpens[0]!.answer(false);
+    await engine.heldOpens[0]!.handled;
+    await screen.getByRole("button", { name: "Dismiss error" }).click();
+    await expect.element(label).toBeVisible();
+    emitState(lastStream(), {
+      ...recovered,
+      sceneForFile: false,
+      fileAbs: `${LIMESTONE_ROOT}/arm.ink`,
+    });
+    await vi.waitFor(() => expect(canvasShown()).toBe(false));
+  });
+
+  it("shows a legacy engine's failed model only once it has seen that model built", async () => {
     using _engine = freshEngine();
     await using screen = await render(stage(LIMESTONE));
     await waitForStage(1, 1);

@@ -7,6 +7,8 @@ import * as NodePathLayer from "@effect/platform-node/NodePath";
 import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -415,10 +417,12 @@ it.effect("strips smuggled query params and rejects malformed inkbuild: sign-in 
   );
 });
 
-it.effect.each(["win32", "darwin"] as const)(
-  "claims both link schemes as the OS handler only on packaged Windows (%s)",
+it.effect.each(["win32", "darwin", "linux"] as const)(
+  "accepts both link schemes but registers only inkbuild: on packaged Windows (%s)",
   (platform) => {
     const claimed: Array<string> = [];
+    const received: string[] = [];
+    const listeners = new Map<string, (...args: unknown[]) => void>();
     const electronApp = {
       on: () => Effect.void,
       setAsDefaultProtocolClient: (scheme: string) =>
@@ -429,16 +433,34 @@ it.effect.each(["win32", "darwin"] as const)(
     } as unknown as ElectronApp.ElectronApp["Service"];
     return Effect.gen(function* () {
       yield* (yield* DesktopLaunchLinks.DesktopLaunchLinks).configure;
-      assert.deepEqual(claimed, platform === "win32" ? ["t3code", "inkbuild"] : []);
+      assert.deepEqual(claimed, platform === "win32" ? ["inkbuild"] : []);
+
+      const open = (link: string) => listeners.get("second-instance")!({}, ["ink-build", link]);
+      const pairingUrl = "https://vps.example.com/pair#token=ABC123";
+      for (const scheme of ["inkbuild", "t3code"] as const) {
+        open(buildPairingAppLink(pairingUrl, scheme));
+        open(promptLinkDeepLink("/new?prompt=hinge%20pin", scheme));
+        open(promptLinkDeepLink("/env-1/thread-1", scheme));
+      }
+      yield* Effect.yieldNow;
+      const expected = [
+        buildPairingAppLink(pairingUrl),
+        "t3code://new?prompt=hinge%20pin",
+        "t3code://threads/env-1/thread-1",
+      ];
+      assert.deepEqual(received, [...expected, ...expected]);
     }).pipe(
       Effect.scoped,
-      Effect.provide(layerDesktopLaunchLinks(false, [], platform)),
+      Effect.provide(layerDesktopLaunchLinks(false, [], platform, undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(
         ElectronWindow.ElectronWindow,
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
-      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, {
+        ...ignoreWebLinks,
+        receive: (url) => Effect.sync(() => void received.push(url)),
+      }),
     );
   },
 );
@@ -486,14 +508,20 @@ it.effect.each(["open-url", "second-instance"] as const)(
   },
 );
 
-it.effect.each(["startup", "open-url"] as const)(
-  "holds a %s sign-in callback until the main window has loaded",
-  (entry) => {
+it.effect.each([
+  { entry: "startup", platform: "darwin", scheme: "t3code" },
+  { entry: "open-url", platform: "darwin", scheme: "t3code" },
+  { entry: "startup", platform: "win32", scheme: "inkbuild" },
+  { entry: "startup", platform: "win32", scheme: "t3code" },
+] as const)(
+  "holds $scheme: sign-in from $entry on $platform until the main window has loaded",
+  ({ entry, platform, scheme }) => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const revealed = Promise.withResolvers<void>();
     const loadURL = vi.fn(async (_url: string) => undefined);
     let mainWindow: { readonly loadURL: typeof loadURL } | null = null;
     const electronApp = {
+      setAsDefaultProtocolClient: () => Effect.succeed(true),
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {
           listeners.set(name, listener);
@@ -503,7 +531,7 @@ it.effect.each(["startup", "open-url"] as const)(
       main: Effect.sync(() => Option.fromNullishOr(mainWindow)),
       reveal: () => Effect.sync(() => revealed.resolve()),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const callback = "t3code://app/auth/callback?code=code-1&state=state-1";
+    const callback = `${scheme}://app/auth/callback?code=code-1&state=state-1`;
     return Effect.gen(function* () {
       const launchLinks = yield* DesktopLaunchLinks.DesktopLaunchLinks;
       yield* launchLinks.configure;
@@ -532,7 +560,7 @@ it.effect.each(["startup", "open-url"] as const)(
       ]);
     }).pipe(
       Effect.scoped,
-      Effect.provide(layerDesktopLaunchLinks(false, [], "darwin", undefined, undefined, listeners)),
+      Effect.provide(layerDesktopLaunchLinks(false, [], platform, undefined, undefined, listeners)),
       Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", callback] : ["t3"]),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
@@ -541,9 +569,14 @@ it.effect.each(["startup", "open-url"] as const)(
   },
 );
 
-it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
-  "receives hosted web sign-in through the desktop %s handler",
-  (entry) =>
+it.effect.each([
+  { entry: "startup", platform: "darwin", development: true },
+  { entry: "open-url", platform: "darwin", development: true },
+  { entry: "early-second-instance", platform: "darwin", development: true },
+  { entry: "early-second-instance", platform: "win32", development: false },
+] as const)(
+  "receives hosted web sign-in through the desktop $entry handler on $platform",
+  ({ entry, platform, development }) =>
     Effect.gen(function* () {
       const port = yield* Effect.promise(async () => {
         const server = NodeHttp.createServer();
@@ -569,7 +602,11 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
       };
-      const link = codexAuthHandoffUrl(request, true);
+      const link = codexAuthHandoffUrl(request, { development, windows: platform === "win32" });
+      assert.strictEqual(
+        new URL(link).protocol,
+        platform === "win32" ? "inkbuild:" : "t3code-dev:",
+      );
       const delivered = Promise.withResolvers<string>();
       const shell = ElectronShell.ElectronShell.of({
         openExternal: (value) =>
@@ -592,6 +629,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const electronApp = {
         whenReady: Effect.void,
+        setAsDefaultProtocolClient: () => Effect.succeed(true),
         on: (name: string, listener: (...args: unknown[]) => void) =>
           Effect.sync(() => {
             listeners.set(name, listener);
@@ -614,7 +652,9 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         assert.strictEqual(delivery?.flowId, request.flowId);
         assert.strictEqual(delivery?.returnUrl, request.returnUrl);
       }).pipe(
-        Effect.provide(layerDesktopLaunchLinks(true, [], "darwin", undefined, shell, listeners)),
+        Effect.provide(
+          layerDesktopLaunchLinks(development, [], platform, undefined, shell, listeners),
+        ),
         Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(

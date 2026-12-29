@@ -87,6 +87,7 @@ export function seedProcurementStore(options: {
     layout: options.layout ?? "vendor",
     shop: options.shop ?? null,
     partKey: null,
+    search: null,
     liveAgreed: false,
   });
   const shop = options.shop;

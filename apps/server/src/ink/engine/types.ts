@@ -125,6 +125,12 @@ export interface InkProjectEngineHandle {
     subpath: string,
     body?: string,
   ) => Effect.Effect<InkProxyResult>;
+  /** Wait for this engine's scene to expire. Release the wait when the job ends. */
+  readonly onBundleRetired?: (
+    engineInstance: number,
+    revision: number,
+    retire: () => void,
+  ) => (() => void) | undefined;
   readonly openEventsStream: () => Effect.Effect<Stream.Stream<Uint8Array, unknown> | null>;
   /**
    * Emits a server-originated `event: ink` SSE frame (e.g. async verify progress/ready/failed) to

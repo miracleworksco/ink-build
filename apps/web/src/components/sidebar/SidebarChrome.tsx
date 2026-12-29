@@ -132,9 +132,7 @@ export function SidebarBrandWidthProbe({
         <SidebarBrandMark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
         {/* The bot sidebar also reserves the header gap and New bot button. */}
-        {INK_UI_FEATURES.botSidebar ? (
-          <div className="ml-1 w-[var(--workspace-titlebar-control-size)]" />
-        ) : null}
+        <div className="ml-1 w-[var(--workspace-titlebar-control-size)]" />
       </div>
     </div>
   );

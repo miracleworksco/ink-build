@@ -20,7 +20,7 @@ import { makeCloudRoutes } from "./http/cloudRoutes.ts";
 
 import { makeEngineHandlers, makeEngineRoutes } from "./http/engineRoutes.ts";
 import { makeOverlayExportHandlers, makeOverlayExportRoutes } from "./http/overlaysAndExport.ts";
-import { collectStartupThumbnailModels, makeProjectRoutes } from "./http/projects.ts";
+import { makeProjectRoutes } from "./http/projects.ts";
 import { makeProjectScopedDispatcher } from "./http/projectScope.ts";
 import { makeProjectFolderRoutes } from "./http/projectFolders.ts";
 import { makePublishHandlers, makePublishRoutes } from "./http/publishRoutes.ts";
@@ -76,9 +76,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         ...(options.thumbnailMaxConcurrent !== undefined
           ? { maxConcurrent: options.thumbnailMaxConcurrent }
           : {}),
-        ...(options.thumbnailPrewarmMaxConcurrent !== undefined
-          ? { prewarmMaxConcurrent: options.thumbnailPrewarmMaxConcurrent }
-          : {}),
       });
       yield* Effect.addFinalizer(() => Effect.sync(() => thumbnails.dispose()));
 
@@ -105,37 +102,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         processRunner,
         resolveProjectRoot,
       };
-
-      // Desktop opens on setup. Let the Home requests warm their own cards
-      // instead of walking saved project paths before the user gets there.
-      if (options.startupPrewarm && config.mode !== "desktop") {
-        const prewarmOnStartup = Effect.gen(function* () {
-          // Yield past layer construction so HTTP listen and initial requests never wait on disk scans.
-          yield* Effect.yieldNow;
-          const status = engine.status();
-          if (!status.inkCli) return;
-          const registeredRoots = Option.isSome(projectService)
-            ? yield* projectService.value.listShells().pipe(
-                Effect.map((shells) =>
-                  shells
-                    .filter((shell) => shell.archivedAt == null)
-                    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-                    .map((shell) => shell.workspaceRoot),
-                ),
-                Effect.orElseSucceed((): string[] => []),
-              )
-            : [];
-          const modelPaths = collectStartupThumbnailModels({
-            registeredProjectRoots: registeredRoots,
-            stateDir: config.stateDir,
-            homeDir: resolvedHomeDir,
-            near: [status.project, config.cwd],
-            inkCli: status.inkCli,
-          });
-          thumbnails.prewarm(modelPaths, status.inkCli);
-        }).pipe(Effect.ignoreCause({ log: true }));
-        yield* Effect.forkScoped(prewarmOnStartup);
-      }
 
       const printers = makePrinterRoutes(deps);
       const print = makePrintRoutes(deps);
@@ -186,4 +152,4 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
   );
 }
 
-export const layer = makeInkHttpLayer({ startupPrewarm: true });
+export const layer = makeInkHttpLayer();

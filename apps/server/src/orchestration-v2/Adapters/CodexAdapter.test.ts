@@ -1850,6 +1850,101 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       ),
   );
 
+  it.effect.each(["live terminal", "removed server", "startup failed", "idle unload"] as const)(
+    "feedback opt-in in a loaded Codex thread: %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture",
+          browserToolsAvailable: true,
+        });
+        let removed = false;
+        let busy = scenario === "live terminal" || scenario === "removed server";
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "config/read" && scenario === "removed server" && !removed)
+                return Effect.succeed({
+                  config: { mcp_servers: { old: { command: "x" } } },
+                  origins: {},
+                });
+              if (busy && method === "thread/backgroundTerminals/list")
+                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+              if (method === "mcpServerStatus/list") {
+                if (scenario === "startup failed")
+                  return Effect.fail(codexRpcError(method, -32603, "not connected"));
+                return Effect.succeed({ data: [{ name: "t3-code", tools: { ink_feedback: {} } }] });
+              }
+              return fallback();
+            },
+          },
+        });
+        const { turn } = yield* thread.turn("Hi");
+        removed = true;
+        if (scenario === "idle unload") {
+          yield* harness.session.unloadThread!({
+            providerThread: thread.currentProviderThread(),
+            awaitClosed: true,
+          });
+        }
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          inkFeedback: { mode: "on-request" },
+        });
+        if (scenario === "idle unload") yield* thread.resume();
+        const send = Effect.fnUntraced(function* (ordinal: number) {
+          yield* harness.session.startTurn({
+            ...turn.input,
+            agentFeedback: "on-request",
+            runId: RunId.make(`run-${ordinal}`),
+            attemptId: RunAttemptId.make(`attempt-${ordinal}`),
+            rootNodeId: NodeId.make(`node-${ordinal}`),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            message: {
+              ...turn.input.message,
+              text: "Send feedback",
+              messageId: MessageId.make(`m-${ordinal}`),
+            },
+          });
+          const terminal = yield* harness.awaitEventOf(
+            "turn.terminal",
+            (event) => event.runOrdinal === ordinal,
+          );
+          assert.equal(terminal.status, "completed");
+        });
+        yield* send(2);
+        const calls = (method: string) => controller.requests().filter((r) => r.method === method);
+        const deferred = scenario === "live terminal";
+        assert.lengthOf(calls("thread/unsubscribe"), deferred ? 0 : 1);
+        busy = false;
+        yield* send(3);
+        yield* send(4);
+        assert.lengthOf(calls("thread/resume"), 1);
+        const resume = calls("thread/resume")[0]!.params as CodexSchema.V2ThreadResumeParams;
+        assert.deepInclude(resume, { threadId: nativeThreadId(), excludeTurns: true });
+        assert.notProperty(resume.config, "mcp_servers.old.env.T3CODE_THREAD_ID");
+        const server = resume.config?.["mcp_servers.t3-code"];
+        assert.notProperty(server, "required");
+        assert.deepInclude(server, { disabled_tools: ["t3_thread_wait", "delegate_task"] });
+        assert.lengthOf(calls("mcpServerStatus/list"), 1);
+        const requests = controller.requests();
+        const status = requests.indexOf(calls("mcpServerStatus/list")[0]!);
+        assert.isAbove(status, requests.indexOf(calls("thread/resume")[0]!));
+        assert.isBelow(status, requests.indexOf(calls("turn/start")[deferred ? 2 : 1]!));
+        const ready = scenario !== "startup failed";
+        assert.deepEqual(
+          calls("turn/start").map((r) => JSON.stringify(r.params).includes("ink_feedback")),
+          [false, ready && !deferred, ready, ready],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";

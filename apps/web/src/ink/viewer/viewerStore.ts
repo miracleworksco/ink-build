@@ -383,7 +383,7 @@ interface InkViewerStore {
   readonly selectedPart: InkSelectionSummary | null;
   /** Shows a placement open in Parts on the mounted stage, until the returned cleanup runs. */
   readonly inspectPart: InspectPart | null;
-  /** Preview all placements without navigating the camera or changing the user's selection. */
+  /** Preview all placements clear of the sidebars without changing the user's selection. */
   readonly inspectParts:
     | ((placements: readonly string[], name: string) => (() => void) | void)
     | null;

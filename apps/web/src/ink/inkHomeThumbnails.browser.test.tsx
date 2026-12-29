@@ -92,6 +92,24 @@ it("polls through a cold render and keeps only the finished picture", async () =
   expect(polls).toBe(2);
 });
 
+it("keeps a slow card alive while mounted and stops polling when it leaves", async () => {
+  using _timers = fakeTimers();
+  const pending = vi.fn(async () => new Response(null, { status: 202 }));
+  using _fetch = stubGlobal("fetch", pending);
+  function Probe() {
+    return <output>{useModelThumbnail("/p/slow.ink", 1).state}</output>;
+  }
+  await using screen = await render(<Probe />);
+  await act(() => vi.advanceTimersByTimeAsync(330_000));
+  const count = pending.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(pending.mock.calls.length).toBeGreaterThan(count);
+  await screen.rerender(<div />);
+  const after = pending.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(pending).toHaveBeenCalledTimes(after);
+});
+
 it("paints a server stale thumbnail immediately on a cold browser, sends its ETag on polls, and swaps cleanly when fresh", async () => {
   const edited = "/p/robot/edited-cold.ink";
   let polls = 0;

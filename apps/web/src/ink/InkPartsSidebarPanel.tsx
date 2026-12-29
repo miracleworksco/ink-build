@@ -1,9 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, ScanSearchIcon } from "lucide-react";
 import {
+  memo,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -12,6 +14,7 @@ import {
 } from "react";
 
 import { InkPrintPanel } from "./print/InkPrintPanel";
+import { useNowSecond } from "../hooks/useNowSecond";
 import { cn } from "../lib/utils";
 import { isEditableFocused } from "../lib/editableFocus";
 import { FILE_SURFACE_SUBHEADER_CLASS } from "../components/files/fileSurfaceChrome";
@@ -36,6 +39,7 @@ import {
   BenchSection,
   CategoryDivider,
   EditShopProfileLink,
+  ROW_SURFACE,
   VendorGroupSection,
 } from "./InkPartsRows";
 import { OrderSheet } from "./InkPartsSheet";
@@ -47,17 +51,22 @@ import {
 } from "./inkProcurement.logic";
 import { formatMoney } from "./inkProcurement.money";
 import type { ProcurementUnavailable } from "./inkProcurement.types";
-import { useInkProcurementStore } from "./useInkProcurement";
+import { bomReportOf, useInkProcurementStore } from "./useInkProcurement";
 import { useChecklistParts } from "./printers/PartBuild";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { stepViewerBack } from "./viewer/useViewerEscape";
-import { useInkViewerStore } from "./viewer/viewerStore";
+import { selectParamsPreviewing, useInkViewerStore } from "./viewer/viewerStore";
+import { sameInkApiTarget } from "./inkApi";
+import { searchable as fold } from "./inkUtil";
+import { readablePartName } from "./inkPartLabels";
+import { shortPartName } from "./inkMarkup.logic";
 
 /** Below this many parts the whole order fits on screen, so a search field would only be chrome. */
 const SEARCH_MIN_PARTS = 8;
 
 const PARTS_TOGGLES = "max-w-full *:h-auto *:min-h-6 *:shrink *:whitespace-normal *:wrap-anywhere";
 
+const OPEN_ROW = "[data-part-open], [data-model-part]";
 const SEARCH_INPUT = "[data-ink-parts-search] input";
 
 /**
@@ -69,9 +78,7 @@ function returnToRow(list: HTMLElement, key: string | null, scrollTop?: number) 
   const row = [...list.querySelectorAll<HTMLElement>("[data-part-key]")].find(
     (element) => element.dataset.partId === key || element.dataset.partKey === key,
   );
-  const target = row?.matches("[data-part-open]")
-    ? row
-    : row?.querySelector<HTMLElement>("[data-part-open]");
+  const target = row?.matches(OPEN_ROW) ? row : row?.querySelector<HTMLElement>(OPEN_ROW);
   if (row && target) {
     const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
     if (viewport) {
@@ -90,7 +97,7 @@ function returnToRow(list: HTMLElement, key: string | null, scrollTop?: number) 
   const panel = list.closest<HTMLElement>("[data-ink-parts-panel]");
   const fallback =
     panel?.querySelector<HTMLElement>(SEARCH_INPUT) ??
-    list.querySelector<HTMLElement>("[data-part-open]") ??
+    list.querySelector<HTMLElement>(OPEN_ROW) ??
     panel?.querySelector<HTMLElement>("[data-surface-subheader] button");
   fallback?.focus();
 }
@@ -101,7 +108,7 @@ function moveBetweenRows(list: HTMLElement, event: KeyboardEvent<HTMLElement>) {
   if (!(event.target instanceof HTMLElement) || event.target.matches("input, textarea")) return;
   const row = event.target.closest("[data-part-key]");
   if (!row) return;
-  const openers = [...list.querySelectorAll<HTMLElement>("[data-part-open]")];
+  const openers = [...list.querySelectorAll<HTMLElement>(OPEN_ROW)];
   const current = openers.findIndex((opener) => opener === row || row.contains(opener));
   if (current === -1) return;
   const next =
@@ -227,6 +234,14 @@ function Quiet({ children }: { readonly children: ReactNode }) {
   );
 }
 
+function PartsProgress({ startedAt }: { readonly startedAt: number }) {
+  const gt = useGT();
+  const seconds = Math.floor((useNowSecond() - startedAt) / 1000);
+  return seconds > 0 ? (
+    <span aria-hidden className="ms-auto tabular-nums">{gt`${{ seconds }}s`}</span>
+  ) : null;
+}
+
 /** The header stays mounted across list, detail and model changes so the printer follows the project. */
 function PartsHeader({
   children,
@@ -253,18 +268,86 @@ function PartsHeader({
   );
 }
 
+// A shape can be reference geometry or just one piece of a purchase. Only the model's
+// own names and positions belong here. The full list resolves any pending pick by path.
+function ModelPartRows({ paths }: { readonly paths: readonly string[] }) {
+  const partKey = useInkProcurementStore((s) => s.partKey);
+  const setPartKey = useInkProcurementStore((s) => s.setPartKey);
+  const inspect = useInkViewerStore((s) => s.inspectParts);
+  const activeRow = useRef<HTMLButtonElement>(null);
+  const selected = partKey && paths.includes(partKey) ? partKey : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- share the detail view's temporary highlight until the list resolves this pick
+  useLayoutEffect(() => {
+    if (!selected) return;
+    activeRow.current?.scrollIntoView({ block: "nearest" });
+    return inspect?.([selected], readablePartName(shortPartName(selected)));
+  }, [inspect, selected]);
+  return (
+    <div className="px-2 pb-2">
+      {paths.map((path) => {
+        const parent = path
+          .replace(/^root\//, "")
+          .split("/")
+          .slice(0, -1)
+          .map(readablePartName)
+          .join(" / ");
+        const active = path === selected;
+        return (
+          <button
+            key={path}
+            ref={active ? activeRow : undefined}
+            type="button"
+            data-model-part
+            data-part-key={path}
+            data-part-selected={active || undefined}
+            aria-pressed={active}
+            onClick={() => {
+              if (!active) useInkViewerStore.getState().setOpen(true);
+              setPartKey(active ? null : path);
+            }}
+            className={cn(
+              ROW_SURFACE,
+              "ink-part-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-start text-sm wrap-anywhere",
+            )}
+          >
+            <span className="min-w-0 flex-1">{readablePartName(shortPartName(path))}</span>
+            <span className="max-w-1/2 text-xs text-muted-foreground">{parent}</span>
+            <ScanSearchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Engine updates send fresh arrays. Only the visible paths and their order matter here.
+const ModelParts = memo(
+  ModelPartRows,
+  ({ paths: a }, { paths: b }) => a.length === b.length && a.every((path, i) => path === b[i]),
+);
+
+interface PartsPanelProps {
+  readonly modelMessage?: string | null;
+  readonly onFocusPart: (instancePath: string) => void;
+}
+
 /**
  * Ink Build's Parts surface in T3's right panel: the whole order by vendor or as one sortable
  * sheet, and any part on its own in place, so its details sit beside the part shown in 3D.
  * Opening a part from the list moves focus to Back; Escape or Back returns to that part's row.
  */
-export function InkPartsSidebarPanel({
+export function InkPartsSidebarPanel(props: PartsPanelProps) {
+  // Keep the order and its searchable lines intact while the list changes filters or layout.
+  const order = useInkOrder();
+  return <PartsPanel {...props} order={order} />;
+}
+
+function PartsPanel({
   onFocusPart,
   modelMessage,
-}: {
-  readonly modelMessage?: string | null;
-  readonly onFocusPart: (instancePath: string) => void;
-}) {
+  order,
+}: PartsPanelProps & { readonly order: ReturnType<typeof useInkOrder> }) {
   const gt = useGT();
   const partKey = useInkProcurementStore((state) => state.partKey);
   const setPartKey = useInkProcurementStore((state) => state.setPartKey);
@@ -273,13 +356,15 @@ export function InkPartsSidebarPanel({
   const target = useInkProcurementStore((state) => state.target);
   const [categoryFilter, setCategoryFilter] = useState<"all" | "buy" | "make">("all");
   const [benchOpen, setBenchOpen] = useState(false);
-  /** The search belongs to one project's model; another model, or a smaller one, starts it empty. */
-  const [search, setSearch] = useState({ scope: "", text: "" });
+  const search = useInkProcurementStore((state) => state.search);
+  const setSearch = useInkProcurementStore((state) => state.setSearch);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listScrollRef = useRef<number | undefined>(undefined);
   /** Set when the list opens a part, so Back takes focus; a part opened any other way leaves it. */
   const focusBackRef = useRef(false);
+  // A list arriving or a build failing can remove the focused row or search field.
+  const modelFocus = useRef(false);
   /** The part just closed, whose row takes focus when the list comes back. */
   const returnKeyRef = useRef<string | null>(null);
   /** The part on screen, so a refresh that removes it can still hand focus back to the list. */
@@ -298,31 +383,66 @@ export function InkPartsSidebarPanel({
     retryLoad,
     askLive,
     actions,
-  } = useInkOrder();
+  } = order;
   const wholeOrderFailed = actions.live.status === "failed" && actions.live.vendor === null;
   const buyLineCount = everyLine.filter((line) => line.category === "buy").length;
   const makeLineCount = everyLine.filter((line) => line.category === "make").length;
   const hasBothCategories = buyLineCount > 0 && makeLineCount > 0;
   const effectiveFilter = hasBothCategories ? categoryFilter : "all";
-  const unavailable = bomState.status === "unavailable" ? bomState.unavailable : null;
+  const partial = canAct && !bomReportOf(bomState);
+  const unavailable = !canAct && bomState.status === "unavailable" ? bomState.unavailable : null;
   const ready = !modelMessage && !loading && !failed && !unavailable;
   const stale = actions.outdated || (bomState.status === "loading" && bomState.previous !== null);
-  const settled = ready && bomState.status !== "loading" && planState.status !== "loading";
-  const searchable = everyLine.length + view.bench.length >= SEARCH_MIN_PARTS;
-  useChecklistParts(
-    target?.environmentId ?? null,
-    target?.projectId,
-    settled ? [...everyLine, ...view.bench] : null,
-  );
-  const scope = [target?.environmentId ?? "", target?.projectId ?? "", sourceFile ?? ""].join("\0");
-  const query = search.scope === scope ? search.text : "";
-  const setQuery = (text: string) => setSearch({ scope, text });
-  if (search.text && (search.scope !== scope || (settled && !searchable))) {
-    setSearch({ scope, text: "" });
-  }
+  const settled = ready && bomState.status === "ready" && planState.status !== "loading";
+  const revision = useInkProcurementStore((s) => s.revision);
+  const file = useInkViewerStore((s) => s.engineState?.fileAbs ?? s.engineState?.file);
+  const parts = useInkViewerStore((s) => {
+    const state = s.engineState;
+    return loading &&
+      bomState.status === "loading" &&
+      revision !== null &&
+      !s.openingModelPath &&
+      sameInkApiTarget(s.activeTarget, target) &&
+      state?.bundleRevision === revision &&
+      state.build?.state === "ok" &&
+      state.sceneForFile &&
+      !state.older &&
+      !state.refining &&
+      !selectParamsPreviewing(s)
+      ? state.parts
+      : null;
+  });
+  const paths = parts
+    ? [...new Set(parts.flatMap(({ path, guess }) => (path && !guess ? [path] : [])))]
+    : [];
+  const preview = paths.length > 0;
+  const allLines = [...everyLine, ...view.bench];
+  useChecklistParts(target?.environmentId ?? null, target?.projectId, settled ? allLines : null);
+  const scope = [
+    target?.environmentId ?? "",
+    target?.projectId ?? "",
+    sourceFile ?? file ?? "",
+  ].join("\0");
+  const query = search?.scope === scope ? search.text : "";
+  // Keep a search started in the model mounted through a rebuild, even when many
+  // placements become a single line while the user is still typing.
+  const fromModel = search?.scope === scope && search.fromModel;
+  const searchable = fromModel || (preview ? paths.length : allLines.length) >= SEARCH_MIN_PARTS;
+  const setQuery = (text: string) => {
+    if (loading && partKey) setPartKey(null);
+    setSearch({ scope, text, fromModel: preview || fromModel });
+  };
+  const discardSearch = search !== null && (search.scope !== scope || (settled && !searchable));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard a filter when the file changes or the finished list no longer offers search
+  useLayoutEffect(() => {
+    if (discardSearch) setSearch(null);
+  }, [discardSearch, setSearch]);
   const openPart =
-    [...everyLine, ...view.bench].find((line) => line.partId === partKey || line.key === partKey) ??
-    null;
+    partKey === null
+      ? null
+      : (allLines.find((line) => line.partId === partKey || line.key === partKey) ??
+        lineAtPath(allLines, partKey) ??
+        null);
   const openLine = (line: OrderLine) => {
     focusBackRef.current = true;
     listScrollRef.current = listRef.current?.closest<HTMLElement>(
@@ -331,7 +451,7 @@ export function InkPartsSidebarPanel({
     setPartKey(partKeyOf(line));
   };
   const closePart = () => {
-    returnKeyRef.current = partKey;
+    returnKeyRef.current = openPart ? partKeyOf(openPart) : partKey;
     setPartKey(null);
   };
   const attachList = (list: HTMLDivElement | null) => {
@@ -351,7 +471,14 @@ export function InkPartsSidebarPanel({
       if (viewport) viewport.scrollTop = scrollTop;
     }
   };
-  const firstOpener = () => listRef.current?.querySelector<HTMLElement>("[data-part-open]") ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- if a focused placement vanished, keep keyboard input in Parts
+  useLayoutEffect(() => {
+    if (modelFocus.current && listRef.current && document.activeElement === document.body) {
+      modelFocus.current = false;
+      returnToRow(listRef.current, null);
+    }
+  });
+  const firstOpener = () => listRef.current?.querySelector<HTMLElement>(OPEN_ROW) ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears external procurement store selection once a settled refresh confirms the part was removed, so it cannot reopen if it returns later
   useEffect(() => {
@@ -361,31 +488,40 @@ export function InkPartsSidebarPanel({
   }, [settled, partKey, openPart, setPartKey]);
 
   // The open detail and the model show one part. Picking another in 3D moves the detail to it, or
-  // back to the list when nothing on the order is that part. A Shift-click run leaves it be.
-  const followPick = useEffectEvent((path: string) => {
-    if (!openPart || lineAtPath([openPart], path)) return;
-    const line = lineAtPath([...everyLine, ...view.bench], path);
-    setPartKey(line ? partKeyOf(line) : null);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows picks made on the imperative viewport while a detail is showing its part there
+  // back to the list when nothing on the order is that part. While an Inspect request is still
+  // waiting for the parts list, a new pick replaces it and clearing selection cancels it.
+  const followPick = useEffectEvent(
+    (path: string | null, inspected: boolean, samePath: boolean) => {
+      if (openPart) {
+        if (!inspected || !path || lineAtPath([openPart], path)) return;
+        const line = lineAtPath(allLines, path);
+        setPartKey(line ? partKeyOf(line) : null);
+        return;
+      }
+      if (partKey !== null && !samePath) setPartKey(path);
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows picks made on the imperative viewport while a detail is showing or waiting to open
   useEffect(
     () =>
       useInkViewerStore.subscribe((now, before) => {
+        if (now.selectedPart === before.selectedPart) return;
         const [picked, another] = now.selectedParts;
-        if (now.inspected && picked && !another && now.selectedPart !== before.selectedPart)
-          followPick(picked.part);
+        if (another) return;
+        const path = picked?.part ?? null;
+        followPick(path, now.inspected !== null, path === (before.selectedPart?.part ?? null));
       }),
     [],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load missing order data when opening Parts before the background sync finishes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the order in sync while Parts is visible
   useEffect(() => {
-    if (!modelMessage) useInkProcurementStore.getState().warm();
+    if (!modelMessage) return useInkProcurementStore.getState().watchParts();
   }, [modelMessage]);
 
   if (modelMessage) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={listRef} data-ink-parts-panel="message" className="flex min-h-0 flex-1 flex-col">
         <PartsHeader queueOnly />
         <p role="status" className="m-auto px-6 py-10 text-center text-xs text-muted-foreground">
           {modelMessage}
@@ -394,11 +530,20 @@ export function InkPartsSidebarPanel({
     );
   }
 
+  const outdatedNotice = actions.outdated ? (
+    <div role="status" className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+      {gt`Showing previous parts`}
+      {bomState.status === "loading" && bomState.startedAt !== undefined ? (
+        <PartsProgress startedAt={bomState.startedAt} />
+      ) : null}
+    </div>
+  ) : null;
+
   if (openPart && !unavailable) {
     return (
       <div
         ref={(detail: HTMLDivElement | null) => {
-          if (detail) shownKeyRef.current = partKey;
+          if (detail) shownKeyRef.current = partKeyOf(openPart);
         }}
         data-ink-parts-panel="part"
         className="flex min-h-0 flex-1 flex-col"
@@ -424,7 +569,10 @@ export function InkPartsSidebarPanel({
         <PartsHeader queueOnly>
           <Button
             ref={(button: HTMLButtonElement | null) => {
-              if (!button || !focusBackRef.current) return;
+              if (!button) return;
+              const fromPreview = modelFocus.current && document.activeElement === document.body;
+              if (!focusBackRef.current && !fromPreview) return;
+              modelFocus.current = false;
               focusBackRef.current = false;
               button.focus();
             }}
@@ -438,6 +586,7 @@ export function InkPartsSidebarPanel({
             {gt`Parts`}
           </Button>
         </PartsHeader>
+        {outdatedNotice}
         <ScrollArea className="min-h-0 flex-1">
           <div
             className={cn("w-full max-w-md px-4 pt-1 pb-4", actions.outdated && "opacity-60")}
@@ -462,7 +611,7 @@ export function InkPartsSidebarPanel({
   }
 
   // The search folds the query once; each layout narrows only the lists it shows.
-  const matches = searchable ? partQueryMatcher(query) : null;
+  const matches = searchable && allLines.length > 0 ? partQueryMatcher(query) : null;
   const searching = matches !== null;
   const filteredBench =
     effectiveFilter === "all"
@@ -495,7 +644,14 @@ export function InkPartsSidebarPanel({
         total: filteredLines.length + filteredBench.length,
       }
     : null;
-  const noMatches = found?.shown === 0;
+  const words = preview ? fold(query).split(/\s+/).filter(Boolean) : [];
+  const visiblePaths = words.length
+    ? paths.filter((path) => {
+        const text = fold(path.replace(/^root\//, ""));
+        return words.every((word) => text.includes(word));
+      })
+    : paths;
+  const noMatches = preview ? !visiblePaths.length : found?.shown === 0;
   const renderGroup = (group: OrderGroup) => (
     <VendorGroupSection key={group.key} group={group} actions={actions} onOpenPart={openLine} />
   );
@@ -519,10 +675,20 @@ export function InkPartsSidebarPanel({
         </span>
       </Quiet>
     );
-  } else if (loading) {
+  } else if (loading && !preview) {
+    const fallback = bomState.status === "error";
+    const request = fallback ? planState : bomState;
+    const startedAt = request.status === "loading" ? request.startedAt : undefined;
     body = (
-      <div role="status" aria-label={gt`Loading`} aria-busy className="space-y-2 px-4 pt-2 pb-4">
-        <Skeleton className="h-5 w-24" />
+      <div role="status" aria-label={gt`Loading`} className="space-y-2 px-4 pt-2 pb-4">
+        <div className="flex min-h-5 items-center gap-2 text-xs text-muted-foreground">
+          {fallback
+            ? gt`Getting parts from the order…`
+            : startedAt !== undefined
+              ? gt`Building parts list…`
+              : gt`Waiting for the model…`}
+          {startedAt !== undefined ? <PartsProgress startedAt={startedAt} /> : null}
+        </div>
         <Skeleton className="h-10" />
         <Skeleton className="h-10" />
         <Skeleton className="h-10" />
@@ -546,8 +712,12 @@ export function InkPartsSidebarPanel({
         </Button>
       </Quiet>
     );
+  } else if (preview) {
+    body = <ModelParts paths={visiblePaths} />;
   } else if (view.empty) {
-    body = <Quiet>{view.bench.length > 0 ? gt`All on hand` : gt`Nothing to order`}</Quiet>;
+    body = partial ? null : (
+      <Quiet>{view.bench.length > 0 ? gt`All on hand` : gt`Nothing to order`}</Quiet>
+    );
   } else if (layout === "sheet") {
     body =
       sheetLines.length > 0 ? (
@@ -575,12 +745,21 @@ export function InkPartsSidebarPanel({
   return (
     <div
       data-ink-parts-panel="list"
+      onFocus={(event) => {
+        modelFocus.current = loading || event.target === searchRef.current;
+        if (preview && event.target === searchRef.current && !fromModel) {
+          setSearch({ scope, text: query, fromModel: true });
+        }
+      }}
+      onBlur={() => {
+        modelFocus.current = false;
+      }}
       className="@container/parts flex min-h-0 flex-1 flex-col"
       onKeyDown={focusSearchOnSlash}
     >
       <PartsHeader
         search={
-          ready && searchable ? (
+          (ready || loading) && searchable ? (
             <InkSearch
               label={gt`Find a part`}
               inputRef={searchRef}
@@ -606,20 +785,32 @@ export function InkPartsSidebarPanel({
           ) : null
         }
       >
-        <ToggleGroup
-          aria-label={gt`Layout`}
-          variant="default"
-          size="segmented"
-          className={PARTS_TOGGLES}
-          value={[layout]}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (value === "vendor" || value === "sheet") setLayout(value);
-          }}
-        >
-          <Toggle value="vendor">{gt`By vendor`}</Toggle>
-          <Toggle value="sheet">{gt`Parts list`}</Toggle>
-        </ToggleGroup>
+        {preview ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-xs">
+            <span className="font-medium">{gt`In the model`}</span>
+            <span role="status" className="flex items-center gap-2 text-muted-foreground">
+              {gt`Building parts list…`}
+              {bomState.status === "loading" && bomState.startedAt !== undefined ? (
+                <PartsProgress startedAt={bomState.startedAt} />
+              ) : null}
+            </span>
+          </div>
+        ) : (
+          <ToggleGroup
+            aria-label={gt`Layout`}
+            variant="default"
+            size="segmented"
+            className={PARTS_TOGGLES}
+            value={[layout]}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value === "vendor" || value === "sheet") setLayout(value);
+            }}
+          >
+            <Toggle value="vendor">{gt`By vendor`}</Toggle>
+            <Toggle value="sheet">{gt`Parts list`}</Toggle>
+          </ToggleGroup>
+        )}
         {ready && hasBothCategories ? (
           <ToggleGroup
             aria-label={gt`Filter parts`}
@@ -641,6 +832,7 @@ export function InkPartsSidebarPanel({
           </ToggleGroup>
         ) : null}
       </PartsHeader>
+      {outdatedNotice}
       {/* The list shows no wires, so a wire Ink will not cut is said here, out of the list's scroll. */}
       {ready && wiresNotCut?.length ? (
         <ul
@@ -655,7 +847,7 @@ export function InkPartsSidebarPanel({
           ))}
         </ul>
       ) : null}
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea key={preview ? "model" : "order"} className="min-h-0 flex-1">
         <div
           ref={attachList}
           className="flex min-h-full flex-col"
@@ -672,6 +864,29 @@ export function InkPartsSidebarPanel({
               saved={bench?.savedUsd ?? 0}
               onOpenPart={openLine}
             />
+          ) : null}
+          {partial ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-muted-foreground"
+            >
+              {bomState.status === "loading" ? (
+                <>
+                  {gt`Building parts list…`}
+                  {bomState.startedAt !== undefined ? (
+                    <PartsProgress startedAt={bomState.startedAt} />
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {gt`Couldn’t load the full parts list.`}
+                  {bomState.status === "unavailable" && needsSetup(bomState.unavailable) ? (
+                    <InkSetupLink />
+                  ) : null}
+                  <InlineButton tone="muted" onClick={retryLoad}>{gt`Retry`}</InlineButton>
+                </>
+              )}
+            </div>
           ) : null}
           {ready && planState.status === "unavailable" && planState.unavailable.hint ? (
             <div role="status" className="px-4 py-2 text-xs text-muted-foreground">

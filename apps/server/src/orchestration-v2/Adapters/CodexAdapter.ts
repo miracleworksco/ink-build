@@ -2751,24 +2751,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            feedback: "off" | "unchecked" | "enabled" | "unavailable";
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
-        const recordLoad = (
+        // A load can precede any normal turn, e.g. an MCP app request or manual compaction.
+        const feedbackOffAtLoad = serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.inkFeedback.mode === "off"),
+          Effect.orElseSucceed(() => true),
+        );
+        const recordLoad = Effect.fnUntraced(function* (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
-        ) => {
+        ) {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            feedback:
+              previous?.feedback ??
+              (!hasT3Mcp ? "enabled" : (yield* feedbackOffAtLoad) ? "off" : "unchecked"),
           });
-        };
+        });
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -6118,6 +6131,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               startingMcpServers.delete(payload.threadId);
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
+            if (payload.name === CODEX_T3_MCP_SERVER && payload.status === "ready") {
+              // Optional startup may finish after the opt-in turn has already begun.
+              const loaded = loadedConfig.get(payload.threadId);
+              if (loaded?.feedback === "unavailable") loaded.feedback = "enabled";
+            }
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
             const pending =
               pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
@@ -8984,9 +9002,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             }),
             Effect.tap(() =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 archivedThreads.delete(threadId);
-                recordLoad(
+                yield* recordLoad(
                   threadId,
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
@@ -9053,6 +9071,50 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
         };
 
+        // Unsubscribing kills background terminals even when Codex reports the thread idle.
+        // If we can't establish idleness, defer the refresh to a later turn.
+        const idleForFeedbackRefresh = Effect.fnUntraced(
+          function* (threadId: string) {
+            if (
+              client.windowsShellThreads &&
+              (yield* client.windowsShellThreads).includes(threadId)
+            )
+              return false;
+            const terminals = yield* client.raw
+              .request("thread/backgroundTerminals/list", { threadId })
+              .pipe(Effect.flatMap(decodeCodexBackgroundTerminalsListResponse));
+            if (terminals.data.length > 0 || terminals.nextCursor !== null) return false;
+            const { thread } = yield* client.request("thread/read", {
+              threadId,
+              includeTurns: false,
+            });
+            if (
+              thread.status.type !== "idle" ||
+              goalsByNativeThread.get(threadId)?.status === "active" ||
+              goalHolds.has(threadId) ||
+              orphanTurns.has(threadId) ||
+              turnContinuations.has(threadId) ||
+              (yield* Ref.get(pendingRootTurns)).has(threadId)
+            )
+              return false;
+            const owned = (turn: ActiveCodexTurnContext) =>
+              rootCodexTurn(turn).owner.providerThread.nativeThreadRef?.nativeId === threadId;
+            for (const child of (yield* Ref.get(subagentThreads)).values()) {
+              if (isOrchestrationV2WorkActive(child.task.status) && owned(child.parentContext))
+                return false;
+            }
+            return (
+              ![...(yield* Ref.get(activeTurns)).values()].some(owned) &&
+              ![...(yield* Ref.get(settledTurns)).values()].some(owned)
+            );
+          },
+          (effect) =>
+            effect.pipe(
+              Effect.timeout("2 seconds"),
+              Effect.orElseSucceed(() => false),
+            ),
+        );
+
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
           function* (
             threadId: string,
@@ -9074,19 +9136,33 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
-            if (
+            const mustReload =
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
-                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
+                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)));
+            // Codex keeps the old tool list across config/mcpServer/reload and in-place resumes.
+            const agentFeedback = turnInput.agentFeedback ?? "off";
+            const refreshFeedback =
+              agentFeedback !== "off" &&
+              pinned?.feedback === "off" &&
+              pinned.hasT3Mcp &&
+              mcpSession !== undefined;
+            if (
+              mcpServerNames !== undefined &&
+              (mustReload ||
+                (refreshFeedback &&
+                  codexInput.length > 0 &&
+                  turnInput.restartContinuationOfRunId === undefined &&
+                  (yield* idleForFeedbackRefresh(threadId))))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
-              // Like withLoadedThread, resume with the thread's saved model and cwd.
+              // Resume the same native thread with its saved model.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
               yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  ...(refreshFeedback ? { runtimePolicy: turnInput.runtimePolicy } : {}),
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: turnInput.threadId,
@@ -9101,6 +9177,33 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
+            const loaded = loadedConfig.get(threadId);
+            if (loaded && agentFeedback !== "off" && loaded.feedback === "unchecked") {
+              // Codex can start a turn on the tool list it cached under Off. A filtered status
+              // read waits for this load's catalog. Keep MCP optional so a failed or slow server
+              // cannot reject the resume or the user's message.
+              // A ready notification can arrive while the status request is still in flight.
+              loaded.feedback = "unavailable";
+              const ready = yield* client
+                .request("mcpServerStatus/list", {
+                  threadId,
+                  serverName: CODEX_T3_MCP_SERVER,
+                  detail: "toolsAndAuthOnly",
+                })
+                .pipe(
+                  Effect.timeout("2 seconds"),
+                  Effect.map(({ data }) =>
+                    data.some(
+                      (server) =>
+                        server.name === CODEX_T3_MCP_SERVER &&
+                        Object.hasOwn(server.tools, "ink_feedback"),
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
+              if (ready) loaded.feedback = "enabled";
+            }
+            if (loaded && agentFeedback === "off") loaded.feedback = "off";
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
@@ -9110,7 +9213,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               inkWorkflow: mcpSession?.tools?.inkWorkflow,
-              agentFeedback: turnInput.agentFeedback ?? "off",
+              agentFeedback: loaded && loaded.feedback !== "enabled" ? "off" : agentFeedback,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               homeWidgetsAvailable: Option.exists(
@@ -9770,14 +9873,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   })
                   .pipe(
                     Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          tools.mcpServerNames,
-                          backgroundCompaction,
-                          tools.mcpSession !== undefined,
-                        );
-                      }),
+                      recordLoad(
+                        response.thread.id,
+                        tools.mcpServerNames,
+                        backgroundCompaction,
+                        tools.mcpSession !== undefined,
+                      ),
                     ),
                   ),
               ),
@@ -11253,7 +11354,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-              recordLoad(
+              yield* recordLoad(
                 response.thread.id,
                 tools.mcpServerNames,
                 forkBackgroundCompaction,

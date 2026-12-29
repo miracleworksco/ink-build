@@ -96,7 +96,60 @@ function setup(
   mocks.rows = rows;
 }
 
+it("shows the installed and offered builds and retries a failed download without notes", async () => {
+  const update: DesktopUpdateState = {
+    ...nightlyUpdate([]),
+    errorContext: "download",
+    canRetry: true,
+  };
+  const downloadUpdate = vi.fn(async () => ({ accepted: false, completed: false, state: update }));
+  using _bridge = stubGlobal("desktopBridge", { downloadUpdate });
+  setup(update);
+  await using screen = await render(<SidebarUpdatePill />);
+
+  await screen.getByRole("button", { name: /Download failed/ }).hover();
+  const card = page.getByRole("dialog", { name: "Update release notes" });
+  await expect.element(card.getByText("0.0.50-nightly.1 → 0.0.50-nightly.2")).toBeVisible();
+  await card.getByRole("button", { name: "Retry" }).click();
+  expect(downloadUpdate).toHaveBeenCalledOnce();
+});
+
 describe("SidebarUpdatePill update everything", () => {
+  it("keeps the install failure and Retry alongside the combined update scope", async () => {
+    const update = nightlyUpdate([]);
+    setup(
+      {
+        ...update,
+        status: "downloaded",
+        downloadedVersion: update.availableVersion,
+        errorContext: "install",
+        canRetry: true,
+      },
+      {
+        hasUpdates: true,
+        rows: [
+          {
+            environmentId: null,
+            label: "Local",
+            app: "this-app",
+            providers: ["Codex"],
+            skipped: null,
+          },
+        ],
+      },
+    );
+    await using screen = await render(<SidebarUpdatePill />);
+    await screen.getByRole("button", { name: "Update everything" }).hover();
+    const card = page.getByRole("dialog", { name: "Update release notes" });
+    await expect.element(card.getByText("Could not install update")).toBeVisible();
+    await expect.element(card.getByText("Update everything")).toBeVisible();
+    await card.getByRole("button", { name: "Retry" }).click();
+
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Codex")).toBeVisible();
+    await expect.element(dialog.getByText("restarts last")).toBeVisible();
+  });
+
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...nightlyUpdate([]),

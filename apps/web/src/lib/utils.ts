@@ -27,6 +27,10 @@ export function isWindowsPlatform(platform: string): boolean {
   return /^win(dows)?/i.test(platform);
 }
 
+export function hostedPromptLinkScheme(platform: string, development: boolean) {
+  return !development && isWindowsPlatform(platform) ? "inkbuild" : "t3code";
+}
+
 export function getLocalFileManagerName(
   platform: string,
   resolve: MessageResolver = mSource,

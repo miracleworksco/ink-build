@@ -23,7 +23,11 @@ describe("world picks", () => {
       time: 0,
       radius: 10,
     };
-    expect(projectPoint([0, 0, 0], camera, 800, 600)).toEqual({ x: 400, y: 300 });
+    expect(projectPoint([0, 0, 0], camera, 800, 600)).toEqual({
+      x: 400,
+      y: 300,
+      scale: 600 / (2 * Math.tan(Math.PI / 12) * 10),
+    });
     expect(projectPoint([0, 0, 10 * Math.tan(Math.PI / 12)], camera, 800, 600)?.y).toBeCloseTo(0);
     const ortho = { ...camera, orthographic: true };
     expect(projectPoint([5, 1, 1], ortho, 800, 600)).toEqual(

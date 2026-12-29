@@ -1,10 +1,10 @@
 import { part as gtPart, plural, useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
+  createLucideIcon,
   FocusIcon,
   PaperclipIcon,
   PenLineIcon,
-  SquareSplitVerticalIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -171,6 +171,13 @@ export interface InkMarkupControlsProps {
   readonly onClearSelection: () => void;
   readonly onFrameSelection: () => void;
 }
+
+/** The plane extends past the cube. Shade the half that remains after the cut. */
+const SectionCutIcon = createLucideIcon("section-cut", [
+  ["path", { d: "M4 9V6l8-4 8 4v3M4 6l8 3.5 8-3.5", key: "top" }],
+  ["path", { d: "M4 13v5l8 4 8-4v-5m-8 0v9", fill: "currentColor", key: "base" }],
+  ["path", { d: "M1 13h22", key: "cut" }],
+]);
 
 /**
  * The viewer's tools: Section cut, and the redline toolbar while drawing. They sit in
@@ -440,7 +447,7 @@ export function InkMarkupControls({
       }
       side="bottom"
     >
-      <SquareSplitVerticalIcon className="size-4" />
+      <SectionCutIcon className="size-4" fillOpacity={sectionCut ? 0.65 : 0.3} />
     </SharedTooltipTrigger>
   );
   const primaryBox = (

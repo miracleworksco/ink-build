@@ -196,6 +196,10 @@ export interface EngineStateDto {
   project: string;
   refining: boolean;
   revision: number;
+  /**
+   * True when the scene belongs to the requested file, even if its latest build failed.
+   */
+  sceneForFile: boolean;
   selection: Selection | null;
   /**
    * The sweep the scene at `bundleRevision` was drawn with, preview or exact: its timeline is

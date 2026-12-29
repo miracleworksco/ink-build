@@ -4837,6 +4837,122 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const feedbackContext = (h: ClaudeHarness) =>
+    Effect.promise((signal) => {
+      const hook = h.claude.latestOptions()?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+      assert.isDefined(hook);
+      return hook(
+        {
+          hook_event_name: "UserPromptSubmit",
+          session_id: NATIVE_SESSION,
+          transcript_path: "/transcript.jsonl",
+          cwd: "/workspace",
+          prompt: "Report the blank viewer.",
+        },
+        undefined,
+        { signal },
+      );
+    });
+
+  it.effect(
+    "defers feedback discovery while a background agent could be using MCP and refreshes once idle",
+    () =>
+      Effect.gen(function* () {
+        const refreshes: Array<[string, number]> = [];
+        const h: ClaudeHarness = yield* makeClaudeHarness({
+          query: {
+            mcp: {
+              reconnectMcpServer: (server) =>
+                Effect.sync(() => {
+                  refreshes.push([server, h.claude.offers().length]);
+                }),
+            },
+          },
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(makeMcpSession(h.threadId));
+        const agent = { taskId: "audit", toolUseId: "toolu-audit" };
+        yield* h.startTurn("Audit in the background.");
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            ...agent,
+            description: "Audit",
+            taskType: "local_agent",
+            isBackgrounded: true,
+          }),
+        );
+        yield* h.finishTurn();
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        yield* h.runtime.startTurn({
+          ...(yield* h.buildTurnInput("Report it.")),
+          agentFeedback: "on-request",
+        });
+        assert.deepEqual(refreshes, []);
+        assert.deepEqual(yield* feedbackContext(h), {});
+        yield* h.claude.emitAndWait(F.taskNotification(agent));
+        yield* h.finishTurn();
+
+        for (const [agentFeedback, guidance] of [
+          ["on-request", "only when the user asks"],
+          ["auto", "once per Ink problem"],
+          ["on-request", "only when the user asks"],
+          ["off", ""],
+        ] as const) {
+          const turn = yield* h.buildTurnInput("Report the blank viewer.");
+          yield* h.runtime.startTurn({ ...turn, agentFeedback });
+          const result = yield* feedbackContext(h);
+          if (guidance) assert.include(encodeJsonString(result), guidance);
+          else assert.deepEqual(result, {});
+          yield* h.finishTurn();
+          // Task notifications can prompt Claude before the next turn attaches.
+          assert.deepEqual(yield* feedbackContext(h), result);
+        }
+        assert.deepEqual(refreshes, [["t3-code", 2]]);
+        assert.equal(h.claude.processCount(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("bounds a stalled feedback reconnect and retries only after another opt-in", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const entered = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            reconnectMcpServer: () =>
+              ++attempts === 1
+                ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          },
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(makeMcpSession(h.threadId));
+      yield* h.startTurn("Hello");
+      yield* h.finishTurn();
+      const enable = Effect.gen(function* () {
+        yield* h.runtime.startTurn({
+          ...(yield* h.buildTurnInput("Report it.")),
+          agentFeedback: "auto",
+        });
+      });
+      const first = yield* Effect.forkScoped(enable);
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(first);
+      assert.lengthOf(h.claude.offers(), 2);
+      yield* h.finishTurn();
+      yield* enable;
+      assert.equal(attempts, 1);
+      assert.deepEqual(yield* feedbackContext(h), {});
+      yield* h.finishTurn();
+      yield* h.startTurn("Off");
+      yield* h.finishTurn();
+      yield* enable;
+      assert.equal(attempts, 2);
+      assert.include(encodeJsonString(yield* feedbackContext(h)), "once per Ink problem");
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "reports configured MCP startup failures, distinguishes gateway sign-in, skips claude.ai, and refreshes across reopen",
     () =>

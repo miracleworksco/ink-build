@@ -18221,7 +18221,6 @@
   "1afc6188772d29dd": "Nie udało się uśpić wątku",
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
-  "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
@@ -18232,115 +18231,10 @@
   "99b72aeecee88e20": "Nie udało się wybudzić wątku",
   "aaaf9d1c347e7d96": "Nie udało się przypiąć wątku",
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
-  "b06495be9eda6e6c": "Nie udało się zmienić kolejności aktywnych wątków",
-  "dff11c9fb579760b": "Nie udało się zmienić kolejności przypiętych wątków",
   "28aac5ae57d05f80": "Nie udało się uśpić wątku",
-  "4155b76a259950e4": [
-    "Dokończ (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Uśpij (",
-    [
-      "count"
-    ],
-    ")"
-  ],
   "bc5ec5a92e253965": "Niestandardowe…",
-  "0dd9c50df357f591": [
-    "Oznacz jako nieprzeczytane (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Usuń (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Nie udało się uśpić ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "many": [
-          "Nie udało się uśpić ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "one": [
-          "Nie udało się uśpić ",
-          [
-            "count"
-          ],
-          " wątku"
-        ],
-        "other": [
-          "Nie udało się uśpić ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
   "f6781685f0d26730": "Dodaj do grupy…",
   "78b96e6088c4cb45": "Usuń z grupy",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątki?"
-        ],
-        "many": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątków?"
-        ],
-        "one": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątek?"
-        ],
-        "other": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątków?"
-        ]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "To trwale czyści historię konwersacji tych wątków.",
-  "2f1902bea5d4da3c": "Nie udało się usunąć wątków",
   "d8110806b37e275e": "Nie udało się utworzyć wątku",
   "d83ad0e030e11756": "Projekt utworzony",
   "34a59f5a86403a52": "Nie udało się przekształcić wątku w projekt",
@@ -18365,46 +18259,8 @@
   ],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
-  "2a75a0477e58f02c": [
-    "Projekty: ",
-    [
-      "projects"
-    ]
-  ],
-  "055d31a92a3431ab": [
-    [
-      "projects"
-    ],
-    " · ",
-    [
-      "environments"
-    ]
-  ],
   "985e9f1dac7c604e": "Szukaj projektów",
   "c5411f9b4e5753a8": "Szukaj projektów...",
-  "a39800db88f2d5c6": [
-    "Ustawienia projektu dla ",
-    [
-      "project"
-    ]
-  ],
-  "67869bdb794465ef": "Wyniki wyszukiwania wątków",
-  "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
-  "783b07af89f80cc1": "Nie znaleziono wątków",
-  "ca631f58b4dc43da": "Brak aktywnych wątków w tych projektach",
-  "90ed733a01d81862": [
-    "Brak aktywnych wątków w ",
-    [
-      "project"
-    ]
-  ],
-  "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
-  "cbe7b2d6bc34a814": [
-    "Nie ma jeszcze wątków w ",
-    [
-      "project"
-    ]
-  ],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -18442,13 +18298,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
-  "1c8202dc72ed807c": "Przypięte",
-  "3b9253caa570fffe": "Aktywne",
-  "abfca5724188e907": "Pracujące",
-  "738ac7479292dfc6": "Uśpione",
-  "663f4b255cfd45d7": "Dokończone",
   "3fa8f2db539948b2": "Wczytywanie",
-  "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
   "d73a4d4d8056b856": [
     "Co mamy zmienić w ",
@@ -18459,7 +18309,6 @@
   ],
   "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
-  "84fa7d3765db7e84": "Nie ma jeszcze wątków",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -18493,7 +18342,6 @@
     ]
   ],
   "109d9b2e249f0b3b": "Nie udało się zaktualizować części wątków",
-  "44ef83b3044fe629": "Nie udało się zaktualizować grupy wątku",
   "69b4919df47f81df": "Sprawdź połączenie i spróbuj ponownie.",
   "016a8894ec3445da": "Rozgrupuj wątki",
   "3f6d72fd4277b411": "Dodaj do grupy",
@@ -19751,6 +19599,7 @@
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
+  "8761beea7e07da25": "Wyślij opinię…",
   "53f81ff92ff07943": "Identyfikator wątku",
   "875235e18aff9e7e": "Zarchiwizuj wątek",
   "22cdd22bba830acc": "Usuń",
@@ -25690,6 +25539,8 @@
   "da42facd035a4101": "Nie udało się pobrać go ze źródła.",
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
+  "07b42a0474e01fad": "Chcę wysłać tę opinię do zespołu Ink Build. Użyj ink_feedback, aby przygotować raport do mojego zatwierdzenia. Pomiń prywatne informacje.",
+  "a151f5b72ec318be": "Dokończ wiadomość lub odpowiedź, zanim zaczniesz pisać opinię.",
   "df176a5b133166e0": "Reconnecting to Ink Build…",
   "4f38ebb00517e843": "Heavy builds can briefly pause the local connection. Your work is safe.",
   "21e64a851634b9ef": "Ink Build nie odpowiada",
@@ -27471,8 +27322,12 @@
       "total"
     ]
   ],
+  "88f63fc922cd369e": "W modelu",
   "cfef624e4e2a84f2": "Wliczone w sumę koszyka",
   "70d4c9cfa10ff55b": "Couldn't load parts",
+  "324f410514f21ca6": "Pobieranie części z zamówienia…",
+  "aa75468561856762": "Tworzenie listy części…",
+  "0f4c7f4168745be2": "Oczekiwanie na model…",
   "1c874e5f3f9f71c8": [
     "Brak części pasujących do „",
     [
@@ -27876,6 +27731,7 @@
   "3e7ac644de5ef747": "Szukaj plików",
   "fa7de5b27d4622aa": "Otwórz w nowej karcie",
   "b17a32de8685a693": "Open Ink engine settings",
+  "718f64966ddb4105": "Wyświetlono poprzednią listę części",
   "c2f944a332d48f9a": "All on hand",
   "1598a560cc211cb8": "Wymagana wtyczka Ink BOM",
   "3aaf8b1b2537ad1a": "Brak Ink CLI",
@@ -36846,8 +36702,6 @@
   "1a37448f8fd26131": "W trybie automatycznym zespół Ink Build otrzymuje tylko kategorię problemu i obszar produktu. Raporty tekstowe zawsze wymagają Twojej zgody. Dane konta, historia czatu i pliki nie są dołączane.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
-  "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
-  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
@@ -39767,7 +39621,19 @@
   "3ef224a6d1edb064": "Nie udało się sprawdzić aktualizacji",
   "3bd99f4244a51051": "Sprawdzenie aktualizacji nie powiodło się.",
   "a2574f8f3909bcee": "Pobierz",
+  "49267fe4d53b97c2": "Metoda europejska",
+  "98e61d017ce6e569": "Metoda amerykańska",
+  "1215afca9f8fa0a9": "Otwórz PDF",
+  "670d204e2cb2d3db": "Pobierz PNG",
+  "963a0839e39749c4": [
+    "PNG · ",
+    [
+      "dpi"
+    ],
+    " dpi"
+  ],
   "bc1c0732cdf71880": "Otwórz SVG",
+  "e9ebba173b7304a9": "SVG · Poglądowy DXF",
   "32b02146685a0e6a": "Poglądowy DXF",
   "1435332acb76f538": "Ostrzeżenia dotyczące eksportu",
   "b06c68a05e31f624": "Uwagi o siatce",
@@ -43773,38 +43639,6 @@
   "5d79960ab601b701": "Wybierz skrót",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
-  "aba2fe3ecdb4e1ed": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          [
-            "count"
-          ],
-          " załączniki"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " załączników"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " załącznik"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " załączników"
-        ]
-      }
-    ]
-  ],
   "edb38fdc9f7c97fa": "Niewysłany szkic",
   "90a349d827d1dcf5": "Odrzuć szkic",
   "849be05c37ee95a4": "Przeciąganie folderów wymaga aplikacji desktopowej",
@@ -44036,49 +43870,13 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
-  "7737f15cc36390b8": ", potrzebuje Ciebie",
-  "47b0ec14afc8d78e": ", niepowodzenie",
-  "d65c42826207b5ea": ", gotowe",
-  "ed6d7d499e49f776": ", pracuje",
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
-  "0d3c18666db35887": [
-    "Działania dla grupy ",
-    [
-      "name"
-    ]
-  ],
-  "e63f39d2dec63ede": "Odepnij grupę",
-  "9f574222c0dc9b59": "Przypnij grupę",
-  "d13b02f1d40e3334": "Otwórz grupę ponownie",
-  "dd34a9899eea60c4": "Zakończ grupę",
-  "1a6b9a352e22522d": "Wybudź grupę",
-  "4f6d4b853f5e7adc": "Odłóż grupę",
-  "67f766e89d72d0c8": "Rozgrupuj wątki",
-  "fff4e0dabbb7668d": "Nowy wątek w grupie",
   "3054a3b9fe618eeb": [
     "W grupie ",
     [
       "name"
     ]
   ],
-  "689aaab6a2ebc383": [
-    "Nowy wątek (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
-  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
-  "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
-  "dc86c8aff6df73a3": [
-    "Nowy wątek w bieżącym projekcie: Shift+klik (",
-    [
-      "shortcut"
-    ],
-    ")"
-  ],
-  "632c589328065f7f": "Nowy wątek w bieżącym projekcie: Shift+klik",
   "0470729a34dd357e": [
     "Zajmuje ",
     [
@@ -45920,7 +45718,6 @@
       }
     ]
   ],
-  "6595ad358d877e28": "Filtruj środowiska",
   "05df841368f3c7ec": "Niektóre środowiska nie mogły raportować użycia",
   "d66fb5526257009b": "Skanowanie…",
   "9e0cde6ba449c59f": "Gotowe",
@@ -47478,6 +47275,8 @@
   "63e278724be339b0": "Napraw problemy wykryte podczas kontroli modelu, a następnie przebuduj go i sprawdź ponownie.",
   "78c4ba233b1b5997": "Wyświetlono ostatnią poprawną wersję",
   "de533f3b7a625f7b": "Model niedostępny",
+  "d6d988a007fdfd2b": "Zapisany rysunek · tylko do odczytu",
+  "aa4d6bd59819aed9": "Ink nie mógł ponownie zbudować tego modelu. Sprawdzanie i składanie zamówień jest wstrzymane.",
   "b163d9d1b6f85b43": "Utracono kontakt z silnikiem, trwa ponowna próba",
   "00be4a52595f7e44": "Ten obraz może być nieaktualny.",
   "2a1bb6d6e945a5e9": "Kopiuj szczegóły",
@@ -48745,12 +48544,6 @@
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
   "4412f47232ce48f8": "Przekaż",
-  "5ca008b1629ffacb": [
-    "Pull requesty: ",
-    [
-      "count"
-    ]
-  ],
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
   "1957ad8996a70911": [
@@ -48879,6 +48672,7 @@
       "wire"
     ]
   ],
+  "8a355c887dd0747e": "Nie udało się wczytać pełnej listy części.",
   "95f7539460ac740f": "Ostrzeżenie o zapasach",
   "34a1dd54a2a13e79": "Sumy i działania obejmują wszystkie części",
   "e33e4b06e8c1ec71": "Całe zamówienie",
@@ -48972,7 +48766,6 @@
   "8e13d7c081a05ceb": "Edytuj grupę",
   "4ee6b4e9f9d6e111": "Zmień nazwę, ikonę i kolor grupy.",
   "6e2bc642c17e5d14": "Usuń ikonę",
-  "69d1141bccec3edb": "Edytuj grupę",
   "59ca3b2b117d0f54": "Praca",
   "afbbef0baf3004c3": "Kod",
   "24d6ed67b6dcbe09": "Pliki",

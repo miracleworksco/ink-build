@@ -303,6 +303,7 @@ import {
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
+import { draftSendState } from "./chatViewSend";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
@@ -433,6 +434,8 @@ export interface ChatComposerHandle {
   ) => Promise<boolean> | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
+  /** Start a separate request only in this thread’s empty message box. */
+  startDraft: (threadRef: ScopedThreadRef, text: string) => boolean;
   insertTextAtEnd: (
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
@@ -4417,6 +4420,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
+  const hasPendingAttachments = () =>
+    countPreparingComposerImages(attachmentTargetKey) > 0 ||
+    pendingDraftWork.has(attachmentTargetKey);
+
   useImperativeHandle(
     composerRef,
     () => ({
@@ -4465,9 +4472,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       addDroppedFolders: addComposerFoldersStable,
-      hasPendingAttachments: () =>
-        countPreparingComposerImages(attachmentTargetKey) > 0 ||
-        pendingDraftWork.has(attachmentTargetKey),
+      hasPendingAttachments,
+      startDraft: (threadRef, text) =>
+        composerBelongsToThread(threadRef) &&
+        // A refused send needs the empty editor to restore its message.
+        !draftSendState(scopedThreadKey(threadRef)).sendInFlight.current &&
+        !isSendBusy &&
+        !composerSendHeld &&
+        !voiceInputActive &&
+        !hasPendingKeys(attachmentTargetKey) &&
+        !isEditingQueuedMessage &&
+        pendingApprovals.length === 0 &&
+        incomingPendingUserInputs.length === 0 &&
+        !hasPendingAttachments() &&
+        !promptRef.current &&
+        !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
+        insertComposerTextAtEndStable(text),
       insertTextAtEnd: insertComposerTextAtEndStable,
       pasteTextAtEnd: (clipboardData, options) => {
         if (!canInsertComposerText) return false;
@@ -4719,6 +4739,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [
       activeThread,
       activeThreadId,
+      attachmentTargetKey,
       addComposerAttachments,
       stageComposerAttachments,
       fileStagingLimit,
@@ -4728,10 +4749,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
+      isSendBusy,
+      composerSendHeld,
       isEditingQueuedMessage,
       composerCursor,
       activePendingProgress,
       pendingApprovals,
+      incomingPendingUserInputs.length,
+      getComposerDraft,
       heldRequestIds,
       composerTerminalContexts,
       insertComposerDraftTerminalContext,

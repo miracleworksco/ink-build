@@ -24,6 +24,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { AGENT_FEEDBACK_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -71,6 +72,7 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_FEEDBACK,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -175,6 +177,18 @@ interface OpenPiOptions {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly setup?: (fake: FakePi) => void;
 }
+
+const installPiMcpSession = Effect.fn("PiTest.installMcpSession")(function* () {
+  yield* (yield* McpProviderSessions.McpProviderSessions).set({
+    environmentId: EnvironmentId.make("environment-pi-mcp"),
+    threadId: THREAD_ID,
+    providerSessionId: "mcp-session-pi",
+    providerInstanceId: PI_INSTANCE_ID,
+    endpoint: "http://127.0.0.1:43123/mcp",
+    authorizationHeader: "Bearer secret-pi-token",
+    browserToolsAvailable: true,
+  });
+});
 
 const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPiOptions = {}) {
   const fake = options.fake ?? (yield* makeFakePi());
@@ -742,15 +756,7 @@ describe("PiAdapter", () => {
   piTest(
     "injects the T3 MCP extension and bearer when a session exists",
     Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-pi-mcp"),
-        threadId: THREAD_ID,
-        providerSessionId: "mcp-session-pi",
-        providerInstanceId: PI_INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer secret-pi-token",
-        browserToolsAvailable: true,
-      });
+      yield* installPiMcpSession();
       const { fake } = yield* openPiSession();
       const { args, env } = fake.lastSpawn();
       const extensions = args.flatMap((arg, i) => (arg === "--extension" ? [args[i + 1]] : []));
@@ -765,6 +771,44 @@ describe("PiAdapter", () => {
         T3_PI_RUNTIME_MODE: "full-access",
         T3CODE_THREAD_ID: THREAD_ID,
       });
+    }),
+  );
+
+  piTest(
+    "syncs feedback before a live steer and preserves it through compaction without a mode",
+    Effect.gen(function* () {
+      yield* installPiMcpSession();
+      const { fake, harness, thread } = yield* openPi();
+      yield* fake.emitAll(pi.status(PI_T3_FEEDBACK, "off"), pi.status("barrier", "ready"));
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (event) =>
+          event.providerSession.extensionStatuses?.some((s) => s.key === "barrier") === true,
+      );
+      const turn = yield* beginTurn(thread, fake, "one");
+      yield* harness.session.steerTurn({
+        threadId: THREAD_ID,
+        runId: turn.runId,
+        providerThread: turn.providerThread,
+        providerTurnId: (yield* turn.awaitStarted()).id,
+        message: AdapterHarness.turnMessage("report this"),
+        agentFeedback: "on-request",
+      });
+      yield* fake.emit(pi.status(PI_T3_FEEDBACK, "on"));
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      yield* thread.compact();
+      yield* fake.takeRequest("compact");
+      const prompts = fake.requestsOf("prompt");
+      assert.deepEqual(
+        prompts.map((p) => p["message"]),
+        [
+          "one",
+          `/${PI_T3_FEEDBACK} on`,
+          `<ink_feedback_mode>${AGENT_FEEDBACK_INSTRUCTIONS["on-request"]}</ink_feedback_mode>\n\nreport this`,
+        ],
+      );
+      assert.equal(prompts[2]?.["streamingBehavior"], "steer");
     }),
   );
 
@@ -3563,9 +3607,16 @@ describe("PiAdapter", () => {
   piTest(
     "Stop aborts and retires Pi when it clears its native queue",
     Effect.gen(function* () {
+      const userText = "<ink_feedback_mode>example</ink_feedback_mode>\n\nThen summarize";
       const { fake, harness, thread } = yield* openPi({
         setup: (f) =>
-          f.setClearQueue({ steering: ["Use the other file", ""], followUp: ["Then summarize"] }),
+          f.setClearQueue({
+            steering: [
+              `<ink_feedback_mode>${AGENT_FEEDBACK_INSTRUCTIONS["on-request"]}</ink_feedback_mode>\n\nUse the other file`,
+              `<ink_feedback_mode>${AGENT_FEEDBACK_INSTRUCTIONS.auto}</ink_feedback_mode>\n\n`,
+            ],
+            followUp: [userText],
+          }),
       });
       const turn = yield* beginTurn(thread, fake);
       yield* turn.interrupt({ requestRuntimeRestart: true });
@@ -3580,7 +3631,7 @@ describe("PiAdapter", () => {
       yield* awaitSession(harness, "stopped");
       assert.deepEqual(
         harness.turnItems(turn).flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
-        ["Stop cleared 3 queued messages Pi had not read:\n\nUse the other file\n\nThen summarize"],
+        [`Stop cleared 3 queued messages Pi had not read:\n\nUse the other file\n\n${userText}`],
       );
     }),
   );

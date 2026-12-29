@@ -9,6 +9,7 @@ import { readShopProfileAtPath } from "@t3tools/provider-core/server/inkShopProf
 import {
   bridgeFailure,
   canonicalizePath,
+  exportSourcesMatch,
   inkSourceIdentity,
   isRecord,
   parseTrailingJsonEnvelope,
@@ -32,6 +33,9 @@ import {
 import { checkModelSources, isEngineBuildHealthy, modelCliEnv } from "./requirements.ts";
 import type { ProcurementContext } from "./procurement.ts";
 
+type DrawingProjection = "first" | "third";
+const DRAWING_DPI = 300;
+
 type ExportKind = "step" | "drawing" | "gcode-3mf" | "3mf" | "stl";
 
 interface InkExportPrinter {
@@ -46,6 +50,7 @@ interface InkExportOption {
   readonly id: ExportKind;
   readonly label: string;
   readonly format: string;
+  readonly drawingDpi?: number;
   readonly detail: string;
   readonly available: boolean;
   readonly recommended: boolean;
@@ -72,6 +77,7 @@ export interface InkExportRunResponse {
   readonly meshNotes?: readonly string[];
   readonly drawing?: {
     readonly sheet: string | null;
+    readonly projection?: DrawingProjection;
     readonly scale: string | null;
     readonly callouts: readonly string[];
     readonly uncalledHoles: readonly string[];
@@ -263,9 +269,29 @@ function stepVerificationFailure(report: Record<string, unknown>): string {
 /** STEP has no exact helix, so a tapped hole is written as the hole the shop drills for it. */
 const STEP_THREADS = ["--threads", "tap-drill"] as const;
 
-function drawingDetails(stdout: string): InkExportRunResponse["drawing"] {
-  const report = parseTrailingJsonEnvelope(stdout);
-  if (!report) return;
+// A drawing can read extra files for a published weight, material or thread.
+// Recheck the exact lookup paths (including misses) after staging the files.
+// A swap and undo can leave all the original file metadata intact.
+async function drawingRecordsMatch(records: Record<string, unknown>, cwd: string) {
+  for (const [name, expected] of Object.entries(records)) {
+    // Preserve symlinks followed by ".." exactly as the drawing process opened them.
+    const path = NodePath.isAbsolute(name) ? name : `${cwd}${NodePath.sep}${name}`;
+    // The drawing reports null when it couldn't read a regular file.
+    const bytes = await NodeFS.promises
+      .stat(path)
+      .then((stat) => (stat.isFile() ? NodeFS.promises.readFile(path) : null))
+      .catch(() => null);
+    const actual =
+      bytes && Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+    if (actual !== expected) return false;
+  }
+  return true;
+}
+
+function drawingDetails(
+  report: Record<string, unknown>,
+  warnings: string[],
+): InkExportRunResponse["drawing"] {
   const text = (value: unknown) => (typeof value === "string" ? value.trim() || null : null);
   const sheet = text(report.sheet);
   const scale = text(report.scale);
@@ -280,10 +306,28 @@ function drawingDetails(stdout: string): InkExportRunResponse["drawing"] {
       if (callout) callouts.add(view ? `${view} · ${callout}` : callout);
     }
   }
-  if (Array.isArray(report.uncalled_holes)) {
-    for (const hole of report.uncalled_holes) {
-      const frame = isRecord(hole) && text(hole.frame);
-      if (frame) uncalledHoles.add(frame);
+  // A sheet can be saved even when holes intersect or a cutout has no dimension.
+  const location = (feature: unknown) => {
+    if (!isRecord(feature)) return null;
+    const frame = text(feature.frame);
+    if (frame) return frame;
+    const { at } = feature;
+    return Array.isArray(at) && at.length === 3 && at.every(Number.isFinite)
+      ? `(${at.join(", ")}) mm`
+      : text(feature.view);
+  };
+  const holes = Array.isArray(report.uncalled_holes) ? report.uncalled_holes : [];
+  for (const hole of holes) {
+    const where = location(hole);
+    if (where) uncalledHoles.add(where);
+  }
+  if ((report.passed === false || holes.length > 0) && !uncalledHoles.size) {
+    warnings.push("Check the drawing for missing dimensions before fabrication.");
+  }
+  if (Array.isArray(report.uncalled_cutouts)) {
+    for (const cutout of report.uncalled_cutouts) {
+      const where = location(cutout);
+      warnings.push(where ? `Missing cutout dimension at ${where}.` : "Missing cutout dimension.");
     }
   }
   const bends = Array.isArray(report.bends) ? report.bends : [];
@@ -291,6 +335,9 @@ function drawingDetails(stdout: string): InkExportRunResponse["drawing"] {
   return {
     sheet,
     scale,
+    ...(report.projection === "first" || report.projection === "third"
+      ? { projection: report.projection }
+      : {}),
     callouts: [...callouts],
     uncalledHoles: [...uncalledHoles],
     ...(bends.length ? { bends } : {}),
@@ -337,6 +384,7 @@ export interface ExportBridge {
     kind: ExportKind,
     current?: () => Promise<ProcurementContext | null>,
     signal?: AbortSignal,
+    projection?: DrawingProjection,
   ) => Promise<BridgeAnswer>;
   readonly resolveArtifact: (ctx: ProcurementContext, id: string) => StoredServeFile | null;
   readonly resolveExportedFile: (id: string) => StoredServeFile | null;
@@ -346,6 +394,7 @@ export interface ExportBridge {
 
 interface ExportPlan {
   readonly label: string;
+  readonly projection?: DrawingProjection | undefined;
   /** File names the run writes into the folder `args` is given. */
   readonly outputs: readonly string[];
   readonly machine: string | null;
@@ -385,43 +434,44 @@ export function makeExportBridge(
     return platform === "win32" || platform === "darwin" ? key.toLowerCase() : key;
   };
 
-  const probeCache = new Map<string, { readonly ok: boolean; readonly at: number }>();
-  const probeInFlight = new Map<string, Promise<boolean>>();
+  const probeCache = new Map<string, { readonly help: string | null; readonly at: number }>();
+  const probeInFlight = new Map<string, Promise<string | null>>();
   /** Runs by their inputs, so a repeat request joins one queued or running anywhere. */
   const runsByInputs = new Map<string, (signal?: AbortSignal) => Promise<BridgeAnswer>>();
   /** The last run queued per destination; each run starts once the one before it settles. */
   const destinationTails = new Map<string, Promise<void>>();
   const runs = makeExportRunStore();
 
-  const probeCommand = (cli: string, command: string, cwd: string): Promise<boolean> => {
+  const probeCommand = (cli: string, command: string, cwd: string): Promise<string | null> => {
     const key = `${cli}|${process.env.INK_PLUGINS ?? ""}|${command}`;
     const cached = probeCache.get(key);
-    if (cached && (cached.ok || now() - cached.at < PROBE_RETRY_MS)) {
-      return Promise.resolve(cached.ok);
+    if (cached && (cached.help !== null || now() - cached.at < PROBE_RETRY_MS)) {
+      return Promise.resolve(cached.help);
     }
     const pending = probeInFlight.get(key);
     if (pending) return pending;
     const probe = runCli(cli, ["help", command], { cwd, timeoutMs: EXPORT_TIMEOUTS_MS.probe })
       .then(
-        (res) => res.code === 0,
-        () => false,
+        (res) => (res.code === 0 ? res.stdout : null),
+        () => null,
       )
-      .then((ok) => {
-        probeCache.set(key, { ok, at: now() });
+      .then((help) => {
+        probeCache.set(key, { help, at: now() });
         probeInFlight.delete(key);
-        return ok;
+        return help;
       });
     probeInFlight.set(key, probe);
     return probe;
   };
 
-  /** The unified `ink` names it `draw`; legacy plugin installs expose `drawing`. */
-  const resolveDrawingCommand = async (
-    cli: string,
-    cwd: string,
-  ): Promise<"drawing" | "draw" | null> => {
-    if (await probeCommand(cli, "drawing", cwd)) return "drawing";
-    return (await probeCommand(cli, "draw", cwd)) ? "draw" : null;
+  // Older Drawings plugins can still export PDF, SVG and DXF without the new flags.
+  const resolveDrawingCommand = async (cli: string, cwd: string) => {
+    for (const command of ["drawing", "draw"]) {
+      const help = await probeCommand(cli, command, cwd);
+      if (help !== null)
+        return { command, supportsPng: help.includes("--dpi") && help.includes("projection") };
+    }
+    return null;
   };
 
   const options = async (ctx: ProcurementContext): Promise<BridgeAnswer> => {
@@ -441,12 +491,15 @@ export function makeExportBridge(
     };
     if (!ctx.inkCli) return answer([]);
 
-    const [hasStep, hasDrawing, hasSlicer] = await Promise.all([
+    const [step, drawing, slicer] = await Promise.all([
       probeCommand(ctx.inkCli, "step", cwd),
-      resolveDrawingCommand(ctx.inkCli, cwd).then((command) => command !== null),
+      resolveDrawingCommand(ctx.inkCli, cwd),
       probeCommand(ctx.inkCli, "slicer", cwd),
     ]);
 
+    const hasStep = step !== null;
+    const hasDrawing = drawing !== null;
+    const hasSlicer = slicer !== null;
     const printLabel = "3D Print";
     const noModel = hasModel ? null : "Open a model to export";
     const needs = (has: boolean, plugin: string) => noModel ?? (has ? null : `Needs the ${plugin}`);
@@ -509,7 +562,8 @@ export function makeExportBridge(
     list.push({
       id: "drawing",
       label: "Annotated drawing",
-      format: ".pdf / .svg / .dxf",
+      format: drawing?.supportsPng ? ".pdf / .png / .svg / .dxf" : ".pdf / .svg / .dxf",
+      ...(drawing?.supportsPng ? { drawingDpi: DRAWING_DPI } : {}),
       detail: "DXF for reference only",
       available: hasModel && hasDrawing,
       recommended: false,
@@ -523,6 +577,7 @@ export function makeExportBridge(
   const planExport = (
     ctx: ProcurementContext & { readonly inkCli: string; readonly fileAbs: string },
     kind: ExportKind,
+    projection?: DrawingProjection,
   ): ExportPlan | null => {
     const { inkCli, fileAbs } = ctx;
     const target = ctx.target ? ["--target", ctx.target] : [];
@@ -545,18 +600,25 @@ export function makeExportBridge(
           ],
         };
       case "drawing": {
-        const stem = NodePath.basename(fileAbs, NodePath.extname(fileAbs)) + suffix;
+        // Copy path must still point at this projection after another tab saves a different one.
+        const model = NodePath.basename(fileAbs, NodePath.extname(fileAbs)) + suffix;
+        const stem = projection ? `${model}-${projection}-angle` : model;
         return {
           label: "Annotated drawing",
-          outputs: [`${stem}.pdf`, `${stem}.svg`, `${stem}.dxf`],
+          projection,
+          // A projection requests the four-file sheet. Older clients and plugins omit it.
+          outputs: [
+            `${stem}.pdf`,
+            ...(projection ? [`${stem}.png`] : []),
+            `${stem}.svg`,
+            `${stem}.dxf`,
+          ],
           machine: null,
           args: async (dir) => [
-            (await resolveDrawingCommand(inkCli, NodePath.dirname(fileAbs))) === "draw"
-              ? "draw"
-              : "drawing",
+            (await resolveDrawingCommand(inkCli, NodePath.dirname(fileAbs)))?.command ?? "drawing",
             fileAbs,
             ...target,
-            // Names all three.
+            ...(projection ? ["--projection", projection, "--dpi", String(DRAWING_DPI)] : []),
             "--out",
             NodePath.join(dir, `${stem}.pdf`),
             "--json",
@@ -582,6 +644,7 @@ export function makeExportBridge(
             plain ? "--gcode" : "--gcode-3mf",
             NodePath.join(dir, name),
             "--verify",
+            "--json",
           ],
         };
       }
@@ -607,6 +670,7 @@ export function makeExportBridge(
     kind: ExportKind,
     current?: () => Promise<ProcurementContext | null>,
     signal?: AbortSignal,
+    projection?: DrawingProjection,
   ): Promise<BridgeAnswer> => {
     if (signal?.aborted) return Promise.resolve(bridgeFailure(499, "Export canceled"));
     const { inkCli, fileAbs } = ctx;
@@ -618,13 +682,19 @@ export function makeExportBridge(
     }
     const stale = () => bridgeFailure(409, "Model changed before export started");
     if (!isEngineBuildHealthy(ctx)) return Promise.resolve(stale());
+    // The CLI reads saved values. A slider preview has the same source fingerprint.
+    if (ctx.showsFile === false) {
+      return Promise.resolve(
+        bridgeFailure(409, "Reset or apply the previewed values before exporting."),
+      );
+    }
     // A save can precede the engine's next watcher tick. Never share a mesh
     // across disk changes even if the engine still reports the old revision.
     const env = modelCliEnv(fileAbs, inkCli, process.env);
     const sourceOptions = { env, includeAssets: true };
     const source = inkSourceIdentity(fileAbs, sourceOptions);
     const model = { ...ctx, inkCli, fileAbs };
-    const plan = planExport(model, kind);
+    const plan = planExport(model, kind, projection);
     if (!plan) return Promise.resolve(bridgeFailure(422, "Add your printer in Settings, Shop"));
     const outDir = NodePath.join(NodePath.dirname(fileAbs), "exports");
     const destination = plan.outputs.map((name) => destinationKey(outDir, name)).join("\0");
@@ -666,7 +736,7 @@ export function makeExportBridge(
       caller.addEventListener("abort", leave, { once: true });
       return answer.finally(() => caller.removeEventListener("abort", leave));
     };
-    const matchesScene = async () => {
+    const matchesScene = async (records?: Record<string, unknown>) => {
       if (ctx.sourceFingerprint) {
         const check = await checkModelSources(runCli, inkCli, fileAbs, {
           cwd: NodePath.dirname(fileAbs),
@@ -675,6 +745,7 @@ export function makeExportBridge(
         });
         if (!check.ok || check.sources !== ctx.sourceFingerprint) return false;
       }
+      if (records && !(await drawingRecordsMatch(records, NodePath.dirname(fileAbs)))) return false;
       const latest = current ? await current() : ctx;
       return (
         latest !== null &&
@@ -714,7 +785,7 @@ export function makeExportBridge(
     outDir: string,
     signal: AbortSignal,
     env: NodeJS.ProcessEnv,
-    matchesScene: () => Promise<boolean>,
+    matchesScene: (records?: Record<string, unknown>) => Promise<boolean>,
   ): Promise<BridgeAnswer> => {
     const modelDir = NodePath.dirname(ctx.fileAbs);
     return runs.withRunDir(outDir, async (runDir, keep) => {
@@ -737,13 +808,30 @@ export function makeExportBridge(
       if (res.code !== 0) {
         return exportFailure(cleanCliFailure(res, kind, `Couldn't export ${plan.label}`));
       }
+      const warnings: string[] = [];
+      const report = parseTrailingJsonEnvelope(res.stdout);
+      const records =
+        kind === "drawing" && isRecord(report?.record_sources) ? report.record_sources : undefined;
+      if (ctx.sourceFingerprint && plan.projection && (!report?.sources || !records)) {
+        return bridgeFailure(502, "Update Ink Drawings to confirm which model was drawn.");
+      }
+      if (ctx.sourceFingerprint && kind !== "drawing" && !report) {
+        return bridgeFailure(502, "Ink did not return an export report.");
+      }
+      if (report && !exportSourcesMatch(ctx.sourceFingerprint, report)) {
+        return bridgeFailure(409, "Model changed during export. Export again.");
+      }
+      const drawing = kind === "drawing" && report ? drawingDetails(report, warnings) : undefined;
+      if (plan.projection && drawing?.projection !== plan.projection) {
+        return bridgeFailure(502, "The drawing plugin did not confirm the requested projection.");
+      }
       const written = plan.outputs;
       for (const name of written) {
         const stat = NodeFS.lstatSync(NodePath.join(runDir, name), { throwIfNoEntry: false });
         if (!stat?.isFile() || stat.size === 0) {
           const reason =
             kind === "drawing"
-              ? "Drawing incomplete. Expected PDF, SVG and DXF files. An older Drawings plugin writes no PDF: update it."
+              ? `Drawing incomplete. Missing ${name}. Check your Drawings plugin version.`
               : "Export finished without writing a file";
           return exportFailure(cleanCliFailure(res, kind, reason));
         }
@@ -753,7 +841,7 @@ export function makeExportBridge(
           runDir,
           outDir,
           written,
-          async () => (await matchesScene()) && !signal.aborted,
+          async () => (await matchesScene(records)) && !signal.aborted,
         );
         if (!saved) {
           return signal.aborted
@@ -772,7 +860,7 @@ export function makeExportBridge(
       keep();
       const totalSize = files.reduce((sum, f) => sum + f.sizeBytes, 0);
       // A successful mesh export can still leave out a thin part.
-      const mesh = kind === "stl" || kind === "3mf" ? parseTrailingJsonEnvelope(res.stdout) : null;
+      const mesh = kind === "stl" || kind === "3mf" ? report : null;
       const said = Array.isArray(mesh?.warnings)
         ? mesh.warnings.filter(
             (note): note is string => typeof note === "string" && note.trim() !== "",
@@ -790,17 +878,16 @@ export function makeExportBridge(
       // Nearly every curved part has cells its bounds cannot settle. Those notes are for whoever
       // tunes the mesh, not a warning on the saved file.
       const isMeshNote = (note: string) => /: its mesh at res [\d.]+: /.test(note);
-      const meshNotes = said.filter(isMeshNote);
-      const warnings = said.filter((note) => !isMeshNote(note));
+      const meshNotes: string[] = [];
+      for (const note of said) (isMeshNote(note) ? meshNotes : warnings).push(note);
       if (kind === "step") {
-        const receipt = parseTrailingJsonEnvelope(res.stdout);
-        const threads = receipt?.threads;
+        const threads = report?.threads;
         if (Array.isArray(threads) && threads.length) {
           warnings.push(
             "Threads are smooth in this file, at tap-drill size. Tell the shop which holes to tap.",
           );
         }
-        if (receipt?.fitted) {
+        if (report?.fitted) {
           warnings.push(
             "Some surfaces are fitted curves, checked to 0.01 mm of the design: STEP has no exact shape for gear teeth or a knurl.",
           );
@@ -812,7 +899,6 @@ export function makeExportBridge(
         if (note.endsWith(empty) && note.length > empty.length)
           missingParts.add(note.slice(0, -empty.length));
       }
-      const drawing = kind === "drawing" ? drawingDetails(res.stdout) : undefined;
       const payload: InkExportRunResponse = {
         ...(drawing ? { drawing } : {}),
         ...(warnings.length ? { warnings } : {}),

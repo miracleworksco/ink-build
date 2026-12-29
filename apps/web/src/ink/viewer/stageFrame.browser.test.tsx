@@ -285,14 +285,23 @@ describe("Ink Build viewer framing", () => {
       expect(lastInsets(first.setFitInsets)?.right).toBe(0);
     });
 
-    // A window narrower than both panels never collapses or inverts the fit box.
+    // A laptop with space for a real stage between chat and Parts keeps both edges.
+    await page.viewport(1100, 780);
+    await screen.rerender(stage({ sidebar: 408, rightPanel: 360 }));
+    await vi.waitFor(() => {
+      expect(lastInsets(first.setFitInsets)?.left).toBeCloseTo(408 / 1100, 2);
+      expect(lastInsets(first.setFitInsets)?.right).toBeCloseTo(360 / 1100, 2);
+    });
+
+    // Both panels exceed the available room. Preserve their ratio after the per-side cap,
+    // leaving the same quarter-window minimum as the renderer.
     await page.viewport(700, 800);
     await screen.rerender(stage({ sidebar: 240, rightPanel: 360 }));
     await vi.waitFor(() => {
       const insets = lastInsets(first.setFitInsets);
       expect(insets?.left).toBeGreaterThan(0);
       expect(insets?.right).toBeGreaterThan(insets?.left ?? 1);
-      expect((insets?.left ?? 1) + (insets?.right ?? 1)).toBeLessThanOrEqual(0.65);
+      expect(insets).toMatchObject({ left: 0.324, right: 0.425 });
     });
     const settled = lastInsets(first.setFitInsets);
     const callsBefore = first.setFitInsets.mock.calls.length;

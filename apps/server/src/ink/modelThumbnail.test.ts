@@ -161,6 +161,26 @@ describe("makeModelThumbnails", () => {
     expect(cached.filter((name) => name.endsWith(".png"))).toHaveLength(1);
   });
 
+  it("uses the ordinary render with an older CLI that rejects --load-pose", async () => {
+    const { model, calls, runCli, baseDir } = setup();
+    const thumbnails = makeModelThumbnails({
+      baseDir,
+      runCli: async (cli, args, options) => {
+        if (args.includes("--load-pose")) {
+          calls.push([...args]);
+          return cliRun(
+            JSON.stringify({ error: { message: "unknown option --load-pose for 'render'" } }),
+            1,
+          );
+        }
+        return runCli(cli, args, options);
+      },
+    });
+    expect(await thumbnails.render(model, "/bin/ink")).not.toBeNull();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual([...calls[1]!, "--load-pose"]);
+  });
+
   it("re-renders once the model or a file it imports changes", async () => {
     const { dir, model, calls, runCli, baseDir } = setup();
     const part = NodePath.join(dir, "parts", "bracket.ink");
@@ -200,6 +220,47 @@ describe("makeModelThumbnails", () => {
     await older;
     NodeFS.writeFileSync(model, "(assembly another-edit)");
     expect(thumbnails.lookup(model, null)).toMatchObject({ state: "stale", png: newest });
+  });
+
+  it("stops unattended card renders once polling ends and retries without a failure delay", async () => {
+    const { dir, model, runCli, baseDir } = setup();
+    const other = NodePath.join(dir, "other.ink");
+    NodeFS.writeFileSync(other, "(assembly other)");
+    const started: string[] = [];
+    const stopped = vi.fn();
+    const thumbnails = makeModelThumbnails({
+      baseDir,
+      maxConcurrent: 1,
+      runCli: async (cli, args, options) => {
+        started.push(args[1]!);
+        if (started.length > 1) return runCli(cli, args, options);
+        await new Promise<void>((resolve) => {
+          options.signal?.addEventListener("abort", () => {
+            stopped();
+            resolve();
+          });
+        });
+        return cliRun("", null);
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      expect(thumbnails.lookup(model, "/bin/ink").state).toBe("rendering");
+      expect(thumbnails.lookup(other, "/bin/ink").state).toBe("rendering");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(thumbnails.lookup(model, "/bin/ink").state).toBe("rendering");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(stopped).not.toHaveBeenCalled();
+      // A direct request can arrive while the aborted CLI is still exiting.
+      vi.advanceTimersByTime(2_000);
+      expect(stopped).toHaveBeenCalledOnce();
+      expect(started).toEqual([model]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await thumbnails.render(model, "/bin/ink")).not.toBeNull();
+    expect(started).toEqual([model, model]);
+    thumbnails.dispose();
   });
 
   it("finishes active renders but never launches a queued CLI after shutdown", async () => {
@@ -264,23 +325,6 @@ describe("makeModelThumbnails", () => {
     expect(restarted.lookup(model, "/bin/ink")).toMatchObject({ state: "ready", png: after });
   });
 
-  it("queues prewarm work for later event-loop turns instead of the caller's", async () => {
-    const { model, calls, runCli, baseDir } = setup();
-    let started!: () => void;
-    const renderStarted = new Promise<void>((resolve) => (started = resolve));
-    const thumbnails = makeModelThumbnails({
-      baseDir,
-      runCli: (cli, args, options) => {
-        started();
-        return runCli(cli, args, options);
-      },
-    });
-    thumbnails.prewarm([model, model], "/bin/ink");
-    expect(calls).toHaveLength(0);
-    await renderStarted;
-    expect(calls).toHaveLength(1);
-  });
-
   it("answers cached models at once while another model is still rendering", async () => {
     const { dir, model: cachedModel, runCli, baseDir } = setup();
     await makeModelThumbnails({ baseDir, runCli }).render(cachedModel, "/bin/ink");
@@ -343,54 +387,22 @@ describe("makeModelThumbnails", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("prewarms each missing model once, at most two renders at a time", async () => {
-    const { dir, baseDir } = setup();
-    let running = 0;
-    let peak = 0;
-    let renders = 0;
-    const thumbnails = makeModelThumbnails({
-      baseDir,
-      maxConcurrent: 2,
-      runCli: async (_cli, args) => {
-        renders += 1;
-        running += 1;
-        peak = Math.max(peak, running);
-        // Let every queued render reach its slot before this one finishes.
-        for (let tick = 0; tick < 10; tick++) await Promise.resolve();
-        NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(32)));
-        running -= 1;
-        return cliRun();
-      },
-    });
-    const models = Array.from({ length: 5 }, (_, index) => {
-      const file = NodePath.join(dir, `m${index}.ink`);
-      NodeFS.writeFileSync(file, `(assembly m${index})`);
-      return file;
-    });
-    thumbnails.prewarm([...models, ...models, "/etc/passwd"], "/bin/ink");
-    const results = await Promise.all(models.map((file) => thumbnails.render(file, "/bin/ink")));
-    expect(results.every((bytes) => bytes !== null)).toBe(true);
-    expect(renders).toBe(5);
-    expect(peak).toBe(2);
-  });
-
-  it("by default runs one prewarm and two renders at once, Rayon-capped, and lets visible lookups preempt queued prewarms", async () => {
+  it("renders at most two models at once by default, Rayon-capped, and queues the rest", async () => {
     const { dir, baseDir } = setup();
     const writeModel = (name: string) => {
       const file = NodePath.join(dir, `${name}.ink`);
       NodeFS.writeFileSync(file, `(assembly ${name})`);
       return file;
     };
-    const bg1 = writeModel("bg1");
-    const bg2 = writeModel("bg2");
-    const visible = writeModel("visible");
-    const visible2 = writeModel("visible2");
+    const m1 = writeModel("m1");
+    const m2 = writeModel("m2");
+    const m3 = writeModel("m3");
 
     const startedOrder: string[] = [];
     const gates = new Map<string, () => void>();
     const waiters = new Map<string, Promise<void>>();
     const startedSignals = new Map<string, () => void>();
-    for (const file of [bg1, bg2, visible, visible2]) {
+    for (const file of [m1, m2, m3]) {
       let markStarted!: () => void;
       waiters.set(file, new Promise<void>((resolve) => (markStarted = resolve)));
       startedSignals.set(file, markStarted);
@@ -415,31 +427,19 @@ describe("makeModelThumbnails", () => {
       },
     });
 
-    thumbnails.prewarm([bg1, bg2], "/bin/ink");
-    await waiters.get(bg1);
-    // One prewarm at a time keeps the second slot free instead of starting bg2 while bg1 runs.
+    expect(thumbnails.lookup(m1, "/bin/ink")).toEqual({ state: "rendering" });
+    expect(thumbnails.lookup(m2, "/bin/ink")).toEqual({ state: "rendering" });
+    expect(thumbnails.lookup(m3, "/bin/ink")).toEqual({ state: "rendering" });
+    await Promise.all([waiters.get(m1), waiters.get(m2)]);
     for (let tick = 0; tick < 5; tick++) await Promise.resolve();
-    expect(startedOrder).toEqual(["bg1.ink"]);
-    expect(peak).toBe(1);
-
-    // Interactive lookup claims the reserved second slot immediately without waiting on bg1 or bg2.
-    expect(thumbnails.lookup(visible, "/bin/ink")).toEqual({ state: "rendering" });
-    await waiters.get(visible);
-    expect(startedOrder).toEqual(["bg1.ink", "visible.ink"]);
+    expect(startedOrder).toEqual(["m1.ink", "m2.ink"]);
     expect(peak).toBe(2);
 
-    // A third render waits for a slot even when it is interactive.
-    expect(thumbnails.lookup(visible2, "/bin/ink")).toEqual({ state: "rendering" });
-    for (let tick = 0; tick < 5; tick++) await Promise.resolve();
-    expect(startedOrder).toEqual(["bg1.ink", "visible.ink"]);
-
-    gates.get(visible)?.();
-    await waiters.get(visible2);
-    gates.get(visible2)?.();
-    gates.get(bg1)?.();
-    await waiters.get(bg2);
-    gates.get(bg2)?.();
-    expect(await thumbnails.render(bg2, "/bin/ink")).not.toBeNull();
+    gates.get(m1)?.();
+    await waiters.get(m3);
+    gates.get(m2)?.();
+    gates.get(m3)?.();
+    expect(await thumbnails.render(m3, "/bin/ink")).not.toBeNull();
     expect(peak).toBe(2);
     expect([...rayonThreads]).toEqual([buildInkBackgroundSubprocessEnv().RAYON_NUM_THREADS]);
     thumbnails.dispose();
@@ -494,9 +494,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       readonly archivedAt?: string | null;
     }>;
     readonly mode?: "desktop" | "web";
-    readonly startupPrewarm?: boolean;
     readonly thumbnailMaxConcurrent?: number;
-    readonly thumbnailPrewarmMaxConcurrent?: number;
   }) {
     const engine = {
       projectRoot: options.cwd,
@@ -548,12 +546,8 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     const appLayer = makeInkHttpLayer({
       homeDir: options.homeDir,
       runThumbnailCli: options.runThumbnailCli,
-      ...(options.startupPrewarm !== undefined ? { startupPrewarm: options.startupPrewarm } : {}),
       ...(options.thumbnailMaxConcurrent !== undefined
         ? { thumbnailMaxConcurrent: options.thumbnailMaxConcurrent }
-        : {}),
-      ...(options.thumbnailPrewarmMaxConcurrent !== undefined
-        ? { thumbnailPrewarmMaxConcurrent: options.thumbnailPrewarmMaxConcurrent }
         : {}),
     }).pipe(
       Layer.provide(
@@ -594,7 +588,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     return { request, dispose };
   }
 
-  it("does not inspect registered Desktop, Documents or Downloads projects on desktop startup", async () => {
+  it("does not inspect registered Desktop, Documents or Downloads projects on startup", async () => {
     const homeDir = makeTempDir();
     const roots = ["Desktop", "Documents", "Downloads"].map((name) => NodePath.join(homeDir, name));
     for (const root of roots) {
@@ -606,7 +600,19 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       homeDir,
       cwd: makeTempDir(),
       mode: "desktop",
-      startupPrewarm: true,
+      registeredProjects: roots.map((workspaceRoot) => ({
+        workspaceRoot,
+        updatedAt: "2026-12-10",
+      })),
+      runThumbnailCli: async () => {
+        throw new Error("unexpected startup render");
+      },
+    });
+    const web = bootThumbnailsServer({
+      baseDir: makeTempDir(),
+      homeDir,
+      cwd: makeTempDir(),
+      mode: "web",
       registeredProjects: roots.map((workspaceRoot) => ({
         workspaceRoot,
         updatedAt: "2026-12-10",
@@ -628,26 +634,15 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
         .filter((path) =>
           roots.some((root) => path === root || path.startsWith(root + NodePath.sep)),
         );
-    expect((await server.request("/api/ink/home/defaults")).status).toBe(200);
-    // Prewarm yields past the first HTTP response. Let a second, web-mode
-    // server reach its first render before checking the desktop trace.
-    const control = makeTempDir();
-    NodeFS.writeFileSync(NodePath.join(control, "main.ink"), "(assembly test)");
-    const rendered = Promise.withResolvers<void>();
-    const web = bootThumbnailsServer({
-      baseDir: makeTempDir(),
-      homeDir: makeTempDir(),
-      cwd: makeTempDir(),
-      startupPrewarm: true,
-      registeredProjects: [{ workspaceRoot: control, updatedAt: "2026-12-10" }],
-      runThumbnailCli: async () => {
-        rendered.resolve();
-        return cliRun("", 1, "test");
-      },
-    });
-    expect((await web.request("/api/ink/home/defaults")).status).toBe(200);
-    await rendered.promise;
-    expect(touched()).toEqual([]);
+    vi.useFakeTimers();
+    try {
+      expect((await server.request("/api/ink/home/defaults")).status).toBe(200);
+      expect((await web.request("/api/ink/home/defaults")).status).toBe(200);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(touched()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
     // Exercise the same spies on a real request to inspect the selected project.
     expect(
       (
@@ -670,7 +665,6 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       baseDir: makeTempDir(),
       homeDir: makeTempDir(),
       cwd,
-      startupPrewarm: false,
       runThumbnailCli,
     });
     const path = NodePath.join(cwd, "linked/demo.ink");
@@ -708,7 +702,6 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
       baseDir,
       homeDir,
       cwd: projectDir,
-      startupPrewarm: false,
       runThumbnailCli: async (_cli, args) => {
         if (NodeFS.readFileSync(model, "utf8") === "broken") {
           return cliRun("", 1);
@@ -762,7 +755,7 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     });
   });
 
-  it("pre-warms registered, discovered, and starter example thumbnails on brand-new server boot without blocking requests", async () => {
+  it("renders Home thumbnails only when requested, never on boot, listings, or example copies", async () => {
     vi.stubEnv("INK_PATH", undefined);
     vi.stubEnv("INK_EXAMPLES_DIR", undefined);
     const baseDir = makeTempDir();
@@ -786,52 +779,51 @@ describe("Ink HTTP Home thumbnails end-to-end", () => {
     NodeFS.writeFileSync(exampleModel, "(assembly corexy)");
 
     const startedFiles: string[] = [];
-    const gates = new Map<string, () => void>();
-    let firstStarted!: () => void;
-    const firstStartedPromise = new Promise<void>((resolve) => (firstStarted = resolve));
-
     const server = bootThumbnailsServer({
       baseDir,
       homeDir,
       cwd: makeTempDir(),
-      startupPrewarm: true,
       thumbnailMaxConcurrent: 2,
-      thumbnailPrewarmMaxConcurrent: 1,
       registeredProjects: [{ workspaceRoot: regDir, updatedAt: "2026-12-10T20:00:00.000Z" }],
       runThumbnailCli: async (_cli, args) => {
-        const file = args[1]!;
-        startedFiles.push(file);
-        if (startedFiles.length === 1) {
-          firstStarted();
-          await new Promise<void>((resolve) => gates.set(file, resolve));
-        }
+        startedFiles.push(args[1]!);
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, await encodePng(fakeRender(32)));
         return cliRun();
       },
     });
 
-    // Trigger layer startup and confirm regular HTTP requests stay completely unblocked while prewarm runs.
-    const defaultsRes = await server.request("/api/ink/home/defaults");
-    expect(defaultsRes.status).toBe(200);
-
-    await firstStartedPromise;
-    expect(startedFiles).toEqual([regModel]);
-
-    // Unblock the first prewarm render; remaining discovered + starter example warm automatically.
-    gates.get(regModel)?.();
-    await vi.waitFor(() => {
-      expect(startedFiles).toEqual([regModel, managedModel, exampleModel]);
-    });
-
-    // Every warmed Home card now serves 200 OK from cache with no stale header.
-    for (const model of [regModel, managedModel, exampleModel]) {
-      await vi.waitFor(async () => {
-        const res = await server.request(
-          `/api/ink/model-thumbnail?path=${encodeURIComponent(model)}&v=1`,
-        );
-        expect(res.status).toBe(200);
-        expect(res.headers.get(INK_THUMBNAIL_STALE_HEADER)).toBeNull();
+    vi.useFakeTimers();
+    try {
+      expect((await server.request("/api/ink/home/defaults")).status).toBe(200);
+      expect((await server.request("/api/ink/examples")).status).toBe(200);
+      expect((await server.request("/api/ink/home/discovered")).status).toBe(200);
+      expect(
+        (
+          await server.request("/api/ink/home/projects", {
+            method: "POST",
+            body: JSON.stringify({ roots: [regDir] }),
+          })
+        ).status,
+      ).toBe(200);
+      const copied = await server.request("/api/ink/home/copy-example", {
+        method: "POST",
+        body: JSON.stringify({ exampleId: "corexy", name: "My CoreXY" }),
       });
+      expect(copied.status).toBe(200);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(startedFiles).toEqual([]);
+    } finally {
+      vi.useRealTimers();
     }
+
+    // Requesting one card renders only that model and serves 200 OK once ready.
+    const url = `/api/ink/model-thumbnail?path=${encodeURIComponent(regModel)}&v=1`;
+    expect((await server.request(url)).status).toBe(202);
+    await vi.waitFor(async () => {
+      const res = await server.request(url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get(INK_THUMBNAIL_STALE_HEADER)).toBeNull();
+    });
+    expect(startedFiles).toEqual([regModel]);
   });
 });

@@ -1,3 +1,4 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
 import { useEffect } from "react";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
@@ -29,7 +30,7 @@ import { isSameOpenModel, useInkViewerStore } from "./viewer/viewerStore";
 
 type Load<T> =
   | { readonly status: "idle" }
-  | { readonly status: "loading"; readonly previous: T | null }
+  | { readonly status: "loading"; readonly previous: T | null; readonly startedAt?: number }
   | { readonly status: "ready"; readonly value: T }
   | { readonly status: "unavailable"; readonly unavailable: ProcurementUnavailable }
   | { readonly status: "error"; readonly error: string };
@@ -88,12 +89,18 @@ interface InkProcurementStore {
   readonly layout: InkOrderLayout;
   /** The part the Parts surface shows on its own, or null for the whole order. */
   readonly partKey: string | null;
+  /** Survives panel switches within the open model. */
+  readonly search: { scope: string; text: string; fromModel: boolean } | null;
+  readonly setSearch: (search: InkProcurementStore["search"]) => void;
   /** The buyer agreed to send this model revision to outside shops for quotes. */
   readonly liveAgreed: boolean;
   readonly setLayout: (layout: InkOrderLayout) => void;
   readonly setPartKey: (key: string | null) => void;
   readonly setTarget: (target: InkApiTarget | null) => void;
-  /** Loads whatever the order still lacks (BOM, catalog plan) so Parts opens on warm data. */
+  /** The panel can mount before its model is ready and stay open through edits. */
+  readonly partsPanels: number;
+  readonly watchParts: () => () => void;
+  /** Retry missing order data on reopening Parts. */
   readonly warm: () => void;
   readonly setRevision: (revision: number | null) => void;
   /**
@@ -103,7 +110,7 @@ interface InkProcurementStore {
    */
   readonly retireRevision: (options: { readonly keepParts: boolean }) => void;
   readonly loadBom: () => Promise<void>;
-  readonly loadShop: () => Promise<void>;
+  readonly loadShop: (reason?: "revision" | "refresh") => Promise<void>;
   /**
    * Re-reads the Shop Profile and the order it shapes (on-hand stock, in-house capabilities).
    * `keysChanged`: a vendor key was saved or removed, so every live price, cart and refusal on
@@ -171,6 +178,7 @@ function shownModel(): Record<string, unknown> {
 
 export const useInkProcurementStore = create<InkProcurementStore>((set, get) => {
   let confirmingScope: number | null = null;
+  let initialProfile: Promise<void> | null = null;
   // A model conflict can beat the viewer update. Retire the entire packet, including private
   // cart links, and prevent a concurrent catalog read or save from restoring it.
   const retirePlan = (answer: InkJsonAnswer) => {
@@ -202,30 +210,52 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
    * No model revision to order from: drops any in-flight or shown parts and fetches nothing, since
    * the engine may still answer for the model being left.
    */
-  const dropOrder = () => {
+  const dropOrder = (keepSearch = false) => {
     bomSeq += 1;
     planSeq += 1;
     orderScope += 1;
     set({
       revision: null,
       partKey: null,
+      search: keepSearch ? get().search : null,
       bom: { status: "idle" },
       partsOutdated: false,
       ...FRESH_ORDER,
     });
   };
-  /** Shows parts instantly from pre-warmed state; fetches only what is not already loaded. */
+  // A focus refresh or a bench edit can supersede a pending list without
+  // changing the model revision. Only the newest list may start a plan.
+  const loadPartsAndPlan = async () => {
+    const scope = orderScope;
+    const list = get().loadBom();
+    const seq = bomSeq;
+    await list;
+    if (scope === orderScope && seq === bomSeq) await get().loadPlan();
+  };
   const warm = () => {
     const { bom, partsOutdated, plan, revision } = get();
-    if (revision === null) return;
-    void get().loadShop();
+    if (revision === null || bom.status === "loading") return;
+    // A recovered order can omit parts. On reopen fill in just the missing
+    // list, unless the profile check already replaced it or the model changed.
+    if (bom.status === "error" && plan.status === "ready") {
+      void get()
+        .loadShop()
+        .then(() => {
+          if (get().bom === bom && get().plan === plan) void get().loadBom();
+        });
+      return;
+    }
     if (
-      bom.status === "idle" ||
-      bom.status === "error" ||
+      (bom.status === "error" && (plan.status === "error" || plan.status === "unavailable")) ||
       (partsOutdated && bom.status === "ready")
-    )
-      void get().loadBom();
-    if (plan.status === "idle" || plan.status === "error") void get().loadPlan();
+    ) {
+      void get().refreshShop();
+      return;
+    }
+    void get().loadShop();
+    if (bom.status === "ready" && (plan.status === "idle" || plan.status === "error")) {
+      void get().loadPlan();
+    }
   };
   return {
     target: null,
@@ -236,6 +266,8 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     shop: null,
     layout: "vendor",
     partKey: null,
+    search: null,
+    setSearch: (search) => set({ search }),
 
     setLayout: (layout) => set({ layout }),
     setPartKey: (partKey) => set({ partKey }),
@@ -254,13 +286,26 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         ...FRESH_ORDER,
         shop: null,
         partKey: null,
+        search: null,
       });
+    },
+    partsPanels: 0,
+    watchParts: () => {
+      set((s) => ({ partsPanels: s.partsPanels + 1 }));
+      warm();
+      return () =>
+        set((s) => ({
+          partsPanels: s.partsPanels - 1,
+          // An empty preview field only needs to stay mounted while it can have focus.
+          search: s.partsPanels === 1 && !s.search?.text ? null : s.search,
+        }));
     },
     warm,
 
     retireRevision: ({ keepParts }) => {
-      const previous = keepParts ? bomReportOf(get().bom) : null;
-      if (!previous) return dropOrder();
+      const current = get();
+      const previous = keepParts ? bomReportOf(current.bom) : null;
+      if (!previous && !(keepParts && current.partKey !== null)) return dropOrder(keepParts);
       bomSeq += 1;
       planSeq += 1;
       orderScope += 1;
@@ -268,7 +313,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       set({
         revision: null,
         bom: { status: "loading", previous },
-        partsOutdated: true,
+        partsOutdated: previous !== null,
         ...FRESH_ORDER,
       });
     },
@@ -293,28 +338,34 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       }
       if (current.revision === revision) return;
       planSeq += 1;
-      const scope = ++orderScope;
+      orderScope += 1;
       outdatedMark += 1;
       set({ revision, partsOutdated: bomReportOf(current.bom) !== null, ...FRESH_ORDER });
-      // Pre-warm both BOM and live-catalog plan so opening Order parts is instant.
-      void get().loadShop();
-      void get()
-        .loadBom()
-        .then(() => {
-          if (scope === orderScope) return get().loadPlan();
-        });
+      // Let the catalog plan reuse the finished list, even when Parts mounts mid-load.
+      const profile = get().loadShop("revision");
+      initialProfile = profile;
+      void profile.then(() => {
+        if (initialProfile === profile) initialProfile = null;
+      });
+      void loadPartsAndPlan();
     },
 
     loadBom: async () => {
       const seq = ++bomSeq;
       const mark = outdatedMark;
-      set({ bom: { status: "loading", previous: bomReportOf(get().bom) } });
+      set({
+        bom: {
+          status: "loading",
+          previous: bomReportOf(get().bom),
+          startedAt: secondTick.getSnapshot(),
+        },
+      });
       try {
         const answer = await inkJsonRequest(
           "/api/ink/bom?bench=1&volume=1",
           undefined,
           get().target,
-          { timeoutMs: 90_000 },
+          { timeoutMs: 150_000 },
         );
         if (seq !== bomSeq) return;
         const unavailable = unavailableOf(answer);
@@ -351,9 +402,20 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       }
     },
 
-    loadShop: async () => {
+    loadShop: async (reason) => {
+      // While both requests are pending, let the first profile establish the
+      // baseline before checking again. A ready list needs a check immediately.
+      if (!reason && initialProfile && get().bom.status === "loading") {
+        const pending = shopSeq;
+        await initialProfile;
+        if (pending !== shopSeq || get().revision === null) return;
+      }
       const seq = ++shopSeq;
-      const target = get().target;
+      const previous = shopIdentity;
+      // A new list may use different stock. Until its profile answers a
+      // focus check cannot rely on the last revision's baseline.
+      if (reason === "revision") shopIdentity = undefined;
+      const { target, bom: listAtStart } = get();
       const projectId = target?.projectId?.trim();
       try {
         const answer = await inkJsonRequest(
@@ -367,8 +429,25 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         // Older servers lack the route; the order then keeps the vendors `ink buy` chose.
         if (seq === shopSeq && answer.ok) {
           const next = JSON.stringify(answer.body);
-          if (shopIdentity !== undefined && shopIdentity !== next) retireOrder();
+          const changed = previous === undefined ? reason !== "revision" : previous !== next;
           shopIdentity = next;
+          if (changed) {
+            const { bom, revision } = get();
+            const scope = orderScope;
+            retireOrder();
+            // A pending list that predates this check can have the old stock.
+            // Keep a newer list unless retiring its order also stopped its plan.
+            const interrupted =
+              bom.status === "loading" && (bom === listAtStart || scope !== orderScope);
+            if (
+              reason !== "refresh" &&
+              revision !== null &&
+              (bom.status === "ready" || bom.status === "error" || interrupted)
+            ) {
+              set({ partsOutdated: bomReportOf(bom) !== null });
+              void loadPartsAndPlan();
+            }
+          }
           set({ shop: decodeShopSummary(answer.body) });
         }
       } catch {
@@ -390,17 +469,23 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       const run = async () => {
         do {
           entry.pending = false;
-          const shop = get().loadShop();
+          const shop = get().loadShop("refresh");
           // Parts kept from a retired revision wait for the next one, whatever the shop says.
-          if (get().bom.status === "idle" || (get().revision === null && get().partsOutdated)) {
+          if (
+            get().bom.status === "idle" ||
+            (get().revision === null && (get().partsOutdated || get().bom.status === "loading"))
+          ) {
             await shop;
           } else {
-            await Promise.all([shop, get().loadBom()]);
+            const list = get().loadBom();
+            const seq = bomSeq;
+            await Promise.all([shop, list]);
             if (
-              scope === orderScope ||
-              (get().plan.status === "idle" &&
-                get().revision === revision &&
-                get().target === target)
+              seq === bomSeq &&
+              (scope === orderScope ||
+                (get().plan.status === "idle" &&
+                  get().revision === revision &&
+                  get().target === target))
             )
               await get().loadPlan();
           }
@@ -415,15 +500,12 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     },
 
     retryLoad: async () => {
-      const scope = orderScope;
-      if (
-        get().bom.status === "error" ||
-        get().bom.status === "unavailable" ||
-        (get().partsOutdated && get().revision !== null)
-      ) {
-        await get().loadBom();
-        if (scope !== orderScope) return;
+      const { bom, plan, partsOutdated, revision } = get();
+      if (bom.status === "loading") return;
+      if (bom.status === "error" || bom.status === "unavailable") {
+        return planStateOf(plan) ? get().loadBom() : loadPartsAndPlan();
       }
+      if (partsOutdated && revision !== null) return loadPartsAndPlan();
       await get().loadPlan();
     },
 
@@ -432,7 +514,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       // Live prices are newer than any catalog plan for this revision; keep them.
       if (previous && previous.mode !== "catalog") return;
       const seq = ++planSeq;
-      set({ plan: { status: "loading", previous } });
+      set({ plan: { status: "loading", previous, startedAt: secondTick.getSnapshot() } });
       try {
         const answer = await inkJsonRequest(
           "/api/ink/buy/plan",
@@ -724,12 +806,16 @@ useInkViewerStore.subscribe((next, previous) => {
 
 const PROCUREMENT_SYNC: InkRevisionSync = {
   read: () => useInkProcurementStore.getState(),
-  refresh: () => void useInkProcurementStore.getState().refreshShop(),
+  refresh: () => {
+    const store = useInkProcurementStore.getState();
+    // Focus can reveal a bench edit. Only a changed profile should restart
+    // a slow list or replace a usable order.
+    if (store.partsPanels > 0) void store.loadShop();
+  },
 };
 
 /**
- * Keeps the BOM and catalog plan in step with the open model: pre-warms right after the model's
- * revision settles and refreshes quietly on window focus (picking up bench edits made in Settings).
+ * Retire stale orders immediately, and build the next one only while Parts is open.
  */
 export function useInkProcurementSync(
   bundleRevision: number | null | undefined,
@@ -737,6 +823,8 @@ export function useInkProcurementSync(
 ): void {
   // A switch can end at the same revision, even in the same batch of engine events.
   // Re-arm the timer when the previous order was cleared.
-  const needsSync = useInkProcurementStore((state) => state.revision !== (bundleRevision ?? null));
+  const needsSync = useInkProcurementStore(
+    (s) => s.revision !== (bundleRevision ?? null) && (bundleRevision == null || s.partsPanels > 0),
+  );
   useInkRevisionSync(PROCUREMENT_SYNC, bundleRevision, target, needsSync);
 }

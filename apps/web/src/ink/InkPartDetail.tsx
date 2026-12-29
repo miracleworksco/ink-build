@@ -69,7 +69,7 @@ function SourcingWarnings({ part }: { part: InkPartDetailPart }) {
   );
 }
 
-/** Highlight every placement without moving the camera until the user requests a closer view. */
+/** Highlight every placement. Show in 3D requests a close-up of one. */
 function PartInspection({ part, onFocusPart }: InkPartDetailProps) {
   const gt = useGT();
   const displayName = partLabel(part);

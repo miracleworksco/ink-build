@@ -44,6 +44,7 @@ function setup(authenticated = true, passed = true) {
           ? fit
           : {
               passed,
+              sources: "approved",
               verification: {},
               bambu_3mf_verification: { passed },
               summary: { layer_count: 42 },
@@ -241,6 +242,28 @@ it.effect("releases verified G-code and X2D packages only to their project", () 
   }),
 );
 
+it.effect.each(["fit-part", "slice-part"])(
+  "discards %s when only the slicer saw an undone edit",
+  (action) =>
+    Effect.gen(function* () {
+      using t = setup();
+      Object.assign(t.state, { sourceFingerprint: "shown" });
+      const run = t.run.getMockImplementation()!;
+      t.run.mockImplementationOnce(async (...args) => {
+        const result = await run(...args);
+        return {
+          ...result,
+          stdout: JSON.stringify({ ...JSON.parse(result.stdout), sources: "edited" }),
+        };
+      });
+      const response = yield* t.request(action, { ...t.params, part: "plate" });
+      expect(response.status).toBe(409);
+      expect(response.json().id).toBeUndefined();
+      if (action === "slice-part")
+        expect(NodeFS.existsSync(t.run.mock.lastCall![1].at(-1)!)).toBe(false);
+    }),
+);
+
 it.effect.each(["fit", "slice"])(
   "discards %s results if the target changed during the CLI run",
   (action) =>
@@ -291,12 +314,23 @@ it.effect("submits only the matching verified whole model and never uploads or s
   Effect.gen(function* () {
     using t = setup();
     yield* t.listen();
+    NodeFS.mkdirSync(NodePath.join(t.state.project, "parts"));
     const slice = (yield* t.request("slice", t.params)).json();
-    const send = { ...t.params, printer, id: slice.id, file: "/other.ink", confirm: true };
+    const imports = t.run.mock.calls[0]![2].env?.INK_PATH;
+    expect(imports?.split(NodePath.delimiter)[0]).toBe(NodeFS.realpathSync(t.state.project));
+    const send = {
+      ...t.params,
+      printer,
+      id: slice.id,
+      file: "/other.ink",
+      sources: "other",
+      imports: "/other",
+      confirm: true,
+    };
     expect((yield* t.request("submit", send)).status).toBe(200);
     expect(t.calls).toEqual([
       { url: "/v1/printers", args: {} },
-      { url: "/v1/slice", args: { printer, file: t.params.model } },
+      { url: "/v1/slice", args: { printer, file: t.params.model, sources: "approved", imports } },
     ]);
     const fine = (yield* t.request("slice", { ...t.params, intent: "fine" })).json();
     expect((yield* t.request("submit", { ...send, id: fine.id })).status).toBe(409);

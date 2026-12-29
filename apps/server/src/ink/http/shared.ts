@@ -50,12 +50,8 @@ export interface InkHttpOptions {
   readonly runThumbnailCli?: RunCli;
   /** Optional home directory override for managed-project and example discovery (used by tests). */
   readonly homeDir?: string;
-  /** Automatically pre-warms Home thumbnails in the background right after layer boot. */
-  readonly startupPrewarm?: boolean;
-  /** Optional interactive render concurrency cap for model thumbnails (used by tests). */
+  /** Optional render concurrency cap for model thumbnails (used by tests). */
   readonly thumbnailMaxConcurrent?: number;
-  /** Optional background prewarm concurrency cap for model thumbnails (used by tests). */
-  readonly thumbnailPrewarmMaxConcurrent?: number;
   readonly cloud?: InkCloudHttpOptions;
   readonly share?: InkShareHttpOptions;
   readonly publish?: InkCloudRequestOptions;

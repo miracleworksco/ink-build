@@ -20,6 +20,8 @@ export declare class Renderer extends RendererPlan {
     allIn(gone: () => boolean): Promise<boolean>;
     /** The picture moves by itself, or the user moved it just now: the next is drawn as a moving one. */
     protected inMotion(): boolean;
+    /** Whether a viewport has more pictures to draw, including refinement after a move. */
+    needsFrame(moving?: boolean): boolean;
     /** Render one frame if needed; returns stats if a frame was rendered. */
     step(dtSec: number): Promise<FrameStats | null>;
     /**

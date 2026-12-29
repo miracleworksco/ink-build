@@ -11,6 +11,8 @@ import {
   existingPathInside,
   inkSourceFingerprint,
   isFile,
+  isRecord,
+  parseJsonEnvelope,
   makePngCache,
   BACKGROUND_RENDER_CONCURRENCY,
   buildInkBackgroundSubprocessEnv,
@@ -33,10 +35,10 @@ const FRAME_VERSION = 4;
 const RENDER_SIZE = 640;
 /** Long: it gives way to all else (`background`), and frc-limestone takes an idle M4 82 s of two threads. */
 const RENDER_TIMEOUT_MS = 10 * 60_000;
+/** Home polls unfinished cards every second. Allow for slow requests and brief navigation. */
+const HOME_IDLE_MS = 5_000;
 const MAX_MEMORY_ENTRIES = 96;
 const MAX_LATEST_MEMORY_ENTRIES = 1024;
-/** Home shows the newest projects first; prewarm about two screens of cards. */
-const MAX_PREWARM_MODELS = 48;
 /** A failed render is retried after this long, or as soon as the file changes. */
 const FAILURE_RETRY_MS = 60_000;
 /** One that ran out of time would again: retried each minute, a large model kept two cores busy all along. */
@@ -421,39 +423,27 @@ export type ThumbnailLookup =
 
 export interface ModelThumbnails {
   /**
-   * Answers from memory or disk without waiting; a miss starts (or joins/promotes) an interactive
-   * render and answers `stale` with the model's last render, or `rendering` when it has none.
+   * Answers from memory or disk without waiting; a miss starts (or joins) a render and answers
+   * `stale` with the model's last render, or `rendering` when it has none.
    * `unavailable` for an invalid model, or a missing CLI or recent failure with nothing to show.
    */
   readonly lookup: (modelPath: string, inkCli: string | null) => ThumbnailLookup;
   /** PNG bytes once rendered, or null when the model is invalid, the CLI is missing or the render failed. */
   readonly render: (modelPath: string, inkCli: string | null) => Promise<Uint8Array | null>;
   /**
-   * Queues low-priority, bounded background renders for the first models that are not cached yet
-   * and returns at once; source checks run on later event-loop turns and yield to interactive lookups.
-   */
-  readonly prewarm: (
-    modelPaths: readonly string[],
-    inkCli: string | null,
-    options?: { readonly prioritize?: boolean },
-  ) => void;
-  /**
    * Copies `sourceModelPath`'s last cached thumbnail pointer to `targetModelPath` when the target
    * has none yet (e.g. a newly copied starter example), so its card renders immediately while fresh.
    */
   readonly seedLatest: (targetModelPath: string, sourceModelPath: string) => void;
-  /** Cancels queued work on shutdown without disrupting in-flight renders. */
+  /** Stop speculative work at shutdown. Active callers awaiting a PNG still get their answer. */
   readonly dispose: () => void;
 }
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
-type RenderPriority = "interactive" | "prewarm";
-
 interface QueuedRender {
   readonly key: string;
-  priority: RenderPriority;
-  readonly start: (lane: RenderPriority) => void;
+  readonly start: () => void;
   readonly cancel: () => void;
 }
 
@@ -463,16 +453,10 @@ export function makeModelThumbnails(options: {
   readonly runCli: RunCli;
   readonly now?: () => number;
   readonly maxConcurrent?: number;
-  /** Cap on simultaneous background prewarm renders so boot warming never starves interactive work. */
-  readonly prewarmMaxConcurrent?: number;
 }): ModelThumbnails {
   const { runCli } = options;
   const now = options.now ?? Date.now;
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? BACKGROUND_RENDER_CONCURRENCY);
-  const prewarmMaxConcurrent = Math.max(
-    1,
-    Math.min(maxConcurrent, options.prewarmMaxConcurrent ?? 1),
-  );
   const cacheDir = NodePath.join(options.baseDir, "cache", "thumbnails");
   const cache = makePngCache(cacheDir, MAX_MEMORY_ENTRIES);
   /** Each model file's newest rendered cache key, mirrored to `latest/<sha256(canonicalFile)>`. */
@@ -480,13 +464,14 @@ export function makeModelThumbnails(options: {
   const latestFile = (file: string) => NodePath.join(cacheDir, "latest", sha256(file));
   /** When a failed render may be tried again, by cache key, so a broken model is not re-rendered on every poll. */
   const failures = new Map<string, number>();
-  const inFlight = new Map<string, Promise<Uint8Array | null>>();
+  const inFlight = new Map<
+    string,
+    { work: Promise<Uint8Array | null>; controller: AbortController; awaited: boolean }
+  >();
 
-  const interactiveQueue: QueuedRender[] = [];
-  const prewarmQueue: QueuedRender[] = [];
+  const queue: QueuedRender[] = [];
   const queuedByKey = new Map<string, QueuedRender>();
-  let activeTotal = 0;
-  let activePrewarm = 0;
+  let active = 0;
   let disposed = false;
 
   const identify = (modelPath: string) => {
@@ -555,108 +540,104 @@ export function makeModelThumbnails(options: {
     return retryAt !== undefined && now() < retryAt;
   };
 
-  const prewarmPending = new Set<string>();
-  let prewarmCli: string | null = null;
-  let prewarmScheduled = false;
-
-  const schedulePrewarm = () => {
-    if (disposed || prewarmScheduled || prewarmPending.size === 0 || !prewarmCli) return;
-    if (activePrewarm + prewarmQueue.length >= prewarmMaxConcurrent) return;
-    prewarmScheduled = true;
-    setImmediate(prewarmStep);
+  // Cold renders can take minutes. Once the last Projects page stops polling,
+  // don't spend the rest of a session rendering cards nobody can see.
+  let idle: NodeJS.Timeout | undefined;
+  const stopUnattended = () => {
+    idle = undefined;
+    for (const job of inFlight.values()) {
+      if (!job.awaited) job.controller.abort();
+    }
+  };
+  const homeActive = () => {
+    if (idle) return idle.refresh();
+    // oxlint-disable-next-line effecttsgo/global-timers -- One timer shared across polls, cleared on disposal.
+    idle = setTimeout(stopUnattended, HOME_IDLE_MS).unref();
   };
 
   const drainScheduler = () => {
-    while (activeTotal < maxConcurrent) {
-      const interactive = interactiveQueue.shift();
-      if (interactive) {
-        queuedByKey.delete(interactive.key);
-        activeTotal += 1;
-        interactive.start("interactive");
-        continue;
-      }
-      if (activePrewarm >= prewarmMaxConcurrent) break;
-      const bg = prewarmQueue.shift();
-      if (!bg) break;
-      queuedByKey.delete(bg.key);
-      activeTotal += 1;
-      activePrewarm += 1;
-      bg.start("prewarm");
+    while (active < maxConcurrent) {
+      const next = queue.shift();
+      if (!next) break;
+      queuedByKey.delete(next.key);
+      active += 1;
+      next.start();
     }
-    schedulePrewarm();
-  };
-
-  const promoteToInteractive = (key: string) => {
-    const queued = queuedByKey.get(key);
-    if (!queued || queued.priority === "interactive") return;
-    const index = prewarmQueue.indexOf(queued);
-    if (index !== -1) prewarmQueue.splice(index, 1);
-    queued.priority = "interactive";
-    interactiveQueue.push(queued);
-    drainScheduler();
   };
 
   const scheduleRender = (
     key: string,
-    priority: RenderPriority,
     work: () => Promise<Uint8Array | null>,
   ): Promise<Uint8Array | null> =>
     new Promise<Uint8Array | null>((resolve) => {
       const entry: QueuedRender = {
         key,
-        priority,
-        start: (lane) => {
+        start: () => {
           void work()
             .then(resolve, () => resolve(null))
             .finally(() => {
-              activeTotal -= 1;
-              if (lane === "prewarm") activePrewarm -= 1;
+              active -= 1;
               drainScheduler();
             });
         },
         cancel: () => resolve(null),
       };
       queuedByKey.set(key, entry);
-      if (priority === "interactive") interactiveQueue.push(entry);
-      else prewarmQueue.push(entry);
+      queue.push(entry);
       drainScheduler();
     });
 
-  const startRender = (model: Model, inkCli: string, priority: RenderPriority) => {
+  const startRender = (model: Model, inkCli: string, awaited = false) => {
     if (disposed) return Promise.resolve(null);
     const { file, key } = model;
     const pending = inFlight.get(key);
     if (pending) {
-      if (priority === "interactive") promoteToInteractive(key);
-      return pending;
+      if (awaited) pending.awaited = true;
+      return pending.work;
     }
-    const work = scheduleRender(key, priority, async (): Promise<Uint8Array | null> => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const work = scheduleRender(key, async (): Promise<Uint8Array | null> => {
+      if (signal.aborted) return null;
       const outPath = NodePath.join(
         NodeOS.tmpdir(),
         `ink-home-thumb-${NodeCrypto.randomBytes(8).toString("hex")}.png`,
       );
       try {
-        const run = await runCli(
-          inkCli,
-          [
-            "render",
-            file,
-            "--view",
-            "iso",
-            "--out",
-            outPath,
-            "--size",
-            String(RENDER_SIZE),
-            "--clean",
-            "--compact",
-          ],
-          {
-            cwd: NodePath.dirname(file),
-            timeoutMs: RENDER_TIMEOUT_MS,
-            env: buildInkBackgroundSubprocessEnv(),
-            background: true,
-          },
-        );
+        // A card only needs the wires at rest. Playback and checks follow them through motion.
+        const render = (...flags: string[]) =>
+          runCli(
+            inkCli,
+            [
+              "render",
+              file,
+              "--view",
+              "iso",
+              "--out",
+              outPath,
+              "--size",
+              String(RENDER_SIZE),
+              "--clean",
+              "--compact",
+              ...flags,
+            ],
+            {
+              cwd: NodePath.dirname(file),
+              timeoutMs: RENDER_TIMEOUT_MS,
+              signal,
+              env: buildInkBackgroundSubprocessEnv(),
+              background: true,
+            },
+          );
+        let run = await render("--load-pose");
+        // Older CLIs reject the option before loading. Never repeat a failed or cancelled load.
+        if (run.code === 1 && !run.timedOut && !signal.aborted) {
+          const error = parseJsonEnvelope(run.stdout)?.error;
+          if (isRecord(error) && error.message === "unknown option --load-pose for 'render'") {
+            run = await render();
+          }
+        }
+        if (signal.aborted) return null;
         const rendered = run.code === 0 ? NodeFS.readFileSync(outPath) : null;
         if (!rendered || rendered.byteLength === 0) {
           const wait = run.timedOut ? TIMEOUT_RETRY_MS : FAILURE_RETRY_MS;
@@ -673,13 +654,14 @@ export function makeModelThumbnails(options: {
         rememberLatest(file, current.canonicalFile, key);
         return framed;
       } catch {
+        if (signal.aborted) return null;
         rememberBounded(failures, key, now() + FAILURE_RETRY_MS, MAX_LATEST_MEMORY_ENTRIES);
         return null;
       } finally {
         NodeFS.rmSync(outPath, { force: true });
       }
     }).finally(() => inFlight.delete(key));
-    inFlight.set(key, work);
+    inFlight.set(key, { work, controller, awaited });
     return work;
   };
 
@@ -689,28 +671,13 @@ export function makeModelThumbnails(options: {
     const png = cached(model);
     if (png) return { state: "ready", png, etag: `"${model.key}"` };
     const rendering = !disposed && inkCli !== null && !recentlyFailed(model.key);
-    if (rendering) void startRender(model, inkCli, "interactive");
+    if (rendering) {
+      homeActive();
+      void startRender(model, inkCli);
+    }
     const last = previous(model);
     if (last) return { state: "stale", png: last.png, etag: `"${last.key}"`, rendering };
     return rendering ? { state: "rendering" } : { state: "unavailable" };
-  };
-
-  const prewarmStep = () => {
-    prewarmScheduled = false;
-    if (disposed || !prewarmCli) return;
-    if (activePrewarm + prewarmQueue.length >= prewarmMaxConcurrent) return;
-    const next = prewarmPending.values().next();
-    if (next.done) return;
-    prewarmPending.delete(next.value);
-    try {
-      const model = identify(next.value);
-      if (model && !cached(model) && !recentlyFailed(model.key) && !inFlight.has(model.key)) {
-        void startRender(model, prewarmCli, "prewarm");
-      }
-    } catch {
-      // Prewarming is best effort; the card's own request retries.
-    }
-    schedulePrewarm();
   };
 
   const seedLatest = (targetModelPath: string, sourceModelPath: string) => {
@@ -733,11 +700,11 @@ export function makeModelThumbnails(options: {
 
   const dispose = () => {
     disposed = true;
-    prewarmPending.clear();
+    clearTimeout(idle);
+    stopUnattended();
     for (const entry of queuedByKey.values()) entry.cancel();
     queuedByKey.clear();
-    prewarmQueue.length = 0;
-    interactiveQueue.length = 0;
+    queue.length = 0;
   };
 
   return {
@@ -745,24 +712,13 @@ export function makeModelThumbnails(options: {
     render: async (modelPath, inkCli) => {
       const model = identify(modelPath);
       if (!model) return null;
+      // A direct request can race the exit of a cancelled speculative render.
+      const pending = inFlight.get(model.key);
+      if (pending?.controller.signal.aborted) await pending.work;
       const png = cached(model);
       if (png) return png;
       if (!inkCli || recentlyFailed(model.key)) return null;
-      return startRender(model, inkCli, "interactive");
-    },
-    prewarm: (modelPaths, inkCli, prewarmOptions) => {
-      if (disposed || !inkCli) return;
-      prewarmCli = inkCli;
-      const batch = modelPaths.slice(0, MAX_PREWARM_MODELS);
-      if (prewarmOptions?.prioritize && prewarmPending.size > 0) {
-        const rest = [...prewarmPending];
-        prewarmPending.clear();
-        for (const modelPath of batch) prewarmPending.add(modelPath);
-        for (const modelPath of rest) prewarmPending.add(modelPath);
-      } else {
-        for (const modelPath of batch) prewarmPending.add(modelPath);
-      }
-      schedulePrewarm();
+      return startRender(model, inkCli, true);
     },
     seedLatest,
     dispose,

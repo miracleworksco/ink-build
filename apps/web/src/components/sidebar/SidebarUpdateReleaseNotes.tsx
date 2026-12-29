@@ -3,11 +3,13 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import {
-  getDesktopUpdateCardTitle,
+  getDesktopUpdateButtonTooltip,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
+  type DesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
+import { Button } from "../ui/button";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
@@ -59,31 +61,81 @@ function ReleaseLink({
   );
 }
 
+/** The card shows both versions separately and names the action on its button. */
+function updateCardHeader(
+  state: DesktopUpdateState,
+  action: DesktopUpdateButtonAction,
+  summary: string | null,
+  resolve: MessageResolver,
+) {
+  if (state.status === "downloading") {
+    return { title: getDesktopUpdateButtonTooltip(state, resolve), buttonLabel: null };
+  }
+  if (
+    state.errorContext === "download" ||
+    state.errorContext === "install" ||
+    state.notAppliedVersion === getDesktopUpdateDownloadedVersion(state)
+  ) {
+    return {
+      title:
+        state.errorContext === "download"
+          ? resolve(msg("Could not download update"))
+          : resolve(msg("Could not install update")),
+      scope: summary,
+      buttonLabel: resolve(msg("Retry")),
+    };
+  }
+  const update = resolve(msg({ context: "verb, confirms the update" })`Update`);
+  if (summary !== null) return { title: summary, buttonLabel: update };
+  return action === "install"
+    ? { title: resolve(msg("Update ready to install")), buttonLabel: <T>Restart to update</T> }
+    : { title: resolve(msg("Update ready to download")), buttonLabel: update };
+}
+
 export function SidebarUpdateReleaseNotes({
   shell,
   state,
+  action,
+  summary,
+  disabled,
+  onAction,
 }: {
   readonly shell: DesktopUpdateShell | undefined;
   readonly state: DesktopUpdateState;
+  readonly action: DesktopUpdateButtonAction;
+  readonly summary: string | null;
+  readonly disabled: boolean;
+  readonly onAction: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
+  const { title, scope, buttonLabel } = updateCardHeader(state, action, summary, m);
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
 
   return (
     <div className="flex max-h-[calc(var(--available-height)-0.5rem)] min-h-0 w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col text-left text-pretty">
-      <div className="shrink-0 px-1">
-        <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
-        {version ? (
-          <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
-            {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
+      <div className="flex shrink-0 items-center justify-between gap-3 px-1 py-1">
+        <div className="min-w-0 wrap-anywhere">
+          <div className="text-sm leading-5 font-medium">{title}</div>
+          {scope && <div className="mt-0.5 text-xs leading-4">{scope}</div>}
+          <div className="mt-0.5 text-xs leading-4 text-muted-foreground tabular-nums">
+            <bdi dir="ltr">
+              {state.currentVersion}
+              {version ? ` → ${version}` : null}
+            </bdi>
+            {releasedAt ? ` · ${formatReleaseAge(releasedAt, m)}` : null}
           </div>
-        ) : null}
+        </div>
+        {buttonLabel && (
+          <Button size="sm" disabled={disabled} onClick={onAction}>
+            {buttonLabel}
+          </Button>
+        )}
       </div>
-      <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
+      <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto p-1 empty:hidden">
         {state.releaseNotes.map((releaseNote, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
@@ -110,7 +162,7 @@ export function SidebarUpdateReleaseNotes({
                       : releaseNote.version}
                   </h3>
                 )
-              ) : (
+              ) : state.releaseNotes.length > 1 ? (
                 <h3 className="mb-2 text-foreground text-xs leading-4 font-semibold">
                   {index === 0 ? (
                     <T>What's changed</T>
@@ -120,7 +172,7 @@ export function SidebarUpdateReleaseNotes({
                     </T>
                   )}
                 </h3>
-              )}
+              ) : null}
               {releaseNote.intro ? (
                 <p className="break-words text-xs leading-5 text-popover-foreground">
                   {releaseNote.intro}

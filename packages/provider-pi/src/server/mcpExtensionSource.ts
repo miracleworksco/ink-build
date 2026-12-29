@@ -16,6 +16,7 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const PI_T3_FEEDBACK = "t3-feedback";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -116,6 +117,7 @@ const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationSections(false).join("\n\n"))};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
+const FEEDBACK = ${JSON.stringify(PI_T3_FEEDBACK)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
@@ -724,19 +726,19 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
-  const registerTools = () => {
+  const registerTools = (tools = catalog, hidden = false) => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
     // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode.
     const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
-    readOnlyMcpTools.clear();
-    for (const tool of catalog) {
+    for (const tool of tools) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = \`\${prefix}\${name}\`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (!hidden && tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        else readOnlyMcpTools.delete(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        const exposure = hidden ? "hidden" : isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -838,6 +840,44 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
   };
 
+  // Pi has no unregisterTool. Hidden exposure also removes the tool from deferred search
+  // and codemode, where dropping it from the active loadout alone would leave it callable.
+  const feedbackTool = () => catalog.find(tool => tool.name === "ink_feedback");
+  const feedbackName = "mcp__t3-code__ink_feedback";
+  let restoreLegacyFeedback = false;
+  const reportFeedback = (ctx: ExtensionContext) =>
+    ctx.ui.setStatus?.(FEEDBACK, feedbackTool() ? "on" : "off");
+  pi.registerCommand(FEEDBACK, {
+    description: "Sync Ink Build feedback availability",
+    handler: async (args, ctx) => {
+      const current = feedbackTool();
+      if (args === "off" && current) {
+        catalog = catalog.filter(tool => tool !== current);
+        if (supportsExposure) registerTools([current], true);
+        else {
+          const active = pi.getActiveTools();
+          restoreLegacyFeedback = active.includes(feedbackName);
+          if (restoreLegacyFeedback) pi.setActiveTools(active.filter(name => name !== feedbackName));
+        }
+      } else if (args === "on" && !current) {
+        // A command can request discovery, never grant access. Retry next turn on failure.
+        const tools = await client.listTools(AbortSignal.timeout(3000)).catch(() => []);
+        const feedback = tools.find(tool => tool.name === "ink_feedback");
+        if (feedback) {
+          catalog = [...catalog, feedback];
+          registerTools([feedback]);
+          // A live steer skips before_agent_start. Load deferred schemas before the next model call.
+          reconcileDiscovery(ctx);
+          // Older Pi keeps re-registered tools inactive. Restore only what we switched off.
+          if (restoreLegacyFeedback && !pi.getActiveTools().includes(feedbackName)) {
+            pi.setActiveTools([...pi.getActiveTools(), feedbackName]);
+          }
+        }
+      }
+      reportFeedback(ctx);
+    },
+  });
+
   // Pi runs a message's tool calls after message_end handlers replace it.
   pi.on("message_end", (event) => {
     const message = event.message;
@@ -863,6 +903,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     reconcileDiscovery();
     try {
       await ensureStarted();
+      reportFeedback(ctx);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(\`t3-code MCP unavailable: \${message}\`, "warning");

@@ -6,11 +6,13 @@ import type {
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, EyeIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
+import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
 import {
   useAllEnvironmentShellsBootstrapped,
@@ -139,6 +141,17 @@ export function InkBotSidebar() {
   const primary = roster?.primary ?? null;
   const owners = roster?.owners ?? [];
   const hidden = roster?.hidden ?? [];
+  // Send and Go to Next follows the roster as shown: the primary bot, then the specialists.
+  const planNextBot = useStableCallback((threadRef: ScopedThreadRef) => {
+    const shown = primary ? [primary, ...owners] : [];
+    const index = shown.findIndex(
+      (bot) => bot.id === threadRef.threadId && bot.environmentId === threadRef.environmentId,
+    );
+    const next = index < 0 ? undefined : shown[index + 1];
+    return next ? () => openThread(next) : null;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this roster's order in the module-level advanceToNextThread registry
+  useEffect(() => registerAdvanceToNextThread(planNextBot), [planNextBot]);
   const docked = useWorkspaceDock();
   const rosterVisible = useDockCentered() || !docked;
   const customizer: BotCustomizerControl = {

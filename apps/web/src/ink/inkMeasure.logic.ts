@@ -26,6 +26,7 @@ export function projectPoint(point: Point, camera: Camera, width: number, height
   if (depth <= 0 || !width || !height) return null;
   const scale = height / (2 * Math.tan(Math.PI / 12) * depth);
   return {
+    scale,
     x: width / 2 + scale * along(right),
     y: height / 2 - scale * along(up),
   };

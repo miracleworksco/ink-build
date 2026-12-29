@@ -832,7 +832,10 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       const viewport = refs.viewportRef.current;
       if (!viewport) return;
       cancelPendingFocus();
-      viewport.setCameraPose([...pose.eye], [...pose.target], animateCamera());
+      // The orbit center of an inset fit can be off-axis. Aiming at it would turn the view.
+      const player = playerFrame(viewport.player);
+      if (player.flyTo) player.flyTo(pose, animateCamera());
+      else viewport.setCameraPose([...pose.eye], [...pose.center], animateCamera());
       ctx.syncCamera(true);
     },
     resetView: () => {

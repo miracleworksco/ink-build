@@ -569,6 +569,7 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
             turns: [],
           },
         });
+      case "mcpServerStatus/list":
       case "thread/backgroundTerminals/list":
         return Effect.succeed({ data: [], nextCursor: null });
       case "thread/backgroundTerminals/terminate":

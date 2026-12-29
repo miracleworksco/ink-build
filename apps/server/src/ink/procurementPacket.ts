@@ -22,7 +22,7 @@ import { modelCliEnv } from "./requirements.ts";
 /** The open model as `ink buy` is handed it; never a path the client sent. */
 interface PacketModel {
   readonly fileAbs: string;
-  readonly benchPath: string;
+  readonly benchPath: string | null;
 }
 
 export interface BomQuery {
@@ -133,7 +133,7 @@ export function slugifyAssembly(raw: string): string {
 }
 
 function benchArgs(ctx: PacketModel, bench: boolean): string[] {
-  return bench ? ["--bench", ctx.benchPath] : ["--no-bench"];
+  return bench && ctx.benchPath !== null ? ["--bench", ctx.benchPath] : ["--no-bench"];
 }
 
 /**

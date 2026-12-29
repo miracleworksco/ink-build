@@ -87,14 +87,26 @@ function BuildStatus({
 }: React.ComponentProps<typeof StageErrorCard> & { readonly hasVisibleScene: boolean }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  if (expanded) return <StageErrorCard {...props} />;
+  // Closing the details must not leave an earlier drawing looking current.
+  if (expanded) {
+    return (
+      <StageErrorCard
+        {...props}
+        onDismiss={props.error.savedDrawing ? () => setExpanded(false) : props.onDismiss}
+      />
+    );
+  }
   return (
     <button
       type="button"
       className={`surface-glass pointer-events-auto max-w-full cursor-pointer rounded-md px-2 py-1 text-xs wrap-anywhere text-foreground/80 hover:text-foreground ${INK_INSET_FOCUS_RING}`}
       onClick={() => setExpanded(true)}
     >
-      {hasVisibleScene ? gt`Showing last good version` : gt`Model unavailable`}
+      {!hasVisibleScene
+        ? gt`Model unavailable`
+        : props.error.savedDrawing
+          ? gt`Saved drawing · view only`
+          : gt`Showing last good version`}
     </button>
   );
 }
@@ -180,8 +192,14 @@ function StageErrorCard({
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5 py-0.5 wrap-anywhere">
-          <p className="font-medium leading-snug text-balance">{error.title}</p>
-          {detail ? (
+          <p className="font-medium leading-snug text-balance">
+            {error.savedDrawing ? gt`Saved drawing · view only` : error.title}
+          </p>
+          {error.savedDrawing ? (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {gt`Ink couldn’t rebuild this model. Checks and ordering are paused.`}
+            </p>
+          ) : detail ? (
             <p
               data-ink-stage-error-detail="true"
               className="line-clamp-2 text-xs leading-relaxed whitespace-pre-line text-muted-foreground"
