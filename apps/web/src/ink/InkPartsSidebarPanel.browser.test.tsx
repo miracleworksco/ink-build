@@ -508,20 +508,11 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByText("Whole order", { exact: true })).toBeVisible();
     await expect.element(screen.getByText(/Partial cart/)).toBeVisible();
     await expect.element(screen.getByText("Check stock before ordering.")).toBeVisible();
-    const keyLink = screen.getByRole("link", {
-      name: `Add a ${vendor.vendor} key in Vendor accounts.`,
-    });
-    for (const layout of ["By vendor", "Parts list"]) {
+    for (const layout of ["Parts list", "By vendor"]) {
       await screen.getByRole("button", { name: layout }).click();
-      await expect.element(keyLink).toBeVisible();
-      expect(screen.getByText(/key in Vendor accounts/).elements()).toHaveLength(1);
-      expect(screen.container.textContent).not.toMatch(/CLIENT_ID|CLIENT_SECRET/);
+      expect(screen.container.textContent).not.toMatch(/CLIENT_ID|CLIENT_SECRET|credentials/);
     }
-    await screen.getByRole("button", { name: "By vendor" }).click();
-    await keyLink.click();
-    await expect
-      .poll(() => screen.router!.state.location.href)
-      .toBe("/settings/shop#vendor-accounts");
+    await expect.element(screen.getByRole("button", { name: "Get quote" })).toBeVisible();
   });
 
   it("keeps catalog descriptions searchable and separates units needed from packs bought", async () => {
@@ -564,6 +555,7 @@ describe("Parts surface in the right panel", () => {
       ...enclosureCutParts[0]!,
       id: `panel-${i}`,
       name: `panel-${i}`,
+      instance_paths: [`enclosure/panel-${i}`],
       process: "sheet_metal" as const,
       sheet_thickness_mm: 1.6,
     }));
@@ -578,10 +570,11 @@ describe("Parts surface in the right panel", () => {
           {
             ...shop,
             sheet_ops_review: true,
-            items: parts.map(({ id, name }) => ({
+            items: parts.map(({ id, name, instance_paths }) => ({
               ...shop.items[0],
               id,
               name,
+              instance_paths,
               sheet_ops_review: true,
             })),
             preflight: {
@@ -1254,6 +1247,82 @@ describe("Parts surface in the right panel", () => {
     await expect.element(screen.getByRole("button", { name: "Show in 3D" })).toBeVisible();
   });
 
+  it.each(["vendor", "sheet"] as const)(
+    "keeps the focused %s row when prices arrive",
+    async (layout) => {
+      const vendor = oshCutPackets.catalog.handoffs[0]!;
+      const other = {
+        ...vendor,
+        vendor: "Another supplier",
+        preflight: { status: "warn" },
+        items: [{ ...vendor.items[0]!, id: "pulley", name: "Pulley" }],
+      };
+      const packet = decodeOrderPacket({
+        ...oshCutPackets.catalog,
+        handoffs: [vendor, other],
+        summary: {},
+        custom_fabrication: [],
+      })!;
+      using _offline = seed(
+        layout,
+        makeBomReport({
+          buy_by_vendor: [vendor, other].map((group) => ({
+            ...REPORT.buy_by_vendor[0]!,
+            vendor: group.vendor,
+            items: group.items.map(({ id, name, sku, quantity }) =>
+              makeBuyItem({ id, name, sku, quantity, vendor: group.vendor }),
+            ),
+          })),
+        }),
+      );
+      await using screen = await render(<Surface />);
+      const first = screen.container.querySelector<HTMLButtonElement>("[data-part-id]")!;
+      first.focus();
+      expect(first).toHaveFocus();
+      useInkProcurementStore.setState({
+        plan: { status: "ready", value: { mode: "catalog", packet } },
+      });
+      await expect.poll(() => first.textContent).toContain("$1.92");
+      expect(screen.container.querySelector("[data-part-id]")).toHaveAttribute(
+        "data-part-id",
+        "pulley",
+      );
+      expect(first).toHaveFocus();
+    },
+  );
+
+  it.each(["vendor", "sheet"] as const)(
+    "keeps focus in %s when a shop takes a made part",
+    async (layout) => {
+      const part = enclosureCutParts[0]!;
+      using _offline = seed(layout, makeBomReport({ cnc_laser: [part] }));
+      await using screen = await render(<Surface />);
+      const row = () => screen.container.querySelector<HTMLButtonElement>("[data-part-id]")!;
+      const original = row();
+      const originalKey = original.dataset.partKey;
+      original.focus();
+      const packet = decodeOrderPacket(oshCutPackets.catalog)!;
+      const shop = packet.custom_fabrication![0]!;
+      useInkProcurementStore.setState({
+        plan: {
+          status: "ready",
+          value: {
+            mode: "catalog",
+            packet: {
+              ...packet,
+              handoffs: [],
+              custom_fabrication: [
+                { ...shop, items: [{ ...shop.items[0]!, id: part.id, name: part.name }] },
+              ],
+            },
+          },
+        },
+      });
+      await expect.poll(() => row().dataset.partKey).not.toBe(originalKey);
+      expect(row()).toHaveFocus();
+    },
+  );
+
   it("waits for the order to supply parts after a list timeout", async () => {
     using _offline = seed();
     const update = useInkProcurementStore.setState;
@@ -1637,7 +1706,7 @@ describe("Parts surface in the right panel", () => {
     await expect.element(sendCutSend.getByText("Window", { exact: true })).toBeVisible();
     expect(oshCut.getByRole("link").elements()).toHaveLength(0);
 
-    // OSH Cut's own Get quote says what it does on hover, and asks without a dialog.
+    // OSH Cut's own Get quote says what it does on hover, and what it sends before sending it.
     const getQuote = oshCut.getByRole("button", { name: "Get quote" });
     await userEvent.hover(getQuote.element());
     await vi.waitFor(() =>
@@ -1646,8 +1715,17 @@ describe("Parts surface in the right panel", () => {
       ),
     );
     await getQuote.click();
+    const consent = page.getByRole("alertdialog");
+    await expect
+      .element(consent.getByRole("heading", { name: "Get a live quote from OSH Cut?" }))
+      .toBeVisible();
+    await expect.element(consent.getByText(/part files, materials and quantities/)).toBeVisible();
+    await consent.getByRole("button", { name: "Cancel" }).click();
+    await expect.poll(() => consent.query()).toBeNull();
+    expect(asked).toEqual([]);
+    await getQuote.click();
+    await consent.getByRole("button", { name: "Confirm" }).click();
     await expect.poll(() => asked).toEqual([{ live: true, liveVendor: "OSH Cut", refresh: false }]);
-    expect(page.getByRole("alertdialog").query()).toBeNull();
 
     // Only OSH Cut spins; SendCutSend keeps its own button and the order bar stays quiet.
     await expect.element(oshCut.getByText("Getting quote…")).toBeVisible();
@@ -1725,6 +1803,110 @@ describe("Parts surface in the right panel", () => {
     await expect.poll(() => asked.at(-1)).toEqual({ live: true, refresh: false });
   });
 
+  it.each([
+    ["CNC parts", [], true],
+    ["store and CNC parts", ["McMaster-Carr"], true],
+    ["store and upload-only parts", ["McMaster-Carr"], false],
+    ["upload-only parts", [], false],
+  ] as const)("says exactly what a check of %s sends", async (_, stores, estimates) => {
+    const pricing = { freshness: "quote_required", priced_items: 0, unpriced_items: 1 } as const;
+    const safety = {
+      order_placed: false,
+      payment_submitted: false,
+      human_approval_required: true,
+    } as const;
+    const custom = {
+      rung: 4,
+      vendor: estimates ? "SSG MFG" : "SendCutSend",
+      adapter: estimates ? "ssgmfg_mcp" : "sendcutsend_preflight",
+      workflow: estimates ? "budget_estimate" : "manual_upload",
+      preflight: { status: "not_applicable" },
+      pricing,
+      handoff: {
+        kind: "upload_bundle",
+        upload_url: "https://shop.example",
+        files: [],
+        configurator_steps: [],
+        instructions: "",
+      },
+      items: [{ id: "hub", name: "Hub", quantity: 1, price_freshness: "quote_required" }],
+      safety,
+    };
+    const packet = decodeOrderPacket({
+      ...oshCutPackets.liveQuote,
+      handoffs: stores.map((vendor) => ({
+        ...custom,
+        vendor,
+        adapter: "order_pad_mcmaster",
+        workflow: "bulk_order_list",
+        handoff: { kind: "open_links", links: [], instructions: "" },
+        items: [{ id: "screw", name: "Screw", quantity: 4, price_freshness: "quote_required" }],
+      })),
+      custom_fabrication: [custom],
+      summary: {
+        ...oshCutPackets.liveQuote.summary,
+        vendor_handoffs: stores.length,
+        custom_fab_handoffs: 1,
+      },
+    });
+    expect(packet).not.toBeNull();
+    using _offline = seedProcurementStore({
+      setState: (state) => useInkProcurementStore.setState(state),
+      report: makeBomReport({}),
+      packet,
+      live: false,
+      stubGlobal,
+    });
+    const asked: unknown[] = [];
+    using _vendors = stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/ink/buy/plan") asked.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(Response.json({ error: "No" }, { status: 502 }));
+      }),
+    );
+    await using screen = await render(
+      <>
+        <Surface />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await screen.getByRole("button", { name: "More for this order" }).click();
+    const check = page.getByRole("menuitem", { name: "Check live prices" });
+    if (!stores.length && !estimates) {
+      await expect.element(check).toBeDisabled();
+      return;
+    }
+    await check.click();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText(/No part files are sent/)).toBeVisible();
+    const text = dialog.element().textContent ?? "";
+    expect(text).not.toMatch(/fabrication files|draft cart/);
+    expect(
+      text.includes("dimensions, materials, finishes and quantities planned for SSG MFG"),
+    ).toBe(estimates);
+    expect(text.includes("part numbers and quantities")).toBe(stores.length > 0);
+    expect(text.includes("Custom parts aren’t checked.")).toBe(!estimates);
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect
+      .poll(() => asked)
+      .toEqual([
+        estimates
+          ? { live: true, liveVendor: "SSG MFG", liveCatalog: true, refresh: true }
+          : { liveCatalog: true, refresh: true },
+      ]);
+    if (!estimates) return;
+    await screen.getByRole("button", { name: "Get estimate" }).click();
+    await expect
+      .element(dialog.getByRole("heading", { name: "Get an estimate from SSG MFG?" }))
+      .toBeVisible();
+    expect(dialog.element().textContent).not.toMatch(/draft cart/);
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect
+      .poll(() => asked[1])
+      .toEqual({ live: true, liveVendor: "SSG MFG", refresh: false });
+  });
+
   it("shows a failed OSH Cut quote on its own card, with Retry", async () => {
     using _offline = seedProcurementStore({
       setState: (state) => useInkProcurementStore.setState(state),
@@ -1745,9 +1927,15 @@ describe("Parts surface in the right panel", () => {
         );
       }),
     );
-    await using screen = await render(<Surface />);
+    await using screen = await render(
+      <>
+        <Surface />
+        <ConfirmDialogHost />
+      </>,
+    );
     const oshCut = screen.getByRole("region", { name: "OSH Cut" });
     await oshCut.getByRole("button", { name: "Get quote" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
     await expect.element(oshCut.getByText("Quote failed")).toBeVisible();
     await expect.element(oshCut.getByText("OSH Cut quote_cart timed out.")).not.toBeVisible();
     await oshCut.getByText("Quote failed").click();
@@ -1759,6 +1947,40 @@ describe("Parts surface in the right panel", () => {
     await oshCut.getByRole("button", { name: "Retry" }).click();
     await expect.poll(() => asked.length).toBe(2);
     expect(asked[1]).toMatchObject({ live: true, liveVendor: "OSH Cut", refresh: true });
+  });
+
+  it("asks for a sign-in where the quote was asked, and keeps the order usable", async () => {
+    using _offline = seedProcurementStore({
+      setState: (state) => useInkProcurementStore.setState(state),
+      report: makeBomReport({ source_file: "/proj/enclosure.ink", cnc_laser: enclosureCutParts }),
+      packet: decodeOrderPacket(automated),
+      live: false,
+      stubGlobal,
+    });
+    const refused = { status: "failed", error: "Refused", refusal: "signed-out" } as const;
+    await using screen = await render(<Surface />);
+    const oshCut = screen.getByRole("region", { name: "OSH Cut" });
+    const signIn = "Sign in to your Ink Account for live prices and quotes.";
+    useInkProcurementStore.setState({ live: { ...refused, vendor: "OSH Cut" } });
+    await expect.element(oshCut.getByText(signIn)).toBeVisible();
+    await expect.element(oshCut.getByRole("button", { name: "Get quote" })).toBeEnabled();
+
+    useInkProcurementStore.setState({ live: { ...refused, vendor: null } });
+    await expect.element(screen.getByText(signIn)).toBeVisible();
+    // No supplier was asked, so these are still the prices the order was planned with.
+    expect(screen.container.textContent).not.toContain("stale");
+    await screen.getByRole("button", { name: "More for this order" }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Save order packet" })).toBeEnabled();
+    await userEvent.keyboard("{Escape}");
+
+    for (const [refusal, text] of [
+      ["offline", "Ink is offline. Live prices and quotes are unavailable."],
+      ["not-configured", "Live prices and quotes are turned off on this host."],
+    ] as const) {
+      useInkProcurementStore.setState({ live: { ...refused, refusal, vendor: null } });
+      await expect.element(screen.getByText(text)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Sign in" }).query()).toBeNull();
+    }
   });
 
   it("keeps each vendor's own quote and files after a failed whole-order check", async () => {

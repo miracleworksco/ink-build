@@ -4,7 +4,8 @@ import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest, type HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import type { InkProxyResult } from "../engine/types.ts";
 import { INK_CLOUD_TOKEN_HEADER, resolveInkCloudConfig } from "../inkCloud.ts";
@@ -404,23 +405,33 @@ describe("POST /api/ink/share and DELETE /api/ink/share/:id", () => {
         const model = NodePath.join(project, "bracket.ink");
         NodeFS.writeFileSync(model, "(body bracket (shape (box 10 10 10)))\n");
 
-        const failedShareCli: RunCli = async (_cli, args) =>
-          args[0] === "share" ? cliRun("", 1, "syntax error on line 1") : cliRun("", 1);
-
-        const failedRes = yield* runCreate(
-          makeFakeDeps(true),
-          makeFakeHandle({ project, fileAbs: model }),
-          makeRequest({ headers: { [INK_CLOUD_TOKEN_HEADER]: "workos_tok_abc" } }),
-          {
-            runCli: failedShareCli,
-            resolveCloud: () =>
-              resolveInkCloudConfig({ INK_CLOUD_API_URL: "https://inkbuild.com" }),
-            env: {},
-          },
-        );
-        expect(failedRes.status).toBe(422);
-        expect(failedRes.body?.code).toBe("share-export-failed");
-        expect(String(failedRes.body?.error)).toContain("syntax error on line 1");
+        const message = "unclosed '(' opened at 1:1";
+        const error = { message, at: { file: model, line: 1, col: 1 } };
+        const unit = "unknown unit 'kg/cm4' in '4kg/cm4': did you mean 'kg/m3'?";
+        const speed = `2mm/s (${model}:1) is a speed`;
+        for (const [failure, reason] of [
+          [cliRun("", 1, "syntax error on line 1"), "syntax error on line 1"],
+          [cliRun(JSON.stringify({ ok: false, error }), 1), message],
+          [cliRun(JSON.stringify({ ok: false, error: { message: unit } }), 1), unit],
+          [
+            cliRun(JSON.stringify({ ok: false, error: { message: speed } }), 1),
+            "2mm/s (bracket.ink:1) is a speed",
+          ],
+        ] as const) {
+          const failedRes = yield* runCreate(
+            makeFakeDeps(true),
+            makeFakeHandle({ project, fileAbs: model }),
+            makeRequest({ headers: { [INK_CLOUD_TOKEN_HEADER]: "workos_tok_abc" } }),
+            {
+              runCli: async (_cli, args) => (args[0] === "share" ? failure : cliRun("", 1)),
+              fetch: vi.fn<typeof globalThis.fetch>(),
+              env: {},
+            },
+          );
+          expect(failedRes.status).toBe(422);
+          expect(failedRes.body?.code).toBe("share-export-failed");
+          expect(failedRes.body?.error).toBe(`Could not build 3D share bundle: ${reason}`);
+        }
 
         const okShareCli: RunCli = async (_cli, args) => {
           if (args[0] === "share") {

@@ -31,7 +31,7 @@ describe("inkDiagnostics", () => {
 
   it("keeps raw check diagnostics in the active project's troubleshooting bundle only", async () => {
     Reflect.deleteProperty(navigator, "gpu");
-    const cloud = vi.spyOn(inkApi, "getInkCloudHeaders").mockResolvedValue({});
+    const cloud = vi.spyOn(inkApi, "getInkCloudHeadersForHost").mockResolvedValue({});
     vi.spyOn(inkApi, "inkJsonRequest").mockResolvedValue({ ok: true, status: 200, body: {} });
     const { activeTarget, engineState } = useInkViewerStore.getState();
     const diagnostic = {

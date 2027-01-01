@@ -1,5 +1,5 @@
 /* oxlint-disable */
-/* Synced from ink/viewport/web (INKB v3, INKD v2, src b30d4140b424) via scripts/sync-ink-viewport.mjs */
+/* Synced from ink/viewport/web (INKB v3, INKD v2, src 1d23864b04de) via scripts/sync-ink-viewport.mjs */
 // ../viewport/web/src/nav/tables.ts
 var NO_TREE = 0xffffffff;
 var TLAS_DEPTH$1 = 19;
@@ -2397,7 +2397,7 @@ var grids_default = "// A sampled grid's reading (grids.rs): `grid_value` plain 
 // ../viewport/src/cross_turns.wgsl?raw
 var cross_turns_default = "// A box's record's steps, from its first word (shapes.rs `steps_code`).\nfn changing_rec_steps(w: u32) -> u32 {\n  let c = w >> 16u;\n  if c < 0x8000u {\n    return c;\n  }\n  return (0x800u | (c & 0x7ffu)) << (((c >> 11u) & 15u) + 4u);\n}\n// What `steps` of formula k cost, in steps of shader code (what a unit of\n// work is made of: shapes.rs STEPS_PER_UNIT): as many where the formula is\n// shader code, more where the interpreter runs it (interp.rs `COST`); to\n// 2^28, so eight points of it stay in 32 bits.\nfn changing_cost(steps: u32, k: u32) -> u32 {\n  let c = changing_step_cost(k);\n  return min(steps, 0xfffffffu / c) * c;\n}\nvar<private> cb_rec: u32;\nvar<private> cb_p: vec3f;\nvar<private> cb_md: vec3f;\nvar<private> cb_span: f32;\nvar<private> cb_entered: bool;\nvar<private> cb_far: f32;\nvar<private> cross_result: f32;\n// What the quick march proved of a stretch it left to the proving march:\n// [0, quick_done) (the formula pass starts the proving march there).\nvar<private> quick_done: f32 = 0.0;\n// Where a band of values within rounding of zero began (-1: none), along\n// the stretch: the quick and proving marches' `changing_cross`.\nvar<private> cross_band: f32 = -1.0;\n// The ray a march is given is the box's point and way as the GPU holds them\n// (shader.wgsl try_box `pm`, `md`; the formula pass's box record): `cross_p0`\n// and md. Every point the march asks is p0 + md (a + q), a where the march\n// starts along the box's ray (0 in the walk, a piece's start in the formula\n// pass: `cross_from`), q along its stretch: worked out on intervals\n// (PRELUDE's primitives), the box the point is in, coordinate by\n// coordinate (`cross_x`, `cross_y`, `cross_z`), which the formula's range\n// is taken over (round six of the review, finding 2: a point at z = 1e6\n// rounded onto the plane z = 999999.75 itself).\nvar<private> cross_p0: vec3f = vec3f(0.0);\nvar<private> cross_a: f32 = 0.0;\nvar<private> cross_x: vec2f;\nvar<private> cross_y: vec2f;\nvar<private> cross_z: vec2f;\nfn cross_at(md: vec3f, q: f32) {\n  let t = iv_add(iv_exact(cross_a), iv_exact(q));\n  cross_x = iv_add(iv_exact(cross_p0.x), iv_mul(iv_exact(md.x), t));\n  cross_y = iv_add(iv_exact(cross_p0.y), iv_mul(iv_exact(md.y), t));\n  cross_z = iv_add(iv_exact(cross_p0.z), iv_mul(iv_exact(md.z), t));\n}\n// The march from a along the box's ray from its point p0 (the march is\n// then given p0 as its p).\nfn cross_from(p0: vec3f, a: f32) {\n  cross_p0 = p0;\n  cross_a = a;\n}\n// The march's own proofs, on PRELUDE's primitives (a stretch it calls\n// empty is no longer than what its numbers prove: every quotient and end\n// rounded the safe way).\n// A box's slope bound from its word (`prg[4 rec + 3]`, the file's single):\n// one whose exponent bits are all ones (an infinity, NaN: none given) or\n// whose sign is set is 0, none, decided on its bits before any float\n// operation reads it (PRELUDE's rule: no infinity or NaN reaches the bound\n// arithmetic, WGSL 15.7).\nfn lip_of(w: u32) -> f32 {\n  return bitcast<f32>(select(w, 0u, (w & 0x7f800000u) == 0x7f800000u || (w & 0x80000000u) != 0u));\n}\n// The slope along md at most: lip |md|.\nfn pr_reach(lip: f32, md: vec3f) -> vec2f {\n  let m2 = iv_add(iv_add(iv_sq(iv_exact(md.x)), iv_sq(iv_exact(md.y))), iv_sq(iv_exact(md.z)));\n  return iv_mul(iv_exact(lip), iv_sqrt(m2));\n}\n// How far a value at least `lo` proves empty, the slope at most `reach`:\n// lo / reach, rounded down (0 or less: nothing).\nfn pr_step(lo: f32, reach: vec2f) -> f32 {\n  return iv_div(iv_exact(lo), reach).x;\n}\n// x + s, rounded down: where a stretch proved from x for s ends.\nfn pr_on(x: f32, s: f32) -> f32 {\n  return iv_add(iv_exact(x), iv_exact(s)).x;\n}\n// Whether what the values at xp and x (their ranges' low ends lop, lo)\n// prove from each end, over the slope bound, covers [xp, x].\nfn pr_cover(lop: f32, lo: f32, reach: vec2f, xp: f32, x: f32) -> bool {\n  let s = iv_add(iv_div(iv_exact(lop), reach), iv_div(iv_exact(lo), reach));\n  return s.x >= iv_sub(iv_exact(x), iv_exact(xp)).y;\n}\n// A value's low end less a jump, rounded down.\nfn pr_less(lo: f32, jump: f32) -> f32 {\n  return iv_sub(iv_exact(lo), iv_exact(jump)).x;\n}\n// Whether a value at least fe at x, falling at most -slope_lo a unit,\n// stays above 0 to x2.\nfn pr_holds(fe: f32, slope_lo: f32, x: f32, x2: f32) -> bool {\n  let len = iv_sub(iv_exact(x2), iv_exact(x));\n  return iv_add(iv_exact(fe), iv_mul(iv_min(iv_exact(slope_lo), vec2f(0.0)), len)).x > 0.0;\n}\n// How far a value at least fe proves on, the slope at least slope_lo < 0:\n// fe / -slope_lo, rounded down.\nfn pr_reach_at(fe: f32, slope_lo: f32) -> f32 {\n  return iv_div(iv_exact(fe), iv_neg(iv_exact(slope_lo))).x;\n}\n// Where a march found its crossing, along its stretch (`cross_hit`), and\n// that as a fraction of the stretch (its answer).\nvar<private> cross_hit: f32 = 0.0;\nvar<private> cross_started_in: bool = false;\nfn cross_found(at: f32, span: f32) -> f32 {\n  cross_hit = at;\n  return at / max(span, 1e-20);\n}\n// The depth of a sure hit (round seven of the review, finding 2): the box's\n// distance from the eye `tin` (a single, the walk's: the ray as held) plus\n// the crossing `c` along the box's ray (a single within one rounding of\n// its value: a piece's start plus the march's crossing in it). Its real\n// value's interval, as a value and how far the interval's ends are from it\n// (`iv_midrad`): the depth is sure only where that is at most\n// DEPTH_ROUNDING (the formula pass's settling says the pixel unsure\n// otherwise). With the march's own 0.008 (CHANGING_CONFIRM and its\n// halving, BAND_EXCUSE) and the choice between boxes by their sums as\n// singles (a unit of the depth, under 0.0005 mm there), a sure depth is\n// within 0.01 mm. A single's unit is 2^-23 of it; two roundings and their\n// bound's own: past about 4 m from the eye a depth is unsure.\nconst DEPTH_ROUNDING: f32 = 0.0015;\nfn depth_of(tin: f32, c: f32) -> vec2f {\n  iv_begin();\n  return iv_midrad(iv_add(iv_exact(tin), iv_single(c, 1.0)));\n}\n// (The same of a piece's start a and its crossing at: a + at, as the\n// formula pass adds them, then the depth.)\nfn depth_from(tin: f32, a: f32, at: f32) -> vec2f {\n  return depth_of(tin, a + at);\n}\nfn cross_begin(rec: u32, p: vec3f, md: vec3f, span: f32, entered: bool, far: f32) {\n  cross_from(p, 0.0);\n  cb_rec = rec;\n  cb_p = p;\n  cb_md = md;\n  cb_span = span;\n  cb_entered = entered;\n  cb_far = far;\n}\nfn cross_turn() -> bool {\n  cross_result = changing_cross(cb_rec, cb_p, cb_md, cb_span, cb_entered, cb_far);\n  return true;\n}\n";
 // ../viewport/src/cross_sampling.wgsl?raw
-var cross_sampling_default = "const CROSS_THIN: f32 = 1e-4;\nconst CROSS_GRAIN: f32 = 1.0 / 1048576.0;\nconst CROSS_OVER: f32 = 1.6;\nconst CROSS_PROBE: f32 = 0.008;\nfn changing_units(steps: u32, points: u32) -> u32 {\n  return (steps * points + 255u) / 256u;\n}\n// (One place runs the formula, whatever the march is doing: the GPU's\n// compiler copies a function into every place that calls it, and each\n// copy of every part's formula took code and registers from the whole walk.)\n// A ray that only asks whether anything is there (the lamp's) sets this:\n// a change of sign is its answer, with no closing in on it.\nvar<private> cross_any: bool = false;\n// The browser's moving picture's eye ray (formula_march.wgsl `march_piece`,\n// common.wgsl ROUND_FAST_CROSS) sets this: a crossing closed to 2 µm (still\n// far finer than a pixel), a bolder first jump, and at most 512 runs, so one\n// grazing ray never holds its wavefront. Unset (a resting picture's ray, a\n// pick's, the lamp's, the window's, shapes.rs's), it is as before.\nvar<private> cross_fast: bool = false;\n// A ghost's film (lit/sheets.wgsl `sheets_left`) sets this, a tenth of a pixel\n// where it is: no step is shorter, nor a crossing closed finer. 0: as before.\n// And its ray runs `cross_film_most` steps of formulas in all, then finds no more\n// (`cross_spent`: past it once it has).\nvar<private> cross_film: f32 = 0.0;\nvar<private> cross_film_most: u32 = 0u;\nvar<private> cross_spent: u32 = 0u;\nconst CROSS_SAMPLE: u32 = 0u;\nconst CROSS_OVER_TRY: u32 = 1u;\nconst CROSS_PROBE_TRY: u32 = 2u;\nconst CROSS_CLOSE: u32 = 3u;\nfn changing_cross(rec: u32, p: vec3f, md: vec3f, span: f32, entered: bool, far: f32) -> f32 {\n  cross_started_in = false;\n  let r = rec;\n  let k = geo_word(r + 1u) & 0x7fffffffu;\n  let pieces = geo_word(r + 2u);\n  let lip = bitcast<f32>(geo_word(r + 3u));\n  let steps = changing_rec_steps(geo_word(r));\n  let md_len = length(md);\n  let bounded = lip > 0.0 && lip < 3.0e38;\n  let reach = lip * md_len;\n  let sphere_ok = bounded && reach > 0.0 && span > 0.0;\n  let stop = max(max(select(select(CROSS_THIN, 2e-3, cross_fast), 1e-3, cross_any), span * CROSS_GRAIN), cross_film);\n  let probe = max(CROSS_PROBE, stop);\n  let over_from = select(CROSS_OVER, 1.75, cross_fast);\n  let max_runs = select(2048u, 512u, cross_fast);\n  let limit = min(span, max(far, 0.0));\n  // Lamp rays (`cross_any`) never sample past `limit` (e.g. a slice plane);\n  // eye rays step to `span` and early-out via `limit` so concurrent `known`\n  // updates from sibling boxes never alter step sizes or root brackets.\n  let step_end = select(span, limit, cross_any);\n  // Uniform-grid parameters used only when `!sphere_ok` (unbounded or extreme Lipschitz).\n  let plain = span * md_len / CROSS_STEP;\n  let finer = select(clamp(CROSS_FINE_STEPS / max(f32(steps) * plain, 1.0), 1.0, CROSS_FINER), 1.0, bounded || cross_any);\n  let step = CROSS_STEP / finer;\n  let points = clamp(u32(ceil(span * md_len / step)) + 1u, 4u, 1024u);\n  let last = f32(points - 1u);\n  var mode = CROSS_SAMPLE;\n  var x = 0.0;      // where the formula is run next\n  var q = 0u;       // sample index (0 = first eval; >0 = uniform index when !sphere_ok)\n  var tp = 0.0;     // last proved point, and the formula value there\n  var fp = 0.0;\n  var over = over_from;\n  var ahead_after = 0.0;\n  var obs_reach = max(4.0 * md_len, 1e-6);\n  var lo = 0.0;     // a change of sign, closing in\n  var hi = 0.0;\n  var flo = 0.0;\n  var fhi = 0.0;\n  var fa = 0.0;     // their weights (Illinois), and which end moved last\n  var fb = 0.0;\n  var side = 0;\n  var halve = false;\n  // (Paid for eight points at a time; a point of more than 256 units, one\n  // at a time: eight of an interpreted wheel's 396,716 instructions are\n  // more than a pixel's rays may do, draw.rs TOP.)\n  let cost = changing_cost(steps, k);\n  let each = select(8u, 1u, cost > 65536u);\n  for (var runs = 0u; runs < max_runs; runs++) {\n    if runs % each == 0u && !changing_pay(changing_units(cost, each)) {\n      return -1.0;\n    }\n    if cross_film > 0.0 {\n      cross_spent += steps;\n      if cross_spent > cross_film_most {\n        return 2.0;\n      }\n    }\n    // (From the piece's start, `cross_a` along the box's ray from p: the\n    // formula pass cuts a box's stretch in pieces, `cross_from`.)\n    let f = changing_value(k, p + md * (cross_a + x), pieces);\n    // What it says, and where the formula is run next.\n    var advance = false;\n    if mode == CROSS_SAMPLE {\n      if q == 0u {\n        if (entered || cross_any) && f < 0.0 {\n          cross_started_in = true;\n          return cross_found(0.0, span);\n        }\n        tp = 0.0;\n        fp = f;\n        advance = true;\n      } else if (f < 0.0) != (fp < 0.0) {\n        if cross_any {\n          return cross_found(tp, span);\n        }\n        lo = tp; hi = x; flo = fp; fhi = f;\n        mode = CROSS_CLOSE;\n      } else {\n        if sphere_ok {\n          if abs(f) > abs(fp) * 1.05 {\n            over = over_from;\n          }\n        } else {\n          obs_reach = max(obs_reach, 2.0 * abs(f - fp) / max(x - tp, 1e-6));\n        }\n        tp = x;\n        fp = f;\n        advance = true;\n      }\n    } else if mode == CROSS_OVER_TRY {\n      // Over-relaxed Lipschitz jump: verified empty iff the two spheres cover [tp, x].\n      if (f < 0.0) == (fp < 0.0) && abs(fp) + abs(f) > reach * (x - tp) {\n        tp = x;\n        fp = f;\n        mode = CROSS_SAMPLE;\n        advance = true;\n      } else if (f < 0.0) != (fp < 0.0) && cross_any {\n        return cross_found(tp, span);\n      } else {\n        over = 1.0;\n        mode = CROSS_SAMPLE;\n        x = min(tp + max(0.98 * abs(fp) / reach, stop), step_end);\n      }\n    } else if mode == CROSS_PROBE_TRY {\n      // Short lookahead probe near a surface to break Lipschitz Zeno stepping.\n      if (f < 0.0) != (fp < 0.0) {\n        if cross_any {\n          return cross_found(tp, span);\n        }\n        lo = tp; hi = x; flo = fp; fhi = f;\n        mode = CROSS_CLOSE;\n      } else if abs(fp) + abs(f) > reach * (x - tp) {\n        tp = x;\n        fp = f;\n        mode = CROSS_SAMPLE;\n        advance = true;\n      } else {\n        ahead_after = x;\n        over = 1.0;\n        mode = CROSS_SAMPLE;\n        x = min(tp + max(0.98 * abs(fp) / reach, stop), step_end);\n      }\n    } else {\n      if f == 0.0 {\n        return cross_found(x, span);\n      }\n      let width = hi - lo;\n      if (f < 0.0) == (flo < 0.0) {\n        lo = x; flo = f; fa = f;\n        if side == -1 { fb *= 0.5; }\n        side = -1;\n      } else {\n        hi = x; fhi = f; fb = f;\n        if side == 1 { fa *= 0.5; }\n        side = 1;\n      }\n      halve = !halve && hi - lo > 0.5 * width;\n    }\n    if mode == CROSS_SAMPLE && advance {\n      if sphere_ok {\n        let r0 = abs(fp) / reach;\n        if tp >= limit || tp + r0 * 0.999 >= limit {\n          return 2.0;\n        }\n        q = 1u;\n        if r0 < probe && tp >= ahead_after && tp + probe <= step_end {\n          mode = CROSS_PROBE_TRY;\n          x = tp + probe;\n        } else if over > 1.0 && r0 >= 4.0 * stop {\n          mode = CROSS_OVER_TRY;\n          x = min(tp + over * r0, step_end);\n        } else {\n          x = min(tp + max(r0 * 0.98, stop), step_end);\n        }\n      } else {\n        if tp >= limit {\n          return 2.0;\n        }\n        let min_step = max(span / last, stop);\n        if q == 0u {\n          // Take one fine step first so `obs_reach` measures the local slope before jumping.\n          q = 1u;\n          x = min(tp + min_step, step_end);\n        } else {\n          let cap_step = select(0.35, 0.5, cross_any) / max(md_len, 1e-6);\n          let jump = clamp(abs(fp) / obs_reach, min_step, max(cap_step, min_step));\n          x = min(tp + jump, step_end);\n        }\n      }\n    }\n    if mode == CROSS_CLOSE {\n      if lo >= far {\n        return 2.0;\n      }\n      if cross_any {\n        // The far sample may be exactly at the cut, with a crossing\n        // strictly before it. As in the proving march, keep the bracket's\n        // start for a ray that only asks whether it was stopped.\n        return cross_found(lo, span);\n      }\n      let width = hi - lo;\n      if width <= stop {\n        break;\n      }\n      if side == 0 {\n        fa = flo;\n        fb = fhi;\n      }\n      x = lo + 0.5 * width;\n      if !halve {\n        x = clamp(lo + width * abs(fa) / max(abs(fa) + abs(fb), 1e-30), lo + 0.01 * width, hi - 0.01 * width);\n      }\n    }\n  }\n  if mode != CROSS_CLOSE {\n    return 2.0;\n  }\n  return cross_found(lo + (hi - lo) * abs(flo) / max(abs(flo) + abs(fhi), 1e-30), span);\n}\n";
+var cross_sampling_default = "const CROSS_THIN: f32 = 1e-4;\nconst CROSS_GRAIN: f32 = 1.0 / 1048576.0;\nconst CROSS_OVER: f32 = 1.6;\nconst CROSS_PROBE: f32 = 0.008;\n// The bracket halves at least every other turn. Twenty halvings reach CROSS_GRAIN.\nconst CROSS_CLOSE_RUNS: u32 = 2u * 20u;\nfn changing_units(steps: u32, points: u32) -> u32 {\n  return (steps * points + 255u) / 256u;\n}\n// (One place runs the formula, whatever the march is doing: the GPU's\n// compiler copies a function into every place that calls it, and each\n// copy of every part's formula took code and registers from the whole walk.)\n// A ray that only asks whether anything is there (the lamp's) sets this:\n// a change of sign is its answer, with no closing in on it.\nvar<private> cross_any: bool = false;\n// The browser's moving picture's eye ray (formula_march.wgsl `march_piece`,\n// common.wgsl ROUND_FAST_CROSS) sets this: a crossing closed to 2 µm (still\n// far finer than a pixel), a bolder first jump, and at most 512 runs, so one\n// grazing ray never holds its wavefront. Unset (a resting picture's ray, a\n// pick's, the lamp's, the window's, shapes.rs's), it is as before.\nvar<private> cross_fast: bool = false;\n// A ghost's film (lit/sheets.wgsl `sheets_left`) sets this, a tenth of a pixel\n// where it is: no step is shorter, nor a crossing closed finer. 0: as before.\n// And its ray runs `cross_film_most` steps of formulas in all, then finds no more\n// (`cross_spent`: past it once it has).\nvar<private> cross_film: f32 = 0.0;\nvar<private> cross_film_most: u32 = 0u;\nvar<private> cross_spent: u32 = 0u;\nconst CROSS_SAMPLE: u32 = 0u;\nconst CROSS_OVER_TRY: u32 = 1u;\nconst CROSS_PROBE_TRY: u32 = 2u;\nconst CROSS_CLOSE: u32 = 3u;\nfn changing_cross(rec: u32, p: vec3f, md: vec3f, span: f32, entered: bool, far: f32) -> f32 {\n  changing_unsure = false;\n  cross_started_in = false;\n  let r = rec;\n  let k = geo_word(r + 1u) & 0x7fffffffu;\n  let pieces = geo_word(r + 2u);\n  let lip = bitcast<f32>(geo_word(r + 3u));\n  let steps = changing_rec_steps(geo_word(r));\n  let md_len = length(md);\n  let bounded = lip > 0.0 && lip < 3.0e38;\n  let reach = lip * md_len;\n  var sphere_ok = bounded && reach > 0.0 && reach < 3.0e38 && span > 0.0;\n  let stop = max(max(select(select(CROSS_THIN, 2e-3, cross_fast), 1e-3, cross_any), span * CROSS_GRAIN), cross_film);\n  let probe = max(CROSS_PROBE, stop);\n  let over_from = select(CROSS_OVER, 1.75, cross_fast);\n  let max_runs = select(2048u, 512u, cross_fast);\n  let limit = min(span, max(far, 0.0));\n  // Lamp rays (`cross_any`) never sample past `limit` (e.g. a slice plane);\n  // eye rays step to `span` and early-out via `limit` so concurrent `known`\n  // updates from sibling boxes never alter step sizes or root brackets.\n  let step_end = select(span, limit, cross_any);\n  // Uniform-grid parameters used only when `!sphere_ok` (unbounded or extreme Lipschitz).\n  let plain = span * md_len / CROSS_STEP;\n  let finer = select(clamp(CROSS_FINE_STEPS / max(f32(steps) * plain, 1.0), 1.0, CROSS_FINER), 1.0, bounded || cross_any);\n  let step = CROSS_STEP / finer;\n  // Near a wall, let eye rays take steps as short as the probe. A\n  // coarser minimum can skip a grazing edge even when the samples\n  // are closing in on it. Keep room for the endpoint and closing in.\n  let intervals = max(span * md_len / step, select(span / probe, 0.0, cross_any));\n  let points = clamp(u32(ceil(intervals)) + 1u, 4u, min(1024u, max_runs - CROSS_CLOSE_RUNS - 1u));\n  let min_step = max(span / f32(points - 1u), stop);\n  var mode = CROSS_SAMPLE;\n  var x = 0.0;      // where the formula is run next\n  var q = 0u;       // sample index (0 = first eval; >0 = uniform index when !sphere_ok)\n  var tp = 0.0;     // last proved point, and the formula value there\n  var fp = 0.0;\n  var over = over_from;\n  var ahead_after = 0.0;\n  var obs_reach = max(4.0 * md_len, 1e-6);\n  var lo = 0.0;     // a change of sign, closing in\n  var hi = 0.0;\n  var flo = 0.0;\n  var fhi = 0.0;\n  var fa = 0.0;     // their weights (Illinois), and which end moved last\n  var fb = 0.0;\n  var side = 0;\n  var halve = false;\n  // (Paid for eight points at a time; a point of more than 256 units, one\n  // at a time: eight of an interpreted wheel's 396,716 instructions are\n  // more than a pixel's rays may do, draw.rs TOP.)\n  let cost = changing_cost(steps, k);\n  let each = select(8u, 1u, cost > 65536u);\n  for (var runs = 0u; runs < max_runs; runs++) {\n    if runs % each == 0u && !changing_pay(changing_units(cost, each)) {\n      return -1.0;\n    }\n    if cross_film > 0.0 {\n      cross_spent += steps;\n      if cross_spent > cross_film_most {\n        return 2.0;\n      }\n    }\n    // (From the piece's start, `cross_a` along the box's ray from p: the\n    // formula pass cuts a box's stretch in pieces, `cross_from`.)\n    let f = changing_value(k, p + md * (cross_a + x), pieces);\n    // What it says, and where the formula is run next.\n    var advance = false;\n    if mode == CROSS_SAMPLE {\n      if q == 0u {\n        if (entered || cross_any) && f < 0.0 {\n          cross_started_in = true;\n          return cross_found(0.0, span);\n        }\n        tp = 0.0;\n        fp = f;\n        advance = true;\n      } else if (f < 0.0) != (fp < 0.0) {\n        if cross_any {\n          return cross_found(tp, span);\n        }\n        lo = tp; hi = x; flo = fp; fhi = f;\n        mode = CROSS_CLOSE;\n      } else {\n        if sphere_ok {\n          if abs(f) > abs(fp) * 1.05 {\n            over = over_from;\n          }\n        } else {\n          obs_reach = max(obs_reach, 2.0 * abs(f - fp) / max(x - tp, 1e-6));\n        }\n        tp = x;\n        fp = f;\n        advance = true;\n      }\n    } else if mode == CROSS_OVER_TRY {\n      // Over-relaxed Lipschitz jump: verified empty iff the two spheres cover [tp, x].\n      if (f < 0.0) == (fp < 0.0) && abs(fp) + abs(f) > reach * (x - tp) {\n        tp = x;\n        fp = f;\n        mode = CROSS_SAMPLE;\n        advance = true;\n      } else if (f < 0.0) != (fp < 0.0) && cross_any {\n        return cross_found(tp, span);\n      } else {\n        over = 1.0;\n        mode = CROSS_SAMPLE;\n        x = min(tp + max(0.98 * abs(fp) / reach, stop), step_end);\n      }\n    } else if mode == CROSS_PROBE_TRY {\n      // Short lookahead probe near a surface to break Lipschitz Zeno stepping.\n      if (f < 0.0) != (fp < 0.0) {\n        if cross_any {\n          return cross_found(tp, span);\n        }\n        lo = tp; hi = x; flo = fp; fhi = f;\n        mode = CROSS_CLOSE;\n      } else if abs(fp) + abs(f) > reach * (x - tp) {\n        tp = x;\n        fp = f;\n        mode = CROSS_SAMPLE;\n        advance = true;\n      } else {\n        // A loose box bound can spend every run near the entry, leaving\n        // a wall unseen. Use the same sampler as for an unbounded box\n        // from tp only if the observed slope would allow both the probe\n        // and the sampler's minimum step from either end. Keep the fine\n        // steps on a graze.\n        obs_reach = max(obs_reach, 2.0 * abs(f - fp) / (x - tp));\n        mode = CROSS_SAMPLE;\n        if min(abs(fp), abs(f)) > obs_reach * max(probe, min_step) {\n          sphere_ok = false;\n          advance = true;\n        } else {\n          ahead_after = x;\n          over = 1.0;\n          x = min(tp + max(0.98 * abs(fp) / reach, stop), step_end);\n        }\n      }\n    } else {\n      if f == 0.0 {\n        return cross_found(x, span);\n      }\n      let width = hi - lo;\n      if (f < 0.0) == (flo < 0.0) {\n        lo = x; flo = f; fa = f;\n        if side == -1 { fb *= 0.5; }\n        side = -1;\n      } else {\n        hi = x; fhi = f; fb = f;\n        if side == 1 { fa *= 0.5; }\n        side = 1;\n      }\n      halve = !halve && hi - lo > 0.5 * width;\n    }\n    if mode == CROSS_SAMPLE && advance {\n      if sphere_ok {\n        let r0 = abs(fp) / reach;\n        if tp >= limit || tp + r0 * 0.999 >= limit {\n          return 2.0;\n        }\n        q = 1u;\n        if r0 < probe && tp >= ahead_after && tp + probe <= step_end {\n          mode = CROSS_PROBE_TRY;\n          x = tp + probe;\n        } else if over > 1.0 && r0 >= 4.0 * stop {\n          mode = CROSS_OVER_TRY;\n          x = min(tp + over * r0, step_end);\n        } else {\n          x = min(tp + max(r0 * 0.98, stop), step_end);\n        }\n      } else {\n        if tp >= limit {\n          return 2.0;\n        }\n        if q == 0u {\n          // Take one fine step first so `obs_reach` measures the local slope before jumping.\n          q = 1u;\n          x = min(tp + min_step, step_end);\n        } else {\n          let cap_step = select(0.35, 0.5, cross_any) / max(md_len, 1e-6);\n          let jump = clamp(abs(fp) / obs_reach, min_step, max(cap_step, min_step));\n          x = min(tp + jump, step_end);\n        }\n      }\n    }\n    if mode == CROSS_CLOSE {\n      if lo >= far {\n        return 2.0;\n      }\n      if cross_any {\n        // The far sample may be exactly at the cut, with a crossing\n        // strictly before it. As in the proving march, keep the bracket's\n        // start for a ray that only asks whether it was stopped.\n        return cross_found(lo, span);\n      }\n      let width = hi - lo;\n      if width <= stop {\n        break;\n      }\n      if side == 0 {\n        fa = flo;\n        fb = fhi;\n      }\n      x = lo + 0.5 * width;\n      if !halve {\n        x = clamp(lo + width * abs(fa) / max(abs(fa) + abs(fb), 1e-30), lo + 0.01 * width, hi - 0.01 * width);\n      }\n    }\n  }\n  if mode != CROSS_CLOSE {\n    changing_unsure = true;\n    return 2.0;\n  }\n  return cross_found(lo + (hi - lo) * abs(flo) / max(abs(flo) + abs(fhi), 1e-30), span);\n}\n";
 // ../viewport/src/lit/reproj_seed.wgsl?raw
 var reproj_seed_default = "// A moving picture's pass before the eye's (and, in the web player, a big\n// model's first resting sample's): for each pixel, the body the picture before\n// showed where this pixel's ray now looks, for the eye to walk first (eye.wgsl\n// `walk_first`), and the blocker its lamp ray met (lamp.wgsl). Only a guess:\n// the eye's walk tests it and every body that could be nearer as it does any,\n// so a wrong one costs a little time and nothing else. Most are right (the same body nine pixels of\n// ten on a turning model), and a ray that has its hit before it walks the\n// tree stops in each body in front at that hit, not at the body's far side.\n//\n// Where the ray's surface is, to find it in the picture before: first at the\n// depth the picture before had at this screen position (else about how far the\n// model is), then refined at the surface the picture before had there, thrice.\n\nstruct Cam {\n  eye: vec4f,    // `before`: its eye from this picture's, w: fallback distance to model centre.\n  right: vec4f,\n  up: vec4f,\n  fwd: vec4f,    // `before`, w: the floor's height from this picture's eye (1e30: no floor).\n  scale: f32,\n  aspect: f32,\n  width: u32,\n  height: u32,\n}\nconst UNFINISHED: u32 = 4u;\nconst NONE: u32 = 0xffffffffu;\n\n@group(0) @binding(0) var<uniform> cam: Cam;\n@group(0) @binding(1) var<uniform> before: Cam;\n// What each pixel of the picture before saw (the eye's pass has yet to write this one's):\n// its G (common.wgsl, 32 bytes) as two 16-byte rows, gbuf[2i] = (t, nx, ny, nz) and\n// gbuf[2i + 1] = (inst, look, flags, sun). The second alone tells sky, floor and the\n// unfinished; only a body's pixel reads its depth from the first.\n@group(0) @binding(2) var<storage, read> gbuf: array<vec4u>;\n@group(0) @binding(3) var seeds: texture_storage_2d<r32uint, write>;\n\n//W: // Moving web frames with fewer than 65535 instances can reuse the display hit\n//W: // (shade.wgsl src_meta) instead of reading 32 bytes per pixel. Its high half is\n//W: // the blocker + 1, or 65535 to use the original hit (glass or unfinished).\n//W: @group(0) @binding(4) var<storage, read> image: array<u32>;\n//W: fn packed_hit(i: u32) -> u32 {\n//W:   if before.right.w > 0.0 {\n//W:     return image[u32(before.right.w) + 2u * i + 1u];\n//W:   }\n//W:   return NONE;\n//W: }\n\n// A pixel of the picture before: its instance, flags and lamp's answer (`gbuf[2i + 1]`).\nstruct Seen {\n  inst: i32,\n  flags: u32,\n  sun: u32,\n}\nfn seen_at(i: u32) -> Seen {\n//W:   let key = packed_hit(i);\n//W:   if (key >> 16u) != 65535u {\n//W:     return Seen(i32(key & 65535u) - 1, 0u, key & 0xffff0000u);\n//W:   }\n  let b = gbuf[2u * i + 1u];\n  return Seen(bitcast<i32>(b.x), b.z, b.w);\n}\n// Its depth (`gbuf[2i].x`), read only where it shows a body.\nfn depth_at(i: u32) -> f32 {\n//W:   if (packed_hit(i) >> 16u) != 65535u {\n//W:     return bitcast<f32>(image[u32(before.right.w) + 2u * i]);\n//W:   }\n  return bitcast<f32>(gbuf[2u * i].x);\n}\n\nfn facing(c: Cam) -> vec3f {\n  let f = cross(c.up.xyz, c.right.xyz);\n  return normalize(select(-f, f, dot(f, c.fwd.xyz) > 0.0));\n}\nfn dir_of(c: Cam, p: vec2u) -> vec3f {\n  let px = (2.0 * (f32(p.x) + 0.5) / f32(c.width) - 1.0) * c.aspect * c.scale;\n  let py = (1.0 - 2.0 * (f32(p.y) + 0.5) / f32(c.height)) * c.scale;\n  return normalize(c.fwd.xyz + c.right.xyz * px + c.up.xyz * py);\n}\n// What `pixel_at` reads of a camera that is the same for every point: its\n// facing, and its forward's share along that, its right and its up.\nstruct Facing {\n  f0: vec3f,\n  fz: f32,\n  fx: f32,\n  fy: f32,\n}\nfn facing_of(c: Cam) -> Facing {\n  let f0 = facing(c);\n  return Facing(f0, dot(c.fwd.xyz, f0), dot(c.fwd.xyz, c.right.xyz), dot(c.fwd.xyz, c.up.xyz));\n}\n// The pixel of `c` (facing `cf`) whose ray passes the point `q` from its eye (x below zero: none).\nfn pixel_at(c: Cam, cf: Facing, q: vec3f) -> vec2i {\n  let z = dot(q, cf.f0);\n  if !(z > 0.0) {\n    return vec2i(-1);\n  }\n  let s = z / cf.fz;\n  let px = dot(q, c.right.xyz) / s - cf.fx;\n  let py = dot(q, c.up.xyz) / s - cf.fy;\n  let at = vec2f((px / (c.aspect * c.scale) + 1.0) * 0.5 * f32(c.width), (1.0 - py / c.scale) * 0.5 * f32(c.height));\n  if !(at.x >= 0.0 && at.y >= 0.0 && at.x < f32(c.width) && at.y < f32(c.height)) {\n    return vec2i(-1);\n  }\n  return vec2i(at);\n}\n\n@compute @workgroup_size(8, 8)\nfn seed(@builtin(global_invocation_id) id: vec3u) {\n  if id.x >= cam.width || id.y >= cam.height {\n    return;\n  }\n  var out = NONE;\n  var blocker = 0u;\n  let d = dir_of(cam, id.xy);\n  var t = before.eye.w;\n  // Seed initial depth guess from the same screen UV in the picture before\n  // (already within ~1% of the true surface depth on a 60 FPS orbit, even on wide 10x scenes).\n  let q0 = vec2u(\n    min((id.x * before.width) / max(cam.width, 1u), before.width - 1u),\n    min((id.y * before.height) / max(cam.height, 1u), before.height - 1u),\n  );\n  let i0 = q0.y * before.width + q0.x;\n  let g0 = seen_at(i0);\n  let bf = facing_of(before);\n  // (The blockers are packed only where `cam.right.w == 1.0`: else none is looked for.)\n  let blockers = cam.right.w == 1.0;\n  if (g0.flags & UNFINISHED) == 0u {\n    if g0.inst >= 0 {\n      let t0 = dot(before.eye.xyz + dir_of(before, q0) * depth_at(i0), d);\n      if t0 > 0.0 {\n        t = t0;\n      }\n    } else if blockers {\n      // Floor pixels carry their shadow blocker in the upper 16 bits of g.sun:\n      // the one the picture before had where this ray meets the floor (else\n      // at the same screen position).\n      blocker = g0.sun & 0xffff0000u;\n      if d.z < -1e-4 && before.fwd.w < 1e20 {\n        let ft = before.fwd.w / d.z;\n        if ft > 0.0 && ft < 1e7 {\n          let q = pixel_at(before, bf, d * ft - before.eye.xyz);\n          if q.x >= 0 {\n            let g = seen_at(u32(q.y) * before.width + u32(q.x));\n            if (g.flags & UNFINISHED) == 0u && g.inst < 0 {\n              blocker = g.sun & 0xffff0000u;\n            }\n          }\n        }\n      }\n    }\n  }\n  // Stationary camera (e.g. animation playback): same screen pixel is already the exact guess.\n  let same_cam = dot(before.eye.xyz, before.eye.xyz) < 1e-10 && dot(cam.fwd.xyz, before.fwd.xyz) > 0.99999;\n  if same_cam {\n    if (g0.flags & UNFINISHED) == 0u && g0.inst >= 0 {\n      out = u32(g0.inst);\n      blocker = g0.sun & 0xffff0000u;\n    }\n  } else {\n    // (Once the pixel found repeats, so do its body and depth: nothing more to find.)\n    var prev_q = vec2i(-1);\n    for (var k = 0u; k < 2u; k++) {\n      let q = pixel_at(before, bf, d * t - before.eye.xyz);\n      if q.x < 0 || all(q == prev_q) {\n        break;\n      }\n      prev_q = q;\n      let qi = u32(q.y) * before.width + u32(q.x);\n      let g = seen_at(qi);\n      if (g.flags & UNFINISHED) != 0u {\n        break;\n      }\n      if g.inst < 0 {\n        break;\n      }\n      out = u32(g.inst);\n      blocker = g.sun & 0xffff0000u;\n      let t_new = dot(before.eye.xyz + dir_of(before, vec2u(q)) * depth_at(qi), d);\n      // (Within a hundredth of the depth guessed: the next look finds the same.)\n      let near_same = abs(t_new - t) <= 0.01 * max(t, 1e-3);\n      t = t_new;\n      if !(t > 0.0) || (k == 0u && near_same) {\n        break;\n      }\n    }\n  }\n  // When `cam.right.w == 1.0` (< 65535 instances), pack both eye guess (low 16 bits, +1)\n  // and shadow blocker guess (high 16 bits, +1) into the same r32uint texel (0 extra VRAM).\n  var packed = out;\n  if blockers {\n    let eye_lo = select(0u, out + 1u, out < 65535u);\n    packed = eye_lo | blocker;\n  }\n  textureStore(seeds, vec2i(id.xy), vec4u(packed, 0u, 0u, 0u));\n}\n";
 // ../viewport/web/src/shaders.ts
@@ -3944,7 +3944,8 @@ function packLit(l) {
 function formulaScratch(alloc, maxBind, lut, liveRoom = 0, binned = Boolean(lut)) {
 	let cap = alloc;
 	const BASE_BOXES = 9e5;
-	let boxCap = Math.max(BASE_BOXES, Math.min(alloc, 2304e3));
+	const wanted = Math.max(BASE_BOXES, Math.min(alloc, 2304e3));
+	let boxCap = wanted;
 	const binRuns = lut ? lut.groups : 1;
 	const lutWords = lut ? lut.words.length + 2 : liveRoom > 0 ? 2 : 0;
 	const calcFmem = (c, bc, bins = binRuns * bc) => {
@@ -3983,6 +3984,7 @@ function formulaScratch(alloc, maxBind, lut, liveRoom = 0, binned = Boolean(lut)
 	layout = calcFmem(cap, boxes, bins);
 	return {
 		cap,
+		limited: cap < alloc || boxCap < wanted,
 		boxes,
 		layout,
 		fatomBytes: (FORMULA_CTL_WORDS + boxes * FORMULA_RES_WORDS) * 4,
@@ -9229,63 +9231,57 @@ var RendererResources = class {
 		return Math.min(byLimit, MAX_INTERNAL_PIXELS);
 	}
 	ensureFrameBuffers(pixels) {
-		const alloc = Math.max(64, this.roomPixels, Math.min(pixels, this.maxRenderPixels()));
-		const liveRoom = this.state?.live.room ?? 0;
-		if (alloc <= this.roomPixels && liveRoom <= this.liveRoom || !this.state) return;
-		for (const b of [
-			this.gbuf,
-			this.veilBuf,
-			this.imageBuf,
-			this.todoBuf,
-			this.leftBuf,
-			this.fmemBuf,
-			this.fatomBuf
-		]) b?.destroy();
+		if (!this.state) return;
+		const limit = this.maxRenderPixels();
+		const peak = Math.max(64, this.roomPixels, Math.min(pixels, limit));
+		const liveRoom = this.state.live.room;
+		if (peak === this.roomPixels && liveRoom <= this.liveRoom) return;
+		this.gbufState = this.seedFrom = null;
+		this.histValid = false;
+		const lut = this.directLut;
+		const plan = (n) => this.hasFormulas ? formulaScratch(n, bindLimit(this.device), lut, liveRoom, this.hasFormulaBin) : null;
+		const scratch = plan(peak);
+		const capacity = this.roomPixels ? this.gbuf.size / 32 : 0;
+		if (peak <= capacity && liveRoom <= this.liveRoom) {
+			this.roomPixels = peak;
+			this.liveRoom = liveRoom;
+			if (scratch) {
+				this.fcap = scratch.cap;
+				this.device.queue.writeBuffer(this.flayBuf, 0, scratch.flay.subarray(0, 8));
+			}
+			return;
+		}
+		let alloc = peak;
+		let storage = scratch;
+		const growing = peak > this.roomPixels;
+		const spare = Math.min(limit, capacity + Math.floor(capacity / 16));
+		if (growing && peak > capacity && peak < spare) {
+			const larger = plan(spare);
+			if (!larger?.limited) {
+				alloc = spare;
+				storage = larger;
+			}
+		}
+		for (const b of [this.fmemBuf, this.fatomBuf]) b?.destroy();
+		if (growing || capacity > peak) this.allocatePixels(alloc, alloc);
 		const rw = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
-		this.gbuf = this.device.createBuffer({
-			label: "gbuf",
-			size: alloc * 32,
-			usage: rw
-		});
-		this.veilBuf = this.device.createBuffer({
-			label: "veil",
-			size: alloc * 32,
-			usage: rw
-		});
-		this.imageBuf = this.device.createBuffer({
-			label: "image+sum",
-			size: alloc * 20,
-			usage: rw
-		});
-		this.todoBuf = this.device.createBuffer({
-			label: "todo",
-			size: alloc * 4,
-			usage: rw
-		});
-		this.leftBuf = this.device.createBuffer({
-			label: "left",
-			size: 320 + (alloc + Math.ceil(alloc / 8)) * 4,
-			usage: rw
-		});
-		if (this.hasFormulas) {
-			const lut = this.directLut;
-			const scratch = formulaScratch(alloc, bindLimit(this.device), lut, liveRoom, this.hasFormulaBin);
-			this.fmemLiveAt = scratch.layout.liveAt;
+		if (scratch && storage) {
+			this.fmemLiveAt = storage.layout.liveAt;
 			this.fcap = scratch.cap;
 			this.fmemBuf = this.device.createBuffer({
 				label: "fmem",
-				size: scratch.layout.bytes,
+				size: storage.layout.bytes,
 				usage: rw
 			});
 			this.fatomBuf = this.device.createBuffer({
 				label: "fatom",
-				size: scratch.fatomBytes,
+				size: storage.fatomBytes,
 				usage: rw
 			});
 			this.device.queue.writeBuffer(this.flayBuf, 0, scratch.flay);
 			if (lut) {
-				this.fmemLutAt = scratch.layout.lutAt;
-				this.device.queue.writeBuffer(this.fmemBuf, scratch.layout.lutAt * 4, lut.words);
+				this.fmemLutAt = storage.layout.lutAt;
+				this.device.queue.writeBuffer(this.fmemBuf, storage.layout.lutAt * 4, lut.words);
 				this.writeLutCount();
 			}
 		} else {
@@ -9301,11 +9297,47 @@ var RendererResources = class {
 				usage: rw
 			});
 		}
-		this.roomPixels = alloc;
+		this.roomPixels = peak;
 		this.liveRoom = liveRoom;
-		this.gbufState = this.seedFrom = null;
 		this.tellLive();
 		this.rebindAll();
+	}
+	/** Frame storage, after the previous picture has supplied any guesses the next one needs. */
+	allocatePixels(alloc, peak) {
+		this.gbufState = this.seedFrom = null;
+		for (const b of [
+			this.gbuf,
+			this.imageBuf,
+			this.veilBuf,
+			this.todoBuf,
+			this.leftBuf
+		]) b?.destroy();
+		const rw = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+		this.gbuf = this.device.createBuffer({
+			label: "gbuf",
+			size: alloc * 32,
+			usage: rw
+		});
+		this.veilBuf = this.device.createBuffer({
+			label: "veil",
+			size: alloc * 32,
+			usage: rw
+		});
+		this.imageBuf = this.device.createBuffer({
+			label: "image+sum",
+			size: peak * 4 + alloc * 16,
+			usage: rw
+		});
+		this.todoBuf = this.device.createBuffer({
+			label: "todo",
+			size: alloc * 4,
+			usage: rw
+		});
+		this.leftBuf = this.device.createBuffer({
+			label: "left",
+			size: 320 + (alloc + Math.ceil(alloc / 8)) * 4,
+			usage: rw
+		});
 	}
 	/**
 	* The two words that end `fmem` (lit/formula_walk.wgsl `f_direct_bin`): how many formulas its group bytes
@@ -9391,7 +9423,8 @@ var RendererResources = class {
 	async findUndrawn(bands, w, epoch) {
 		const found = /* @__PURE__ */ new Set();
 		const gen = this.generation;
-		const same = () => !this.stale(gen) && this.dirtyEpoch === epoch;
+		const gbuf = this.gbuf;
+		const same = () => !this.stale(gen) && this.dirtyEpoch === epoch && this.gbuf === gbuf;
 		const most = Math.max(1, Math.floor(UNDRAWN_READ_BYTES / (w * 32)));
 		const bytes = w * 32 * Math.min(most, Math.max(0, ...bands.map((b) => b[1])));
 		const read = bytes > 0 ? this.device.createBuffer({
@@ -9404,7 +9437,7 @@ var RendererResources = class {
 				if (!same()) return;
 				const size = w * 32 * Math.min(most, y0 + rows - y);
 				const enc = this.device.createCommandEncoder({ label: "undrawn-read" });
-				enc.copyBufferToBuffer(this.gbuf, y * w * 32, read, 0, size);
+				enc.copyBufferToBuffer(gbuf, y * w * 32, read, 0, size);
 				this.device.queue.submit([enc.finish()]);
 				waitsOn(await this.mapWords(read, size), found);
 			}
@@ -9432,13 +9465,13 @@ var RendererResources = class {
 			}))
 		});
 	}
-	rebindAll() {
+	rebindAll(keepHistory = false) {
 		for (const p of allPasses(this.passes)) this.bindPass(p);
 		this.aoFilters.bind(this.gbuf, this.todoBuf);
 		this.seedGroup = null;
 		this.display.unbind();
 		this.arrows.unbind();
-		this.histValid = false;
+		if (!keepHistory) this.histValid = false;
 	}
 	/** Where the tables' trees, instance records and looks begin. */
 	useTables(tables) {
@@ -9624,6 +9657,7 @@ var RendererPasses = class extends RendererResources {
 			this.restartSamples();
 			return;
 		}
+		if (!this.gbufState) return;
 		const d = this.display;
 		const [texW, texH] = d.dispTexSize;
 		if (this.inFlight || this.pendingWork.length > 0 || !texW || !texH || !this.renderW || !this.renderH || !this.dispW || !this.dispH || !d.dispGroups || !d.blitGroup) {
@@ -9895,6 +9929,25 @@ var RendererPasses = class extends RendererResources {
 			this.groundDirty = true;
 		}
 	}
+	/** Release pixel storage at a quarter of its area. Size for the canvas, independent of
+	* moving scale, and any extra entries for ghost blocks in a narrow view. */
+	fitPixelBuffers(f) {
+		if (f.tile || f.sample > 1) return;
+		const held = this.gbuf.size / 32;
+		const traced = f.w * f.h + (f.ghostLog ? blocksOf(f.ghostLog, f.w, f.h) : 0);
+		const need = Math.min(this.roomPixels, Math.max(64, f.cw * f.ch, traced));
+		if (need <= held && 4 * need > held) return;
+		if (f.seed) {
+			const enc = this.device.createCommandEncoder();
+			this.encodeSeed(f, enc);
+			this.device.queue.submit([f.fe.finish(enc)]);
+		}
+		const alloc = need <= held ? need : Math.min(this.roomPixels, Math.max(need, 2 * held));
+		this.allocatePixels(alloc, this.roomPixels);
+		this.rebindAll(true);
+		this.display.ensure(f.tw, f.th, QUALITY[f.tier].displayPixels, this.displaySources());
+		f.dispGroup = this.display.dispGroups[this.histIdx];
+	}
 	/** Temporal guesses (reproj_seed.wgsl), encoded once before the first band's eye overwrites `gbuf`. */
 	encodeSeed(f, enc) {
 		f.seed = false;
@@ -10020,6 +10073,7 @@ var RendererPasses = class extends RendererResources {
 		const other = 1 - this.histIdx;
 		d.present(enc, f.tile ? d.hiResBlitGroup : f.writeOut ? d.blitGroup : d.histBlitGroups[other], "blit", endTs);
 		d.shownTex = f.tile ? d.hiResTex : f.writeOut ? d.dispTex : d.histTex[other];
+		if (d.hiResTex && !f.tile && 4 * f.cw * f.ch <= d.hiResTexSize[0] * d.hiResTexSize[1]) d.dropHiRes();
 		return true;
 	}
 	/** `round` (`packRound`) for `rows` rows from `y0` of `frame`. */
@@ -10134,6 +10188,8 @@ var RendererPlan = class extends RendererPasses {
 		const target = this.display.ensure(Math.max(dispW, baseW), Math.max(dispH, baseH), dispCap, this.displaySources());
 		if (target.resized) this.histValid = false;
 		const [tw, th] = target.size;
+		const [tileW, tileH] = this.display.hiResTexSize;
+		if (this.restSample && (baseW !== this.renderW || baseH !== this.renderH) || this.hiResTiles.length && (cw !== tileW || ch !== tileH)) this.restartSamples();
 		const wantHiRes = !isMoving && !this.bgUpgrading && this.nativeHiRes && cw * ch > maxPx && this.arrows.all.length === 0 && !this.simOverlay.hasPostOverlay() && !this.dirty && this.restSample >= 1 && this.restPace.least <= 500 && !this.hiResValid && this.display.ensureHiRes(cw, ch, this.displaySources());
 		let tile = null;
 		if (wantHiRes) {
@@ -10158,7 +10214,6 @@ var RendererPlan = class extends RendererPasses {
 				h = scaled(baseH);
 			}
 		}
-		if (!tile && (w !== this.renderW || h !== this.renderH)) this.restSample = 0;
 		const sample = tile ? 1 : isMoving || this.previewHeld ? 0 : this.restSample + 1;
 		if (!tile) {
 			this.renderW = w;
@@ -10461,6 +10516,7 @@ var Renderer = class extends RendererPlan {
 			const asked = this.pickEpoch;
 			const first = this.previewEpoch < 0;
 			const frame = this.planFrame(this.state, isMoving, stepMovingScale);
+			this.fitPixelBuffers(frame);
 			frameGen = frame.gen;
 			if (!await this.drawFrame(frame) || this.stale(frameGen)) return null;
 			if (first || !isMoving) this.previewEpoch = asked;

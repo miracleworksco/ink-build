@@ -3,7 +3,7 @@ import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
 import {
   formatInkError,
-  getInkCloudHeaders,
+  getInkCloudHeadersForHost,
   inkAnswerError,
   inkFetch,
   inkJsonRequest,
@@ -57,7 +57,7 @@ export async function updateInkShare(
   action: ShareAction,
 ): Promise<ShareFailure | { ok: true; share: InkShareResult } | { ok: true; removedId: string }> {
   try {
-    const headers = await getInkCloudHeaders();
+    const headers = await getInkCloudHeadersForHost(target, signal);
     if ("remove" in action) {
       const response = await inkFetch(
         target,

@@ -54,6 +54,9 @@ export declare abstract class RendererPasses extends RendererResources {
     protected glide(dtSec: number): boolean;
     /** The moments, tables and instances on the GPU brought up to the scene's (a time set, overrides changed). */
     protected syncScene(state: SceneState): void;
+    /** Release pixel storage at a quarter of its area. Size for the canvas, independent of
+     * moving scale, and any extra entries for ghost blocks in a narrow view. */
+    protected fitPixelBuffers(f: Frame): void;
     /** Temporal guesses (reproj_seed.wgsl), encoded once before the first band's eye overwrites `gbuf`. */
     private encodeSeed;
     /** `left`'s unfinished count and, with formulas, the rounds used, copied into `stat` at byte `at` (and `at` + 8). */

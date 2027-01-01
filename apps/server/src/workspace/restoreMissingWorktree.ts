@@ -1,10 +1,7 @@
-import {
-  ThreadId,
-  type OrchestrationV2LinkOrigin,
-  type Project,
-  type ProjectId,
-  type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -19,8 +16,8 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
-import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { removeEmptyDirectory } from "../vcs/removeEmptyDirectory.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -101,15 +98,22 @@ const worktreeLeftovers = Effect.fnUntraced(
   Effect.orElseSucceed(() => null),
 );
 
+const isRemovedWorktree = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  worktreeLeftovers(fileSystem, path, worktreePath).pipe(
+    Effect.map((leftovers) => leftovers !== null),
+  );
+
 // A checkout that is gone or holds only leftovers, which restoring would check out again.
 export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const isRemoved = (worktreePath: string) =>
-    worktreeLeftovers(fileSystem, path, worktreePath).pipe(
-      Effect.map((entries) => entries !== null),
-    );
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
   ) {
@@ -117,7 +121,9 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) ? Option.some(worktreePath) : Option.none<string>();
+      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
+        ? Option.some(worktreePath)
+        : Option.none<string>();
     }
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
     if (
@@ -204,35 +210,43 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     }
   });
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const pendingSubmodulesMark = Effect.fn("restoreMissingWorktree.pendingSubmodulesMark")(
-    function* (worktreePath: string) {
-      const adminDir = parseGitfileTarget(
-        yield* fileSystem.readFileString(path.join(worktreePath, ".git")),
-      );
-      return adminDir === undefined
-        ? null
-        : path.join(path.resolve(worktreePath, adminDir), PENDING_SUBMODULES_MARK);
-    },
-    Effect.orElseSucceed(() => null),
-  );
   const recordPendingSubmodules = Effect.fn("restoreMissingWorktree.recordPendingSubmodules")(
     function* (worktreePath: string) {
-      const mark = yield* pendingSubmodulesMark(worktreePath);
-      if (mark !== null) yield* fileSystem.writeFileString(mark, "");
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return null;
+      const mark = path.join(adminDir, PENDING_SUBMODULES_MARK);
+      yield* fileSystem.writeFileString(mark, "");
       return mark;
     },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
   );
-  const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
+  // Every turn start asks, so one listing of the small admin folder answers for both marks.
+  const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
-      const mark = yield* pendingSubmodulesMark(worktreePath);
-      return mark !== null && (yield* fileSystem.exists(mark)) ? mark : null;
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return null;
+      const names = yield* fileSystem.readDirectory(adminDir);
+      return {
+        adminDir,
+        removal: names.includes(REMOVAL_MARK),
+        submodules: names.includes(PENDING_SUBMODULES_MARK),
+      };
     },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
     Effect.orElseSucceed(() => null),
   );
-  const finishPendingSubmodules = Effect.fn("restoreMissingWorktree.finishPendingSubmodules")(
+  const finishInterrupted = Effect.fn("restoreMissingWorktree.finishInterrupted")(
     function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
-      const mark = yield* findPendingSubmodules(checkout.worktreePath);
-      if (mark === null) return;
+      const interrupted = yield* findInterrupted(checkout.worktreePath);
+      if (interrupted?.removal)
+        yield* undoStoppedRemoval(checkout.worktreePath, interrupted.adminDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      if (!interrupted?.submodules) return;
+      const mark = path.join(interrupted.adminDir, PENDING_SUBMODULES_MARK);
       yield* Effect.logWarning("finishing an interrupted worktree checkout", checkout);
       yield* gitWorkflow.updateWorktreeSubmodules(checkout);
       yield* fileSystem.remove(mark, { force: true });
@@ -248,7 +262,9 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const { refName: currentBranch } = yield* gitWorkflow.localStatus({ cwd });
     if (currentBranch !== null) {
       const refName = `refs/heads/${currentBranch}`;
-      return { refName, baseRefName: refName };
+      if (yield* gitWorkflow.hasCommit({ cwd, refName })) {
+        return { refName, baseRefName: refName };
+      }
     }
     const remoteHead = `refs/remotes/${remoteName}/HEAD`;
     if (remoteName !== null && (yield* gitWorkflow.hasCommit({ cwd, refName: remoteHead }))) {
@@ -271,7 +287,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd });
+    yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
@@ -348,7 +364,16 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      return yield* taskFolders
+      // An empty plain project folder lost only its repositories, so it counts only when gone.
+      const folderRemoved = taskFolder.projectIsWorktree
+        ? isRemovedWorktree(fileSystem, path, worktreePath)
+        : fileSystem.exists(worktreePath).pipe(
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => true),
+          );
+      // Setup ran in the thread's own folder, so only that folder coming back needs it again.
+      const removed = yield* folderRemoved;
+      yield* taskFolders
         .restore({
           taskFolder,
           branch,
@@ -391,9 +416,26 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
                   worktreePath: repository.worktreePath,
                 })),
               ],
-              finishPendingSubmodules,
+              finishInterrupted,
               { discard: true },
             ),
+          ),
+          // A failed hook, or a later repository, can leave the thread's own checkout usable.
+          // Record its pending setup even if the turn stops, but never for someone else's checkout.
+          Effect.onError(() =>
+            removed && taskFolder.projectIsWorktree
+              ? taskFolders
+                  .matchesCheckout(
+                    {
+                      repositoryPath: taskFolder.projectRoot,
+                      worktreePath: taskFolder.projectPath,
+                    },
+                    branch,
+                  )
+                  .pipe(
+                    Effect.flatMap((ours) => (ours ? markSetupPending(worktreePath) : Effect.void)),
+                  )
+              : Effect.void,
           ),
           Effect.mapError((cause) =>
             cause._tag === "WorktreeRecreateError" ||
@@ -404,9 +446,23 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
         );
+      if (!removed || (yield* folderRemoved)) return;
+      const project = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return project === undefined ? undefined : { project, worktreePath };
     }
     const leftovers = yield* worktreeLeftovers(fileSystem, path, worktreePath);
-    const pending = leftovers === null && (yield* findPendingSubmodules(worktreePath)) !== null;
+    const interrupted = leftovers === null ? yield* findInterrupted(worktreePath) : null;
+    if (interrupted?.removal) {
+      yield* undoStoppedRemoval(worktreePath, interrupted.adminDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+      );
+    }
+    const pending = interrupted?.submodules === true;
     if ((leftovers === null && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -414,7 +470,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     );
     if (project === undefined) return;
     if (leftovers === null) {
-      yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
+      yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else {

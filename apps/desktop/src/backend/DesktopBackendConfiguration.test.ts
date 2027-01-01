@@ -16,7 +16,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
@@ -267,6 +267,7 @@ describe("DesktopBackendConfiguration", () => {
         assert.isUndefined(first.env.T3CODE_DESKTOP_LAN_HOST);
 
         assert.equal(first.bootstrap.mode, "desktop");
+        assert.equal(first.bootstrap.desktopAppVersion, environment.appVersion);
         assert.equal(first.bootstrap.noBrowser, true);
         assert.equal(first.bootstrap.port, 4888);
         assert.equal(first.bootstrap.host, "0.0.0.0");
@@ -291,6 +292,39 @@ describe("DesktopBackendConfiguration", () => {
         );
       }),
     ),
+  );
+
+  it.effect("resolvePrimary keeps the app's Windows health detector out of the backend", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-backend-config-test-",
+      });
+      const hostEnv = { __COMPAT_LAYER: "DetectorsAppHealth" };
+
+      const config = yield* Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        return yield* configuration.resolvePrimary;
+      }).pipe(
+        Effect.provide(
+          layerBackendConfiguration().pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, hostEnv),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+
+      const backendEnv: Record<string, string | undefined> = {
+        ...(config.extendEnv ? hostEnv : {}),
+        ...config.env,
+      };
+      assert.isUndefined(backendEnv.__COMPAT_LAYER);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
@@ -423,6 +457,8 @@ describe("DesktopBackendConfiguration", () => {
             "~",
             "--exec",
             "env",
+            "-u",
+            "SHELL",
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `T3CODE_HOME=${t3Home}`,
             `${linuxAppRoot}/t3`,
@@ -735,9 +771,10 @@ describe("DesktopBackendConfiguration", () => {
       yield* fileSystem.makeDirectory(pluginsDir, { recursive: true });
       yield* fileSystem.makeDirectory(catalogDir, { recursive: true });
       yield* fileSystem.makeDirectory(path.dirname(skillFile), { recursive: true });
-      for (const name of ["ink", "ink-engine", "ink-step", "ink-bom", "ink-buy"]) {
-        yield* fileSystem.writeFileString(path.join(binDir, name), "#!/bin/sh\n");
-      }
+      yield* fileSystem.writeFileString(path.join(binDir, "ink"), "#!/bin/sh\n");
+      yield* fileSystem.writeFileString(path.join(binDir, "manifest.json"), '{"unified":true}');
+      const plugin = path.join(pluginsDir, "ink-hw.ink-plugin.json");
+      yield* fileSystem.writeFileString(plugin, '{"name":"hw","executable":"../ink"}');
       yield* fileSystem.writeFileString(skillFile, "# Ink Skill\n");
 
       const primary = yield* DesktopBackendConfiguration.DesktopBackendConfiguration.pipe(
@@ -762,10 +799,11 @@ describe("DesktopBackendConfiguration", () => {
         }),
       );
 
-      assert.equal(primary.env.INK_ENGINE_BIN, path.join(binDir, "ink-engine"));
+      assert.equal(primary.env.INK_ENGINE_BIN, undefined);
       assert.equal(primary.env.INK_BIN, path.join(binDir, "ink"));
-      assert.equal(primary.env.INK_BOM_BIN, path.join(binDir, "ink-bom"));
-      assert.equal(primary.env.INK_PLUGINS, pluginsDir);
+      assert.equal(primary.env.INK_BOM_BIN, undefined);
+      // Auto-discovered plugins must not enter the server as trusted overrides.
+      assert.equal(primary.env.INK_PLUGINS, undefined);
       assert.equal(primary.env.INK_PATH, catalogDir);
       assert.equal(
         primary.env.INK_BUILD_PART_HISTORY,

@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import {
   canonicalizePath,
   extractInkImports,
+  familyTable,
   openedProjectRoot,
   readSourceBytes,
   isDir,
@@ -21,7 +22,8 @@ import type { ConfirmedModel } from "./procurementPacket.ts";
 
 export type LiveWork = (file: string, env: NodeJS.ProcessEnv) => Promise<BridgeAnswer>;
 
-function mismatch(ctx: ProcurementContext, confirmed: ConfirmedModel) {
+/** Why the open model is not the one the buyer confirmed, or null when it is. */
+export function mismatch(ctx: ProcurementContext, confirmed: ConfirmedModel) {
   if (!isEngineBuildHealthy(ctx)) return "Wait for the model to build successfully.";
   if (ctx.fileAbs !== confirmed.fileAbs) return "The open model file changed.";
   if (ctx.bundleRevision !== confirmed.revision) return "The model revision changed.";
@@ -101,8 +103,9 @@ async function copyInputs(
     await NodeFSP.mkdir(NodePath.dirname(dest), { recursive: true });
     await NodeFSP.writeFile(dest, bytes, { flag: "wx", mode: 0o400 });
     if (NodePath.extname(path).toLowerCase() !== ".ink") continue;
-    for (const suffix of [".json", ".circuit.json"]) {
-      const record = path.slice(0, -4) + suffix;
+    // Opening a template directly reads its first member from the adjacent table.
+    const stem = path.slice(0, -4);
+    for (const record of [stem + ".json", stem + ".circuit.json", familyTable(path)]) {
       if (isFile(record)) todo.add(record);
     }
     for (const spec of extractInkImports(bytes.toString("utf8"), true)) {

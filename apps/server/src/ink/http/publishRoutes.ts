@@ -8,7 +8,8 @@ import * as NodePath from "node:path";
 
 import { isInkProjectName } from "@t3tools/shared/inkProjectLinks";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ProcessRunner from "../../processRunner.ts";
 import {
@@ -33,6 +34,7 @@ import {
 import {
   MAX_PROJECT_BYTES,
   MAX_PROJECT_FILES,
+  projectLimits,
   readProjectOrigin,
   reviewDigest,
   selectProjectFiles,
@@ -248,6 +250,13 @@ export function makePublishHandlers(deps: InkHttpDeps, options: InkCloudRequestO
     if (!me.response.ok) return cloudRefusal(me);
     const publisher = readMe(me.reply);
     if (!publisher) return invalidReply();
+    // Older installations omit limits. The reviewed digest pins these files on POST.
+    if (me.reply?.limits !== undefined) {
+      const limits = projectLimits.safeParse(me.reply.limits);
+      if (!limits.success) return invalidReply();
+      const problem = selected.size.problem(limits.data);
+      if (problem) return jsonError(413, problem, "too-large");
+    }
     if (latest && !latest.ok) return failed(latest);
     if (latest && !latest.response.ok && latest.response.status !== 404)
       return cloudRefusal(latest);

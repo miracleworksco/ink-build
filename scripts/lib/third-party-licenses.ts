@@ -113,7 +113,8 @@ const EMPTY_CONFIG: ThirdPartyLicensesConfig = {
   packageOverrides: [],
 };
 
-const NOTICE_FILE_PATTERN = /^(?:licen[cs]e|copying|notice)(?:[._-].*)?$/i;
+const NOTICE_FILE_PATTERN =
+  /^(?:licen[cs]e|copying|notice|third[-_]party|thirdpartynotices)(?:[._-].*)?$/i;
 const NOTICE_TEXT_EXTENSIONS = new Set([
   "",
   ".0bsd",
@@ -1047,19 +1048,29 @@ export async function generateThirdPartyLicenseManifest(input: {
 
 // The desktop packager installs its own production graph. Preserve the bundled web
 // notices, then include each version actually staged, including transitive dependencies.
-export async function mergeDesktopNotices(stageAppDir: string, configFile: string) {
+export async function mergeDesktopNotices(
+  stageAppDir: string,
+  configFile: string,
+  serverStageDir?: string,
+) {
+  // Windows serves the client from server.asar and installs its dependencies separately.
   const file = NodePath.join(
-    stageAppDir,
+    serverStageDir ?? stageAppDir,
     "apps/server/dist/client",
     THIRD_PARTY_LICENSES_FILE_NAME,
   );
   const web = JSON.parse(await NodeFSP.readFile(file, "utf8")) as ThirdPartyLicenseManifest;
-  const installed = await generateThirdPartyLicenseManifest({
-    configFile,
-    packageManifests: [
-      { path: NodePath.join(stageAppDir, "package.json"), bundle: "desktop", staged: true },
-    ],
-  });
+  const packageManifests = [
+    { path: NodePath.join(stageAppDir, "package.json"), bundle: "desktop", staged: true },
+  ];
+  if (serverStageDir !== undefined) {
+    packageManifests.push({
+      path: NodePath.join(serverStageDir, "package.json"),
+      bundle: "server",
+      staged: true,
+    });
+  }
+  const installed = await generateThirdPartyLicenseManifest({ configFile, packageManifests });
   const entries = new Map<string, ThirdPartyLicenseEntry>();
   for (const entry of [...web.entries, ...installed.entries]) {
     const key = JSON.stringify([entry.kind, entry.name, entry.version]);

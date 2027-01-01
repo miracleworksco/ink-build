@@ -27,7 +27,12 @@ describe("resolveInkToolbeltEnv", () => {
     NodeFS.mkdirSync(NodePath.dirname(manifestPath), { recursive: true });
     NodeFS.writeFileSync(
       manifestPath,
-      JSON.stringify({ name, executable, commands: commands?.map((name) => ({ name })) }),
+      JSON.stringify({
+        name,
+        executable,
+        commands: commands?.map((name) => ({ name })),
+        ...(name === "electronics" ? { supplier_protocol: "ink-account-v1" } : {}),
+      }),
       "utf8",
     );
   };
@@ -80,13 +85,77 @@ describe("resolveInkToolbeltEnv", () => {
       "bin",
       "ink-electronics.ink-plugin.json",
     );
-    writePluginManifest(electronicsManifest, "electronics", "ink-electronics");
+    writePluginManifest(electronicsManifest, "electronics", "ink-electronics", true, ["pcb"]);
     const customManifest = NodePath.join(userPlugins, "custom.ink-plugin.json");
     return { root, home, inkCli, mwInk, hwManifest, electronicsManifest, customManifest };
   };
 
+  it("passes same-name plugins with independent commands to both shells and MCP in order", () => {
+    const fx = makeUnifiedFixture({ unified: true });
+    const first = NodePath.join(fx.root, "first.ink-plugin.json");
+    const second = NodePath.join(fx.root, "second.ink-plugin.json");
+    writePluginManifest(first, "tools", "one", true, ["one"]);
+    writePluginManifest(second, "tools", "two", true, ["two"]);
+    const env = { INK_PLUGINS: [first, second, fx.root].join(":") };
+    const refresh = makeInkToolbeltRefresh(env);
+    const input = {
+      inkCli: fx.inkCli,
+      inkEngineBin: fx.inkCli,
+      projectDir: fx.mwInk,
+      cwd: fx.root,
+      homeDir: fx.home,
+      platform: "linux",
+    } as const;
+    const resolved = refresh(input);
+    const paths = [first, second, fx.customManifest, fx.hwManifest, fx.electronicsManifest];
+    expect(resolved.pluginManifests).toEqual(paths);
+    expect(env.INK_PLUGINS).toBe(paths.join(":"));
+    expect(buildInkMcpServerEnv(resolved).find((v) => v.name === "INK_PLUGINS")?.value).toBe(
+      env.INK_PLUGINS,
+    );
+
+    const third = NodePath.join(fx.root, "third.ink-plugin.json");
+    writePluginManifest(third, "tools", "three", true, ["three"]);
+    expect(refresh(input).pluginManifests.slice(0, 3)).toEqual([first, second, third]);
+  });
+
+  it("keeps a legacy electronics install from hiding the checkout's account-only plugin", () => {
+    const fx = makeUnifiedFixture({ unified: true });
+    const old = NodePath.join(fx.home, ".ink", "plugins", "ink-electronics.ink-plugin.json");
+    writeExecutable(NodePath.join(NodePath.dirname(old), "ink-electronics"));
+    NodeFS.writeFileSync(
+      old,
+      JSON.stringify({
+        name: "electronics",
+        version: "0.3.10",
+        executable: "ink-electronics",
+        commands: [{ name: "pcb" }],
+      }),
+    );
+    const resolved = resolveInkToolbeltEnv({
+      inkCli: fx.inkCli,
+      inkEngineBin: fx.inkCli,
+      projectDir: fx.mwInk,
+      cwd: fx.root,
+      homeDir: fx.home,
+      platform: "linux",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    expect(resolved.pluginManifests).not.toContain(old);
+    expect(resolved.pluginManifests).toContain(fx.electronicsManifest);
+    expect(
+      buildInkMcpServerEnv(resolved).find((entry) => entry.name === "INK_PLUGINS")?.value,
+    ).toBe(resolved.inkPlugins);
+  });
+
   it("skips stale built-in mechanical manifests for a unified ink but keeps external plugins", () => {
     const fx = makeUnifiedFixture({ unified: true });
+    const sibling = NodePath.join(
+      NodePath.dirname(fx.inkCli),
+      "plugins",
+      "ink-print.ink-plugin.json",
+    );
+    writePluginManifest(sibling, "print", "addon", true, ["print", "custom"]);
     const resolved = resolveInkToolbeltEnv({
       inkCli: null,
       inkEngineBin: fx.inkCli,
@@ -100,6 +169,7 @@ describe("resolveInkToolbeltEnv", () => {
     expect(resolved.runtimeMode).toBe("unified");
     expect(resolved.inkBin).toBe(fx.inkCli);
     expect(resolved.pluginManifests).toEqual([
+      sibling,
       fx.customManifest,
       fx.hwManifest,
       fx.electronicsManifest,
@@ -123,6 +193,10 @@ describe("resolveInkToolbeltEnv", () => {
       "effort",
       "share",
       "catalog-query",
+      "inspect",
+      "magnetics",
+      "slicer",
+      "print",
     ]);
     const mixed = NodePath.join(plugins, "ink-bom.ink-plugin.json");
     writePluginManifest(mixed, "bom", "ink-bom", true, ["bom", "custom"]);

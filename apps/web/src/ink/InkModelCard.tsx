@@ -82,15 +82,27 @@ function useSteadyChecks(
   checksState: InkEvidenceState | undefined,
   modelKey: string | null,
   modelBuilding: boolean,
+  hasQuickReport: boolean,
 ) {
   const key = `${useInkViewerStore(selectSteadyModelKey)}\0${modelKey ?? ""}`;
-  const [kept, setKept] = useState<{ key: string; checks: readonly InkCheckSummary[] } | null>(
-    null,
-  );
-  const settled = checksState === "ready" || checksState === "failed";
-  if (modelBuilding || checksState === "pending") {
-    // Show any new problem immediately, even before the rest of the checks finish.
-    if (kept?.key === key && problemChecks(checks).length === 0) {
+  const [kept, setKept] = useState<{
+    key: string;
+    checks: readonly InkCheckSummary[];
+    requirementsOnly: boolean;
+  } | null>(null);
+  const pending = modelBuilding || checksState === "pending";
+  const newProblem = pending && problemChecks(checks).length > 0;
+  if (pending && !newProblem) {
+    if (kept?.key === key) {
+      // The quick report answers ordinary checks first. Only requirements are still
+      // outstanding. Don't carry those older results across another save.
+      const requirementsOnly = !modelBuilding && hasQuickReport;
+      if (requirementsOnly !== kept.requirementsOnly) {
+        const previous = requirementsOnly
+          ? kept.checks.filter((check) => check.id?.startsWith("require:"))
+          : [];
+        setKept({ key, checks: previous, requirementsOnly });
+      }
       const previous = problemChecks(kept.checks);
       return {
         checks: previous.length ? previous : checks,
@@ -98,10 +110,12 @@ function useSteadyChecks(
         rechecking: previous.length > 0,
       };
     }
-  } else if (!settled) {
-    if (kept !== null) setKept(null);
-  } else if (kept?.key !== key || kept.checks !== checks) {
-    setKept({ key, checks });
+  } else if (!modelBuilding) {
+    if (checksState === undefined || checksState === "unavailable") {
+      if (kept !== null) setKept(null);
+    } else if (kept?.key !== key || kept.checks !== checks || kept.requirementsOnly) {
+      setKept({ key, checks, requirementsOnly: false });
+    }
   }
   return { checks, checksState, rechecking: false };
 }
@@ -353,6 +367,7 @@ export function InkModelDetailsSections({
     liveChecksState,
     activeModelPath ?? modelName,
     modelBuilding,
+    checksMeta !== null,
   );
   const massStale = useInkViewerStore((state) => state.displayMassStale);
   const unweighed = mass?.unweighed ?? 0;
@@ -713,7 +728,7 @@ function InkChecksSummary({
         ) : (
           <div className={lockedRowClass}>{summary}</div>
         )}
-        {problems.length > 0 && onAskBot ? (
+        {problems.length > 0 && !failedToRun && onAskBot ? (
           <ThreadDetailsControl
             part="meta"
             variant="ghost"
@@ -725,11 +740,13 @@ function InkChecksSummary({
           </ThreadDetailsControl>
         ) : null}
       </div>
-      {timedOut && !rechecking ? (
+      {failedToRun && (timedOut || onAskBot) ? (
         <div className="mx-2.5 mb-1 text-xs text-muted-foreground">
-          {total === 0
-            ? gt`No results came back in two minutes. Run ink check on this file to finish.`
-            : gt`Ink returned ${{ count: total }} results. Run ink check on this file to finish.`}
+          {timedOut
+            ? total === 0
+              ? gt`No results came back in two minutes. Run ink check on this file to finish.`
+              : gt`Ink returned ${{ count: total }} results. Run ink check on this file to finish.`
+            : null}
           {onAskBot ? (
             <ThreadDetailsControl
               part="meta"
@@ -760,11 +777,11 @@ function InkChecksSummary({
                 const label =
                   name || (check.status === "fail" ? gt`Check failed` : gt`Model warning`);
                 const focusLabel = gt`${{ check: label }} · Show in 3D`;
-                const canShow =
-                  !check.id?.startsWith("require:") ||
-                  (check.witnessT == null
+                const canShow = check.id?.startsWith("require:")
+                  ? check.witnessT == null
                     ? !!check.witnessPair
-                    : withinMotionSpan(check.witnessT, motionRange));
+                    : withinMotionSpan(check.witnessT, motionRange)
+                  : Boolean(check.part?.trim() || check.subsystem?.trim());
                 return (
                   <li key={`${key}:${occurrence}`} className="flex items-start gap-1.5">
                     {check.status === "fail" ? (

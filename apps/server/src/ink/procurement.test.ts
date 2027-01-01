@@ -2,12 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
   makeProcurementBridge,
   readEngineModel,
+  type ProcurementBridge,
   type CliRun,
   type ProcurementContext,
   type RunCli,
@@ -19,7 +20,9 @@ import {
   slugifyAssembly,
 } from "./procurementPacket.ts";
 import { procurementContext, type EngineHandle } from "./http/shared.ts";
-import { buildInkBackgroundSubprocessEnv } from "./inkUtil.ts";
+import { resolveInkCloudConfig } from "./inkCloud.ts";
+import { buildInkBackgroundSubprocessEnv, buildInkSubprocessEnv } from "./inkUtil.ts";
+import { supplierAccess } from "./supplierAccess.ts";
 import { cliRun as ok, createTempDirTracker } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-procurement-");
@@ -38,6 +41,23 @@ const ctx: ProcurementContext = {
 };
 
 const CATALOG_REFRESH = { liveCatalog: true, refresh: true };
+
+const ACCOUNT_TOKEN = "account-token-0123456789";
+const signedIn = (token = ACCOUNT_TOKEN) =>
+  supplierAccess({
+    cloud: resolveInkCloudConfig({ INK_CLOUD_API_URL: "https://cloud.example" }),
+    cloudAuth: { token, source: "token" },
+  });
+
+/** A bridge whose caller has an Ink account, which only a live request reads. */
+function signedInBridge(...args: Parameters<typeof makeProcurementBridge>): ProcurementBridge {
+  const bridge = makeProcurementBridge(...args);
+  return {
+    ...bridge,
+    plan: (ctx, req, access = signedIn) => bridge.plan(ctx, req, access),
+    exportPacket: (ctx, req, access = signedIn) => bridge.exportPacket(ctx, req, access),
+  };
+}
 
 /** A live plan request from a client that sees the model `ctx` describes. */
 const LIVE = { live: true, expectedFileAbs: ctx.fileAbs, expectedRevision: ctx.bundleRevision };
@@ -93,11 +113,47 @@ function fakeCli(
 }
 
 describe("procurement bridge", () => {
+  beforeEach(() => {
+    vi.stubEnv("INK_OFFLINE", undefined);
+  });
+
+  it("opens Parts offline without contacting stores and refuses live price checks", async () => {
+    vi.stubEnv("INK_OFFLINE", "1");
+    const cli = fakeCli(() => ok(packetEnvelope(true)));
+    const access = vi.fn(signedIn);
+    const bridge = makeProcurementBridge(cli.run);
+    const initial = await bridge.plan(ctx, parsePlanRequest({ live: false, liveCatalog: true }));
+    expect(initial.body).toMatchObject({
+      live: false,
+      liveCatalog: false,
+      packet: { live_network_used: false },
+    });
+    expect(cli.work()[0]?.args).toEqual([
+      "buy",
+      "plan",
+      ctx.fileAbs,
+      "--json",
+      "--bench",
+      ctx.benchPath,
+    ]);
+
+    const offline = {
+      status: 409,
+      body: { error: expect.stringContaining("offline"), code: "offline" },
+    };
+    for (const request of [CATALOG_REFRESH, LIVE, { ...LIVE, liveVendor: "oshcut" }]) {
+      expect(await bridge.plan(ctx, parsePlanRequest(request), access)).toMatchObject(offline);
+    }
+    expect(await bridge.exportPacket(ctx, parsePlanRequest(LIVE), access)).toMatchObject(offline);
+    expect(cli.work()).toHaveLength(1);
+    expect(access).not.toHaveBeenCalled();
+  });
+
   it("passes the server's bench file explicitly, or --no-bench and --skip-volume when asked", async () => {
     const cli = fakeCli(() =>
       ok(JSON.stringify({ command: "bom", passed: true, buy_by_vendor: [] })),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
 
     const on = await bridge.bom(ctx, parseBomQuery(new URLSearchParams("bench=1&volume=1")));
     expect(on.status).toBe(200);
@@ -127,7 +183,7 @@ describe("procurement bridge", () => {
 
   it("caches the BOM per model revision and shares one run between identical requests", async () => {
     const cli = fakeCli(() => ok(JSON.stringify({ buy_by_vendor: [] })));
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const query = parseBomQuery(new URLSearchParams());
     await Promise.all([bridge.bom(ctx, query), bridge.bom(ctx, query)]);
     await bridge.bom(ctx, query);
@@ -139,7 +195,7 @@ describe("procurement bridge", () => {
   it("retires a shared Parts run without another request and releases the wait", async () => {
     const started = Promise.withResolvers<AbortSignal | undefined>();
     const finish = Promise.withResolvers<void>();
-    const bridge = makeProcurementBridge(async (_, args, { signal }) => {
+    const bridge = signedInBridge(async (_, args, { signal }) => {
       if (args[1] === "--version") return ok();
       started.resolve(signal);
       await finish.promise;
@@ -164,7 +220,7 @@ describe("procurement bridge", () => {
   it("stops a superseded Parts list only for the engine that moved on", async () => {
     const started = Promise.withResolvers<AbortSignal | undefined>();
     const finish = Promise.withResolvers<void>();
-    const bridge = makeProcurementBridge(async (_, args, { signal }) => {
+    const bridge = signedInBridge(async (_, args, { signal }) => {
       if (args[1] === "--version") return ok();
       if (args[1] === ctx.fileAbs) {
         started.resolve(signal);
@@ -234,15 +290,24 @@ describe("procurement bridge", () => {
         expect(switchedCtx.project).toBe(projectB);
         expect(switchedCtx.benchPath).toBe(shopB);
 
-        const cli = fakeCli((args) =>
-          args[0] === "bom" ? ok(JSON.stringify({ buy_by_vendor: [] })) : ok(packetEnvelope(true)),
-        );
-        const bridge = makeProcurementBridge(cli.run);
+        const cli = fakeCli((args) => {
+          if (args[0] !== "bom") return ok(packetEnvelope(true));
+          const copy = args.at(-1)!;
+          expect(NodePath.basename(copy)).toBe("shop.md");
+          expect(NodeFS.readFileSync(copy, "utf8")).toBe(NodeFS.readFileSync(shopPath, "utf8"));
+          return ok(JSON.stringify({ buy_by_vendor: [], bench: { profile_path: copy } }));
+        });
+        const bridge = signedInBridge(cli.run);
         yield* Effect.promise(() => bridge.plan(projectCtx, parsePlanRequest({})));
-        yield* Effect.promise(() => bridge.bom(projectCtx, parseBomQuery(new URLSearchParams())));
+        const answer = yield* Effect.promise(() =>
+          bridge.bom(projectCtx, parseBomQuery(new URLSearchParams())),
+        );
+        expect(answer.body).toMatchObject({ report: { bench: { profile_path: shopPath } } });
+        const copy = cli.work()[1]!.args.at(-1)!;
+        expect(NodeFS.existsSync(copy)).toBe(false);
         expect(cli.work().map((call) => call.args)).toEqual([
           ["buy", "plan", fileAbs, "--json", "--bench", shopPath],
-          ["bom", fileAbs, "--json", "--bench", shopPath],
+          ["bom", fileAbs, "--json", "--bench", copy],
         ]);
       }),
   );
@@ -266,7 +331,7 @@ describe("procurement bridge", () => {
       await finish.promise;
       return ok(JSON.stringify({ buy_by_vendor: [] }));
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const query = parseBomQuery(new URLSearchParams());
     const first = bridge.bom(model, query);
     await started.promise;
@@ -285,16 +350,66 @@ describe("procurement bridge", () => {
     NodeFS.writeFileSync(shop, "- M3 screws\n");
     await bridge.plan(model, parsePlanRequest({}));
     await bridge.bom(model, query);
+    const copy = calls()[3]!.at(-1)!;
+    expect(NodePath.basename(copy)).toBe("default.md");
+    expect(NodeFS.existsSync(copy)).toBe(false);
     expect(calls().slice(2)).toEqual([
       ["buy", "plan", fileAbs, "--json", "--bench", shop],
-      ["bom", fileAbs, "--json", "--bench", shop],
+      ["bom", fileAbs, "--json", "--bench", copy],
     ]);
+  });
+
+  it("shares the selected stock across unrelated writes while a list builds", async () => {
+    const home = makeTempDir();
+    const shop = NodePath.join(home, "profiles", "shop.md");
+    NodeFS.mkdirSync(NodePath.dirname(shop));
+    NodeFS.writeFileSync(shop, "- M3 screws");
+    const model = { ...ctx, benchPath: shop };
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const cli = fakeCli(async (args) => {
+      if (args[0] === "buy") return ok(packetEnvelope(true));
+      started.resolve();
+      await finish.promise;
+      const stock = NodeFS.readFileSync(args.at(-1)!, "utf8");
+      return ok(JSON.stringify({ buy_by_vendor: [], stock }));
+    });
+    const bridge = signedInBridge(cli.run);
+    const query = parseBomQuery(new URLSearchParams());
+    const first = bridge.bom(model, query);
+    await started.promise;
+    NodeFS.writeFileSync(NodePath.join(home, ".history"), "echo hello");
+    const second = bridge.bom(model, query);
+    finish.resolve();
+    expect(await first).toBe(await second);
+    await bridge.plan(model, parsePlanRequest({}));
+    expect(cli.work().map((call) => call.args[0])).toEqual(["bom", "buy"]);
+    expect(cli.work()[1]?.args).toContain("--bom");
+    expect(JSON.parse(cli.work()[1]!.stdin!).stock).toBe("- M3 screws");
+    NodeFS.writeFileSync(shop, "- M4 screws");
+    expect((await bridge.bom(model, query)).body).toMatchObject({
+      report: { stock: "- M4 screws" },
+    });
+  });
+
+  it("keeps a legacy profile’s name, reports the real path and removes failed copies", async () => {
+    const benchPath = NodePath.join(makeTempDir(), "old.json");
+    NodeFS.writeFileSync(benchPath, "{");
+    const cli = fakeCli((args) => ok(JSON.stringify({ error: `Invalid file ${args.at(-1)}` }), 1));
+    const answer = await signedInBridge(cli.run).bom(
+      { ...ctx, benchPath },
+      parseBomQuery(new URLSearchParams()),
+    );
+    const copy = cli.work()[0]!.args.at(-1)!;
+    expect(NodePath.basename(copy)).toBe("old.json");
+    expect(NodeFS.existsSync(NodePath.dirname(copy))).toBe(false);
+    expect(answer).toMatchObject({ status: 502, body: { error: `Invalid file ${benchPath}` } });
   });
 
   it("rejects a different profile between the plugin probe and pricing", async () => {
     const shop = NodePath.join(makeTempDir(), "shop.md");
     const model = { ...ctx, benchPath: shop };
-    const probing = makeProcurementBridge(async (_, args) => {
+    const probing = signedInBridge(async (_, args) => {
       if (args[1] === "--version") {
         NodeFS.writeFileSync(shop, "- M3 screws\n");
         return ok();
@@ -318,7 +433,7 @@ describe("procurement bridge", () => {
     const cli = fakeCli((args) =>
       args[0] === "bom" ? ok(JSON.stringify({ buy_by_vendor: [] })) : ok(packetEnvelope(true)),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const query = parseBomQuery(new URLSearchParams());
     const catalog = parsePlanRequest({ liveCatalog: true });
     const onGlobal = { ...ctx, benchPath: globalPath };
@@ -348,7 +463,8 @@ describe("procurement bridge", () => {
     const shopPath = NodePath.join(dir, "shop.md");
     NodeFS.writeFileSync(shopPath, "- M3 screws\n");
 
-    const pendingBoms: Array<(stock: string) => void> = [];
+    // Sample the CLI's actual input mid-edit and deliver it only after a second request.
+    const pendingBoms: Array<() => () => void> = [];
     const pendingPlans: Array<(stock: string) => void> = [];
     let holdNextBom = true;
     let holdNextPlan = true;
@@ -362,7 +478,10 @@ describe("procurement bridge", () => {
         if (holdNextBom) {
           holdNextBom = false;
           return new Promise<CliRun>((resolve) => {
-            pendingBoms.push((stock) => resolve(ok(JSON.stringify({ buy_by_vendor: [], stock }))));
+            pendingBoms.push(() => {
+              const stock = readStock(targetBench);
+              return () => resolve(ok(JSON.stringify({ buy_by_vendor: [], stock })));
+            });
           });
         }
         return ok(JSON.stringify({ buy_by_vendor: [], stock: readStock(targetBench) }));
@@ -379,29 +498,34 @@ describe("procurement bridge", () => {
         JSON.stringify({ ...JSON.parse(packetEnvelope(true)), stock: readStock(targetBench) }),
       );
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const model = { ...ctx, benchPath: shopPath };
     const query = parseBomQuery(new URLSearchParams());
 
-    // 1. True BOM ABA (M3 -> M4 -> M3 while bom1 is still running): concurrent bom2 must NOT join bom1.
+    // 1. The CLI reads its copy while the actual stock has changed. Only the
+    // initial bytes can supply the original list, even after the file changes back.
     const bom1 = bridge.bom(model, query);
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.writeFileSync(shopPath, "- M4 screws\n");
-    const bom1Read = readStock(shopPath);
+    expect(readStock(shopPath)).toBe("- M4 screws");
+    const finishFirst = pendingBoms.shift()!();
     NodeFS.writeFileSync(shopPath, "- M3 screws\n");
     const bom2 = bridge.bom(model, query);
-    pendingBoms.shift()!(bom1Read);
+    finishFirst();
     const [resBom1, resBom2] = await Promise.all([bom1, bom2]);
-    expect(resBom1.body).toMatchObject({ report: { stock: "- M4 screws" } });
+    expect(resBom1.body).toMatchObject({ report: { stock: "- M3 screws" } });
     expect(resBom2.body).toMatchObject({ report: { stock: "- M3 screws" } });
+    expect(cli.work()).toHaveLength(1);
 
     // 2. True offline-plan ABA + concurrent plan2 must NOT join plan1.
+    const planCount = () => cli.work().filter((call) => call.args[0] === "buy").length;
     const plan1 = bridge.plan(model, parsePlanRequest({}));
     await expect.poll(() => pendingPlans.length).toBe(1);
     NodeFS.writeFileSync(shopPath, "- M4 screws\n");
     const plan1Read = readStock(shopPath);
     NodeFS.writeFileSync(shopPath, "- M3 screws\n");
     const plan2 = bridge.plan(model, parsePlanRequest({}));
+    await expect.poll(planCount).toBe(2);
     pendingPlans.shift()!(plan1Read);
     const [resPlan1, resPlan2] = await Promise.all([plan1, plan2]);
     expect(resPlan1.body).toMatchObject({ packet: { stock: "- M4 screws" } });
@@ -415,9 +539,9 @@ describe("procurement bridge", () => {
     const absentBom = bridge.bom(absentModel, query);
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.writeFileSync(absentPath, "- temp stock\n");
-    const tempRead = readStock(absentPath);
+    const finishAbsent = pendingBoms.shift()!();
     NodeFS.unlinkSync(absentPath);
-    pendingBoms.shift()!(tempRead);
+    finishAbsent();
     expect((await absentBom).body).toMatchObject({ report: { stock: "- temp stock" } });
     const catalogAfterAbsent = await bridge.plan(
       absentModel,
@@ -443,10 +567,10 @@ describe("procurement bridge", () => {
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.unlinkSync(linkPath);
     NodeFS.symlinkSync(targetB, linkPath);
-    const stockBRead = readStock(linkPath);
+    const finishLink = pendingBoms.shift()!();
     NodeFS.unlinkSync(linkPath);
     NodeFS.symlinkSync(targetA, linkPath);
-    pendingBoms.shift()!(stockBRead);
+    finishLink();
     expect((await linkBom).body).toMatchObject({ report: { stock: "- stock B" } });
     const catalogAfterLink = await bridge.plan(linkModel, parsePlanRequest({ liveCatalog: true }));
     expect(catalogAfterLink.status).toBe(200);
@@ -473,11 +597,13 @@ describe("procurement bridge", () => {
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.unlinkSync(currentLink);
     NodeFS.symlinkSync(dirB, currentLink);
-    const indReadB = readStock(indirectShop);
+    const finishInd = pendingBoms.shift()!();
     NodeFS.unlinkSync(currentLink);
     NodeFS.symlinkSync(dirA, currentLink);
+    const beforeInd = cli.work().length;
     const indBom2 = bridge.bom(indirectModel, query);
-    pendingBoms.shift()!(indReadB);
+    await expect.poll(() => cli.work().length).toBe(beforeInd + 1);
+    finishInd();
     const [resInd1, resInd2] = await Promise.all([indBom1, indBom2]);
     expect(resInd1.body).toMatchObject({ report: { stock: "- M4 indirect" } });
     expect(resInd2.body).toMatchObject({ report: { stock: "- M3 indirect" } });
@@ -499,10 +625,12 @@ describe("procurement bridge", () => {
     const dangBom1 = bridge.bom(danglingModel, query);
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.writeFileSync(otherTarget, "- M4 dangling\n");
-    const dangRead = readStock(danglingLink);
+    const finishDang = pendingBoms.shift()!();
     NodeFS.unlinkSync(otherTarget);
+    const beforeDang = cli.work().length;
     const dangBom2 = bridge.bom(danglingModel, query);
-    pendingBoms.shift()!(dangRead);
+    await expect.poll(() => cli.work().length).toBe(beforeDang + 1);
+    finishDang();
     const [resDang1, resDang2] = await Promise.all([dangBom1, dangBom2]);
     expect(resDang1.body).toMatchObject({ report: { stock: "- M4 dangling" } });
     expect(resDang2.body).toMatchObject({ report: { stock: "absent" } });
@@ -526,16 +654,27 @@ describe("procurement bridge", () => {
     const swapModel = { ...ctx, benchPath: swapShop };
     holdNextBom = true;
     const swapBom1 = bridge.bom(swapModel, query);
+    holdNextPlan = true;
+    const swapPlan = bridge.plan(swapModel, parsePlanRequest({}));
+    await expect.poll(() => pendingPlans.length).toBe(1);
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.renameSync(activeDir, backupDir);
     NodeFS.renameSync(otherSwapDir, activeDir);
-    const swapReadB = readStock(swapShop);
+    expect(readStock(swapShop)).toBe("- stock B");
+    const finishSwap = pendingBoms.shift()!();
+    const swapStock = readStock(swapShop);
     NodeFS.renameSync(activeDir, otherSwapDir);
     NodeFS.renameSync(backupDir, activeDir);
     const swapBom2 = bridge.bom(swapModel, query);
-    pendingBoms.shift()!(swapReadB);
+    const beforeSwap = planCount();
+    const afterSwap = bridge.plan(swapModel, parsePlanRequest({}));
+    await expect.poll(planCount).toBe(beforeSwap + 1);
+    finishSwap();
+    pendingPlans.shift()!(swapStock);
+    expect((await swapPlan).body).toMatchObject({ packet: { stock: "- stock B" } });
+    expect((await afterSwap).body).toMatchObject({ packet: { stock: "- stock A" } });
     const [resSwap1, resSwap2] = await Promise.all([swapBom1, swapBom2]);
-    expect(resSwap1.body).toMatchObject({ report: { stock: "- stock B" } });
+    expect(resSwap1.body).toMatchObject({ report: { stock: "- stock A" } });
     expect(resSwap2.body).toMatchObject({ report: { stock: "- stock A" } });
 
     // 8. Fixed directory symlink whose target directory is renamed away, swapped, then restored mid-run.
@@ -553,16 +692,27 @@ describe("procurement bridge", () => {
     const symSwapModel = { ...ctx, benchPath: symSwapShop };
     holdNextBom = true;
     const symSwapBom1 = bridge.bom(symSwapModel, query);
+    holdNextPlan = true;
+    const symSwapPlan = bridge.plan(symSwapModel, parsePlanRequest({}));
+    await expect.poll(() => pendingPlans.length).toBe(1);
     await expect.poll(() => pendingBoms.length).toBe(1);
     NodeFS.renameSync(realDirA, realDirBak);
     NodeFS.renameSync(realDirB, realDirA);
-    const symSwapReadB = readStock(symSwapShop);
+    expect(readStock(symSwapShop)).toBe("- sym stock B");
+    const finishSymSwap = pendingBoms.shift()!();
+    const symSwapStock = readStock(symSwapShop);
     NodeFS.renameSync(realDirA, realDirB);
     NodeFS.renameSync(realDirBak, realDirA);
     const symSwapBom2 = bridge.bom(symSwapModel, query);
-    pendingBoms.shift()!(symSwapReadB);
+    const beforeSymSwap = planCount();
+    const afterSymSwap = bridge.plan(symSwapModel, parsePlanRequest({}));
+    await expect.poll(planCount).toBe(beforeSymSwap + 1);
+    finishSymSwap();
+    pendingPlans.shift()!(symSwapStock);
+    expect((await symSwapPlan).body).toMatchObject({ packet: { stock: "- sym stock B" } });
+    expect((await afterSymSwap).body).toMatchObject({ packet: { stock: "- sym stock A" } });
     const [resSymSwap1, resSymSwap2] = await Promise.all([symSwapBom1, symSwapBom2]);
-    expect(resSymSwap1.body).toMatchObject({ report: { stock: "- sym stock B" } });
+    expect(resSymSwap1.body).toMatchObject({ report: { stock: "- sym stock A" } });
     expect(resSymSwap2.body).toMatchObject({ report: { stock: "- sym stock A" } });
   });
 
@@ -572,7 +722,7 @@ describe("procurement bridge", () => {
       const volume = !args.includes("--skip-volume");
       return ok(JSON.stringify({ buy_by_vendor: [], volume }));
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
 
     await bridge.bom(ctx, parseBomQuery(new URLSearchParams("volume=0")));
     await bridge.plan(ctx, parsePlanRequest({}));
@@ -581,9 +731,20 @@ describe("procurement bridge", () => {
     });
 
     await bridge.bom(ctx, parseBomQuery(new URLSearchParams("volume=1")));
-    await bridge.plan(ctx, parsePlanRequest({ liveCatalog: true }));
+    await bridge.plan(ctx, parsePlanRequest(CATALOG_REFRESH));
     expect(cli.work()[3]).toEqual({
-      args: ["buy", "plan", "--bom", "-", "--json", "--bench", ctx.benchPath, "--live-catalog"],
+      args: [
+        "buy",
+        "plan",
+        "--bom",
+        "-",
+        "--json",
+        "--bench",
+        ctx.benchPath,
+        "--via-ink-cloud",
+        "--live-catalog",
+        "--refresh",
+      ],
       stdin: '{"buy_by_vendor":[],"volume":true}',
     });
   });
@@ -592,7 +753,7 @@ describe("procurement bridge", () => {
     const cli = fakeCli((args) =>
       args[0] === "bom" ? ok(JSON.stringify({ buy_by_vendor: [] })) : ok(packetEnvelope(true)),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const bom = await bridge.bom(ctx, parseBomQuery(new URLSearchParams()));
     const plan = await bridge.plan(ctx, parsePlanRequest({ liveCatalog: true }));
     expect(bom.body).toMatchObject({ scope: "whole-design" });
@@ -602,7 +763,7 @@ describe("procurement bridge", () => {
 
   it("answers 200 unavailable, not an error, when the CLI, plugin or model is missing", async () => {
     const cli = fakeCli(() => ok("{}"), ["bom"]);
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     expect(
       (await bridge.bom({ ...ctx, inkCli: null }, parseBomQuery(new URLSearchParams()))).body,
     ).toMatchObject({
@@ -625,7 +786,7 @@ describe("procurement bridge", () => {
   it("treats exit 1 with a valid packet as a failed preflight, and anything else as a 502", async () => {
     const { model, body } = liveProject();
     let next: CliRun = ok(packetEnvelope(false), 1);
-    const bridge = makeProcurementBridge(fakeCli(() => next).run);
+    const bridge = signedInBridge(fakeCli(() => next).run);
     const failedPreflight = await bridge.plan(model, parsePlanRequest(body));
     expect(failedPreflight.status).toBe(200);
     expect(failedPreflight.body).toMatchObject({ available: true, live: true, passed: false });
@@ -646,6 +807,35 @@ describe("procurement bridge", () => {
     expect((await bridge.plan(model, parsePlanRequest(body))).status).toBe(502);
   });
 
+  it("keeps the saved source in quoted commands after the private model is gone", async () => {
+    const { model, body } = liveProject();
+    const fileAbs = NodePath.join(model.project, "John's $15 shade.ink");
+    NodeFS.renameSync(model.fileAbs, fileAbs);
+    const instruction = (file: string) =>
+      "ink mesh '" +
+      NodePath.dirname(file) +
+      "/John'\\''s $15 shade.ink' --target root/right --out part.stl";
+    const cli = fakeCli((args) =>
+      ok(
+        JSON.stringify({
+          ...JSON.parse(packetEnvelope(true)),
+          source_file: args[2],
+          custom_fabrication: [{ handoff: { instructions: instruction(args[2]!) } }],
+        }),
+      ),
+    );
+    const quoted = await signedInBridge(cli.run).plan(
+      { ...model, fileAbs },
+      parsePlanRequest({ ...body, expectedFileAbs: fileAbs }),
+    );
+    expect(quoted.body).toMatchObject({
+      packet: {
+        source_file: fileAbs,
+        custom_fabrication: [{ handoff: { instructions: instruction(fileAbs) } }],
+      },
+    });
+  });
+
   it("allows one live call per project at a time and never caches live answers", async () => {
     const { model, body } = liveProject();
     let release: (() => void) | null = null;
@@ -659,7 +849,7 @@ describe("procurement bridge", () => {
           }
         }),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const first = bridge.plan(model, parsePlanRequest({ ...body, refresh: true }));
     await expect.poll(() => release !== null).toBe(true);
     expect(await bridge.plan(model, parsePlanRequest(body))).toEqual({
@@ -675,6 +865,7 @@ describe("procurement bridge", () => {
       "--json",
       "--bench",
       "/home/me/.ink/bench.json",
+      "--via-ink-cloud",
       "--live",
       "--refresh",
     ]);
@@ -687,108 +878,181 @@ describe("procurement bridge", () => {
     expect(cli.work().filter((c) => c.args.includes("--live"))).toHaveLength(2);
   });
 
-  it("asks one vendor live, and widens to the whole order only when no other shop gets files", async () => {
+  it("contacts only the vendor asked, and never widens to another", async () => {
     const { model, body } = liveProject();
-    const shop = (vendor: string, adapter: string) => ({
-      vendor,
-      adapter,
-      workflow_kind: "automated_quote",
-      pricing: { freshness: "quote_required" },
-      handoff: { kind: "upload_bundle" },
-      items: [],
-    });
-    let catalog = [shop("OSH Cut", "oshcut_mcp")];
-    let knowsFlag = true;
-    const cli = fakeCli((args) => {
-      if (args.some((arg) => arg.startsWith("--live-vendor")) && !knowsFlag)
-        return ok(
-          JSON.stringify({
-            command: "buy",
-            passed: false,
-            error: 'unknown option "--live-vendor"',
-            exit_code: 2,
-          }),
-          2,
-        );
-      return ok(
-        JSON.stringify({ ...JSON.parse(packetEnvelope(true)), custom_fabrication: catalog }),
-      );
-    });
-    const bridge = makeProcurementBridge(cli.run);
-    const onScreen = async () =>
-      ((await bridge.plan(model, parsePlanRequest(CATALOG_REFRESH))).body as { planId: string })
-        .planId;
-    const ask = async (basePlanId?: string) =>
-      bridge.plan(
-        model,
-        parsePlanRequest({ ...body, liveVendor: "OSH Cut", ...(basePlanId ? { basePlanId } : {}) }),
-      );
-    const buyRuns = () => cli.work().filter((call) => call.args[0] === "buy");
+    const ask = { ...body, liveVendor: "OSH Cut" };
+    let answer = ok(packetEnvelope(true));
+    const cli = fakeCli(() => answer);
+    const bridge = signedInBridge(cli.run);
 
-    const scoped = await ask(await onScreen());
+    const scoped = await bridge.plan(model, parsePlanRequest(ask));
     expect(scoped.body).toMatchObject({ live: true, liveVendor: "OSH Cut", liveScope: "vendor" });
-    expect(buyRuns().at(-1)?.args).toEqual([
-      "buy",
-      "plan",
-      expect.stringContaining("ink-quote-"),
-      "--json",
-      "--bench",
-      ctx.benchPath,
+    const buyRuns = () => cli.work().filter((call) => call.args[0] === "buy");
+    expect(buyRuns().map((call) => call.args)).toEqual([
+      [
+        "buy",
+        "plan",
+        expect.stringContaining("ink-quote-"),
+        "--json",
+        "--bench",
+        ctx.benchPath,
+        "--via-ink-cloud",
+        "--live-vendor=OSH Cut",
+      ],
+    ]);
+
+    // A whole order whose one shop only estimates: stores and that shop, never every shop.
+    const whole = await bridge.plan(
+      model,
+      parsePlanRequest({ ...body, liveVendor: "SSG MFG", liveCatalog: true, refresh: true }),
+    );
+    expect(whole.body).toMatchObject({ liveVendor: "SSG MFG", liveScope: "order" });
+    expect(buyRuns().pop()?.args.slice(-4)).toEqual([
+      "--via-ink-cloud",
       "--live-catalog",
-      "--live-vendor=OSH Cut",
+      "--live-vendor=SSG MFG",
+      "--refresh",
     ]);
-
-    // An older ink: OSH Cut is the only shop the order sends files to, so asking all is the same ask.
-    knowsFlag = false;
-    let before = buyRuns().length;
-    const fallback = await ask(await onScreen());
-    expect(fallback.status).toBe(200);
-    expect(fallback.body).toMatchObject({ liveVendor: "OSH Cut", liveScope: "order" });
-    const liveRuns = buyRuns()
-      .slice(before)
-      .filter((call) =>
-        call.args.some((arg) => arg === "--live" || arg.startsWith("--live-vendor")),
-      );
-    expect(liveRuns.map((call) => call.args.slice(-2))).toEqual([
-      ["--live-catalog", "--live-vendor=OSH Cut"],
-      [ctx.benchPath, "--live"],
-    ]);
-
-    // Another shop would get part files too, or the plan on screen is unknown: refuse, never widen.
-    catalog = [shop("OSH Cut", "oshcut_mcp"), shop("Slant 3D", "slant3d_mcp")];
-    for (const base of [await onScreen(), undefined]) {
-      before = buyRuns().length;
-      const refused = await ask(base);
-      expect(refused.status).toBe(409);
-      expect((refused.body as { error: string }).error).toContain("Check live prices");
-      expect(
-        buyRuns()
-          .slice(before)
-          .some((call) => call.args.includes("--live")),
-      ).toBe(false);
-    }
+    cli.calls.length = 0;
 
     // Any other failure is the vendor's answer, not a reason to ask every shop.
-    const failing = fakeCli((args) =>
-      args.some((arg) => arg.startsWith("--live-vendor"))
-        ? ok(JSON.stringify({ command: "buy", error: "OSH Cut is not in this order" }), 2)
-        : ok(packetEnvelope(true)),
-    );
-    const strict = makeProcurementBridge(failing.run);
-    expect(await strict.plan(model, parsePlanRequest({ ...body, liveVendor: "OSH Cut" }))).toEqual({
+    answer = ok(JSON.stringify({ command: "buy", error: "OSH Cut is not in this order" }), 2);
+    expect(await bridge.plan(model, parsePlanRequest(ask))).toEqual({
       status: 502,
       body: { error: "OSH Cut is not in this order" },
     });
-    expect(failing.work().filter((call) => call.args.includes("--live"))).toHaveLength(0);
+    expect(buyRuns()).toHaveLength(1);
 
     // A vendor name only rides along with a live ask; anything else is refused, never widened.
     expect(parsePlanRequest({ liveVendor: "OSH Cut" }).liveVendor).toBeUndefined();
     for (const name of ["-h", "--refresh", "Bob's Fab", ""]) {
       expect(
-        await strict.plan(model, parsePlanRequest({ ...body, liveVendor: name })),
+        await bridge.plan(model, parsePlanRequest({ ...body, liveVendor: name })),
         name,
       ).toEqual({ status: 400, body: { error: "That is not a vendor name." } });
     }
+  });
+
+  it("never lets an older buyer contact shops directly, and keeps its offline orders", async () => {
+    const { model, body } = liveProject();
+    // The buyer shipped before Ink Cloud suppliers: same version, and it parses every option first.
+    const known =
+      /^--(json|no-bench|refresh|live|live-catalog|bench|out|bom|live-vendor=.*)$|^[^-]|^-$/;
+    const contacted: string[][] = [];
+    const cli = fakeCli((args) => {
+      if (args[0] === "bom") return ok(JSON.stringify({ buy_by_vendor: [] }));
+      const unknown = args.find((arg) => !known.test(arg));
+      if (unknown)
+        return ok(JSON.stringify({ command: "buy", error: `unknown option "${unknown}"` }), 2);
+      if (args.some((arg) => arg.startsWith("--live"))) contacted.push([...args]);
+      return ok(JSON.stringify({ ...JSON.parse(packetEnvelope(true)), files: {} }));
+    });
+    const bridge = signedInBridge(cli.run);
+    const outdated = { status: 409, body: { error: expect.stringContaining("Update Ink") } };
+    for (const ask of [
+      CATALOG_REFRESH,
+      body,
+      { ...body, liveVendor: "WestCoast Products" },
+      { ...body, liveVendor: "OSH Cut", liveCatalog: true, refresh: true },
+    ])
+      expect(await bridge.plan(model, parsePlanRequest(ask)), JSON.stringify(ask)).toEqual(
+        outdated,
+      );
+    expect(await bridge.exportPacket(model, parsePlanRequest(body))).toEqual(outdated);
+    // Each was refused by the buyer itself, once, with no retry that drops the option.
+    expect(cli.work().filter(({ args }) => args[0] === "buy")).toHaveLength(5);
+    expect(contacted).toEqual([]);
+
+    expect((await bridge.plan(model, parsePlanRequest({}))).status).toBe(200);
+    expect((await bridge.exportPacket(model, parsePlanRequest({}))).status).toBe(200);
+    expect(contacted).toEqual([]);
+  });
+
+  it("asks suppliers only when a signed-in person asks, with the account on that run alone", async () => {
+    vi.stubEnv("INK_CLOUD_API_KEY", "host-key");
+    vi.stubEnv("Mouser_Api_Key", "from-the-shell");
+    const { model, body } = liveProject();
+    const seen: Array<{ args: readonly string[]; env: NodeJS.ProcessEnv }> = [];
+    const caches: string[] = [];
+    let reply = ok(packetEnvelope(true));
+    const run: RunCli = async (_cli, args, options) => {
+      // What `runInkCli` gives the process.
+      seen.push({
+        args,
+        env: { ...buildInkSubprocessEnv(options.env), ...options.supplierEnv },
+      });
+      if (options.supplierEnv) {
+        const cache = options.supplierEnv.XDG_CACHE_HOME!;
+        expect(NodeFS.readdirSync(cache)).toEqual([]);
+        NodeFS.writeFileSync(NodePath.join(cache, "price.json"), "{}");
+        caches.push(cache);
+        return reply;
+      }
+      if (args[1] === "--version") return ok("ink 0.1.0");
+      if (args[0] === "check") return ok(JSON.stringify({ ok: true, sources: "example" }));
+      return ok(args[0] === "bom" ? '{"buy_by_vendor":[]}' : packetEnvelope(true));
+    };
+    const bridge = makeProcurementBridge(run);
+    const live = () => seen.filter(({ args }) => args.some((arg) => arg.startsWith("--live")));
+
+    // Opening Parts, an older client's automatic price request and a saved packet need no account.
+    const access = vi.fn(signedIn);
+    await bridge.bom(model, parseBomQuery(new URLSearchParams()));
+    await bridge.plan(model, parsePlanRequest({ liveCatalog: true }), access);
+    await bridge.exportPacket(model, parsePlanRequest({}), access);
+    expect(access).not.toHaveBeenCalled();
+    expect(live()).toEqual([]);
+
+    const cloudOff = () =>
+      supplierAccess({ cloud: null, cloudAuth: { token: ACCOUNT_TOKEN, source: "token" } });
+    const signedOut = () => signedIn("");
+    for (const request of [CATALOG_REFRESH, body, { ...body, liveVendor: "OSH Cut" }]) {
+      const ask = parsePlanRequest(request);
+      for (const [who, status, code] of [
+        [undefined, 401, "signed-out"],
+        [signedOut, 401, "signed-out"],
+        [cloudOff, 503, "not-configured"],
+      ] as const)
+        expect(await bridge.plan(model, ask, who)).toMatchObject({ status, body: { code } });
+    }
+    expect(await bridge.exportPacket(model, parsePlanRequest(body))).toMatchObject({ status: 401 });
+    expect(live()).toEqual([]);
+
+    // The same price check from two accounts runs twice, each in a cache of its own.
+    for (const token of ["first-account", "second-account"]) {
+      const answer = await bridge.plan(model, parsePlanRequest(CATALOG_REFRESH), () =>
+        signedIn(token),
+      );
+      expect(answer.status).toBe(200);
+      expect(live().at(-1)?.env).toMatchObject({
+        INK_CLOUD_API_KEY: token,
+        INK_CLOUD_API_URL: "https://cloud.example/api/v1",
+      });
+    }
+    expect((await bridge.plan(model, parsePlanRequest(body), signedIn)).status).toBe(200);
+    expect(live()).toHaveLength(3);
+    expect(new Set(caches).size).toBe(3);
+    expect(caches.some((cache) => NodeFS.existsSync(cache))).toBe(false);
+
+    // Neither the parts list, the source checks nor the offline plans hold anyone's credential.
+    for (const { args, env } of seen.filter((call) => !live().includes(call)))
+      expect(
+        Object.keys(env).filter((name) => /^(INK_CLOUD_|MOUSER_)/i.test(name)),
+        args.join(" "),
+      ).toEqual([]);
+    expect(live().every(({ env }) => !("Mouser_Api_Key" in env))).toBe(true);
+
+    // Ink Cloud can still turn the account away, and what the CLI prints never carries it back.
+    reply = ok(JSON.stringify({ code: "unauthorized", error: `Bad key ${ACCOUNT_TOKEN}` }), 1);
+    expect(await bridge.plan(model, parsePlanRequest(body), signedIn)).toEqual({
+      status: 403,
+      body: { code: "unauthorized", error: expect.stringContaining("Sign in again") },
+    });
+    reply = ok(JSON.stringify({ error: `Refused ${ACCOUNT_TOKEN}` }), 2);
+    expect(await bridge.plan(model, parsePlanRequest(body), signedIn)).toEqual({
+      status: 502,
+      body: { error: "Refused [REDACTED]" },
+    });
   });
 
   it("keeps the live quotes other vendors gave the plan on screen", async () => {
@@ -821,7 +1085,7 @@ describe("procurement bridge", () => {
     const cli = fakeCli((args) =>
       args[0] === "buy" ? ok(answer) : ok(JSON.stringify({ cnc_laser: [] })),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const plan = async (request: Record<string, unknown>) => {
       const result = await bridge.plan(model, parsePlanRequest(request));
       return result.body as { planId: string; packet: Record<string, unknown> };
@@ -875,6 +1139,23 @@ describe("procurement bridge", () => {
     // An unknown or other-revision plan merges nothing.
     const alone = await plan({ ...body, liveVendor: "SendCutSend", basePlanId: "gone" });
     expect(alone.packet.summary).toMatchObject({ live_priced_usd: 40 });
+
+    // Nor does another account's plan, while a refreshed token is still the same account.
+    const jwt = (sub: string, exp: number) =>
+      `h.${Buffer.from(JSON.stringify({ sub, exp })).toString("base64url")}.s`;
+    const as = async (token: string, request: Record<string, unknown>) =>
+      (await bridge.plan(model, parsePlanRequest({ ...body, ...request }), () => signedIn(token)))
+        .body as { planId: string; packet: Record<string, unknown> };
+    answer = packet([handoff("OSH Cut", true, 62.86), handoff("SendCutSend", false, null)], {
+      live_priced_usd: 62.86,
+    });
+    const mine = await as(jwt("me", 1), { liveVendor: "OSH Cut" });
+    answer = packet([handoff("OSH Cut", false, null), handoff("SendCutSend", true, 40)], {
+      live_priced_usd: 40,
+    });
+    const next = { liveVendor: "SendCutSend", basePlanId: mine.planId };
+    expect((await as(jwt("me", 2), next)).packet.summary).toEqual({ live_priced_usd: 102.86 });
+    expect((await as(jwt("you", 2), next)).packet.summary).toEqual({ live_priced_usd: 40 });
   });
 
   it("merges only vendors the fresh answer did not quote itself", () => {
@@ -906,12 +1187,169 @@ describe("procurement bridge", () => {
       summary: { live_priced_usd: 0 },
     };
     expect(keepEarlierLiveQuotes(base, declined, "OSH Cut")).toEqual(declined);
+    // Live store prices stay too, unless the parts have moved between vendors.
+    const store = (freshness: string, ...ids: string[]) => ({
+      handoffs: [{ vendor: "AndyMark", pricing: { freshness }, items: ids.map((id) => ({ id })) }],
+    });
+    const priced = store("live_store_price", "hub", "belt");
+    const { handoffs } = keepEarlierLiveQuotes(
+      priced,
+      store("observed_catalog", "belt", "hub"),
+      "OSH Cut",
+    );
+    expect(handoffs).toEqual(priced.handoffs);
+    const moved = store("observed_catalog", "hub");
+    expect(keepEarlierLiveQuotes(priced, moved, "OSH Cut")).toEqual(moved);
+  });
+
+  describe("a merged packet's readiness", () => {
+    const store = (vendor: string, live: boolean, item: Record<string, unknown> = {}) => ({
+      rung: 4,
+      vendor,
+      preflight: {
+        status: "not_applicable",
+        credentials_required: !live,
+        missing_export: false,
+      },
+      partial_coverage: false,
+      pricing: {
+        freshness: live ? "live_store_price" : "observed_catalog",
+        currency: "USD",
+        order_total: live ? 12 : 10,
+        unpriced_items: 0,
+      },
+      items: [
+        {
+          id: `${vendor}-chip`,
+          currency: "USD",
+          order_cost: live ? 12 : 10,
+          price_freshness: live ? "live_store_price" : "observed_catalog",
+          in_stock: live ? true : null,
+          ...item,
+        },
+      ],
+    });
+    /** As `ink buy plan --live-vendor` answers: only the vendor asked is live. */
+    const answer = (handoffs: unknown[], summary: Record<string, unknown> = {}) => ({
+      handoffs,
+      optimization: { suggestions: [] },
+      summary: {
+        vendor_handoffs: 2,
+        custom_fab_handoffs: 0,
+        rung_counts: { 4: 2 },
+        live_priced_usd: 12,
+        observed_catalog_usd: 10,
+        budgetary_estimate_usd: 0,
+        quote_required_handoffs: 0,
+        budgetary_handoffs: 0,
+        unpriced_lines: 0,
+        unclassified_parts: 0,
+        out_of_stock_lines: 0,
+        preflight_failures: 0,
+        preflight_warnings: 0,
+        sheet_lines_to_review: 0,
+        stock_warnings: [],
+        order_complete: true,
+        pricing_complete: true,
+        ready_to_order: false,
+        ready_to_procure: false,
+        sourcing_readiness: { ready: false },
+        category_breakdown: [{ category: "electronics", known_usd: 22 }],
+        ...summary,
+      },
+    });
+    const merge = (
+      digikey: Record<string, unknown> = {},
+      summary: Record<string, unknown> = {},
+      mouser: Record<string, unknown> = {},
+    ) =>
+      keepEarlierLiveQuotes(
+        answer([{ ...store("DigiKey", true), ...digikey }, store("Mouser", false)]),
+        answer([store("DigiKey", false), { ...store("Mouser", true), ...mouser }], summary),
+        "Mouser",
+      ) as { summary: Record<string, unknown> };
+
+    it("is ready once DigiKey and then Mouser have both answered", () => {
+      const merged = merge();
+      expect(merged.summary).toMatchObject({
+        live_priced_usd: 24,
+        observed_catalog_usd: 0,
+        vendor_handoffs: 2,
+        rung_counts: { 4: 2 },
+        pricing_complete: true,
+        ready_to_order: true,
+        ready_to_procure: true,
+      });
+      // Line-by-line reports were worked out for the handoffs just replaced.
+      expect(merged.summary).not.toHaveProperty("sourcing_readiness");
+      expect(merged.summary).not.toHaveProperty("category_breakdown");
+      expect(merged).not.toHaveProperty("optimization");
+    });
+
+    it("keeps an earlier answer's out-of-stock line and other currencies", () => {
+      const { items } = store("DigiKey", true, {
+        in_stock: false,
+        currency: "eur",
+        order_cost: 9.5,
+      });
+      expect(merge({ items }).summary).toMatchObject({
+        out_of_stock_lines: 1,
+        live_priced_usd: 12,
+        observed_catalog_usd: 0,
+        non_usd_subtotals: { EUR: 9.5 },
+        ready_to_order: false,
+        ready_to_procure: false,
+      });
+      // A live dollar price replaces the catalog's euro one.
+      const merged = keepEarlierLiveQuotes(
+        answer([store("DigiKey", true), store("Mouser", false)]),
+        answer(
+          [store("DigiKey", false, { currency: "EUR", order_cost: 9 }), store("Mouser", true)],
+          { observed_catalog_usd: 0, non_usd_subtotals: { EUR: 9 } },
+        ),
+        "Mouser",
+      );
+      expect(merged.summary).toMatchObject({ live_priced_usd: 24 });
+      expect(merged.summary).not.toHaveProperty("non_usd_subtotals");
+    });
+
+    const preflight = store("DigiKey", true).preflight;
+    it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+      ["a hold or missing part number", {}, { order_complete: false }],
+      ["a sheet part to review", {}, { sheet_lines_to_review: 1 }],
+      ["an offcut that may be too short", {}, { stock_warnings: ["Required 400 mm > 300 mm"] }],
+      ["a failed check", { preflight: { ...preflight, status: "fail" } }, {}],
+      ["a missing export", { preflight: { ...preflight, missing_export: true } }, {}],
+      ["a cart missing lines", { partial_coverage: true }, {}],
+      ["a report without its stock count", {}, { out_of_stock_lines: undefined }],
+    ])("still blocks %s", (_, digikey, summary) => {
+      expect(merge(digikey, summary).summary).toMatchObject({
+        ready_to_order: false,
+        ready_to_procure: false,
+      });
+    });
+
+    it("still blocks the vendor just asked when it needs an account", () => {
+      expect(merge({}, {}, store("Mouser", false)).summary).toMatchObject({
+        ready_to_order: false,
+      });
+    });
+
+    it.each([
+      ["wires with no known length", { not_laid: ["red 18 AWG"] }],
+      ["an unpriced line", { unpriced_lines: 1 }],
+    ])("never calls prices complete with %s", (_, summary) => {
+      expect(merge({}, summary).summary).toMatchObject({
+        pricing_complete: false,
+        ready_to_procure: false,
+      });
+    });
   });
 
   it("runs a live check only for the built model the buyer confirmed", async () => {
     const { model, body } = liveProject();
     const cli = fakeCli(() => ok(packetEnvelope(true)));
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const shown: ProcurementContext = {
       ...model,
       instanceId: "engine-a",
@@ -959,6 +1397,7 @@ describe("procurement bridge", () => {
       "--json",
       "--bench",
       ctx.benchPath,
+      "--via-ink-cloud",
       "--live",
     ]);
   });
@@ -970,7 +1409,7 @@ describe("procurement bridge", () => {
       current = { ...model, bundleRevision: 8 };
       return ok(packetEnvelope(true));
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     expect(
       await bridge.plan({ ...model, current: async () => current }, parsePlanRequest(body)),
     ).toMatchObject({
@@ -989,7 +1428,7 @@ describe("procurement bridge", () => {
       undefined,
       () => ok(JSON.stringify({ ok: true, sources: disk })),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const { model, body } = liveProject();
     // The engine has yet to notice the edit, so it names the same revision throughout.
     const shown: ProcurementContext = { ...model, buildState: "ok", sourceFingerprint: "shown" };
@@ -1019,7 +1458,7 @@ describe("procurement bridge", () => {
       undefined,
       () => ok(JSON.stringify({ ok: disk !== "broken", sources: disk })),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const { model, body } = liveProject();
     const shown: ProcurementContext = {
       ...model,
@@ -1072,7 +1511,9 @@ describe("procurement bridge", () => {
     NodeFS.mkdirSync(parts);
     const panel = NodePath.join(parts, "panel.ink");
     const dimensions = NodePath.join(parts, "size.json");
-    NodeFS.writeFileSync(fileAbs, '(import "parts/panel.ink" as panel)');
+    const family = '{"tray":{"members":{"small":{"width":10}}}}';
+    NodeFS.writeFileSync(NodePath.join(project, "families.json"), family);
+    NodeFS.writeFileSync(fileAbs, '(members spec) (import "parts/panel.ink" as panel)');
     NodeFS.writeFileSync(
       panel,
       '(def s (read-json "size.json")) (def mark (import-stl "part.stl")) (def face (font "label.ttf"))',
@@ -1096,7 +1537,7 @@ describe("procurement bridge", () => {
     });
     let copied = "";
     let copiedHash = "wrong";
-    const bridge = makeProcurementBridge(async (_cli, args, options) => {
+    const bridge = signedInBridge(async (_cli, args, options) => {
       if (args[1] === "--version") return ok("ink-buy");
       if (args[0] === "check")
         return ok(
@@ -1109,6 +1550,7 @@ describe("procurement bridge", () => {
       NodeFS.writeFileSync(dimensions, '{"width":20}');
       expect(copied).not.toBe(fileAbs);
       const root = NodePath.dirname(copied);
+      expect(NodeFS.readFileSync(NodePath.join(root, "families.json"), "utf8")).toBe(family);
       expect(NodeFS.readFileSync(NodePath.join(root, "tray.circuit.json"), "utf8")).toBe("board");
       for (const name of assets)
         expect(NodeFS.readFileSync(NodePath.join(root, "parts", name), "utf8")).toBe(name);
@@ -1120,7 +1562,13 @@ describe("procurement bridge", () => {
         expect(args[4]).toBe(out);
         NodeFS.mkdirSync(out, { recursive: true });
         const canonical = NodeFS.realpathSync(copied);
-        NodeFS.writeFileSync(json, JSON.stringify({ source_file: canonical }));
+        NodeFS.writeFileSync(
+          json,
+          JSON.stringify({
+            source_file: canonical,
+            instructions: "ink mesh " + canonical + " --target tray",
+          }),
+        );
         NodeFS.writeFileSync(md, "Source: " + canonical);
         return ok(JSON.stringify({ files: { json, md }, source_file: copied }));
       }
@@ -1144,7 +1592,9 @@ describe("procurement bridge", () => {
     NodeFS.writeFileSync(dimensions, '{"width":10}');
     expect((await bridge.exportPacket(shown, request)).status).toBe(200);
     expect(NodeFS.existsSync(copied)).toBe(false);
-    expect(JSON.parse(NodeFS.readFileSync(json, "utf8")).source_file).toBe(fileAbs);
+    const packet = JSON.parse(NodeFS.readFileSync(json, "utf8"));
+    expect(packet.source_file).toBe(fileAbs);
+    expect(packet.instructions).toBe("ink mesh " + fileAbs + " --target tray");
     expect(NodeFS.readFileSync(md, "utf8")).toContain(fileAbs);
     NodeFS.writeFileSync(panel, `(def mark (import-stl "${project}/mark.stl"))`);
     expect((await bridge.plan(shown, request)).status).toBe(409);
@@ -1152,7 +1602,7 @@ describe("procurement bridge", () => {
 
   it("never touches the network unless live is requested", async () => {
     const cli = fakeCli(() => ok(packetEnvelope(true)));
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     await bridge.plan(ctx, parsePlanRequest({ refresh: true, vendor: "OSH Cut" }));
     await bridge.plan(ctx, parsePlanRequest({ live: "yes" }));
     for (const call of cli.work()) {
@@ -1171,7 +1621,7 @@ describe("procurement bridge", () => {
     const request = parsePlanRequest({ ...LIVE, expectedFileAbs: fileAbs });
     const ctx = { ...model, fileAbs, project: alias };
     const cli = fakeCli(() => ok(packetEnvelope(true)));
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     expect((await bridge.plan(ctx, request)).status).toBe(200);
     const paths = cli
       .work()
@@ -1184,7 +1634,7 @@ describe("procurement bridge", () => {
       ["buy"],
       () => ({ ...ok("", null), timedOut: true }),
     );
-    const timedOut = await makeProcurementBridge(timeout.run).plan(ctx, request);
+    const timedOut = await signedInBridge(timeout.run).plan(ctx, request);
     expect(timedOut).toMatchObject({
       status: 409,
       body: { error: expect.stringMatching(/Original model: .*timed out/) },
@@ -1222,7 +1672,12 @@ describe("procurement bridge", () => {
         return ok(
           JSON.stringify({
             cnc_laser: [
-              { id: "custom:plate", process: "laser_cut", envelope_mm: [80, 2, 30] },
+              {
+                id: "custom:plate",
+                process: "laser_cut",
+                envelope_mm: [80, 2, 30],
+                cad: { target: "plate", dxf_axis: "y" },
+              },
               { id: "custom:bracket", process: "sheet_metal", bend_count: 2 },
               { id: "custom:unverified", process: "cnc_mill" },
             ],
@@ -1232,6 +1687,7 @@ describe("procurement bridge", () => {
         expect(args).toContain("y");
         expect(args).toContain("--cut-only");
         NodeFS.writeFileSync(args.at(-1)!, "cut profile");
+        return ok(JSON.stringify({ ok: true, axis: "y" }));
       } else if (args[0] === "step") {
         NodeFS.writeFileSync(args[3]!, "folded body");
         NodeFS.writeFileSync(
@@ -1247,7 +1703,7 @@ describe("procurement bridge", () => {
       }
       return ok("{}");
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const { planId, packet } = (await bridge.plan(model, parsePlanRequest(body))).body as {
       planId: string;
       packet: unknown;
@@ -1278,6 +1734,120 @@ describe("procurement bridge", () => {
     ).toBe(409);
   });
 
+  it("saves a placed sheet across its thickness and never fabricates the opposite hand", async () => {
+    const { model, body } = liveProject();
+    const web = {
+      id: "custom:panel/web",
+      process: "laser_cut",
+      cutting_axis: "z",
+      instance_paths: ["root/panel/web"],
+      cad: { target: "root/panel/web", dxf_axis: "y" },
+    };
+    const cnc_laser = [
+      web,
+      { id: "custom:pocket", process: "laser_cut", envelope_mm: [80, 50, 3] },
+      { id: "custom:warning", cad: { target: "warning", dxf_axis: "z" } },
+      { id: "custom:old/missing" },
+    ];
+    const print_3d = [
+      { id: "custom:root/left", instance_paths: ["root/right"], cad: { target: "root/right" } },
+      {
+        id: "mirror:root/left",
+        instance_paths: ["root/left"],
+        mirror_image_of: "custom:root/left",
+        cad: null,
+      },
+      {
+        id: "mirror:many",
+        instance_paths: ["root/a", "root/b"],
+        mirror_image_of: "custom:many",
+        cad: null,
+      },
+    ];
+    const cli = fakeCli((args) => {
+      if (args[0] === "buy")
+        return ok(
+          JSON.stringify({
+            ...JSON.parse(packetEnvelope(true)),
+            source_file: model.fileAbs,
+            custom_fabrication: [
+              {
+                items: [...cnc_laser, ...print_3d].map(({ id }) =>
+                  id === "mirror:root/left" ? { id: "vendor-left", line_id: id } : { id },
+                ),
+              },
+              {
+                adapter: "fabworks_mcp",
+                items: [{ id: web.id, instance_paths: web.instance_paths }],
+              },
+              { items: [{ id: "custom:root/left", instance_paths: ["root/left"] }] },
+            ],
+          }),
+        );
+      if (args[0] === "bom") return ok(JSON.stringify({ cnc_laser, print_3d }));
+      const target = args[args.indexOf("--target") + 1]!;
+      const out = args[0] === "step" ? args[3]! : args.at(-1)!;
+      NodeFS.writeFileSync(out, target);
+      if (args[0] === "step")
+        NodeFS.writeFileSync(
+          out.replace(/\.step$/, ".step-receipt.json"),
+          JSON.stringify({
+            verified: true,
+            step_sha256: NodeCrypto.createHash("sha256").update(target).digest("hex"),
+          }),
+        );
+      if (args[0] === "slice")
+        return ok(
+          JSON.stringify({
+            ok: true,
+            axis: args[args.indexOf("--axis") + 1],
+            warnings: target === "warning" ? ["narrowing the hole"] : [],
+          }),
+        );
+      return ok("{}");
+    });
+    const bridge = signedInBridge(cli.run);
+    const { planId } = (await bridge.plan(model, parsePlanRequest({}))).body as { planId: string };
+    const saved = await bridge.exportPacket(
+      model,
+      parsePlanRequest({ ...body, live: false, planId }),
+    );
+    const { downloads, omissions } = saved.body as {
+      downloads: Record<string, string>;
+      omissions: string[];
+    };
+    expect(omissions.join(" ")).toContain("narrowing the hole");
+    expect(omissions.join(" ")).toContain("mirror:root/left");
+    expect(omissions.filter((note) => note.includes("ink drawing"))).toEqual([
+      expect.stringContaining("ink drawing " + model.fileAbs + " --target root/left"),
+    ]);
+    expect(omissions.join(" ")).toContain("mirror:many");
+    expect(omissions.join(" ")).toContain("No unique fabrication target for custom:root/left");
+    expect(omissions.join(" ")).toContain("old/missing");
+    expect(Object.keys(downloads).filter((file) => /\.(stl|step|dxf)$/.test(file))).toEqual([
+      "1-root-panel-web.dxf",
+      "2-pocket.step",
+      "4-root-right.stl",
+      "5-root-panel-web.step",
+    ]);
+    expect(
+      cli
+        .work()
+        .filter(({ args }) => args.includes("--target"))
+        .map(({ args }) => [
+          args[0],
+          args[args.indexOf("--target") + 1],
+          ...(args[0] === "slice" ? [args[args.indexOf("--axis") + 1]] : []),
+        ]),
+    ).toEqual([
+      ["slice", "root/panel/web", "y"],
+      ["step", "pocket"],
+      ["slice", "warning", "z"],
+      ["mesh", "root/right"],
+      ["step", "root/panel/web"],
+    ]);
+  });
+
   it("exports into the project's orders folder named after the assembly", async () => {
     const cli = fakeCli(() =>
       ok(
@@ -1288,7 +1858,7 @@ describe("procurement bridge", () => {
         }),
       ),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const answer = await bridge.exportPacket(ctx, parsePlanRequest({}));
     expect(answer).toEqual({
       status: 200,
@@ -1322,7 +1892,7 @@ describe("procurement bridge", () => {
         });
       });
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const settle = async () => {
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
     };
@@ -1399,14 +1969,14 @@ describe("procurement bridge", () => {
     expect(slugifyAssembly("  Window Shade v2! ")).toBe("window-shade-v2");
   });
 
-  it("feeds cached BOM JSON via stdin to --live-catalog plan and caches per revision", async () => {
+  it("feeds cached BOM JSON via stdin to the offline plan and caches per revision", async () => {
     const cli = fakeCli((args) => {
       if (args[0] === "bom") {
         return ok(JSON.stringify({ command: "bom", passed: true, buy_by_vendor: [] }));
       }
       return ok(packetEnvelope(true));
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     await bridge.bom(ctx, parseBomQuery(new URLSearchParams()));
     const first = await bridge.plan(ctx, parsePlanRequest({ liveCatalog: true }));
     const second = await bridge.plan(ctx, parsePlanRequest({ liveCatalog: true }));
@@ -1421,7 +1991,6 @@ describe("procurement bridge", () => {
       "--json",
       "--bench",
       ctx.benchPath,
-      "--live-catalog",
     ]);
     expect(cli.work()[1]?.stdin).toBe('{"buy_by_vendor":[]}');
   });
@@ -1485,7 +2054,7 @@ describe("procurement bridge", () => {
       }
       return ok(packetEnvelope(true));
     });
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const initial = await bridge.bom(model, parseBomQuery(new URLSearchParams()));
     expect(cli.work()).toHaveLength(1);
     const token = (initial.body as { trustToken: string }).trustToken;
@@ -1518,7 +2087,7 @@ describe("procurement bridge", () => {
             }),
           ),
     );
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     const initial = await bridge.bom(ctx, parseBomQuery(new URLSearchParams()));
     const trust = (initial.body as { trustToken: string }).trustToken;
     const answer = await bridge.bom(ctx, parseBomQuery(new URLSearchParams({ trust })));
@@ -1546,7 +2115,7 @@ describe("procurement bridge", () => {
       return ok("");
     });
     const model = { ...ctx, project: dir, fileAbs };
-    const bridge = makeProcurementBridge(cli.run, Date.now, { baseDir });
+    const bridge = signedInBridge(cli.run, Date.now, { baseDir });
     await bridge.bom(model, parseBomQuery(new URLSearchParams()));
     await bridge.plan(model, parsePlanRequest({ liveCatalog: true }));
     const renders = () => cli.work().filter((call) => call.args[0] === "render");
@@ -1565,7 +2134,7 @@ describe("procurement bridge", () => {
       buildInkBackgroundSubprocessEnv().RAYON_NUM_THREADS,
     ]);
 
-    const restarted = makeProcurementBridge(cli.run, Date.now, { baseDir });
+    const restarted = signedInBridge(cli.run, Date.now, { baseDir });
     const fromDisk = await restarted.partThumbnail({ ...model, bundleRevision: 1 }, "bracket");
     expect(fromDisk).toEqual(bracket);
     expect(renders()).toHaveLength(2);
@@ -1573,6 +2142,37 @@ describe("procurement bridge", () => {
     NodeFS.writeFileSync(fileAbs, "(assembly shade-v2)");
     await restarted.partThumbnail(model, "bracket");
     expect(renders()).toHaveLength(3);
+  });
+
+  it("draws and tracks the project part when an installed catalog has the same name", async () => {
+    const project = makeTempDir();
+    const installed = makeTempDir();
+    vi.stubEnv("INK_PATH", installed);
+    for (const dir of [project, installed]) {
+      NodeFS.mkdirSync(NodePath.join(dir, "parts"));
+      NodeFS.writeFileSync(NodePath.join(dir, "parts", "bar.ink"), "(body bar)");
+    }
+    const fileAbs = NodePath.join(project, "models", "shade.ink");
+    NodeFS.mkdirSync(NodePath.dirname(fileAbs));
+    NodeFS.writeFileSync(fileAbs, '(import "parts/bar.ink" as bar)');
+    const roots: Array<string | undefined> = [];
+    const run: RunCli = async (_cli, args, { env }) => {
+      roots.push(env?.INK_PATH?.split(NodePath.delimiter)[0]);
+      NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "png");
+      return ok("");
+    };
+    const bridge = signedInBridge(run);
+    const ask = () => bridge.partThumbnail({ ...ctx, fileAbs, project }, "bar");
+    const first = await ask();
+    expect(first).not.toBeNull();
+    NodeFS.writeFileSync(NodePath.join(installed, "parts", "bar.ink"), "(body fallback)");
+    expect((await ask())?.etag).toBe(first?.etag);
+    NodeFS.writeFileSync(NodePath.join(project, "parts", "bar.ink"), "(body edited)");
+    const edited = await ask();
+    expect(edited).not.toBeNull();
+    expect(edited?.etag).not.toBe(first?.etag);
+    const local = NodeFS.realpathSync(project);
+    expect(roots).toEqual([local, local]);
   });
 
   it("reuses a fingerprint only within one engine's revision and tile burst", async () => {
@@ -1589,7 +2189,7 @@ describe("procurement bridge", () => {
       return ok("");
     });
     let clock = 1_000_000;
-    const bridge = makeProcurementBridge(cli.run, () => clock);
+    const bridge = signedInBridge(cli.run, () => clock);
     const model = { ...ctx, project: dir, fileAbs, engineInstance: 1, bundleRevision: 1 };
     const etag = async (context: ProcurementContext) =>
       (await bridge.partThumbnail(context, "bracket"))?.etag;
@@ -1615,9 +2215,136 @@ describe("procurement bridge", () => {
     expect(await etag(model)).not.toBe(last);
   });
 
+  it("stops a part render once nobody waits for it, and draws it afresh when asked again", async () => {
+    const dir = makeTempDir();
+    const fileAbs = NodePath.join(dir, "shade.ink");
+    NodeFS.writeFileSync(fileAbs, "(assembly shade)");
+    const renders: Array<{ target: string; signal: AbortSignal; exit: (run: CliRun) => void }> = [];
+    const run: RunCli = (_cli, args, { signal }) =>
+      new Promise((resolve) => {
+        const exit = (result: CliRun) => {
+          if (result.code === 0)
+            NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, `png:${args[3]}`);
+          resolve(result);
+        };
+        renders.push({ target: args[3]!, signal: signal!, exit });
+      });
+    const bridge = signedInBridge(run, Date.now, { maxConcurrentThumbnails: 1 });
+    const model = { ...ctx, project: dir, fileAbs };
+    const ask = (target: string) => {
+      const request = new AbortController();
+      return { request, picture: bridge.partThumbnail(model, target, request.signal) };
+    };
+    const [list, detail, queued] = [ask("bracket"), ask("bracket"), ask("cap")];
+    await vi.waitFor(() => expect(renders).toHaveLength(1));
+
+    list.request.abort();
+    expect(renders[0]!.signal.aborted).toBe(false);
+    detail.request.abort();
+    queued.request.abort();
+    expect(renders[0]!.signal.aborted).toBe(true);
+
+    // Back before the stopped process has exited: neither joined to it nor held to a failure.
+    const [back, again] = [ask("bracket"), ask("bracket")];
+    renders[0]!.exit(ok("", null));
+    expect(await detail.picture).toBeNull();
+    expect(await queued.picture).toBeNull();
+    await vi.waitFor(() => expect(renders).toHaveLength(2));
+    expect(renders[1]!.target).toBe("bracket");
+    again.request.abort();
+    expect(renders[1]!.signal.aborted).toBe(false);
+    renders[1]!.exit(ok(""));
+    expect(new TextDecoder().decode((await back.picture)!.png)).toBe("png:bracket");
+    expect(renders).toHaveLength(2);
+  });
+
+  it("never keeps a part picture drawn from other source files than its version's", async () => {
+    const dir = makeTempDir();
+    const fileAbs = NodePath.join(dir, "shade.ink");
+    const part = NodePath.join(dir, "part.ink");
+    NodeFS.writeFileSync(fileAbs, '(import "part.ink")\n(assembly shade)');
+    NodeFS.writeFileSync(part, "cube");
+    const edit = () => {
+      NodeFS.renameSync(part, `${part}.kept`);
+      NodeFS.writeFileSync(part, "long bar");
+    };
+    // Moving the old file back restores its contents and modified time.
+    const undo = () => NodeFS.renameSync(`${part}.kept`, part);
+    const exits: Array<(drawn: string) => void> = [];
+    const run: RunCli = (_cli, args) =>
+      new Promise((resolve) => {
+        exits.push((drawn) => {
+          NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, drawn);
+          resolve(ok(""));
+        });
+      });
+    const bridge = signedInBridge(run, Date.now, { maxConcurrentThumbnails: 1 });
+    const model = { ...ctx, project: dir, fileAbs };
+    const ask = async (target: string) => {
+      const picture = await bridge.partThumbnail(model, target);
+      return picture && new TextDecoder().decode(picture.png);
+    };
+    const started = (count: number) => vi.waitFor(() => expect(exits).toHaveLength(count));
+
+    // Edited while one draws and another waits: the first is dropped, the second never starts.
+    const [drawing, queued] = [ask("cap"), ask("bracket")];
+    await started(1);
+    edit();
+    exits[0]!("long bar");
+    expect(await drawing).toBeNull();
+    expect(await queued).toBeNull();
+    undo();
+
+    const undone = ask("bracket");
+    await started(2);
+    edit();
+    undo();
+    exits[1]!("long bar");
+    expect(await undone).toBeNull();
+
+    const again = ask("bracket");
+    await started(3);
+    exits[2]!("cube");
+    expect([await again, await ask("bracket")]).toEqual(["cube", "cube"]);
+    expect(exits).toHaveLength(3);
+  });
+
+  it("redraws a part picture when a mesh, font or table it reads changes, and only then", async () => {
+    const dir = makeTempDir();
+    const baseDir = makeTempDir();
+    const fileAbs = NodePath.join(dir, "shade.ink");
+    const assets = ["part.stl", "label.ttf", "size.json"];
+    NodeFS.writeFileSync(fileAbs, '(import "part.ink")\n(assembly shade)');
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "part.ink"),
+      '(import-stl "part.stl") (font "label.ttf") (read-json "size.json")',
+    );
+    for (const name of assets) NodeFS.writeFileSync(NodePath.join(dir, name), "old");
+    const cli = fakeCli((args) => {
+      NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "png");
+      return ok("");
+    });
+    // A restarted server each time, so only the picture on disk can answer.
+    const ask = () =>
+      signedInBridge(cli.run, Date.now, { baseDir }).partThumbnail(
+        { ...ctx, project: dir, fileAbs },
+        "bracket",
+      );
+    await ask();
+    NodeFS.writeFileSync(NodePath.join(dir, "notes.txt"), "unrelated");
+    await ask();
+    expect(cli.work()).toHaveLength(1);
+    for (const [index, name] of assets.entries()) {
+      NodeFS.writeFileSync(NodePath.join(dir, name), "edited");
+      await ask();
+      await ask();
+      expect(cli.work(), name).toHaveLength(index + 2);
+    }
+  });
+
   it("rejects unsafe partThumbnail targets without spawning ink render", async () => {
     const cli = fakeCli(() => ok(""));
-    const bridge = makeProcurementBridge(cli.run);
+    const bridge = signedInBridge(cli.run);
     expect(await bridge.partThumbnail(ctx, "../etc/passwd")).toBeNull();
     expect(await bridge.partThumbnail(ctx, "bad;rm -rf")).toBeNull();
     expect(await bridge.partThumbnail(ctx, "--out")).toBeNull();

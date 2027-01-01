@@ -4,8 +4,9 @@ import {
   mergeWithDefaultKeybindings,
   isMacPlatform,
 } from "@t3tools/shared/keybindings";
-import { AtomRegistry } from "effect/reactivity";
-import { EnvironmentId, type KeybindingRule } from "@t3tools/contracts";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingRule } from "@t3tools/contracts/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -30,6 +31,7 @@ import { exportOptionsOf, useInkExportStore } from "./useInkExport";
 import type { ViewportHandle } from "./vendor/ink-viewport.js";
 import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkChatShadeToggle, useInkThreadDetailsSection } from "./viewer/InkStageChrome";
+import { makeTestStage } from "./viewer/stageTestHelpers";
 import { NOOP_ACTIONS, type InkEngineStateSummary, type InkStageRefs } from "./viewer/types";
 import { useInkMotionController } from "./viewer/useInkMotionController";
 import { useInkViewerStore } from "./viewer/viewerStore";
@@ -146,6 +148,65 @@ function ModelDetails() {
 }
 
 describe("Ink Build viewer chrome", () => {
+  it("shows studies from this project's scene and drops them on a failed edit", async () => {
+    using _server = stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    const viewer = useInkViewerStore.getState();
+    const scene = {
+      project: "/work/gimbal",
+      fileAbs: "/work/gimbal/gimbal.ink",
+      bundleRevision: 4,
+      studies: [{ name: "hang", kind: "stress" }],
+    };
+    viewer.setEngineState(scene);
+    try {
+      await using screen = await render(<ModelDetails />);
+      await screen.getByText("Verification and simulation", { exact: true }).click();
+      const stress = screen.getByText("Stress", { exact: true });
+      await expect.element(stress).toBeVisible();
+      viewer.setEngineState({ ...scene, studies: [], build: { state: "failed" } });
+      await expect.element(stress).not.toBeInTheDocument();
+      viewer.setEngineState(scene);
+      await expect.element(stress).toBeVisible();
+      viewer.setEngineState({ ...scene, project: "/work/other" });
+      await expect.element(stress).not.toBeInTheDocument();
+    } finally {
+      viewer.clearScene();
+    }
+  });
+
+  it("offers Retry when a save interrupts requirements without a scene change", async () => {
+    const viewer = useInkViewerStore.getState();
+    const scene = {
+      project: "/work/gimbal",
+      fileAbs: "/work/gimbal/gimbal.ink",
+      bundleRevision: 4,
+      declaredRequirements: [{ name: "gap", claim: "(disjoint a b)", own: true }],
+    };
+    const timeout = "Ink source verification timed out after 15 seconds.";
+    const run = vi
+      .fn(async () => Response.json({ error: timeout }, { status: 504 }))
+      .mockResolvedValueOnce(Response.json({ error: "The model changed." }, { status: 409 }));
+    using _server = stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/checks/require") ? run() : new Response(null, { status: 503 }),
+    );
+    viewer.setActions(makeTestStage(null, null).actions);
+    viewer.setEngineState(scene);
+    try {
+      await using screen = await render(<ModelDetails />);
+      await screen.getByRole("button", { name: "Run", exact: true }).click();
+      const error = screen.getByText("Requirements didn't finish");
+      await expect.element(error).toBeVisible();
+      await screen.getByRole("button", { name: "Retry" }).click();
+      await error.hover();
+      await expect.element(page.getByText(timeout)).toBeVisible();
+      viewer.setEngineState({ ...scene, bundleRevision: 5 });
+      await expect.element(screen.getByText("1 requirement not run")).toBeVisible();
+    } finally {
+      viewer.setActions(viewer.actions);
+      viewer.clearScene();
+    }
+  });
+
   it("checks motion only on demand and drops the result on a failed edit", async () => {
     const viewer = useInkViewerStore.getState();
     const scene = {

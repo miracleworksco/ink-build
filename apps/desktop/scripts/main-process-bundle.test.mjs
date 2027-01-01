@@ -13,6 +13,7 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-bundle-"));
   try {
     const workerEntries = [
+      "src/app/DesktopWaylandOutputWorker.ts",
       "src/backend/DesktopBackendRecoveryWorker.ts",
       "src/electron/WindowsForegroundFocusWorker.ts",
       "src/snapShot/GlobalShiftShortcutWorker.ts",
@@ -20,6 +21,7 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
       "src/snapShot/SnapShotAccessibilityWorker.ts",
     ];
     await Promise.all([
+      NodeFSP.mkdir(NodePath.join(directory, "src/app"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/backend"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/electron"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/snapShot"), { recursive: true }),
@@ -171,6 +173,45 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
         assert.equal(child.stdout.trim(), disabled ? "uncached" : "cached");
       }
     }
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("keeps the Node check that SSH runs on the remote working after bundling", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-ssh-"));
+  try {
+    assert.ok(Array.isArray(desktopConfig.pack));
+    const packConfig = desktopConfig.pack.find(({ entry }) => entry?.includes("src/main.ts"));
+    const tunnel = NodeURL.fileURLToPath(
+      new URL("../../../packages/ssh/src/tunnel.ts", import.meta.url),
+    );
+    const entry = NodePath.join(directory, "launch.ts");
+    await NodeFSP.writeFile(
+      entry,
+      `import { buildRemoteLaunchScript } from ${JSON.stringify(tunnel)};
+process.stdout.write(buildRemoteLaunchScript({ archiveVersion: "1.0.0" }));`,
+    );
+    await build({
+      ...packConfig,
+      entry: [entry],
+      outDir: NodePath.join(directory, "out"),
+      config: false,
+      cwd: directory,
+      tsconfig: false,
+      sourcemap: false,
+      onSuccess: undefined,
+      logLevel: "silent",
+    });
+    const run = (args, input) =>
+      NodeChildProcess.spawnSync(process.execPath, args, { encoding: "utf8", input });
+    const launch = run([NodePath.join(directory, "out/launch.cjs")]);
+    const check = /<<'NODE'\n([^]*?)\nNODE\n/.exec(launch.stdout)?.[1];
+    assert.ok(check, launch.stderr);
+    const supported = run(["-", ">=1"], check);
+    assert.equal(supported.status, 0, supported.stderr);
+    const unsupported = run(["-", ">=999"], check);
+    assert.match(unsupported.stderr, /^Remote node \S+ does not satisfy required range >=999\.$/m);
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }

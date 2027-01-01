@@ -78,7 +78,7 @@ exit 1
   });
 
   it("collects engine, toolbelt, and doctor diagnostics while redacting secrets", async () => {
-    const report = await collectInkDiagnostics({
+    const input = {
       cwd: "/tmp/project",
       platform: "win32",
       arch: "x64",
@@ -126,7 +126,8 @@ exit 1
           checks: [{ id: "ink_binary", name: "ink binary", status: "pass", summary: "ok" }],
         },
       }),
-    });
+    } satisfies Parameters<typeof collectInkDiagnostics>[0];
+    const report = await collectInkDiagnostics(input);
 
     expect(report.overallStatus).toBe("healthy");
     expect(report.engine.version).toBe("0.1.0");
@@ -136,6 +137,24 @@ exit 1
     const serialized = JSON.stringify(report);
     expect(serialized).not.toContain("leakme12345");
     expect(serialized).not.toContain("must-redact");
+
+    const idle = await collectInkDiagnostics({
+      ...input,
+      snapshot: {
+        status: {
+          ...input.snapshot.status,
+          available: false,
+          bootState: "idle",
+          startupAttempts: 0,
+          startupMs: null,
+          startedAt: null,
+          mcpUrl: null,
+        },
+      },
+    });
+    expect(idle.overallStatus).toBe("healthy");
+    expect(idle.engine).toMatchObject({ bootState: "idle", health: null, diagnostics: null });
+    expect(idle.hints.some((h) => /Protection history/.test(h))).toBe(false);
   });
 
   it("sends a blocked Windows engine to Protection history and reinstall, never to exclusions", async () => {
@@ -213,6 +232,7 @@ exit 1
     const collect = (options: {
       readonly status?: Partial<InkEngineStatus>;
       readonly pluginManifests?: readonly string[];
+      readonly inkBin?: string | null;
     }) =>
       collectInkDiagnostics({
         cwd: "/tmp/project",
@@ -222,7 +242,7 @@ exit 1
         snapshot: { status: { ...baseStatus, ...options.status } },
         toolbelt: {
           path: "/opt/ink/bin",
-          inkBin: "/opt/ink/bin/ink",
+          inkBin: options.inkBin === undefined ? baseStatus.inkCli : options.inkBin,
           inkPath: null,
           inkPlugins: null,
           skillPath: null,
@@ -239,12 +259,64 @@ exit 1
         }),
       });
 
-    it("reports every mechanical capability as built-in for a unified ink binary", async () => {
-      const report = await collect({ status: { runtimeMode: "unified" } });
+    it("uses the installed commands and plugin health even when the engine is unified", async () => {
+      const cli = NodePath.join(makeTempDir(), "ink");
+      writeScript(
+        cli,
+        `#!/bin/sh
+case "$1" in
+  capabilities) echo '{"ok":true,"schema_version":1,"manifest_digest":"abc","binary_version":"1","commands":["plugins","verify","parts","bom","pcb","one","two","custom"]}' ;;
+  plugins) echo '{
+    "ok":true,"disabled":false,"builtin":[{"commands":["verify"]}],
+    "plugins":[
+      {"name":"electronics","commands":["pcb"],"health":"missing"},
+      {"name":"bom","commands":["bom"],"health":"ok"},
+      {"name":"print","commands":["custom"],"health":"ok"},
+      {"name":"tools","manifest":"/a/tools.json","commands":["one"],"health":"ok"},
+      {"name":"tools","manifest":"/b/tools.json","commands":["two"],"health":"ok"}
+    ]
+  }' ;;
+esac
+`,
+      );
+      const report = await collect({
+        status: { inkCli: cli, runtimeMode: "unified" },
+        pluginManifests: ["/plugins/ink-electronics.ink-plugin.json"],
+      });
+      expect(report.capabilities.builtinMechanical).toEqual([
+        { id: "verify", available: true, source: "built-in" },
+        { id: "bom", available: true, source: "local-plugin" },
+        { id: "buy", available: false, source: "unavailable" },
+        { id: "draw", available: false, source: "unavailable" },
+        { id: "step", available: false, source: "unavailable" },
+        { id: "parts", available: true, source: "built-in" },
+        { id: "print", available: false, source: "unavailable" },
+      ]);
+      expect(report.capabilities.externalPlugins).toMatchObject([
+        { id: "electronics", status: "not-installed", localManifestPath: null },
+        { name: "print", status: "local", localManifestPath: null },
+        { name: "tools", status: "local", localManifestPath: "/a/tools.json" },
+        { name: "tools", status: "local", localManifestPath: "/b/tools.json" },
+      ]);
+    });
+
+    const fullCli = () => {
+      const cli = NodePath.join(makeTempDir(), "ink");
+      writeScript(
+        cli,
+        `#!/bin/sh
+echo '{"ok":true,"schema_version":1,"manifest_digest":"abc","binary_version":"1","commands":["verify","bom","buy","drawing","step","parts","print","slicer"]}'
+`,
+      );
+      return cli;
+    };
+
+    it("reports every mechanical capability advertised by a full unified binary", async () => {
+      const report = await collect({ status: { runtimeMode: "unified", inkCli: fullCli() } });
       expect(report.engine.runtimeMode).toBe("unified");
       expect(report.capabilities.runtimeMode).toBe("unified");
       expect(report.capabilities.builtinMechanical).toEqual(
-        ["verify", "bom", "buy", "draw", "step", "parts"].map((id) => ({
+        ["verify", "bom", "buy", "draw", "step", "parts", "print"].map((id) => ({
           id,
           available: true,
           source: "built-in",
@@ -265,34 +337,17 @@ exit 1
     });
 
     it("infers unified mode from an `ink` engine binary and marks built-ins unavailable without a CLI", async () => {
-      const report = await collect({ status: { inkCli: null } });
+      const report = await collect({ status: { inkCli: null }, inkBin: fullCli() });
       expect(report.capabilities.runtimeMode).toBe("unified");
       // toolbelt.inkBin still provides the CLI.
       expect(report.capabilities.builtinMechanical.every((c) => c.available)).toBe(true);
 
-      const noCli = await collectInkDiagnostics({
-        cwd: "/tmp/project",
-        platform: "linux",
-        arch: "x64",
-        snapshot: { status: { ...baseStatus, inkCli: null, runtimeMode: "unified" } },
-        toolbelt: {
-          path: "",
-          inkBin: null,
-          inkPath: null,
-          inkPlugins: null,
-          skillPath: null,
-          builderAltitude: "adaptive",
-          pluginManifests: [],
-        },
-        runDoctor: async () => ({
-          available: false,
-          timedOut: false,
-          durationMs: 0,
-          exitCode: null,
-          report: null,
-          error: "ink CLI binary not found",
-        }),
+      const unprobed = await collect({
+        status: { inkCli: NodePath.join(makeTempDir(), "missing") },
       });
+      expect(unprobed.capabilities.builtinMechanical.every((c) => !c.available)).toBe(true);
+
+      const noCli = await collect({ status: { inkCli: null }, inkBin: null });
       expect(noCli.capabilities.builtinMechanical.every((c) => c.source === "unavailable")).toBe(
         true,
       );
@@ -304,6 +359,7 @@ exit 1
         pluginManifests: [
           "/home/me/.ink/plugins/ink-verify.ink-plugin.json",
           "/home/me/.ink/plugins/ink-bom.ink-plugin.json",
+          "/repo/ink/plugins/slicer/ink-slicer.ink-plugin.json",
           "/repo/ink/plugins/drawings/ink-drawings.ink-plugin.json",
           "/repo/ink/electronics/bin/ink-electronics.ink-plugin.json",
           "/repo/ink/plugins/hw/ink-hw-contract.ink-plugin.json",
@@ -317,6 +373,7 @@ exit 1
         { id: "draw", available: true, source: "local-plugin" },
         { id: "step", available: false, source: "unavailable" },
         { id: "parts", available: true, source: "built-in" },
+        { id: "print", available: true, source: "local-plugin" },
       ]);
       expect(report.capabilities.externalPlugins).toEqual([
         {

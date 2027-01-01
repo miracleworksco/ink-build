@@ -1,9 +1,7 @@
-import {
-  AuthSettingsWriteScope,
-  isManagedSettingPath,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { T } from "gt-react";
 import { useId, useState } from "react";
 
@@ -80,10 +78,10 @@ export function AgentFeedbackOptInView({
         >
           <T>Gives your agents access to a feedback tool. Anonymous, no files or chat history.</T>{" "}
           <Tooltip>
-            <TooltipTrigger render={<InlineButton />} aria-describedby={`${id}-details`}>
+            <TooltipTrigger render={<InlineButton />}>
               <T>Learn more</T>
             </TooltipTrigger>
-            <TooltipPopup role="tooltip" id={`${id}-details`}>
+            <TooltipPopup role="tooltip">
               <T>
                 When enabled, agents can send anonymous bug reports and feedback to the Ink Build
                 team. Only the bug category and area are sent automatically; any written details

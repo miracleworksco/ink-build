@@ -34,6 +34,8 @@ export type RunCli = (
     readonly timeoutMs: number;
     readonly stdin?: string;
     readonly env?: NodeJS.ProcessEnv;
+    /** Laid over `env` as given. Only a live supplier check sets it (`supplierAccess.ts`). */
+    readonly supplierEnv?: Readonly<Record<string, string>>;
     readonly maxBuffer?: number;
     readonly signal?: AbortSignal;
     /**
@@ -50,6 +52,18 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function formatInkError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Ink reports an error as a string or as an object with a message and optional diagnostics. */
+export function inkErrorMessage(error: unknown): string | null {
+  const message = isRecord(error) ? error.message : error;
+  return typeof message === "string" ? message : null;
+}
+
+/** Name an unreadable import without disclosing the host or a private quote directory. */
+export function shortenInkReadError(message: string): string {
+  const file = /^cannot read (.+?\.ink):/i.exec(message)?.[1];
+  return file ? `Ink could not read ${NodePath.win32.basename(file)}.` : message;
 }
 
 /** A CLI run's failure in one line: timeout, the envelope's `error`, its last stderr lines, or exit code. */
@@ -256,10 +270,10 @@ export function makePngCache(dir: string | null, maxMemoryEntries: number) {
   };
 }
 
-const MAX_SOURCE_FILES = 256;
 /** Past any source or table a person writes; a bigger file is known by its size and time alone. */
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
-const MAX_SOURCE_MEMO_ENTRIES = 1024;
+/** Both kinds of scan of a 2,000-file design. A larger one is still right, but read again each time. */
+const MAX_SOURCE_MEMO_ENTRIES = 4096;
 
 interface InkSourceFile {
   readonly rawImports: readonly string[];
@@ -377,7 +391,9 @@ function readInkSource(real: string, stat: NodeFS.Stats, includeAssets: boolean)
   const bytes = readSourceBytes(real);
   if (!bytes) return { rawImports: [], contentHash: `unread ${stat.size} ${stat.mtimeMs}` };
   return {
-    rawImports: extractInkImports(bytes.toString("utf8"), includeAssets),
+    rawImports: /\.json$/i.test(real)
+      ? []
+      : extractInkImports(bytes.toString("utf8"), includeAssets),
     contentHash: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
   };
 }
@@ -461,6 +477,12 @@ export function resolveInkImportDirs(
   return dirs;
 }
 
+// A catalog refresh can replace a file while preserving its size and modification time.
+// Use the same version for import resolution and for the files it selects.
+function sourceStamp(real: string, stat: NodeFS.Stats): string {
+  return `${real}\0${stat.mtimeMs}\0${stat.size}\0${stat.ctimeMs}\0${stat.ino}`;
+}
+
 /** Each `families.json` version's member-to-family map, so virtual catalog lookups stay stat-only when warm. */
 const familyIndexByStamp = new Map<string, ReadonlyMap<string, string>>();
 
@@ -486,7 +508,7 @@ function readFamilyIndex(indexPath: string): ReadonlyMap<string, string> | null 
     return null;
   }
   if (!stat.isFile()) return null;
-  const stamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
+  const stamp = sourceStamp(real, stat);
   const cached = familyIndexByStamp.get(stamp);
   if (cached) return cached;
   const members = new Map<string, string>();
@@ -498,24 +520,14 @@ function readFamilyIndex(indexPath: string): ReadonlyMap<string, string> | null 
       }
     }
   } catch {
-    // Malformed index still gets stamped by path/mtime if referenced.
+    // The source scan tracks even a malformed table. Ink reports the parse error.
   }
   rememberBounded(familyIndexByStamp, stamp, members, MAX_SOURCE_MEMO_ENTRIES);
   return members;
 }
 
-function resolveFamilyMember(
-  candidate: string,
-): { readonly index: string; readonly family: string } | null {
-  if (NodePath.extname(candidate).toLowerCase() !== ".ink") return null;
-  const dir = NodePath.dirname(candidate);
-  const index = NodePath.join(dir, "families.json");
-  const members = readFamilyIndex(index);
-  if (!members) return null;
-  const stem = NodePath.basename(candidate, NodePath.extname(candidate));
-  const family = members.get(stem);
-  if (!family) return null;
-  return { index, family: NodePath.join(dir, `${family}.ink`) };
+export function familyTable(file: string) {
+  return NodePath.join(NodePath.dirname(file), "families.json");
 }
 
 /**
@@ -528,6 +540,7 @@ export function resolveImportTargets(
   spec: string,
   importDirs: readonly string[],
   opened: string | null = null,
+  onDependency?: (path: string) => void,
 ): readonly string[] {
   const allowed = (path: string) =>
     opened === null || [opened, ...importDirs].some((dir) => isLexicallyInside(dir, path));
@@ -537,16 +550,25 @@ export function resolveImportTargets(
   for (const base of bases) {
     const candidate = NodePath.resolve(base, spec);
     if (!allowed(candidate)) continue;
+    const { dir, name, ext } = NodePath.parse(candidate);
+    const index = ext === ".ink" || ext === ".json" ? familyTable(candidate) : null;
+    // Ink can stop here even when the table is broken or conflicts with a file.
+    if (index) onDependency?.(index);
     if (isFile(candidate)) return [candidate];
-    const member = resolveFamilyMember(candidate);
-    if (member) return [member.index, member.family];
+    if (!index) continue;
+    const family = readFamilyIndex(index)?.get(name);
+    if (!family) continue;
+    // A virtual part cannot also have its own model or record. Only an import
+    // of the model reads the template. A JSON lookup reads the table alone.
+    onDependency?.(NodePath.join(dir, name + (ext === ".ink" ? ".json" : ".ink")));
+    return ext === ".json" ? [index] : [index, NodePath.join(dir, family + ".ink")];
   }
   const missing = NodePath.resolve(NodePath.dirname(fromFile), spec);
   return allowed(missing) ? [missing] : [];
 }
 
 export interface InkSourceFingerprint {
-  /** Real path, mtime and size of every file: changes on any touch, even a byte-identical one. */
+  /** File versions change on a touch or replacement, even a byte-identical one. */
   readonly identity: string;
   /**
    * Content of every file, named relative to the model's folder: survives `git pull`, checkouts
@@ -567,13 +589,22 @@ export interface InkSourceFingerprintOptions {
  * Fingerprints an `.ink` file as `ink` sees it: the file plus every file its `(import "...")`
  * forms reach (relative, `INK_PATH`/catalog, virtual `families.json` members, and sibling `.json`
  * part records), so caches go stale when any imported part changes. Files are read and hashed
- * once per (path, mtime, size). Null when the file itself is unreadable.
+ * once per file version. Null when the file itself is unreadable.
  */
 export function inkSourceFingerprint(
   file: string,
   options: InkSourceFingerprintOptions = {},
 ): InkSourceFingerprint | null {
   return scanInkSources(file, options, false);
+}
+
+/** `realpathSync` keeps the asked spelling; only the native one gives the disk's own. */
+function nameOnDisk(real: string): string {
+  try {
+    return NodeFS.realpathSync.native(real);
+  } catch {
+    return real;
+  }
 }
 
 function scanInkSources(
@@ -584,18 +615,26 @@ function scanInkSources(
   const env = options.env ?? process.env;
   const stamps: string[] = [];
   const content = NodeCrypto.createHash("sha256");
-  const seen = new Set<string>();
   const root = NodePath.resolve(file);
   let rootDir = NodePath.dirname(root);
   let latestMtimeMs = 0;
   let importDirs: readonly string[] | null = null;
   let opened: string | null = null;
   let catalog: string | undefined;
-  const queue = [root];
-  while (queue.length > 0 && seen.size < MAX_SOURCE_FILES) {
-    const next = queue.shift()!;
-    if (seen.has(next)) continue;
-    seen.add(next);
+  // A Set also visits what is added while it is walked, each path once. There is no cutoff: an
+  // edit past one would go unseen.
+  const paths = new Set([root]);
+  // Many imports consult the same table. Probe each path once per scan.
+  const probed = new Set<string>();
+  const watch = (path: string) => {
+    if (probed.has(path)) return;
+    probed.add(path);
+    if (isFile(path)) paths.add(path);
+  };
+  // On a disk that ignores case, one file has many spellings, and each would spell every file it
+  // imports again. So a file's imports are followed once, by its name on disk.
+  const followed = new Set<string>();
+  for (const next of paths) {
     let real: string;
     let stat: NodeFS.Stats;
     try {
@@ -611,6 +650,7 @@ function scanInkSources(
       rootDir = NodePath.dirname(real);
       opened = openedProjectRoot(real);
       importDirs = resolveInkImportDirs(real, env, options.inkCli);
+      watch(familyTable(root));
       if (options.onPartImport)
         catalog = importDirs.find((dir) => isDir(NodePath.join(dir, "parts")));
     }
@@ -618,10 +658,7 @@ function scanInkSources(
     if (opened && ![opened, ...(importDirs ?? [])].some((dir) => isLexicallyInside(dir, real)))
       continue;
     if (stat.mtimeMs > latestMtimeMs) latestMtimeMs = stat.mtimeMs;
-    const fileStamp = `${real}\0${stat.mtimeMs}\0${stat.size}`;
-    // A rename and undo can preserve mtime and size. Include the change time in
-    // checks of live files, including for older plugins without source reports.
-    const stamp = stampAssets ? `${fileStamp}\0${stat.ctimeMs}` : fileStamp;
+    const stamp = sourceStamp(real, stat);
     stamps.push(stamp);
     // Checks only need to notice asset writes. Let the kernel hash large meshes off the server thread.
     if (stampAssets && /\.(?:json|stl|ttf|otf)$/i.test(real)) continue;
@@ -632,16 +669,18 @@ function scanInkSources(
       rememberBounded(sourcesByStamp, cacheKey, source, MAX_SOURCE_MEMO_ENTRIES);
     }
     content.update(`${NodePath.relative(rootDir, real)}\0${source.contentHash}\n`);
+    const onDisk = nameOnDisk(real);
+    if (followed.has(onDisk)) continue;
+    followed.add(onDisk);
     const ext = NodePath.extname(real).toLowerCase();
-    if (ext === ".json") continue;
     if (ext === ".ink") {
       const siblingRecord = `${real.slice(0, -ext.length)}.json`;
-      if (isFile(siblingRecord)) queue.push(siblingRecord);
+      if (isFile(siblingRecord)) paths.add(siblingRecord);
     }
     const searchDirs = importDirs ?? [];
     for (const spec of source.rawImports) {
-      const targets = resolveImportTargets(real, spec, searchDirs, opened);
-      queue.push(...targets);
+      const targets = resolveImportTargets(real, spec, searchDirs, opened, watch);
+      for (const target of targets) paths.add(target);
       const first = targets[0];
       if (catalog && first && spec.endsWith(".ink")) {
         // A family resolves to its index and template. Keep the imported member name.
@@ -697,15 +736,37 @@ export function computeInkWorkerRayonThreads(cores: number = detectLogicalCores(
   return Math.max(1, rounded - 1);
 }
 
+const CLOUD_AND_SUPPLIER_SECRETS = new Set([
+  "INK_CLOUD_API_KEY",
+  "INK_CLOUD_API_URL",
+  "INK_CLOUD_PROXY_URL",
+  "INK_CLOUD_TOKEN",
+  "FABWORKS_API_KEY",
+  "FABWORKS_OAUTH_TOKEN",
+  "DIGIKEY_CLIENT_ID",
+  "DIGIKEY_CLIENT_SECRET",
+  "MOUSER_API_KEY",
+  "CRAFTCLOUD_API_KEY",
+]);
+
+/** `env` for a tool that has no business with Ink Cloud or a supplier. Windows names match in any case. */
+export function withoutSupplierSecrets(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const secret = (name: string) => CLOUD_AND_SUPPLIER_SECRETS.has(name.toUpperCase());
+  if (!Object.keys(env).some(secret)) return env;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !secret(name)));
+}
+
 /**
  * Builds the child-process environment for local Ink workers (`ink-engine`, `ink`, `ink-verify`,
  * `ink bom`, `ink buy`, `ink export`, `ink render`, `ink doctor`), applying a conservative
- * `RAYON_NUM_THREADS` cap on low-core hosts unless the user already configured `RAYON_NUM_THREADS`.
+ * `RAYON_NUM_THREADS` cap on low-core hosts unless the user already configured `RAYON_NUM_THREADS`,
+ * and without any Ink Cloud or supplier credential.
  */
 export function buildInkSubprocessEnv(
-  baseEnv: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = process.env,
   cores: number = detectLogicalCores(),
 ): NodeJS.ProcessEnv {
+  const baseEnv = withoutSupplierSecrets(env);
   if (baseEnv.RAYON_NUM_THREADS?.trim()) {
     return baseEnv;
   }
@@ -832,7 +893,7 @@ function trackRun(child: NodeChildProcess.ChildProcess): void {
 export const runInkCli: RunCli = (
   cli,
   args,
-  { cwd, timeoutMs, stdin, env, maxBuffer, signal, background },
+  { cwd, timeoutMs, stdin, env, supplierEnv, maxBuffer, signal, background },
 ) =>
   new Promise((resolve) => {
     const limit = maxBuffer ?? DEFAULT_CLI_MAX_BUFFER;
@@ -843,7 +904,7 @@ export const runInkCli: RunCli = (
       : [cli, [...args]];
     const child = NodeChildProcess.spawn(file, argv, {
       cwd,
-      env: buildInkSubprocessEnv(env),
+      env: { ...buildInkSubprocessEnv(env), ...supplierEnv },
       stdio: ["pipe", "pipe", "pipe"],
       detached: inkTreeDetached(),
       windowsHide: true,
@@ -919,19 +980,9 @@ export const BUILTIN_MECHANICAL_CAPABILITIES = [
   "draw",
   "step",
   "parts",
+  "print",
 ] as const;
 export type BuiltinMechanicalCapability = (typeof BUILTIN_MECHANICAL_CAPABILITIES)[number];
-
-const BUILTIN_MECHANICAL_PLUGIN_NAMES = new Set([
-  "verify",
-  "bom",
-  "buy",
-  "draw",
-  "drawing",
-  "drawings",
-  "step",
-  "parts",
-]);
 
 function executableStem(binaryPath: string): string {
   const base = NodePath.basename(binaryPath.replaceAll("\\", "/")).toLowerCase();
@@ -947,11 +998,6 @@ export function isInkCliBinaryName(binaryPath: string): boolean {
 export function normalizeInkPluginName(nameOrFilename: string): string {
   const base = NodePath.basename(nameOrFilename.trim().replaceAll("\\", "/")).toLowerCase();
   return base.replace(/\.ink-plugin\.json$/, "").replace(/^ink-/, "");
-}
-
-/** True for plugin names/manifests the unified `ink` binary already provides as built-ins. */
-export function isBuiltinMechanicalPluginName(nameOrFilename: string): boolean {
-  return BUILTIN_MECHANICAL_PLUGIN_NAMES.has(normalizeInkPluginName(nameOrFilename));
 }
 
 export interface InkBundleManifest {

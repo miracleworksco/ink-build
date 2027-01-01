@@ -328,25 +328,37 @@ function ModelSlicer({
       </p>
     );
   const bodies = bom.value.print_3d;
-  const byId = new Map<string, PrintPart | null>();
+  const byTarget = new Map<string, PrintPart | null>();
+  let activeTarget: string | undefined;
+  let matched = false;
   for (const body of bodies) {
-    const id = printTargetOf(body);
-    if (id) byId.set(id, byId.has(id) ? null : body);
+    const target = printTargetOf(body);
+    if (target) byTarget.set(target, byTarget.has(target) ? null : body);
+    // The viewer may show any placement. Only its unique row can choose the print target.
+    if (
+      activeBody &&
+      (target === activeBody ||
+        (Array.isArray(body.instance_paths) && body.instance_paths.includes(activeBody)))
+    ) {
+      activeTarget = matched ? undefined : target;
+      matched = true;
+    }
   }
   const assembly = bom.value.total_placed_instances > 1 || bodies.length > 1;
   const selectable = !activeBody && assembly && bodies.length > 0;
-  // Empty means whole model. A missing or ambiguous ID must never select it implicitly.
-  const part = selected ?? (selectable ? printTargetOf(bodies[0]!) : "");
-  const missing = part === undefined || (!!part && !byId.has(part));
-  const id = part || activeBody;
-  const body = id ? byId.get(id) : !assembly ? bodies[0] : undefined;
+  // Skip mirror-only and ambiguous rows when opening an assembly. An explicit
+  // selection that disappears must never silently switch to a different part.
+  const choices = Array.from(byTarget.keys()).filter((id) => byTarget.get(id));
+  const target = activeBody ? activeTarget : (selected ?? (bodies.length ? choices[0] : ""));
+  const body = target ? byTarget.get(target) : undefined;
+  const missing = target !== "" && !body;
   const picker = (disabled: boolean) => (
     <Picker
       label={gt`Part`}
-      value={missing ? ":missing" : part || ""}
+      value={missing ? ":missing" : target || ""}
       options={{
         ...(missing ? { ":missing": gt`Unavailable part` } : {}),
-        ...Object.fromEntries(Array.from(byId.keys(), (id) => [id, id])),
+        ...Object.fromEntries(choices.map((id) => [id, id])),
         "": gt`Whole model`,
       }}
       disabled={disabled}
@@ -354,7 +366,7 @@ function ModelSlicer({
     />
   );
   const material = body ? slicerMaterial(body) : undefined;
-  if (missing || body === null || (activeBody && !body) || (body && !material))
+  if (missing || (body && !material))
     return (
       <div className="space-y-2 px-4 pb-3">
         {selectable && picker(false)}
@@ -365,6 +377,8 @@ function ModelSlicer({
         </p>
       </div>
     );
+  // An exact viewer target is already passed to the slicer by the host.
+  const part = (selectable || activeBody) && target !== activeBody ? target : undefined;
   return (
     <PrintContents
       {...props}

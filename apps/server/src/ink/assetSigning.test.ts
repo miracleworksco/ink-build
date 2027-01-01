@@ -27,7 +27,14 @@ describe("ink assetSigning", () => {
   it.effect("signs custom bodies and bought instance paths without mutating cached packets", () =>
     Effect.gen(function* () {
       const signer = makeTestSigner();
-      const items = [{ id: "custom:bracket" }, { id: "screw", instance_paths: ["root/screw"] }];
+      const items = [
+        { id: "custom:bracket" },
+        { id: "screw", instance_paths: ["root/screw"] },
+        { id: "custom:root/left", instance_paths: ["root/right"] },
+        { id: "mirror:root/left", instance_paths: ["root/left"] },
+        { id: "custom:root/left" },
+        { id: "custom:root/long", instance_paths: ["root/" + "x".repeat(160)] },
+      ];
       const result = yield* signCustomPartThumbnailsInPayload(
         Option.some(signer),
         items,
@@ -35,8 +42,12 @@ describe("ink assetSigning", () => {
         "alpha",
       );
       expect(items[0]).not.toHaveProperty("thumbnail_url");
-      for (const row of result as { thumbnail_url: string }[]) {
+      const rows = result as { thumbnail_url: string }[];
+      for (const row of rows.slice(4)) expect(row).not.toHaveProperty("thumbnail_url");
+      const targets = [];
+      for (const row of rows.slice(0, 4)) {
         const url = new URL(row.thumbnail_url, "https://example.org");
+        targets.push(url.searchParams.get("target"));
         expect(url.pathname).toBe("/api/ink/p/alpha/part-thumbnail");
         expect(url.searchParams.get("rev")).toBe("12");
         expect(
@@ -47,6 +58,7 @@ describe("ink assetSigning", () => {
           }),
         ).toBe(true);
       }
+      expect(targets).toEqual(["bracket", "root/screw", "root/right", "root/left"]);
     }),
   );
 

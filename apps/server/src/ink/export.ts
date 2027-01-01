@@ -31,6 +31,8 @@ import {
   type StoredServeFile,
 } from "./exportFiles.ts";
 import { checkModelSources, isEngineBuildHealthy, modelCliEnv } from "./requirements.ts";
+import { probeInkExports } from "./localCapabilities.ts";
+import { prusaMachines, prusaModel } from "./printersStore.ts";
 import type { ProcurementContext } from "./procurement.ts";
 
 type DrawingProjection = "first" | "third";
@@ -98,8 +100,7 @@ function losesDetail(unresolved: unknown): boolean {
   return count(cells) - count(undecided) - count(untried) > 0;
 }
 
-const EXPORT_TIMEOUTS_MS: Record<ExportKind | "probe", number> = {
-  probe: 8_000,
+const EXPORT_TIMEOUTS_MS: Record<ExportKind, number> = {
   // Whole designs of 32 and 61 parts took 2.5 and 4.5 minutes on 16 cores.
   step: 600_000,
   drawing: 120_000,
@@ -110,8 +111,6 @@ const EXPORT_TIMEOUTS_MS: Record<ExportKind | "probe", number> = {
 
 /** The try after a refusal. Shorter: where it fails too, the wait has only put off the same no. */
 const FITTED_STEP_TIMEOUT_MS = 300_000;
-
-const PROBE_RETRY_MS = 30_000;
 
 const VALID_EXPORT_KINDS = new Set<string>(["step", "drawing", "gcode-3mf", "3mf", "stl"]);
 
@@ -125,19 +124,42 @@ const PRINTER_MODEL =
   /\b(X2D|H3C|H2D|H2C|H2S|X1C|X1E|X1|P2S|P1S|P1P|A1\s*Mini|A1|Prusa\s+MINI|MK4S|MK4|XL|Core\s*One)\b/i;
 const PRINTER_LINE = new RegExp(`\\b(printer|bambu|prusa)\\b|${PRINTER_MODEL.source}`, "i");
 
-/** Ink Slicer packages `.gcode.3mf` for the X2D only. Every other printer it knows gets plain G-code. */
-const PACKAGED_MACHINE = "x2d";
 /** Ink Slicer's own machine for each Bambu model. G-code for a near relative can miss its bed. */
 const BAMBU_MACHINES: Readonly<Record<string, string>> = {
   x1: "bambu",
   x1c: "x1c",
   p1s: "p1s",
-  x2d: PACKAGED_MACHINE,
+  x2d: "x2d",
   a1: "a1",
   a1mini: "a1mini",
 };
-const slicesFor = (printer: InkExportPrinter | null) =>
-  printer !== null && printer.machine !== "generic";
+type ExportCapabilities = Awaited<ReturnType<typeof probeInkExports>>;
+
+function exportSupport(caps: ExportCapabilities, printer: InkExportPrinter | null) {
+  const machine = printer?.machine;
+  const supported = !!machine && machine !== "generic";
+  const packaged = supported && !!caps.print?.packaged.includes(machine);
+  const canPrint = packaged || (supported && !!caps.print?.plain.includes(machine));
+  const hint = (kind: ExportKind) => {
+    if (!caps.probed) return "Couldn't check the installed Ink. Try again.";
+    switch (kind) {
+      case "3mf":
+      case "stl":
+        return caps.mesh ? null : "Update Ink for mesh export";
+      case "step":
+        return caps.step ? null : "Use a build of Ink with STEP export and tap-drill support";
+      case "drawing":
+        return caps.drawing ? null : "Update Ink Drawings to export a named PDF with SVG and DXF";
+      case "gcode-3mf":
+        if (!caps.print) return "Update Ink for verified G-code export";
+        if (!printer) return "Add your printer in Settings, Shop";
+        return canPrint
+          ? null
+          : `Ink can't slice for ${printer.name} yet. Export .3mf for its own slicer`;
+    }
+  };
+  return { ...caps, printer, packaged, canPrint, hint };
+}
 
 /** The Shop Profile's 3D printer, read from its Markdown bullets when it lists one. */
 export function detectBenchPrinter(benchPath: string): InkExportPrinter | null {
@@ -153,20 +175,10 @@ export function detectBenchPrinter(benchPath: string): InkExportPrinter | null {
     const text = line ?? "";
     const [head = "", ...rest] = text.split(": ");
     const name = head.replace(/\s+\(.*$/, "").trim() || "3D printer";
-    const lower = text.toLowerCase();
     const model = PRINTER_MODEL.exec(name)?.[1] ?? PRINTER_MODEL.exec(text)?.[1] ?? null;
     const bambu = BAMBU_MACHINES[(model ?? "").toLowerCase().replace(/\s+/g, "")];
-    const machine = bambu
-      ? bambu
-      : /prusa\s+mini\b/.test(lower)
-        ? "mini"
-        : /mk4/.test(lower)
-          ? "mk4s"
-          : /core\s*one/.test(lower)
-            ? "coreone"
-            : /prusa|\bxl\b/.test(lower)
-              ? "prusa"
-              : "generic";
+    const prusa = prusaModel(model);
+    const machine = bambu ?? (prusa ? prusaMachines[prusa] : "generic");
     return {
       id:
         name
@@ -395,10 +407,10 @@ export interface ExportBridge {
 interface ExportPlan {
   readonly label: string;
   readonly projection?: DrawingProjection | undefined;
+  readonly freeform?: boolean;
   /** File names the run writes into the folder `args` is given. */
   readonly outputs: readonly string[];
-  readonly machine: string | null;
-  readonly args: (outDir: string) => Promise<string[]>;
+  readonly args: (outDir: string) => string[];
 }
 
 function targetSuffix(file: string, target?: string | null): string {
@@ -417,12 +429,10 @@ function targetSuffix(file: string, target?: string | null): string {
 export function makeExportBridge(
   deps: {
     readonly runCli?: RunCli;
-    readonly now?: () => number;
     readonly platform?: NodeJS.Platform;
   } = {},
 ): ExportBridge {
   const runCli = deps.runCli ?? runInkCli;
-  const now = deps.now ?? Date.now;
   const platform = deps.platform ?? HostProcess.Platform.defaultValue();
   /**
    * One queue per file a run publishes: the folder's real path plus the name (case-folded where
@@ -434,45 +444,11 @@ export function makeExportBridge(
     return platform === "win32" || platform === "darwin" ? key.toLowerCase() : key;
   };
 
-  const probeCache = new Map<string, { readonly help: string | null; readonly at: number }>();
-  const probeInFlight = new Map<string, Promise<string | null>>();
   /** Runs by their inputs, so a repeat request joins one queued or running anywhere. */
   const runsByInputs = new Map<string, (signal?: AbortSignal) => Promise<BridgeAnswer>>();
   /** The last run queued per destination; each run starts once the one before it settles. */
   const destinationTails = new Map<string, Promise<void>>();
   const runs = makeExportRunStore();
-
-  const probeCommand = (cli: string, command: string, cwd: string): Promise<string | null> => {
-    const key = `${cli}|${process.env.INK_PLUGINS ?? ""}|${command}`;
-    const cached = probeCache.get(key);
-    if (cached && (cached.help !== null || now() - cached.at < PROBE_RETRY_MS)) {
-      return Promise.resolve(cached.help);
-    }
-    const pending = probeInFlight.get(key);
-    if (pending) return pending;
-    const probe = runCli(cli, ["help", command], { cwd, timeoutMs: EXPORT_TIMEOUTS_MS.probe })
-      .then(
-        (res) => (res.code === 0 ? res.stdout : null),
-        () => null,
-      )
-      .then((help) => {
-        probeCache.set(key, { help, at: now() });
-        probeInFlight.delete(key);
-        return help;
-      });
-    probeInFlight.set(key, probe);
-    return probe;
-  };
-
-  // Older Drawings plugins can still export PDF, SVG and DXF without the new flags.
-  const resolveDrawingCommand = async (cli: string, cwd: string) => {
-    for (const command of ["drawing", "draw"]) {
-      const help = await probeCommand(cli, command, cwd);
-      if (help !== null)
-        return { command, supportsPng: help.includes("--dpi") && help.includes("projection") };
-    }
-    return null;
-  };
 
   const options = async (ctx: ProcurementContext): Promise<BridgeAnswer> => {
     const printer = detectBenchPrinter(ctx.benchPath);
@@ -491,18 +467,14 @@ export function makeExportBridge(
     };
     if (!ctx.inkCli) return answer([]);
 
-    const [step, drawing, slicer] = await Promise.all([
-      probeCommand(ctx.inkCli, "step", cwd),
-      resolveDrawingCommand(ctx.inkCli, cwd),
-      probeCommand(ctx.inkCli, "slicer", cwd),
-    ]);
-
-    const hasStep = step !== null;
-    const hasDrawing = drawing !== null;
-    const hasSlicer = slicer !== null;
+    const caps = await probeInkExports(ctx.inkCli, cwd, process.env, runCli);
+    const { packaged, canPrint, hint, drawing } = exportSupport(caps, printer);
+    const hasSlicer = !!caps.print;
     const printLabel = "3D Print";
-    const noModel = hasModel ? null : "Open a model to export";
-    const needs = (has: boolean, plugin: string) => noModel ?? (has ? null : `Needs the ${plugin}`);
+    const availability = (kind: ExportKind) => {
+      const unavailableHint = hasModel ? hint(kind) : "Open a model to export";
+      return { available: !unavailableHint, unavailableHint };
+    };
 
     const list: InkExportOption[] = [];
 
@@ -510,19 +482,11 @@ export function makeExportBridge(
       list.push({
         id: "gcode-3mf",
         label: printLabel,
-        format: printer?.machine === PACKAGED_MACHINE ? ".gcode.3mf" : ".gcode",
+        format: packaged ? ".gcode.3mf" : ".gcode",
         detail: printer ? printer.name : "Sliced for your printer",
-        available: hasModel && slicesFor(printer),
-        recommended: slicesFor(printer),
+        ...availability("gcode-3mf"),
+        recommended: canPrint,
         printerName: printer?.name ?? null,
-        // G-code is for one machine, so there is none to write until Ink knows which.
-        unavailableHint:
-          noModel ??
-          (slicesFor(printer)
-            ? null
-            : printer
-              ? `Ink can't slice for ${printer.name} yet. Export .3mf for its own slicer`
-              : "Add your printer in Settings, Shop"),
       });
     }
 
@@ -531,10 +495,9 @@ export function makeExportBridge(
       label: hasSlicer ? "3D Mesh" : printLabel,
       format: ".3mf",
       detail: printer && !hasSlicer ? printer.name : "Multi-part 3D print mesh",
-      available: hasModel,
-      recommended: Boolean(printer) && !hasSlicer,
+      ...availability("3mf"),
+      recommended: Boolean(printer) && !hasSlicer && caps.mesh,
       printerName: printer?.name ?? null,
-      unavailableHint: noModel,
     });
 
     list.push({
@@ -542,10 +505,9 @@ export function makeExportBridge(
       label: "3D Mesh",
       format: ".stl",
       detail: "Universal print mesh",
-      available: hasModel,
+      ...availability("stl"),
       recommended: false,
       printerName: null,
-      unavailableHint: noModel,
     });
 
     list.push({
@@ -553,10 +515,9 @@ export function makeExportBridge(
       label: "Certified STEP",
       format: ".step",
       detail: "Analytic CAD exchange",
-      available: hasModel && hasStep,
+      ...availability("step"),
       recommended: false,
       printerName: null,
-      unavailableHint: needs(hasStep, "Ink STEP plugin"),
     });
 
     list.push({
@@ -565,31 +526,31 @@ export function makeExportBridge(
       format: drawing?.supportsPng ? ".pdf / .png / .svg / .dxf" : ".pdf / .svg / .dxf",
       ...(drawing?.supportsPng ? { drawingDpi: DRAWING_DPI } : {}),
       detail: "DXF for reference only",
-      available: hasModel && hasDrawing,
+      ...availability("drawing"),
       recommended: false,
       printerName: null,
-      unavailableHint: needs(hasDrawing, "Ink Drawings plugin"),
     });
 
     return answer(list);
   };
 
   const planExport = (
-    ctx: ProcurementContext & { readonly inkCli: string; readonly fileAbs: string },
+    ctx: ProcurementContext & { readonly fileAbs: string },
     kind: ExportKind,
+    slug: string,
+    support: ReturnType<typeof exportSupport>,
     projection?: DrawingProjection,
-  ): ExportPlan | null => {
-    const { inkCli, fileAbs } = ctx;
+  ): ExportPlan => {
+    const { fileAbs } = ctx;
+    const { printer, packaged } = support;
     const target = ctx.target ? ["--target", ctx.target] : [];
-    const suffix = targetSuffix(fileAbs, ctx.target);
-    const slug = modelSlug(fileAbs, ctx.modelName) + suffix;
     switch (kind) {
       case "step":
         return {
           label: "Certified STEP",
+          freeform: !!support.step?.freeform,
           outputs: [`${slug}.step`],
-          machine: null,
-          args: async (dir) => [
+          args: (dir) => [
             "step",
             "export",
             fileAbs,
@@ -600,48 +561,40 @@ export function makeExportBridge(
           ],
         };
       case "drawing": {
-        // Copy path must still point at this projection after another tab saves a different one.
-        const model = NodePath.basename(fileAbs, NodePath.extname(fileAbs)) + suffix;
-        const stem = projection ? `${model}-${projection}-angle` : model;
         return {
           label: "Annotated drawing",
           projection,
           // A projection requests the four-file sheet. Older clients and plugins omit it.
           outputs: [
-            `${stem}.pdf`,
-            ...(projection ? [`${stem}.png`] : []),
-            `${stem}.svg`,
-            `${stem}.dxf`,
+            `${slug}.pdf`,
+            ...(projection ? [`${slug}.png`] : []),
+            `${slug}.svg`,
+            `${slug}.dxf`,
           ],
-          machine: null,
-          args: async (dir) => [
-            (await resolveDrawingCommand(inkCli, NodePath.dirname(fileAbs)))?.command ?? "drawing",
+          args: (dir) => [
+            support.drawing!.command,
             fileAbs,
             ...target,
             ...(projection ? ["--projection", projection, "--dpi", String(DRAWING_DPI)] : []),
             "--out",
-            NodePath.join(dir, `${stem}.pdf`),
+            NodePath.join(dir, `${slug}.pdf`),
             "--json",
           ],
         };
       }
       case "gcode-3mf": {
-        const printer = detectBenchPrinter(ctx.benchPath);
-        if (!printer || !slicesFor(printer)) return null;
-        const machine = printer.machine;
-        const plain = machine !== PACKAGED_MACHINE;
-        const name = slug + (plain ? ".gcode" : ".gcode.3mf");
+        const machine = printer!.machine;
+        const name = slug + (packaged ? ".gcode.3mf" : ".gcode");
         return {
           label: printer?.model ? `${printer.model} print file` : "3D print file",
           outputs: [name],
-          machine,
-          args: async (dir) => [
-            "slicer",
+          args: (dir) => [
+            ...support.print!.path,
             fileAbs,
             ...target,
             "--machine",
             machine,
-            plain ? "--gcode" : "--gcode-3mf",
+            packaged ? "--gcode-3mf" : "--gcode",
             NodePath.join(dir, name),
             "--verify",
             "--json",
@@ -654,8 +607,7 @@ export function makeExportBridge(
         return {
           label: kind === "3mf" ? "3MF mesh" : "STL mesh",
           outputs: [name],
-          machine: null,
-          args: async (dir) => ["mesh", fileAbs, ...target, "--out", NodePath.join(dir, name)],
+          args: (dir) => ["mesh", fileAbs, ...target, "--out", NodePath.join(dir, name)],
         };
       }
     }
@@ -694,10 +646,18 @@ export function makeExportBridge(
     const sourceOptions = { env, includeAssets: true };
     const source = inkSourceIdentity(fileAbs, sourceOptions);
     const model = { ...ctx, inkCli, fileAbs };
-    const plan = planExport(model, kind, projection);
-    if (!plan) return Promise.resolve(bridgeFailure(422, "Add your printer in Settings, Shop"));
+    const printer = kind === "gcode-3mf" ? detectBenchPrinter(ctx.benchPath) : null;
+    const suffix = targetSuffix(fileAbs, ctx.target);
+    const slug =
+      kind === "drawing"
+        ? NodePath.basename(fileAbs, NodePath.extname(fileAbs)) +
+          suffix +
+          (projection ? `-${projection}-angle` : "")
+        : modelSlug(fileAbs, ctx.modelName) + suffix;
     const outDir = NodePath.join(NodePath.dirname(fileAbs), "exports");
-    const destination = plan.outputs.map((name) => destinationKey(outDir, name)).join("\0");
+    // Serialize both printer formats together, including a possible collision with a .3mf mesh.
+    const extension = kind === "drawing" ? "pdf" : kind === "gcode-3mf" ? "gcode.3mf" : kind;
+    const destination = destinationKey(outDir, `${slug}.${extension}`);
     // An engine that hashes its sources can show the same ones again under a new revision:
     // reopening the project from Home or an agent opening the open file both do. Nothing an
     // export writes depends on that number then. Older engines have only the revision.
@@ -714,7 +674,7 @@ export function makeExportBridge(
       ctx.sourceFingerprint || `revision ${ctx.bundleRevision ?? "?"}`,
       source,
       kind,
-      plan.machine ?? "",
+      printer?.machine ?? "",
       destination,
     ].join("\0");
     const existing = runsByInputs.get(inputs);
@@ -762,6 +722,15 @@ export function makeExportBridge(
       .then(async () => {
         if (controller.signal.aborted) return bridgeFailure(499, "Export canceled");
         if (!(await matchesScene())) return stale();
+        const caps = await probeInkExports(inkCli, NodePath.dirname(fileAbs), env, runCli);
+        if (controller.signal.aborted) return bridgeFailure(499, "Export canceled");
+        const support = exportSupport(caps, printer);
+        const reason = support.hint(kind);
+        if (reason) return bridgeFailure(caps.probed ? 422 : 503, reason);
+        if (kind === "drawing" && projection && !caps.drawing?.supportsPng) {
+          return bridgeFailure(422, "Update Ink Drawings for PNG and projection support.");
+        }
+        const plan = planExport(model, kind, slug, support, projection);
         return runExport(model, kind, plan, outDir, controller.signal, env, matchesScene);
       })
       // Forgotten before the answer reaches anyone, so a request after it starts a new run.
@@ -789,7 +758,7 @@ export function makeExportBridge(
   ): Promise<BridgeAnswer> => {
     const modelDir = NodePath.dirname(ctx.fileAbs);
     return runs.withRunDir(outDir, async (runDir, keep) => {
-      const args = await plan.args(runDir);
+      const args = plan.args(runDir);
       if (signal.aborted) return bridgeFailure(499, "Export canceled");
       const runPlan = (timeoutMs: number, extra: readonly string[] = []) =>
         runCli(ctx.inkCli, [...args, ...extra], {
@@ -800,7 +769,7 @@ export function makeExportBridge(
         });
       let res = await runPlan(EXPORT_TIMEOUTS_MS[kind]);
       // Exact surfaces first. A gear's teeth or an insert's knurl have none, so those are fitted.
-      if (kind === "step" && !signal.aborted && res.code !== 0 && hasNoExactForm(res)) {
+      if (plan.freeform && !signal.aborted && res.code !== 0 && hasNoExactForm(res)) {
         const fitted = await runPlan(FITTED_STEP_TIMEOUT_MS, ["--freeform"]);
         if (fitted.code === 0) res = fitted;
       }

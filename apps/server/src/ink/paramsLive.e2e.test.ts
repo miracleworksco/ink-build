@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import type { InkJointsResponse, InkParamDescriptor } from "@t3tools/shared/inkJoints";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 

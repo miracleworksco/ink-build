@@ -1,6 +1,6 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -26,16 +26,20 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironmentsWithScope } from "../state/session";
+import { expectsPrimaryEnvironment } from "../state/shell";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { inkFetch, inkJsonRequest } from "./inkApi";
+import { getInkCloudHeaders, inkFetch, inkJsonRequest } from "./inkApi";
 import { useInkViewerStore } from "./viewer/viewerStore";
 import { NewProjectDialog } from "./InkHomeProjectDialogs";
 import { InkProjectsHome as Gallery } from "./InkProjectsHome";
 import type { InkDiscoveredProject, InkProjectSummary } from "./inkProjectsHome.logic";
 import {
+  resetInkHomeStoreForTests,
   useInkDiscoveredProjects,
+  useInkHomeCloud,
   useInkHomeDefaults,
   useInkHomeLocalEnvironmentId,
+  useInkHomeMachines,
   useInkHomeRequestHost,
   useInkProjectOpener,
   useInkProjectSummaries,
@@ -47,6 +51,7 @@ vi.mock("../cloud/publicConfig", { spy: true });
 vi.mock("../state/desktopUpdate", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/session", { spy: true });
+vi.mock("../state/shell", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("./inkApi", { spy: true });
 // The server-backed lists are stubbed; creating a folder still goes through `fetch`.
@@ -56,8 +61,10 @@ vi.mock(import("./useInkProjectsHome"), async (original) => {
     ...actual,
     useInkProjectSummaries: vi.fn(),
     useInkDiscoveredProjects: vi.fn(),
+    useInkHomeCloud: vi.fn(actual.useInkHomeCloud),
     useInkHomeDefaults: vi.fn(),
     useInkHomeLocalEnvironmentId: vi.fn(),
+    useInkHomeMachines: vi.fn(),
     useInkHomeRequestHost: vi.fn(actual.useInkHomeRequestHost),
     useInkStarterExamples: vi.fn(),
     useInkProjectOpener: vi.fn(),
@@ -105,9 +112,15 @@ function setUpHome(
   titles: readonly string[],
   access: { readonly operate?: boolean; readonly organize?: boolean } = {},
 ) {
+  resetInkHomeStoreForTests();
+  vi.mocked(expectsPrimaryEnvironment).mockReturnValue(true);
   vi.mocked(hasInkAccountConfig).mockReturnValue(false);
+  vi.mocked(useInkHomeMachines).mockReturnValue([
+    { environmentId: LOCAL, label: "Desk", connected: true },
+  ]);
   vi.mocked(useDesktopUpdateState).mockReturnValue(null);
   vi.mocked(useInkHomeRequestHost).mockReset();
+  vi.mocked(useInkHomeCloud).mockReturnValue(null);
   vi.mocked(inkJsonRequest).mockReset();
   let projects = titles.map(project);
   const listeners = new Set<() => void>();
@@ -783,10 +796,368 @@ describe("finding a project on Home", () => {
   });
 });
 
+it("polls only Home cards in the viewport and resumes on scrolling back", async () => {
+  const { projects } = setUpHome(Array.from({ length: 24 }, (_, i) => `Project ${i}`));
+  const summaries = Object.fromEntries(
+    projects().map(({ workspaceRoot: root }) => [
+      root,
+      {
+        root,
+        exists: true,
+        primaryModelPath: `${root}/main.ink`,
+        primaryModelName: "main.ink",
+        modelCount: 1,
+        lastModifiedMs: 1,
+      },
+    ]),
+  );
+  vi.mocked(useInkProjectSummaries).mockReturnValue(() => summaries);
+  const requests = new Map<string, AbortSignal>();
+  vi.mocked(inkFetch).mockImplementation(async (_target, path, init) => {
+    requests.set(new URL(path, location.href).searchParams.get("path")!, init!.signal!);
+    return new Response(null, { status: 202 });
+  });
+  await using screen = await render(<InkProjectsHome />);
+  const first = `${projects()[0]!.workspaceRoot}/main.ink`;
+  const last = `${projects().at(-1)!.workspaceRoot}/main.ink`;
+  await vi.waitFor(() => expect(requests.has(first)).toBe(true));
+  expect(requests.has(last)).toBe(false);
+
+  screen
+    .getByRole("button", { name: "Open Project 23" })
+    .element()
+    .scrollIntoView({ block: "center" });
+  await vi.waitFor(() => expect(requests.get(last)?.aborted).toBe(false));
+  expect(requests.get(first)?.aborted).toBe(true);
+  cards(screen.container)[0]!.scrollIntoView({ block: "center" });
+  await vi.waitFor(() => expect(requests.get(first)?.aborted).toBe(false));
+  expect(requests.get(last)?.aborted).toBe(true);
+});
+
+describe("Open from Ink Cloud", () => {
+  const account = { installationId: "test-installation", accountId: "42" };
+  const arm = { id: "73", name: "Robot arm", save: 8, release: 4 };
+  const fan = { id: "74", name: "Fan", save: 0, release: 3 };
+  const opened = { path: "/workshop/robot-arm-2", name: arm.name };
+  const preview = {
+    name: arm.name,
+    files: ["arm.ink", "parts/clamp.ink"],
+    excluded: ["notes.zip"],
+    review: "reviewed-arm",
+  };
+  const launch = () => page.getByRole("button", { name: "Open from Ink Cloud…" });
+  const next = () => page.getByRole("button", { name: "Continue" });
+  const accept = () => page.getByRole("checkbox", { name: /hosted agents must check/ });
+  const requests = () =>
+    vi.mocked(inkJsonRequest).mock.calls.filter(([url]) => url === "/api/ink/home/open-cloud");
+
+  function setUpCloud({
+    host = LOCAL,
+    managed = true,
+    existing = false,
+    linked = false,
+  }: { host?: EnvironmentId; managed?: boolean; existing?: boolean; linked?: boolean } = {}) {
+    const home = setUpHome([arm.name]);
+    vi.mocked(useInkHomeCloud).mockReset();
+    vi.mocked(useInkHomeRequestHost).mockImplementation((id) => id ?? LOCAL);
+    vi.mocked(getInkCloudHeaders).mockReset().mockResolvedValue({});
+    vi.mocked(hasInkAccountConfig).mockReturnValue(!managed);
+    vi.mocked(useInkAccount).mockReturnValue(signedInAccount);
+    vi.mocked(inkJsonRequest).mockImplementation(async (url, body, target) => {
+      const ok = (data: Record<string, unknown>) => ({ ok: true, status: 200, body: data });
+      if (url === "/api/ink/cloud/sync")
+        return ok({ configured: target?.environmentId === host, managed });
+      if (url === "/api/ink/cloud/projects")
+        return ok({ ...account, projects: [{ ...arm, linked }, fan], managed });
+      if (url === "/api/ink/home/open-cloud") {
+        if (existing || body?.confirm)
+          return ok(body?.release ? { name: fan.name, path: "/desk/fan" } : opened);
+        return ok(
+          body?.release
+            ? { ...preview, name: fan.name, review: `release-${body.release}` }
+            : preview,
+        );
+      }
+      return ok({ projects: [] });
+    });
+    return home;
+  }
+
+  it("reviews the selected machine’s private files, then retries a failed open without linking twice", async () => {
+    const host = EnvironmentId.make("workshop");
+    const { opener } = setUpCloud({ host });
+    vi.mocked(useInkHomeMachines).mockReturnValue([
+      { environmentId: LOCAL, label: "Desk", connected: true },
+      { environmentId: host, label: "Workshop", connected: true },
+    ]);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([LOCAL, host]));
+    opener.openFolder.mockRejectedValueOnce(new Error("Couldn’t start a bot."));
+    await using screen = await render(<InkProjectsHome />);
+    expect(launch().query()).toBeNull();
+    await screen.getByRole("button", { name: /New projects on/ }).click();
+    await page.getByRole("menuitem", { name: "Workshop" }).click();
+    await expect.element(launch()).toBeEnabled();
+    expect(vi.mocked(inkJsonRequest).mock.calls.map(([url]) => url)).toEqual([
+      "/api/ink/cloud/sync",
+      "/api/ink/cloud/sync",
+    ]);
+    await launch().click();
+    await expect.element(page.getByText("Open on Workshop")).toBeVisible();
+    await expect.element(next()).toBeDisabled();
+    await page.getByRole("radio", { name: /Robot arm.*Save 8/ }).click();
+    expect(page.getByRole("spinbutton").query()).toBeNull();
+    await next().click();
+    const files = page.getByRole("list", { name: "Files to sync" });
+    for (const path of preview.files) await expect.element(files.getByText(path)).toBeVisible();
+    await expect
+      .element(page.getByRole("list", { name: "Only in Ink Cloud" }))
+      .toHaveTextContent("notes.zip");
+    const link = page.getByRole("button", { name: "Link and open" });
+    await expect.element(link).toBeDisabled();
+    expect(opener.openFolder).not.toHaveBeenCalled();
+    expect(requests()).toHaveLength(1);
+    await accept().click();
+    await link.click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Couldn’t start a bot.");
+    await page.getByRole("button", { name: "Open project", exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const body = { ...account, projectId: arm.id, expectedSave: arm.save };
+    expect(requests().map(([, body, target]) => [body, target?.environmentId])).toEqual([
+      [body, host],
+      [{ ...body, confirm: preview.review }, host],
+    ]);
+    expect(getInkCloudHeaders).not.toHaveBeenCalled();
+    expect(useInkProjectOpener).toHaveBeenLastCalledWith(host);
+    expect(opener.openProject).not.toHaveBeenCalled();
+    expect(opener.openFolder).toHaveBeenCalledTimes(2);
+    expect(opener.openFolder).toHaveBeenLastCalledWith({ path: opened.path, title: arm.name });
+  });
+
+  it("reviews the files without making the owner enable sync twice on a second machine", async () => {
+    const { opener } = setUpCloud({ linked: true });
+    await using _screen = await render(<InkProjectsHome />);
+    await launch().click();
+    await page.getByRole("radio", { name: /Robot arm/ }).click();
+    await next().click();
+    await expect.element(page.getByRole("list", { name: "Files to sync" })).toBeVisible();
+    expect(accept().query()).toBeNull();
+    expect(opener.openFolder).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Link and open" }).click();
+    await vi.waitFor(() => expect(opener.openFolder).toHaveBeenCalledOnce());
+  });
+
+  it("starts private work only from the release the owner reviewed", async () => {
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(320, 568);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+    };
+    const { opener } = setUpCloud();
+    await using screen = await render(<InkProjectsHome />);
+    await expect.element(launch()).toBeEnabled();
+    expect(screen.container.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    await launch().click();
+    await page.getByRole("radio", { name: /Fan/ }).click();
+    const release = page.getByRole("spinbutton", { name: "Release number" });
+    await expect.element(release).toHaveValue(3);
+    for (const value of ["0", "1.5", "4"]) {
+      await release.fill(value);
+      await expect.element(next()).toBeDisabled();
+    }
+    expect(requests()).toHaveLength(0);
+    await release.fill("2");
+    await next().click();
+    await expect.element(page.getByText(/Start private work from release 2/)).toBeVisible();
+    const dialog = page.getByRole("dialog").element();
+    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
+    await accept().click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await release.fill("1");
+    await next().click();
+    const start = page.getByRole("button", { name: "Start private work" });
+    await expect.element(start).toBeDisabled();
+    await accept().click();
+    await start.click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(opener.openFolder).toHaveBeenCalledWith({ path: "/desk/fan", title: fan.name });
+    const source = { ...account, projectId: fan.id, expectedSave: 0 };
+    expect(requests().map(([, body]) => body)).toEqual([
+      { ...source, release: 2 },
+      { ...source, release: 1 },
+      { ...source, release: 1, confirm: "release-1" },
+    ]);
+  });
+
+  it("reuses an existing link directly and only requests account credentials after the picker opens", async () => {
+    const { opener } = setUpCloud({ managed: false, existing: true });
+    await using _screen = await render(<InkProjectsHome />);
+    await expect.element(launch()).toBeEnabled();
+    expect(getInkCloudHeaders).not.toHaveBeenCalled();
+    await launch().click();
+    await page.getByRole("radio", { name: /Robot arm/ }).click();
+    await next().click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(getInkCloudHeaders).toHaveBeenCalled();
+    expect(requests()).toHaveLength(1);
+    expect(opener.openFolder).toHaveBeenCalledWith({ path: opened.path, title: opened.name });
+  });
+
+  it("drops a private review when the account signs out", async () => {
+    setUpCloud({ managed: false });
+    let account: ReturnType<typeof useInkAccount> = signedInAccount;
+    const changes = new EventTarget();
+    vi.mocked(useInkAccount).mockImplementation(() =>
+      useSyncExternalStore(
+        (notify) => {
+          changes.addEventListener("change", notify);
+          return () => changes.removeEventListener("change", notify);
+        },
+        () => account,
+      ),
+    );
+    await using _screen = await render(<InkProjectsHome />);
+    await launch().click();
+    await page.getByRole("radio", { name: /Robot arm/ }).click();
+    await next().click();
+    await accept().click();
+    account = { isLoaded: true, isSignedIn: false, userId: null, identity: null };
+    changes.dispatchEvent(new Event("change"));
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("button", { name: "Sign in" })).toBeVisible();
+    expect(dialog.getByText("parts/clamp.ink").query()).toBeNull();
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]?.[3]?.signal?.aborted).toBe(true);
+  });
+
+  it("ignores a linked folder returned after canceling the preview", async () => {
+    const { opener } = setUpCloud();
+    const api = vi.mocked(inkJsonRequest).getMockImplementation()!;
+    const held = Promise.withResolvers<Awaited<ReturnType<typeof inkJsonRequest>>>();
+    vi.mocked(inkJsonRequest).mockImplementation((url, ...args) =>
+      url === "/api/ink/home/open-cloud" ? held.promise : api(url, ...args),
+    );
+    await using screen = await render(<InkProjectsHome />);
+    await launch().click();
+    await page.getByRole("radio", { name: /Robot arm/ }).click();
+    await next().click();
+    await vi.waitFor(() => expect(requests()).toHaveLength(1));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(launch()).toHaveFocus();
+    expect(requests()[0]?.[3]?.signal?.aborted).toBe(true);
+    held.resolve({ ok: true, status: 200, body: opened });
+    await screen.rerender(<InkProjectsHome />);
+    expect(opener.openFolder).not.toHaveBeenCalled();
+  });
+});
+
 describe("projects on two hosts", () => {
+  it("opens a remote-only client on its one paired machine and waits for access", async () => {
+    const cloud = EnvironmentId.make("cloud");
+    const { opener, setProjects } = setUpHome([]);
+    vi.mocked(expectsPrimaryEnvironment).mockReturnValue(false);
+    vi.mocked(useInkHomeLocalEnvironmentId).mockReturnValue(null);
+    vi.mocked(useInkHomeMachines).mockReturnValue([
+      { environmentId: cloud, label: "Ink Cloud", connected: true },
+    ]);
+    vi.mocked(useInkProjectOpener).mockReturnValue({ ...opener, canOpenFolder: false });
+    await using screen = await render(<InkProjectsHome />);
+    await expect
+      .element(screen.getByRole("button", { name: "New projects on Ink Cloud" }))
+      .toBeVisible();
+    expect(useInkStarterExamples).toHaveBeenLastCalledWith(cloud);
+    await expect
+      .element(screen.getByRole("button", { name: "New project", exact: true }))
+      .toBeDisabled();
+    vi.mocked(useInkProjectOpener).mockReturnValue({ ...opener, canOpenFolder: true });
+    setProjects([project("Arm", 1)]);
+    await expect
+      .element(screen.getByRole("button", { name: "New project", exact: true }))
+      .toBeEnabled();
+  });
+
+  it("creates and registers on the chosen machine and never falls back when it disconnects", async () => {
+    const cloud = EnvironmentId.make("cloud");
+    const { opener, setProjects } = setUpHome(["Arm"]);
+    const machines = (connected: boolean) => {
+      vi.mocked(useInkHomeMachines).mockReturnValue([
+        { environmentId: LOCAL, label: "Desk", connected: true },
+        { environmentId: cloud, label: "Ink Cloud", connected },
+      ]);
+      vi.mocked(useEnvironmentsWithScope).mockReturnValue(
+        new Set(connected ? [LOCAL, cloud] : [LOCAL]),
+      );
+      vi.mocked(useInkProjectOpener).mockImplementation((host) => ({
+        ...opener,
+        canOpenFolder: host !== cloud || connected,
+      }));
+    };
+    machines(true);
+    vi.mocked(useInkHomeRequestHost).mockImplementation((host) => host ?? LOCAL);
+    vi.mocked(useInkHomeDefaults).mockImplementation((host) => ({
+      defaultParentDir: host === cloud ? "/cloud" : "/desk",
+      homeDir: null,
+    }));
+    vi.mocked(inkJsonRequest).mockImplementation(async (url) => ({
+      ok: true,
+      status: 200,
+      body: url.endsWith("/create-project")
+        ? { path: "/cloud/jig", name: "Jig" }
+        : { projects: [] },
+    }));
+    await using screen = await render(<InkProjectsHome />);
+    await userEvent.click(screen.getByRole("button", { name: /New projects on/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Ink Cloud" }));
+    expect(useInkStarterExamples).toHaveBeenLastCalledWith(cloud);
+    expect(useInkDiscoveredProjects).toHaveBeenLastCalledWith(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "New project" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Jig");
+    await expect.element(page.getByText("/cloud/jig")).toBeVisible();
+    const submit = page.getByRole("button", { name: "Create project" });
+    machines(false);
+    setProjects([]);
+    await expect.element(submit).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    expect(inkJsonRequest).not.toHaveBeenCalled();
+    machines(true);
+    setProjects([project("Desk", 1)]);
+    await expect.element(submit).toBeEnabled();
+    await userEvent.click(submit);
+    await vi.waitFor(() =>
+      expect(opener.openFolder).toHaveBeenCalledWith({
+        path: "/cloud/jig",
+        title: "Jig",
+        model: null,
+      }),
+    );
+    expect(useInkProjectOpener).toHaveBeenLastCalledWith(cloud);
+    expect(
+      vi
+        .mocked(inkJsonRequest)
+        .mock.calls.map(([url, body, target]) => [url, body, target?.environmentId]),
+    ).toEqual([
+      ["/api/ink/home/create-project", { name: "Jig" }, cloud],
+      ["/api/ink/home/discovered", undefined, cloud],
+    ]);
+    const snapshot = JSON.parse(localStorage.getItem("ink-build:home-snapshot:v2") ?? "{}");
+    expect(snapshot.environments.cloud.discovered).toEqual([]);
+    await screen.rerender(<div />);
+    await screen.rerender(<InkProjectsHome />);
+    await expect
+      .element(screen.getByRole("button", { name: "New projects on Ink Cloud" }))
+      .toBeVisible();
+  });
+
   it("shows, opens and renders each host's own model when both hold the same folder path", async () => {
+    // Both rows must be in view for all four cards to ask their hosts for previews.
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(1100, 780);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+    };
     const workshop = EnvironmentId.make("workshop");
     const { opener, setProjects } = setUpHome([]);
+    vi.mocked(useInkHomeRequestHost).mockImplementation((host) => host ?? null);
     const desk = { ...project("Desk arm", 0), workspaceRoot: "/work/arm" };
     const shop = { ...project("Shop arm", 1), environmentId: workshop, workspaceRoot: "/work/arm" };
     const shopRover = {
@@ -1068,6 +1439,21 @@ describe("packaged desktop Home actions", () => {
   it("reveals each project's folder on the host that owns it", async () => {
     const shop = EnvironmentId.make("shop");
     const { setProjects } = setUpHome([]);
+    vi.mocked(useInkHomeMachines).mockReturnValue([
+      { environmentId: LOCAL, label: "Desk", connected: true },
+      { environmentId: shop, label: "Shop", connected: true },
+    ]);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([LOCAL, shop]));
+    const config = {
+      availableEditors: ["file-manager"],
+      environment: { capabilities: {} },
+    } as unknown as EnvironmentServerConfig;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [LOCAL, config],
+        [shop, config],
+      ]),
+    );
     const desk = project("Desk arm", 0);
     setProjects([
       desk,

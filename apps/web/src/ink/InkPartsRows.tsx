@@ -25,9 +25,13 @@ import { formatMoney, formatUsd } from "./inkProcurement.money";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { partLabel, printHeading } from "./inkPartLabels";
 
-/** Fabricated lines can share a display name, and vendor lines can share a part. */
-export function partRowKey(line: OrderLine) {
-  return `${line.key}\0${line.partId}`;
+/** A new price or supplier can change the order line ID. Keep the button
+ * and its picture unless the same part appears on more than one line. */
+export function partRowKeyFor(lines: readonly OrderLine[]) {
+  const counts = new Map<string, number>();
+  for (const { partId } of lines) counts.set(partId, (counts.get(partId) ?? 0) + 1);
+  return (line: OrderLine) =>
+    counts.get(line.partId) === 1 ? line.partId : `${line.partId}\0${line.key}`;
 }
 
 /** A pick in the viewer highlights the row without covering its keyboard focus ring. */
@@ -151,6 +155,7 @@ function PartRow({
       >
         <span className="relative shrink-0">
           <InkPartThumbnail
+            inList
             kind={line.kind}
             src={line.thumbnailUrl}
             className="size-12 rounded-lg [&_svg]:size-8"
@@ -226,6 +231,7 @@ export function VendorGroupSection({
   const gt = useGT();
   const { primary, menu, shown } = vendorCheckout(group, actions.live);
   const fabrication = fabricationHeading(group, gt);
+  const partRowKey = partRowKeyFor(group.lines);
   const groupedSku =
     group.key === "unsourced:buy" &&
     group.lines.length > 1 &&
@@ -356,6 +362,7 @@ export function BenchSection({
   const count = lines.length;
   if (count === 0) return null;
   const expanded = open || searching;
+  const partRowKey = partRowKeyFor(lines);
   return (
     <section aria-label={gt`Already on hand`} className={cn(SECTION, "pt-0 pb-1.5")}>
       <button
@@ -396,6 +403,7 @@ export function BenchSection({
                   onClick={() => onOpenPart(line)}
                 >
                   <InkPartThumbnail
+                    inList
                     kind={line.kind}
                     src={line.thumbnailUrl}
                     className="size-9 rounded-md [&_svg]:size-6"

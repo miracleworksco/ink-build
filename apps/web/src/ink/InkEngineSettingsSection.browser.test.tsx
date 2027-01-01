@@ -91,7 +91,7 @@ vi.mock("./inkDiagnostics", async (importOriginal) => ({
         },
         capabilities: {
           runtimeMode: "unified",
-          builtinMechanical: [],
+          builtinMechanical: [{ id: "print", available: true, source: "built-in" }],
           externalPlugins: [viewer.electronics],
         },
       },
@@ -112,8 +112,26 @@ it("keeps healthy engine, viewport and installed plugins quiet", async () => {
   viewer.electronics = electronics("local");
   await using screen = await render(<InkEngineSettingsSection />);
   await expect.element(screen.getByText("Electronics / PCB")).toBeVisible();
+  await expect.element(screen.getByText("3D print", { exact: true })).toBeVisible();
   expect(screen.getByText(/Available locally|Healthy|Ready|Connected/).elements()).toHaveLength(0);
   expect(screen.getByText(INSTALL).query()).toBeNull();
+});
+
+it("shows idle without recovery controls until a viewer starts", async ({ onTestFinished }) => {
+  viewer.electronics = electronics("local");
+  viewer.engine = { available: false, bootState: "idle", startupAttempts: 0 };
+  onTestFinished(() => {
+    viewer.engine = {};
+  });
+  await using screen = await render(<InkEngineSettingsSection />);
+  await expect.element(screen.getByText(/Idle/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Restart engine" }).query()).toBeNull();
+  expect(screen.getByText(/Starting|Stopped/).query()).toBeNull();
+
+  viewer.engine = { available: false, bootState: "starting" };
+  await screen.getByRole("button", { name: "Re-run checks" }).click();
+  await expect.element(screen.getByText("Starting")).toBeVisible();
+  expect(screen.getByText(/Idle/).query()).toBeNull();
 });
 
 it("shows the check count in Details as diagnostics change", async ({ onTestFinished }) => {

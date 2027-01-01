@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -17,7 +17,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
-} from "../ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
@@ -63,8 +63,7 @@ const noRegistryLookupAtom = Atom.make(AsyncResult.initial<null>());
 
 /**
  * `channelSwitch` makes the run move the fleet to that release's track instead of updating it.
- * `lookUpNewest` asks the registry for the newest release while the confirm dialog is open, so
- * servers get the build this app's download will resolve, not the one its last check found.
+ * `lookUpNewest` checks for a newer T3 release while the download dialog is open.
  */
 export function useUpdateEverything(
   localUpdateVersion: string | null,
@@ -87,9 +86,8 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // Ink Build's feed versions are unrelated to T3 releases. Use the bundled T3 version and
+  // track for servers. Managed mirrors may trail npm and Preview has no registry track.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
@@ -99,12 +97,12 @@ export function useUpdateEverything(
       : noRegistryLookupAtom,
   );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
-    : collectServerUpdateTargets(machines, targetVersion, resolve);
+    : collectServerUpdateTargets(machines, targetVersion, resolve, APP_VERSION);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, FolderOpenIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -39,10 +40,16 @@ export type NewProjectSource =
 
 export function NewProjectDialog({
   source,
+  environmentId = null,
+  machine,
+  canOpen = true,
   onClose,
   onOpen,
 }: {
   readonly source: NewProjectSource | null;
+  readonly environmentId?: EnvironmentId | null;
+  readonly machine?: string | undefined;
+  readonly canOpen?: boolean;
   readonly onClose: () => void;
   readonly onOpen: (request: InkFolderRequest) => Promise<void>;
 }) {
@@ -59,6 +66,9 @@ export function NewProjectDialog({
           <NewProjectForm
             key={source.kind === "example" ? source.example.id : "blank"}
             source={source}
+            environmentId={environmentId}
+            machine={machine}
+            canOpen={canOpen}
             busy={busy}
             onBusyChange={setBusy}
             onClose={onClose}
@@ -77,12 +87,18 @@ export function NewProjectDialog({
  */
 function NewProjectForm({
   source,
+  environmentId,
+  machine,
+  canOpen,
   busy,
   onBusyChange,
   onClose,
   onOpen,
 }: {
   readonly source: NewProjectSource;
+  readonly environmentId: EnvironmentId | null;
+  readonly machine: string | undefined;
+  readonly canOpen: boolean;
   readonly busy: boolean;
   readonly onBusyChange: (busy: boolean) => void;
   readonly onClose: () => void;
@@ -90,8 +106,8 @@ function NewProjectForm({
 }) {
   const gt = useGT();
   const id = useId();
-  const defaults = useInkHomeDefaults();
-  const requestHost = useInkHomeRequestHost(null);
+  const defaults = useInkHomeDefaults(environmentId);
+  const requestHost = useInkHomeRequestHost(environmentId);
   const example = source.kind === "example" ? source.example : null;
   const [name, setName] = useState(example ? example.name : "");
   const [customParentDir, setCustomParentDir] = useState<string | null>(null);
@@ -147,7 +163,7 @@ function NewProjectForm({
       : null;
 
   const submit = () => {
-    if (busyRef.current || requestHost === undefined) return;
+    if (busyRef.current || !canOpen || requestHost === undefined) return;
     if (createdFolder) {
       runExclusive(async () => createdFolder);
       return;
@@ -158,6 +174,7 @@ function NewProjectForm({
     }
     setTaken(null);
     const newFolder = {
+      environmentId,
       requestHost,
       name,
       ...(parentOverride !== undefined ? { parentDir: parentOverride } : {}),
@@ -201,8 +218,10 @@ function NewProjectForm({
     >
       <DialogHeader>
         <DialogTitle>{example ? <T>Copy to a new project</T> : <T>New project</T>}</DialogTitle>
-        {example ? (
-          <DialogDescription className="wrap-anywhere">{example.name}</DialogDescription>
+        {example || machine ? (
+          <DialogDescription className="wrap-anywhere">
+            {[example?.name, machine].filter(Boolean).join(" · ")}
+          </DialogDescription>
         ) : null}
       </DialogHeader>
       <DialogPanel>
@@ -271,6 +290,11 @@ function NewProjectForm({
             {preview && <p className="text-xs wrap-anywhere text-muted-foreground">{preview}</p>}
           </div>
         </div>
+        {!canOpen ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            <T>Check the connection and project access on this machine.</T>
+          </p>
+        ) : null}
         {error ? (
           <div
             role="alert"
@@ -284,7 +308,7 @@ function NewProjectForm({
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={busy}
+                disabled={busy || !canOpen}
                 onClick={() => runExclusive(async () => taken)}
               >
                 <FolderOpenIcon />
@@ -298,7 +322,7 @@ function NewProjectForm({
         <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" disabled={busy || !folder || requestHost === undefined}>
+        <Button type="submit" disabled={busy || !canOpen || !folder || requestHost === undefined}>
           {busy ? <Spinner size="xs" /> : null}
           {createdFolder && !busy ? (
             gt`Open project`

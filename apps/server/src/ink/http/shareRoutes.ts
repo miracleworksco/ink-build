@@ -9,7 +9,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   callInkCloud,
@@ -21,11 +22,14 @@ import {
 } from "../inkCloud.ts";
 import {
   formatInkError,
+  inkErrorMessage,
   isFile,
   isPathInsideDir,
   isRecord,
   parseJsonEnvelope,
   runInkCli,
+  shortenInkReadError,
+  type CliRun,
   type RunCli,
 } from "../inkUtil.ts";
 import {
@@ -79,16 +83,24 @@ function cleanTitle(raw: unknown, fallback: string): string {
   return chars.slice(0, MAX_TITLE_CODEPOINTS).join("").trim() || "design";
 }
 
-function extractCliError(stdout: string, stderr: string): string | null {
+// The loader can fail before share strips host paths. Look for directories or file
+// extensions after a leading slash so we keep mm/s, arm/bolt, '/mm' and (/ 2 1mm).
+const HOST_PATH = /(?:^|\W)(?:[a-z]:[\\/]|\\|~\/|\.{1,2}\/|file:\/|\/(?=\S)[^"'\r\n/]*[/.])/iu;
+
+function extractCliError(
+  { stdout, stderr }: CliRun,
+  fileAbs: string,
+  auth: InkCloudAuth,
+): string | null {
   const envelope = parseJsonEnvelope(stdout) ?? parseJsonEnvelope(stderr);
-  if (envelope && typeof envelope.error === "string" && envelope.error.trim()) {
-    return envelope.error.trim();
-  }
-  const line = stderr
-    .split(/\r?\n/u)
-    .map((entry) => entry.trim())
-    .find((entry) => entry.length > 0);
-  return line || null;
+  const message = envelope?.ok === true ? null : inkErrorMessage(envelope?.error)?.trim();
+  const detail = message || stderr.trimStart().split(/\r?\n/u, 1)[0]?.trim();
+  if (!detail || detail.startsWith("{")) return null;
+  // Quantity errors cite the model inline, for example 2mm/s (model.ink:1).
+  const reason = shortenInkReadError(detail).replaceAll(fileAbs, () => NodePath.basename(fileAbs));
+  if (HOST_PATH.test(reason)) return null;
+  const clipped = redactToken(auth, reason).slice(0, 500);
+  return clipped.replace(/\p{Surrogate}$/u, "");
 }
 
 function relativeModelFile(projectRoot: string | null, fileAbs: string): string | undefined {
@@ -173,7 +185,7 @@ async function exportAndUploadShare(input: {
       };
     }
     if (shareRun.code !== 0 || !isFile(inkbPath)) {
-      const detail = extractCliError(shareRun.stdout, shareRun.stderr);
+      const detail = extractCliError(shareRun, fileAbs, auth);
       return {
         ok: false,
         status: 422,

@@ -12,7 +12,7 @@ import {
   parseRequirementsReport,
   type InkRequirementsReport,
 } from "./requirements.ts";
-import { createTempDirTracker, writeTestFile } from "./testHelpers.ts";
+import { cliRun, createTempDirTracker, writeTestFile } from "./testHelpers.ts";
 
 /**
  * Producer-faithful `ink require --json` output (absolute paths trimmed), captured from the
@@ -352,10 +352,12 @@ describe("makeRequirementsBridge", () => {
       [{ ...passed, sources: "fp-5" }, { status: 409 }],
       [{ ...passed, verification_scope: { t_span: [0, 2] } }, { status: 409 }],
     ] as const) {
-      const { ctx, runCli } = setup(JSON.stringify(answered), 0);
+      const { ctx, runCli, calls } = setup(JSON.stringify(answered), 0);
       const scene = { ...ctx, timeSpan: [0, 1] as const };
       const bridge = makeRequirementsBridge({ runCli });
       expect(await bridge.run(scene, async () => scene, "motion")).toMatchObject(expected);
+      if (expected.status === 409)
+        expect(calls.map((c) => c.args[0])).toEqual(["check", "interfere"]);
     }
   });
 
@@ -427,6 +429,81 @@ describe("makeRequirementsBridge", () => {
     const answer = await makeRequirementsBridge({ runCli }).run(ctx, async () => ctx);
     expect(answer.status).toBe(409);
     expect(calls.map((c) => c.args[0])).toEqual(["check"]);
+  });
+
+  it("reports a source timeout without starting requirements, even on an older engine", async () => {
+    const { ctx, calls, runCli } = setup();
+    const bridge = makeRequirementsBridge({
+      runCli: async (cli, args, options) =>
+        args[0] === "check" ? { ...cliRun(), timedOut: true } : runCli(cli, args, options),
+    });
+    for (const scene of [ctx, { ...ctx, sourceFingerprint: null }]) {
+      expect(await bridge.run(scene, async () => scene)).toEqual({
+        status: 504,
+        body: { error: "Ink source verification timed out after 15 seconds." },
+      });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("withholds a report when a successful source command also says it stopped", async () => {
+    const { ctx, calls, runCli } = setup();
+    const stopped = cliRun(JSON.stringify({ ok: true, stopped: true, sources: "fp-4" }));
+    const bridge = makeRequirementsBridge({
+      runCli: async (...args) => (args[1][0] === "check" ? stopped : runCli(...args)),
+    });
+    for (const scene of [ctx, { ...ctx, sourceFingerprint: null }]) {
+      expect((await bridge.run(scene, async () => scene)).status).toBe(504);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("names an unreadable import without disclosing its private directory", async () => {
+    const { ctx } = setup();
+    const error = {
+      message: "cannot read /private/My Parts/arm-mount.ink: No such file or directory",
+      hint: "Look in /private/catalog",
+    };
+    const bridge = makeRequirementsBridge({
+      runCli: async () => cliRun(JSON.stringify({ ok: false, error }), 1),
+    });
+    expect(await bridge.run(ctx, async () => ctx)).toEqual({
+      status: 422,
+      body: { error: "Ink could not read arm-mount.ink." },
+    });
+  });
+
+  it("requires a hash from the CLI when the engine supplied one", async () => {
+    const { ctx, calls, runCli } = setup(undefined, 0, { checkSources: "" });
+    const answer = await makeRequirementsBridge({ runCli }).run(ctx, async () => ctx);
+    expect(answer).toEqual({
+      status: 422,
+      body: { error: "Ink couldn't verify which model files it loaded." },
+    });
+    expect(calls.map((c) => c.args[0])).toEqual(["check"]);
+  });
+
+  it("withholds motion when the final load fails, giving a concurrent change priority", async () => {
+    const { ctx, runCli, duringRun } = setup(JSON.stringify(MOTION_CLASH));
+    const scene = { ...ctx, timeSpan: [0, 1] as const };
+    let checked = false;
+    duringRun(() => {
+      checked = true;
+    });
+    const loadError = cliRun(
+      JSON.stringify({ ok: false, error: { message: "Unknown part", hint: "Check the import." } }),
+      2,
+    );
+    const bridge = makeRequirementsBridge({
+      runCli: async (...args) => (checked ? loadError : runCli(...args)),
+    });
+    expect(await bridge.run(scene, async () => scene, "motion")).toEqual({
+      status: 422,
+      body: { error: "Unknown part. Check the import." },
+    });
+    checked = false;
+    const next = { ...scene, bundleRevision: 5 };
+    expect((await bridge.run(scene, async () => next, "motion")).status).toBe(409);
   });
 
   it("checks the same local catalog as the viewport even when a configured catalog shadows it", async () => {

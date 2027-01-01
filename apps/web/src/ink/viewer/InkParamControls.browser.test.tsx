@@ -647,6 +647,34 @@ describe("geometry parameter controls", () => {
     expect([...seqs()].sort((a, b) => a! - b!)).toEqual(seqs());
   });
 
+  it("keeps pending steps on a rebuild and drops them when the requested target changes", async () => {
+    using _fetch = engineFetch();
+    using _scene = loadScene([], [COUNT]);
+    const store = useInkViewerStore.getState;
+    store().setEngineState(engineState(1, { sceneForFile: true }));
+    await using screen = await render(<Controls />);
+    await openControls(screen);
+    using _timers = fakeTimers();
+
+    // A save rebuilds the default target. The displayed controls still belong to this file.
+    store().setParamValue("n", 3);
+    store().setEngineState(
+      engineState(2, { build: { state: "building" }, target: null, sceneForFile: true }),
+    );
+    vi.advanceTimersByTime(PARAM_REBUILD_DEBOUNCE_MS);
+    expect(values()).toEqual([{ values: { n: 3 }, settle: true }]);
+
+    // A switch can stall or fail before the next scene (and its controls) arrives.
+    store().setEngineState(engineState(3, { sceneForFile: true }));
+    store().setParamValue("n", 4);
+    store().setEngineState(
+      engineState(4, { build: { state: "building" }, target: "plate", sceneForFile: false }),
+    );
+    vi.advanceTimersByTime(PARAM_REBUILD_DEBOUNCE_MS);
+    expect(values()).toHaveLength(1);
+    expect(store().params).toEqual([]);
+  });
+
   it("never sends a new scene's values, nor a write left waiting from the last one", async () => {
     using _fetch = engineFetch();
     using _scene = loadScene([], [WALL, COUNT]);

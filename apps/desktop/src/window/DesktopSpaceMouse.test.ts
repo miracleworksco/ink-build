@@ -1,9 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:events and node:stream to test the stdio SpaceMouse bridge controller.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import * as NodeChildProcess from "node:child_process";
 
-import type { DesktopSpaceMouseEvent } from "@t3tools/contracts";
+import type { DesktopSpaceMouseEvent } from "@t3tools/contracts/ipc";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -48,6 +51,34 @@ describe("DesktopSpaceMouse", () => {
     });
     expect(parseSpaceMouseBridgeLine("not json")).toBeNull();
     expect(parseSpaceMouseBridgeLine('{"t":"input","axes":[1,2],"buttons":[]}')).toBeNull();
+  });
+
+  it("prefers the checkout runtime over an old standalone bridge", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-bridge-"));
+    try {
+      const executable = (path: string) => {
+        const file = NodePath.join(root, path);
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        NodeFS.writeFileSync(file, "", { mode: 0o755 });
+        return file;
+      };
+      executable("ink/app/target/release/ink-engine");
+      for (const profile of ["debug", "fast", "release"]) {
+        const binary = executable(`ink/runtime/target/${profile}/ink`);
+        expect(
+          resolveSpaceMouseBridgeLaunch({
+            platform: "linux",
+            isPackaged: false,
+            isDevelopment: true,
+            resourcesPath: root,
+            rootDir: NodePath.join(root, "ink/build"),
+            env: {},
+          }),
+        ).toEqual({ binary, args: ["engine", "--spacemouse-bridge"] });
+      }
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("returns null on Windows so Windows uses WebHID auto-authorization", () => {

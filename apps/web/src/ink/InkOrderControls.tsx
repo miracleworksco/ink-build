@@ -2,6 +2,9 @@ import { part, plural, useGT } from "gt-react";
 import { ArrowUpRightIcon, CheckIcon, EllipsisIcon } from "lucide-react";
 import { type MouseEvent, type ReactElement } from "react";
 
+import { useInkAccount } from "../cloud/inkAccount";
+import { hasInkAccountConfig } from "../cloud/publicConfig";
+import { useInkSignIn } from "../components/account/useInkSignIn";
 import { Button, InlineButton } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../components/ui/menu";
@@ -16,11 +19,13 @@ import { downloadText, openExternalUrl, openVendorLink, useCopied } from "./inkB
 import { canGetQuote, vendorActions, type VendorAction } from "./inkProcurement.actions";
 import { buildOrderView, type OrderGroup, type OrderLine } from "./inkProcurement.logic";
 import { formatMoney, summarizeBom } from "./inkProcurement.money";
-import { formatQuoteDay } from "./inkProcurement.quote";
+import { estimatesOnly, formatQuoteDay } from "./inkProcurement.quote";
 import {
   bomReportOf,
+  livePricesStale,
   planStateOf,
   useInkProcurementStore,
+  type LiveConsent,
   type LiveState,
 } from "./useInkProcurement";
 import { matchesPartPath } from "./viewer/viewerStore";
@@ -54,26 +59,148 @@ export interface ActionContext {
   readonly outdated: boolean;
   readonly copied: string | null;
   readonly copy: (key: string, text: string, after?: () => void) => void;
-  /** Asks one vendor live for a quote and a private draft cart. Its own button is the go-ahead. */
+  /** Asks one vendor live, once the buyer agrees to what that sends. */
   readonly runLive: (options: { vendor: string; refresh?: boolean }) => void;
 }
 
-/** Prices the whole order live, asking first when that uploads part files to outside shops. */
-function useAskLive(view: { readonly sendsPartFiles: boolean }) {
+/** This shop gives a budget estimate: it gets no part files and builds no cart. */
+const estimatesFrom = (group: OrderGroup) =>
+  group.handoffs.length > 0 && group.handoffs.every(estimatesOnly);
+
+/** Asks suppliers live, saying first exactly what leaves this machine and who gets it. */
+function useAskLive(view: {
+  readonly sendsPartFiles: boolean;
+  readonly estimateVendor: string | null;
+  readonly checksStores: boolean;
+  readonly groups: readonly OrderGroup[];
+}) {
   const gt = useGT();
   const runLive = useInkProcurementStore((state) => state.runLive);
-  const title = gt`Get live quotes for the whole order?`;
-  const uploads = gt`Ink Build can send fabrication files to outside shops for quotes and check store prices for the whole order.`;
-  const safe = gt`It only makes draft carts: nothing is ordered or paid.`;
-  const confirmUpload = async () => {
-    const body = [uploads, safe].join(" ");
-    return (
-      (await readLocalApi()?.dialogs.confirm(`${title}\n${body}`, { initialFocus: "confirm" })) ===
-      true
+  const carts = gt`It only makes draft carts: nothing is ordered or paid.`;
+  const lookup = gt`No part files are sent, and nothing is ordered or paid.`;
+  const confirm = async (title: string, sends: string, safe: string) =>
+    (await readLocalApi()?.dialogs.confirm(`${title}\n${sends} ${safe}`, {
+      initialFocus: "confirm",
+    })) === true;
+  const estimateSends = (vendor: string) =>
+    gt`Ink Build sends the dimensions, materials, finishes and quantities planned for ${{ vendor }} to that shop through Ink Cloud.`;
+  const wholeTitle = gt`Check live prices for the whole order?`;
+  const storesGet = gt`Ink Build sends this order’s part numbers and quantities to its suppliers through Ink Cloud.`;
+  const wholeOrder = (options: { readonly refresh?: boolean } = {}) => {
+    const { estimateVendor } = view;
+    const custom = view.groups.some((group) => group.customFab);
+    if (estimateVendor && !view.sendsPartFiles)
+      return runLive({
+        ...options,
+        estimateVendor,
+        consent: {
+          key: "prices+estimates",
+          ask: () =>
+            confirm(
+              view.checksStores
+                ? wholeTitle
+                : gt`Get an estimate from ${{ vendor: estimateVendor }}?`,
+              [estimateSends(estimateVendor), ...(view.checksStores ? [storesGet] : [])].join(" "),
+              lookup,
+            ),
+        },
+      });
+    return runLive(
+      view.sendsPartFiles
+        ? {
+            ...options,
+            confirmUpload: () =>
+              confirm(
+                gt`Get live quotes for the whole order?`,
+                gt`Ink Build sends fabrication files, materials and quantities to outside shops through Ink Cloud, and part numbers and quantities to stores.` +
+                  (estimateVendor ? ` ${estimateSends(estimateVendor)}` : ""),
+                carts,
+              ),
+          }
+        : {
+            ...options,
+            consent: {
+              key: "prices",
+              ask: () =>
+                confirm(
+                  custom ? gt`Check live store prices?` : wholeTitle,
+                  custom ? `${storesGet} ${gt`Custom parts aren’t checked.`}` : storesGet,
+                  lookup,
+                ),
+            },
+          },
     );
   };
-  return (options: { readonly refresh?: boolean } = {}) =>
-    runLive(view.sendsPartFiles ? { ...options, confirmUpload } : options);
+  const oneVendor = ({ vendor, ...options }: { vendor: string; refresh?: boolean }) => {
+    const group = view.groups.find((group) => group.vendor === vendor && group.customFab);
+    const estimate = group !== undefined && estimatesFrom(group);
+    const files = group !== undefined && !estimate;
+    const consent: LiveConsent = {
+      key: `${files ? "files" : estimate ? "estimates" : "prices"}:${vendor}`,
+      ask: () =>
+        estimate
+          ? confirm(gt`Get an estimate from ${{ vendor }}?`, estimateSends(vendor), lookup)
+          : files
+            ? confirm(
+                gt`Get a live quote from ${{ vendor }}?`,
+                gt`Ink Build sends the part files, materials and quantities planned for ${{ vendor }} to that shop through Ink Cloud.`,
+                carts,
+              )
+            : confirm(
+                gt`Check live prices at ${{ vendor }}?`,
+                gt`Ink Build sends the part numbers and quantities planned for ${{ vendor }} to that supplier through Ink Cloud.`,
+                lookup,
+              ),
+    };
+    return runLive({ ...options, vendor, consent });
+  };
+  return { wholeOrder, oneVendor };
+}
+
+/** Why no supplier was asked, and the way forward when signing in is what is missing. */
+function LiveRefused({
+  live,
+  onRetry,
+}: {
+  readonly live: Extract<LiveState, { status: "failed" }>;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  const { isSignedIn } = useInkAccount();
+  const { signIn, startingSignIn } = useInkSignIn();
+  const { refusal } = live;
+  const account = refusal === "signed-out" || refusal === "unauthorized";
+  const signedOut = refusal === "signed-out" && !isSignedIn;
+  const reason =
+    refusal === "signed-out"
+      ? signedOut
+        ? gt`Sign in to your Ink Account for live prices and quotes.`
+        : gt`You’re signed in. Try the live check again.`
+      : refusal === "offline"
+        ? gt`Ink is offline. Live prices and quotes are unavailable.`
+        : refusal === "not-configured"
+          ? gt`Live prices and quotes are turned off on this host.`
+          : live.error;
+  return (
+    <>
+      <span className="min-w-0 wrap-anywhere text-muted-foreground">{reason}</span>
+      {account && !isSignedIn && !hasInkAccountConfig() ? (
+        <span className="text-muted-foreground">
+          {gt`Ink Account sign-in is not configured in this build.`}
+        </span>
+      ) : null}
+      {account && hasInkAccountConfig() && (signedOut || refusal === "unauthorized") ? (
+        <InlineButton disabled={startingSignIn} data-ink-live-signin="" onClick={signIn}>
+          {gt`Sign in`}
+        </InlineButton>
+      ) : null}
+      {refusal === "not-sent" || (account && isSignedIn) ? (
+        <InlineButton tone="muted" onClick={onRetry}>
+          {gt`Retry`}
+        </InlineButton>
+      ) : null}
+    </>
+  );
 }
 
 /** The order for the open model, kept on screen while a refresh runs, plus how far it got. */
@@ -83,7 +210,6 @@ export function useInkOrder() {
   const plan = useInkProcurementStore((state) => state.plan);
   const live = useInkProcurementStore((state) => state.live);
   const retryLoad = useInkProcurementStore((state) => state.retryLoad);
-  const runLive = useInkProcurementStore((state) => state.runLive);
 
   const { copied, copy } = useCopied();
 
@@ -116,7 +242,7 @@ export function useInkOrder() {
     outdated,
     copied,
     copy,
-    runLive: (options) => void runLive(options),
+    runLive: (options) => void askLive.oneVendor(options),
   };
 
   return {
@@ -124,7 +250,8 @@ export function useInkOrder() {
     bomState: bom,
     planState: plan,
     sourceFile: report?.source_file,
-    askLive: (options?: { readonly refresh?: boolean }) => void askLive(options),
+    canAskLive: view.sendsPartFiles || view.estimateVendor !== null || view.checksStores,
+    askLive: (options?: { readonly refresh?: boolean }) => void askLive.wholeOrder(options),
 
     bench,
     everyLine,
@@ -153,8 +280,11 @@ export function vendorLive(
   | { readonly status: "stale" }
   | null {
   if (live.status === "idle") return null;
-  if (live.vendor === null) return live.status === "running" ? live : { status: "stale" };
+  if (live.vendor === null)
+    return live.status === "running" ? live : livePricesStale(live) ? { status: "stale" } : null;
   if (live.vendor !== group.vendor) return null;
+  // Nobody was asked, so the vendor's cart and files are as good as before.
+  if (live.status === "failed" && live.refusal) return null;
   return live.status === "running" ? live : { status: "failed", error: live.error };
 }
 
@@ -333,6 +463,7 @@ export function VendorGetQuote({
   const gt = useGT();
   const state = vendorLive(group, ctx.live);
   const vendor = group.vendor;
+  const estimate = estimatesFrom(group);
   if (vendor === null) return null;
   if (ctx.live.status === "running" && ctx.live.vendor === vendor) {
     return (
@@ -352,7 +483,13 @@ export function VendorGetQuote({
   const busy = ctx.live.status === "running";
   return (
     <SharedTooltipTrigger
-      label={gt`Gets live pricing and builds a private draft cart. Nothing is ordered.`}
+      label={
+        estimate
+          ? gt`Gets a budget estimate. No part files are sent.`
+          : group.customFab
+            ? gt`Gets live pricing and builds a private draft cart. Nothing is ordered.`
+            : gt`Checks live prices and stock. Nothing is ordered.`
+      }
       side="top"
       render={
         <Button
@@ -363,7 +500,7 @@ export function VendorGetQuote({
         />
       }
     >
-      {gt`Get quote`}
+      {estimate ? gt`Get estimate` : gt`Get quote`}
     </SharedTooltipTrigger>
   );
 }
@@ -377,8 +514,19 @@ export function VendorQuoteFailure({
   readonly ctx: ActionContext;
 }) {
   const gt = useGT();
-  const state = vendorLive(group, ctx.live);
+  const { live } = ctx;
+  const state = vendorLive(group, live);
   const vendor = group.vendor;
+  if (vendor !== null && live.status === "failed" && live.refusal && live.vendor === vendor)
+    return (
+      <div
+        role="alert"
+        data-ink-live-refused={live.refusal}
+        className="mx-2 mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs"
+      >
+        <LiveRefused live={live} onRetry={() => ctx.runLive({ vendor })} />
+      </div>
+    );
   if (state?.status !== "failed" || vendor === null) return null;
   return (
     <div
@@ -572,9 +720,12 @@ export function VendorQuote({
 /** Whole-order actions that are not a vendor's: live prices and the saved packet. */
 export function OrderMenu({
   canAct,
+  canAskLive,
   onLive,
 }: {
   readonly canAct: boolean;
+  /** Some supplier in this order answers live. */
+  readonly canAskLive: boolean;
   readonly onLive: (options?: { readonly refresh?: boolean }) => void;
 }) {
   const gt = useGT();
@@ -587,7 +738,7 @@ export function OrderMenu({
     plan.status === "ready" && (plan.value.mode === "prices" || plan.value.mode === "quotes");
   // A failed whole-order check leaves prices stale; the store refuses to save them until a
   // refresh, so offer that refresh (in the status line) instead of a Save that cannot work.
-  const stale = live.status === "failed" && live.vendor === null;
+  const stale = livePricesStale(live);
   return (
     <Menu>
       <MenuTrigger
@@ -599,7 +750,7 @@ export function OrderMenu({
       </MenuTrigger>
       <MenuPopup align="end" side="top" width="content">
         <MenuItem
-          disabled={!canAct || live.status === "running"}
+          disabled={!canAct || !canAskLive || live.status === "running"}
           onClick={() => onLive({ refresh: checked })}
         >
           <MenuItemLabel>{checked ? gt`Refresh live prices` : gt`Check live prices`}</MenuItemLabel>
@@ -628,6 +779,7 @@ export function OrderStatus({
   const live = useInkProcurementStore((state) => state.live);
   const exported = useInkProcurementStore((state) => state.exported);
   const exportPacket = useInkProcurementStore((state) => state.exportPacket);
+  const problems = useInkProcurementStore((state) => planStateOf(state.plan)?.problems === true);
 
   const { copied, copy } = useCopied();
   // One vendor's quote spins and fails in its own section; only the whole order's shows here.
@@ -668,7 +820,9 @@ export function OrderStatus({
           <details className="max-h-36 overflow-auto text-warning-foreground">
             <summary>{gt`Saved with missing files (${{ count: exported.omissions.length }})`}</summary>
             {exported.omissions.map((note) => (
-              <p key={note}>{note}</p>
+              <p key={note} className="whitespace-pre-wrap wrap-anywhere">
+                {note}
+              </p>
             ))}
           </details>
         ) : (
@@ -680,6 +834,17 @@ export function OrderStatus({
       </span>
     );
   }
+  if (live.status === "failed" && live.vendor === null && live.refusal) {
+    return (
+      <div
+        role="alert"
+        data-ink-live-refused={live.refusal}
+        className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs"
+      >
+        <LiveRefused live={live} onRetry={() => onLive()} />
+      </div>
+    );
+  }
   if (live.status === "failed" && live.vendor === null) {
     return (
       <div className="flex min-w-0 items-center gap-2 text-xs">
@@ -688,6 +853,16 @@ export function OrderStatus({
           reason={gt`Prices are stale. ${{ reason: live.error }}`}
           className="text-destructive-foreground"
         />
+        <InlineButton tone="muted" onClick={() => onLive({ refresh: true })}>
+          {gt`Retry`}
+        </InlineButton>
+      </div>
+    );
+  }
+  if (problems) {
+    return (
+      <div role="status" className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
+        <span className="text-warning-foreground">{gt`Some shops reported problems.`}</span>
         <InlineButton tone="muted" onClick={() => onLive({ refresh: true })}>
           {gt`Retry`}
         </InlineButton>

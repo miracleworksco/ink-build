@@ -1,3 +1,4 @@
+import { inkDesktopScheme } from "@t3tools/shared/inkProjectLinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,12 +25,7 @@ export function getDesktopScheme(isDevelopment: boolean): string {
 }
 
 // Ink Build uses its own callback scheme while stored sessions stay on the t3code: renderer origin.
-const DESKTOP_PRODUCTION_ALIAS_SCHEME = "inkbuild";
-const DESKTOP_DEVELOPMENT_ALIAS_SCHEME = "inkbuild-dev";
-
-export function getDesktopAliasScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_ALIAS_SCHEME : DESKTOP_PRODUCTION_ALIAS_SCHEME;
-}
+export const getDesktopAliasScheme = inkDesktopScheme;
 
 /** Rewrites this build's `inkbuild:` link to the `t3code:` link every handler reads; others pass through. */
 export function canonicalDesktopLink(value: string, isDevelopment: boolean): string {

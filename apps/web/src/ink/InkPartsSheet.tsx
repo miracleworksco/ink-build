@@ -4,11 +4,10 @@ import { useState } from "react";
 
 import { partLabel } from "./inkPartLabels";
 import { getActiveLocale } from "../i18n/messages";
-import { ProblemList } from "./InkProblemList";
 import { cn } from "../lib/utils";
 import { linePrice, vendorCheckout, VendorButton, type ActionContext } from "./InkOrderControls";
 import { InkPartThumbnail } from "./InkPartThumbnail";
-import { packPurchase, PartFlag, partRowKey, ROW_SURFACE } from "./InkPartsRows";
+import { packPurchase, PartFlag, partRowKeyFor, ROW_SURFACE } from "./InkPartsRows";
 
 import type { OrderLine, OrderView } from "./inkProcurement.logic";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
@@ -129,6 +128,7 @@ function SheetRow({
     >
       <span className="hidden @sm/parts:block">
         <InkPartThumbnail
+          inList
           kind={line.kind}
           src={line.thumbnailUrl}
           className="size-8 rounded-md [&_svg]:size-5"
@@ -188,6 +188,7 @@ export function OrderSheet({
           : { key, descending: true },
     );
   const sorted = sortOrderLines(lines, sort);
+  const partRowKey = partRowKeyFor(lines);
   const priced = lines.some((l) => l.cost !== null);
   const carts = view.groups.flatMap((group) => {
     const { primary } = vendorCheckout(group, actions.live);
@@ -223,13 +224,6 @@ export function OrderSheet({
       </div>
       {sorted.map((line) => (
         <SheetRow priced={priced} key={partRowKey(line)} line={line} onOpenPart={onOpenPart} />
-      ))}
-      {view.groups.map((group) => (
-        <ProblemList
-          key={group.key}
-          className="mt-2 px-2"
-          problems={group.problems.filter((problem) => problem.tone === "credentials")}
-        />
       ))}
       {carts.length > 0 ? (
         <div

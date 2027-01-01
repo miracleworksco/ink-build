@@ -1,7 +1,12 @@
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
-import { formatInkError, getInkCloudHeaders, inkJsonRequest, type InkApiTarget } from "./inkApi";
+import {
+  formatInkError,
+  getInkCloudHeadersForHost,
+  inkJsonRequest,
+  type InkApiTarget,
+} from "./inkApi";
 import { isCheckDiagnostic, type InkCheckSummary } from "./inkChecks.logic";
 import { useInkViewerStore } from "./viewer/viewerStore";
 
@@ -28,7 +33,14 @@ export interface InkDoctorCheckSummary {
 
 export type InkRuntimeMode = "unified" | "separate";
 
-export type InkBuiltinMechanicalCapabilityId = "verify" | "bom" | "buy" | "draw" | "step" | "parts";
+export type InkBuiltinMechanicalCapabilityId =
+  | "verify"
+  | "bom"
+  | "buy"
+  | "draw"
+  | "step"
+  | "parts"
+  | "print";
 
 export interface InkBuiltinCapabilityReport {
   readonly id: InkBuiltinMechanicalCapabilityId;
@@ -65,7 +77,7 @@ export interface InkDiagnosticsResponse {
   };
   readonly engine?: {
     readonly available: boolean;
-    readonly bootState: "starting" | "ready" | "failed" | "unavailable";
+    readonly bootState: "idle" | "starting" | "ready" | "failed" | "unavailable";
     readonly runtimeMode?: InkRuntimeMode;
     readonly binaryPath: string | null;
     readonly version: string | null;
@@ -271,7 +283,7 @@ export interface InkCloudStatusPayload {
 }
 
 /**
- * Asks the environment host for its Ink Cloud status, sending this viewer's Ink account token.
+ * Asks the selected host for its Ink Cloud status, using the viewer’s account on personal hosts.
  * Null when the host cannot answer (an older server without the route, or the host is offline).
  */
 export async function fetchInkCloudStatus(
@@ -279,7 +291,7 @@ export async function fetchInkCloudStatus(
 ): Promise<InkCloudStatusPayload | null> {
   try {
     const response = await inkJsonRequest("/api/ink/cloud/status", undefined, target, {
-      headers: await getInkCloudHeaders(),
+      headers: await getInkCloudHeadersForHost(target),
     });
     const payload = response.body as InkCloudStatusPayload | null;
     return response.ok && typeof payload?.status === "string" ? payload : null;

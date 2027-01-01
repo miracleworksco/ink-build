@@ -6,11 +6,13 @@ import {
   bridgeFailure,
   canonicalizePath,
   defaultInkCatalogDirs,
+  inkErrorMessage,
   inkSourceIdentity,
   isDir,
   isRecord,
   parseTrailingJsonEnvelope,
   runInkCli,
+  shortenInkReadError,
   type BridgeAnswer,
   type RunCli,
   type CliRun,
@@ -229,27 +231,22 @@ function parseMotionReport(json: Record<string, unknown> | null) {
 function envelopeErrorMessage(envelope: Record<string, unknown> | null): string | null {
   if (!envelope) return null;
   const error = envelope.error;
-  const primary =
-    text(error) ??
-    (isRecord(error) ? text(error.message) : null) ??
-    text(envelope.reason) ??
-    text(envelope.message);
+  const primary = text(inkErrorMessage(error)) ?? text(envelope.reason) ?? text(envelope.message);
   if (!primary) return null;
   const hint = isRecord(error) ? text(error.hint) : null;
   if (!hint || primary.includes(hint)) return primary;
   return `${/[.!?)]$/.test(primary) ? primary : `${primary}.`} ${hint}`;
 }
 
-function cleanCliFailure(stdout: string, stderr: string, code: number | null): string {
+function cleanCliFailure(run: CliRun, envelope = parseTrailingJsonEnvelope(run.stdout)): string {
   const fromEnvelope =
-    envelopeErrorMessage(parseTrailingJsonEnvelope(stdout)) ??
-    envelopeErrorMessage(parseTrailingJsonEnvelope(stderr));
+    envelopeErrorMessage(envelope) ?? envelopeErrorMessage(parseTrailingJsonEnvelope(run.stderr));
   if (fromEnvelope) return fromEnvelope;
-  const lines = stderr
+  const lines = run.stderr
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-  return lines.slice(-2).join(" ").trim() || `Ink exited with code ${code ?? "unknown"}.`;
+  return lines.slice(-2).join(" ").trim() || `Ink exited with code ${run.code ?? "unknown"}.`;
 }
 
 /** Everything that must still hold after the run for its answer to belong to the open scene. */
@@ -278,7 +275,7 @@ export function isEngineBuildHealthy(ctx: OverlayContext): boolean {
 
 // The viewport prepends the nearest catalog root, even for models with no part imports.
 // The kernel includes that root in how it names sources when computing their fingerprint.
-export function modelCliEnv(file: string, inkCli: string, env: NodeJS.ProcessEnv) {
+export function modelCliEnv(file: string, inkCli: string | undefined, env: NodeJS.ProcessEnv) {
   let dir = NodePath.dirname(canonicalizePath(file));
   while (!isDir(NodePath.join(dir, "parts"))) {
     const parent = NodePath.dirname(dir);
@@ -300,23 +297,36 @@ export async function checkModelSources(
   cliOptions: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ): Promise<
   | { readonly ok: true; readonly sources: string | null; readonly hasCases: boolean }
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly status: 422 | 504; readonly reason: string }
 > {
   const check = await runCli(inkCli, ["check", "--load", "--compact", "--", fileAbs], {
     ...cliOptions,
     timeoutMs: SOURCE_CHECK_TIMEOUT_MS,
   });
   if (check.timedOut)
-    return { ok: false, reason: "Ink source verification timed out after 15 seconds." };
-  const checkEnvelope = parseTrailingJsonEnvelope(check.stdout);
-  if (check.code !== 0 || checkEnvelope?.ok !== true)
     return {
       ok: false,
-      reason:
-        check.code === 0
-          ? "Ink returned an invalid source verification result."
-          : `Ink could not load the model (exit ${check.code ?? "unknown"}). Check imports and model errors.`,
+      status: 504,
+      reason: `Ink source verification timed out after ${SOURCE_CHECK_TIMEOUT_MS / 1000} seconds.`,
     };
+  const checkEnvelope = parseTrailingJsonEnvelope(check.stdout);
+  // A cooperative stop can exit successfully, even with a fingerprint. It did not finish.
+  if (checkEnvelope?.stopped === true)
+    return {
+      ok: false,
+      status: 504,
+      reason: "Ink stopped before it could verify the model files.",
+    };
+  if (check.code !== 0 || checkEnvelope?.ok !== true) {
+    const message = shortenInkReadError(envelopeErrorMessage(checkEnvelope) ?? "");
+    const reason =
+      message && !/[\\/]/.test(message)
+        ? message
+        : check.code === 0
+          ? "Ink returned an invalid source verification result."
+          : "Ink could not load the model. Check imports and model errors.";
+    return { ok: false, status: 422, reason };
+  }
   return {
     ok: true,
     sources: text(checkEnvelope.sources),
@@ -374,24 +384,42 @@ export function makeRequirementsBridge(
       env: effectiveEnv,
     };
 
-    const readDiskSources = () => checkModelSources(runCli, ctx.inkCli, ctx.fileAbs, cliOptions);
-    const preCheck = await readDiskSources();
-    const beforeDiskSources = preCheck.ok ? preCheck.sources : null;
-    if (ctx.sourceFingerprint && ctx.sourceFingerprint !== beforeDiskSources) {
-      return bridgeFailure(409, STALE_ANSWER);
-    }
-    const unchanged = async () => {
-      if (inkSourceIdentity(ctx.fileAbs, sourceOptions) !== beforeSource) return false;
-      if (beforeDiskSources === null) return true;
-      const check = await readDiskSources();
-      return check.ok && check.sources === beforeDiskSources;
+    const filesChanged = () => inkSourceIdentity(ctx.fileAbs, sourceOptions) !== beforeSource;
+    const sceneChanged = async () => {
+      const after = await current();
+      return (
+        !isEngineBuildHealthy(after) ||
+        sceneIdentity(after) !== sceneIdentity(ctx) ||
+        filesChanged()
+      );
+    };
+    const verifySources = async (expected?: string | null) => {
+      const check = await checkModelSources(runCli, ctx.inkCli, ctx.fileAbs, cliOptions);
+      if (!check.ok || (expected && !check.sources)) {
+        // A failed load alone doesn't prove an edit. Check for a concurrent change first.
+        if (await sceneChanged()) return bridgeFailure(409, STALE_ANSWER);
+        return check.ok
+          ? bridgeFailure(422, "Ink couldn't verify which model files it loaded.")
+          : bridgeFailure(check.status, check.reason);
+      }
+      if (expected && check.sources !== expected) return bridgeFailure(409, STALE_ANSWER);
+      return check;
+    };
+    const preCheck = await verifySources(ctx.sourceFingerprint);
+    if ("status" in preCheck) return preCheck;
+    const beforeDiskSources = preCheck.sources;
+    const recheck = async () => {
+      if (filesChanged()) return bridgeFailure(409, STALE_ANSWER);
+      if (beforeDiskSources === null) return null;
+      const check = await verifySources(beforeDiskSources);
+      return "status" in check ? check : null;
     };
 
     const motion = kind === "motion";
     // A case can read additional files. Ask the engine to run it on the
     // open scene so those inputs stay watched after the report arrives.
     const { instanceId, bundleRevision, caseRevision } = ctx;
-    const watchCases = !motion && preCheck.ok && preCheck.hasCases && caseRevision != null;
+    const watchCases = !motion && preCheck.hasCases && caseRevision != null;
     let run: CliRun;
     if (watchCases && engineRequest) {
       const answer = await engineRequest({
@@ -399,11 +427,10 @@ export function makeRequirementsBridge(
         subpath: "/checks/require",
         body: JSON.stringify({ instanceId, bundleRevision, caseRevision }),
       });
-      const stdout = new TextDecoder().decode(answer.body);
       if (answer.status === 409) return bridgeFailure(409, STALE_ANSWER);
-      if (answer.status !== 200)
-        return bridgeFailure(answer.status, cleanCliFailure(stdout, "", null));
+      const stdout = new TextDecoder().decode(answer.body);
       run = { stdout, stderr: "", code: null, timedOut: false };
+      if (answer.status !== 200) return bridgeFailure(answer.status, cleanCliFailure(run));
     } else if (motion && ctx.timeSpan) {
       run = await runCli(
         ctx.inkCli,
@@ -431,31 +458,7 @@ export function makeRequirementsBridge(
         504,
         motion ? "Motion check timed out." : "Requirements took too long to answer.",
       );
-    if (!(await unchanged())) return bridgeFailure(409, STALE_ANSWER);
-    if (!ctx.sourceFingerprint) {
-      // Without engine `sourceFingerprint`, ensure at least two 100 ms watcher ticks have elapsed
-      // since Run began so any pre-run edit (even via non-standard imports or data files) shows up
-      // in `after` as a loading state, failed build, or bumped `bundleRevision`.
-      const remainingSettleMs = OLDER_ENGINE_WATCH_SETTLE_MS - Math.max(0, now() - startedAtMs);
-      if (remainingSettleMs > 0) {
-        await wait(remainingSettleMs);
-        if (!(await unchanged())) return bridgeFailure(409, STALE_ANSWER);
-      }
-    }
-    const after = await current();
-    if (!isEngineBuildHealthy(after) || sceneIdentity(after) !== sceneIdentity(ctx)) {
-      return bridgeFailure(409, STALE_ANSWER);
-    }
-
     const envelope = parseTrailingJsonEnvelope(run.stdout);
-    if (
-      !motion &&
-      !(watchCases && engineRequest) &&
-      isRecord(envelope) &&
-      envelope.case_sources != null
-    ) {
-      return bridgeFailure(501, "Update the engine to track files used by other cases.");
-    }
     // A mid-run edit and undo can pass both disk checks.
     if (
       beforeDiskSources !== null &&
@@ -466,14 +469,39 @@ export function makeRequirementsBridge(
       return bridgeFailure(409, STALE_ANSWER);
     }
     const report = motion ? parseMotionReport(envelope) : parseRequirementsReport(envelope);
-    if (!report) {
-      return bridgeFailure(422, cleanCliFailure(run.stdout, run.stderr, run.code));
-    }
     if (
+      report &&
       "span" in report &&
       (report.span[0] !== ctx.timeSpan?.[0] || report.span[1] !== ctx.timeSpan[1])
     )
       return bridgeFailure(409, STALE_ANSWER);
+
+    const failure = await recheck();
+    if (failure) return failure;
+    if (!ctx.sourceFingerprint) {
+      // Without engine `sourceFingerprint`, ensure at least two 100 ms watcher ticks have elapsed
+      // since Run began so any pre-run edit (even via non-standard imports or data files) shows up
+      // in `after` as a loading state, failed build, or bumped `bundleRevision`.
+      const remainingSettleMs = OLDER_ENGINE_WATCH_SETTLE_MS - Math.max(0, now() - startedAtMs);
+      if (remainingSettleMs > 0) {
+        await wait(remainingSettleMs);
+        const settledFailure = await recheck();
+        if (settledFailure) return settledFailure;
+      }
+    }
+    if (await sceneChanged()) return bridgeFailure(409, STALE_ANSWER);
+
+    if (
+      !motion &&
+      !(watchCases && engineRequest) &&
+      isRecord(envelope) &&
+      envelope.case_sources != null
+    ) {
+      return bridgeFailure(501, "Update the engine to track files used by other cases.");
+    }
+    if (!report) {
+      return bridgeFailure(422, cleanCliFailure(run, envelope));
+    }
     const scene: InkRequirementsScene = {
       fileAbs: ctx.fileAbs,
       instanceId: ctx.instanceId ?? null,

@@ -2,11 +2,12 @@
  * Overlay, export, procurement (BOM/buy/part thumbnails), and shop profile routes.
  * The handlers take an engine handle so `/api/ink/*` and `/api/ink/p/:projectId/*` share them.
  */
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { makeShopProfileHttpHandler } from "../benchStore.ts";
 import { parseExportKind, type ExportBridge } from "../export.ts";
@@ -23,6 +24,7 @@ import type { BridgeAnswer, ProcurementContext } from "../procurement.ts";
 import { parseBomQuery, parsePlanRequest } from "../procurementPacket.ts";
 import { listStepFiles } from "../projectsHome.ts";
 import { importStepFile } from "../stepImport.ts";
+import { supplierAccess } from "../supplierAccess.ts";
 import {
   OVERLAY_PATH_PREFIX,
   SNAPSHOT_BUNDLE_PREFIX,
@@ -37,10 +39,12 @@ import {
   queryParams,
   readPostJson,
   requireSignedAssetParam,
+  resolveRequestCloud,
   signCustomPartThumbnailsInPayload,
   signExportUrlsInPayload,
   writeScope,
   type EngineHandle,
+  type InkCloudRequestOptions,
   type InkHttpDeps,
   type Request,
 } from "./shared.ts";
@@ -129,7 +133,10 @@ export const serveStoredFile = Effect.fnUntraced(function* (
 
 export type OverlayExportHandlers = ReturnType<typeof makeOverlayExportHandlers>;
 
-export function makeOverlayExportHandlers(deps: InkHttpDeps) {
+export function makeOverlayExportHandlers(
+  deps: InkHttpDeps,
+  cloudOptions: InkCloudRequestOptions = {},
+) {
   const { auth, signer, procurement, exporter, overlayBridge, requirements } = deps;
 
   /** Runs a bridge call; a rejection answers 502 with its message. */
@@ -442,7 +449,10 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
         handle,
         projectId,
         request,
-        (ctx, _req, body, current) => procurement.plan({ ...ctx, current }, parsePlanRequest(body)),
+        (ctx, req, body, current) =>
+          procurement.plan({ ...ctx, current }, parsePlanRequest(body), () =>
+            supplierAccess(resolveRequestCloud(req, cloudOptions)),
+          ),
         "procurement",
       ),
     buyExport: (handle: EngineHandle, projectId: string | null, request: Request) =>
@@ -450,8 +460,10 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
         handle,
         projectId,
         request,
-        (ctx, _req, body, current) =>
-          procurement.exportPacket({ ...ctx, current }, parsePlanRequest(body)),
+        (ctx, req, body, current) =>
+          procurement.exportPacket({ ...ctx, current }, parsePlanRequest(body), () =>
+            supplierAccess(resolveRequestCloud(req, cloudOptions)),
+          ),
         "packet",
       ),
     partThumbnail: Effect.fn("ink.http.handlePartThumbnail")(function* (
@@ -467,7 +479,7 @@ export function makeOverlayExportHandlers(deps: InkHttpDeps) {
       if (typeof target !== "string") return target;
       const ctx = yield* procurementContext(handle);
       const thumbnail = yield* Effect.tryPromise({
-        try: () => procurement.partThumbnail(ctx, target),
+        try: (signal) => procurement.partThumbnail(ctx, target, signal),
         catch: () => null,
       }).pipe(Effect.orElseSucceed(() => null));
       if (!thumbnail) return HttpServerResponse.empty({ status: 404 });

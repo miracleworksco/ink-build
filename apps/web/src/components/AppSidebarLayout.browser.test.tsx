@@ -5,7 +5,6 @@ import "~/index.css";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
-import { __setClientSettingsForTests } from "../hooks/useSettings";
 
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();

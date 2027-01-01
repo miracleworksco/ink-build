@@ -1,10 +1,10 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { readPreparedConnection } from "../state/session";
-import { INK_PICTURE_RETRY_MS, usePartPicture } from "./InkPartThumbnail";
+import { INK_PICTURE_RETRY_MS, InkPartThumbnail, usePartPicture } from "./InkPartThumbnail";
 import { useInkProcurementStore } from "./useInkProcurement";
 
 vi.mock("../state/session", { spy: true });
@@ -74,4 +74,55 @@ it("drops a part's cooldown when it fails again, so only the newest failure's ti
   expect(card.element().textContent).toBe("glyph");
   await act(() => vi.advanceTimersByTime(1));
   expect(card.element().textContent).toBe(render503);
+});
+
+it("drops an unfinished Ink render's request when its row goes, but not while it only redraws", async () => {
+  const src = "/api/ink/part-thumbnail/yoke.png";
+  // Far below the fold, a lazy picture has not started loading, so nothing can finish it here.
+  const row = (className: string) => (
+    <div style={{ paddingTop: 20_000 }}>
+      <InkPartThumbnail kind="print" src={src} className={className} />
+    </div>
+  );
+  await using screen = await render(row("size-12"));
+  const image = screen.container.querySelector("img")!;
+  await screen.rerender(row("size-9"));
+  expect(screen.container.querySelector("img")).toBe(image);
+  expect(image.getAttribute("src")).toBe(src);
+  await screen.rerender(null);
+  expect(image.getAttribute("src")).toBeNull();
+});
+
+it("leaves connections free while parts load and stops unfinished pictures during an edit", async () => {
+  // Enqueue every row, but keep the lazy images offscreen so we can finish one at a time.
+  using _observer = stubGlobal("IntersectionObserver", undefined);
+  const parts = ["a", "b", "c", "d"].map((id) => `/api/ink/part-thumbnail?target=${id}`);
+  using _reset = {
+    [Symbol.dispose]: () => useInkProcurementStore.setState({ partsOutdated: false }),
+  };
+  const list = (className: string) => (
+    <div style={{ paddingTop: 20_000 }}>
+      {parts.map((src) => (
+        <InkPartThumbnail key={src} inList kind="print" src={src} className={className} />
+      ))}
+    </div>
+  );
+  await using screen = await render(list("size-12"));
+  const images = () => [...screen.container.querySelectorAll("img")];
+  const sources = () => images().map((image) => image.getAttribute("src"));
+  expect(sources()).toEqual(parts.slice(0, 2));
+  const [first] = images();
+  await screen.rerender(list("size-9"));
+  expect(images()[0]).toBe(first);
+  await act(() => {
+    images()[0]!.dispatchEvent(new Event("load"));
+  });
+  expect(sources()).toEqual(parts.slice(0, 3));
+  await act(() => useInkProcurementStore.setState({ partsOutdated: true }));
+  expect(sources()).toEqual([parts[0]]);
+  await screen.rerender(null);
+  await screen.rerender(list("size-12"));
+  expect(sources()).toEqual([parts[0]]);
+  await act(() => useInkProcurementStore.setState({ partsOutdated: false }));
+  expect(sources()).toEqual(parts.slice(0, 3));
 });

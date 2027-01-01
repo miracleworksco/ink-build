@@ -6,7 +6,7 @@
 import { hasInkAccountConfig } from "../cloud/publicConfig.ts";
 import { formatInkError, isRecord } from "./inkUtil.ts";
 
-const INK_CLOUD_API_URL_ENV = "INK_CLOUD_API_URL";
+export const INK_CLOUD_API_URL_ENV = "INK_CLOUD_API_URL";
 export const INK_CLOUD_API_KEY_ENV = "INK_CLOUD_API_KEY";
 
 /**
@@ -91,6 +91,15 @@ function readInkCloudApiKey(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
   return normalizeBearerSecret(env[INK_CLOUD_API_KEY_ENV]);
+}
+
+/** Even an empty or incomplete operator setting rules out personal cloud access. */
+export function hasManagedProjectSync(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  return (
+    env.INK_PROJECT_SYNC_GRANT_FILE !== undefined || env.INK_PROJECT_SYNC_API_URL !== undefined
+  );
 }
 
 /** Per-request WorkOS token first; falls back to headless host `INK_CLOUD_API_KEY`. */
@@ -213,6 +222,7 @@ export async function callInkCloud(input: {
   readonly url: string;
   readonly method: "GET" | "POST" | "DELETE";
   readonly body?: string;
+  readonly prefer?: string;
   readonly auth: InkCloudAuth;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly signal: AbortSignal;
@@ -243,6 +253,7 @@ export async function callInkCloud(input: {
       method: input.method,
       headers: {
         ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
+        ...(input.prefer ? { prefer: input.prefer } : {}),
         ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
         accept: "application/json",
       },

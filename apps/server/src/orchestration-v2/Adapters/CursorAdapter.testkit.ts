@@ -2,13 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   ProviderReplayEntry,
-  ProviderSessionId,
-  ThreadId,
-  type ModelSelection,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -547,13 +547,14 @@ export function layer(
     readonly assertCompleteOnFinalize?: boolean;
   },
 ) {
-  // Empty HOME prevents skill discovery from using the host's skills.
-  const layerHostEnvironment = Layer.effect(
-    HostProcess.Environment,
+  // Replays can run under the real home. Isolate both skill discovery and ancestor rules.
+  const layerHostEnvironment = Layer.effectContext(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-replay-home-" });
-      return { HOME: home };
+      return Context.make(HostProcess.Environment, { HOME: home }).pipe(
+        Context.add(HostProcess.HomeDirectory, home),
+      );
     }).pipe(Effect.orDie),
   ).pipe(Layer.provide(NodeServices.layer));
   return ProviderAdapterRegistry.layerFromAdaptersEffect(

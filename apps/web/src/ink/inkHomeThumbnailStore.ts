@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 /**
@@ -8,11 +8,14 @@ import { create } from "zustand";
 
 const DATABASE_NAME = "ink-build:home-thumbnails";
 const STORE_NAME = "renders";
+/** Earlier cards could show an installed part in place of the project's own. */
+const STORED_FORMAT = 2;
 const MAX_STORED = 160;
 /** A stuck IndexedDB (another tab mid-upgrade) must not hold up the app shell that awaits this. */
 const HYDRATE_BUDGET_MS = 250;
 
 interface StoredThumbnail {
+  readonly format?: number;
   readonly blob: Blob;
   readonly version: number | null;
   readonly etag: string | null;
@@ -125,6 +128,7 @@ async function readStored(): Promise<Array<[string, StoredThumbnail]>> {
 
 export function persist(key: string, entry: ThumbnailEntry) {
   const record: StoredThumbnail = {
+    format: STORED_FORMAT,
     blob: entry.blob,
     version: entry.version,
     etag: entry.etag,
@@ -157,9 +161,9 @@ export function hydrateInkHomeThumbnails(): Promise<void> {
         for (const [key, record] of stored.slice(0, MAX_STORED)) {
           const url = URL.createObjectURL(record.blob);
           decoded.push(decodeImage(url));
-          // A render stamped with the project's file time is that version's render for good; the
-          // unversioned starter examples re-check once per launch.
-          entries[key] = { url, ...record, current: record.version !== null };
+          // Keep old pictures visible until the server confirms or replaces them.
+          const current = record.format === STORED_FORMAT && record.version !== null;
+          entries[key] = { url, ...record, current };
         }
         useThumbnailStore.setState((state) => ({ entries: { ...entries, ...state.entries } }));
         const evicted = stored.slice(MAX_STORED).map(([key]) => key);

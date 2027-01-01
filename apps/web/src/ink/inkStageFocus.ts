@@ -31,11 +31,21 @@ export function focusQueryCandidates(query: string): readonly string[] {
 
 type PartLookup = Pick<ViewportHandle["player"], "getInstancePaths" | "matchParts">;
 
+/** Whole path components, as in the viewport's first pass, without its substring fallback. */
+export function matchesPlacement(candidate: string, picked: string): boolean {
+  const path = picked.trim().toLowerCase();
+  const key = candidate.toLowerCase();
+  return path === key || path.startsWith(`${key}/`) || path.endsWith(`/${key}`);
+}
+
 /** What `query` names on the scene on screen: the lookup that found it, and its instances. */
-export function resolvePart(player: PartLookup, query: string) {
+export function resolvePart(player: PartLookup, query: string, match?: "placement") {
+  const paths = match === "placement" ? player.getInstancePaths() : null;
   for (const candidate of focusQueryCandidates(query)) {
     if (candidate === "*") continue;
-    const instances = player.matchParts(candidate);
+    const instances = paths
+      ? paths.flatMap((path, i) => (matchesPlacement(candidate, path) ? [i] : []))
+      : player.matchParts(candidate);
     if (instances.length) return { candidate, instances };
   }
   return null;

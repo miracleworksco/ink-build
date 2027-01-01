@@ -16,8 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { HttpRouter } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -710,7 +710,8 @@ describe("InkEngineService", () => {
       NodeFS.mkdirSync(folder);
       NodeFS.writeFileSync(NodePath.join(folder, "main.ink"), "(assembly test)");
     }
-    const engine = NodePath.join(cwd, "ink/app/target/debug/ink-engine");
+    const engine = NodePath.join(cwd, "ink/runtime/target/fast/ink");
+    writeExecutableScript(NodePath.join(cwd, "ink/app/target/debug/ink-engine"));
     writeExecutableScript(engine, "#!/bin/sh\nread -r line\n");
     vi.stubEnv("INK_ENGINE_BIN", undefined);
     vi.stubEnv("INK_BIN", undefined);
@@ -721,7 +722,11 @@ describe("InkEngineService", () => {
       const service = yield* InkEngineService;
       const empty = NodeFS.realpathSync(NodePath.join(stateDir, "empty-workspace"));
       expect(service.status().binaryPath).toBe(engine);
-      expect(service.activeProjectRoots()).toEqual([empty]);
+      expect(service.projectRoot).toBe(empty);
+      expect(service.activeProjectRoots()).toEqual([]);
+      expect(service.status()).toMatchObject({ bootState: "idle", startupAttempts: 0 });
+      expect(yield* sessionInkMcpServers(empty)).toMatchObject([{ name: "ink" }]);
+      expect(service.status().startupAttempts).toBe(0);
       expect(NodeFS.readdirSync(empty)).toEqual([]);
     }).pipe(
       Effect.provide(inkEngineLayer),
@@ -738,6 +743,42 @@ describe("InkEngineService", () => {
   it("returns no MCP servers when no engine is active", () => {
     expect(getActiveInkMcpServers()).toEqual([]);
   });
+
+  effectIt.effect("joins a project's first viewer request when preparing its MCP session", () =>
+    Effect.gen(function* () {
+      const project = makeTempDir();
+      const server = yield* Effect.promise(() => startMockInkEngine(project, "first"));
+      cleanupFns.push(server.close);
+      const started = Promise.withResolvers<SpawnedInkEngine>();
+      const pool = yield* acquireInkEnginePool({
+        defaultProject: makeTempDir(),
+        toolbelt: { ...EMPTY_TOOLBELT, inkBin: "/tools/ink" },
+        spawnEngine: () => started.promise,
+      });
+      const handle = pool.service.forProject(project);
+      const request = yield* Effect.forkChild(handle.proxyJson("GET", "/state"), {
+        startImmediately: true,
+      });
+      const session = yield* Effect.forkChild(sessionInkMcpServers(project), {
+        startImmediately: true,
+      });
+      started.resolve({
+        child: null,
+        endpoint: {
+          project,
+          apiUrl: server.url,
+          apiToken: server.token,
+          mcpUrl: server.url + "/mcp",
+          mcpToken: "unused",
+          inkCli: null,
+        },
+      });
+      expect((yield* Fiber.join(request)).status).toBe(200);
+      expect(yield* Fiber.join(session)).toMatchObject([{ name: "ink-viewer" }, { name: "ink" }]);
+      expect(handle.status().startupAttempts).toBe(1);
+      expect(pool.service.status().startupAttempts).toBe(0);
+    }),
+  );
 
   effectIt.effect("includes the viewer in a session prepared during default startup", () =>
     Effect.gen(function* () {
@@ -2199,6 +2240,22 @@ describe("unified ink runtime launch", () => {
       baseArgs: ["engine"],
       runtimeMode: "unified",
     });
+  });
+
+  it("uses the runtime from the checkout root and Ink Build launch directories", () => {
+    const root = makeTempDir();
+    writeExecutableScript(NodePath.join(root, "ink/app/target/release/ink-engine"));
+    for (const profile of ["debug", "fast", "release"]) {
+      const binary = NodePath.join(root, "ink/runtime/target", profile, "ink");
+      writeExecutableScript(binary);
+      for (const dir of [".", "ink/build", "ink/build/apps/server"]) {
+        expect(resolveInkEngineLaunch(NodePath.join(root, dir), "linux", {})).toEqual({
+          binary,
+          baseArgs: ["engine"],
+          runtimeMode: "unified",
+        });
+      }
+    }
   });
 
   it("finds a dev-built unified ink when no ink-engine exists anywhere", () => {

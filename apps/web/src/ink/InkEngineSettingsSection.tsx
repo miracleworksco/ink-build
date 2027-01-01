@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -121,10 +121,12 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
     draw: gt`Drawings`,
     step: gt`STEP export`,
     parts: gt`Parts catalog`,
+    print: gt`3D print`,
   };
 
   const engineDetails = engine
     ? [
+        engine.bootState === "idle" ? gt`Idle` : null,
         engine.version ? `v${engine.version}` : null,
         runtimeMode === "unified"
           ? gt`Unified binary`
@@ -213,7 +215,7 @@ function EngineDiagnostics({ environmentId }: { readonly environmentId: Environm
           ) : undefined
         }
         control={
-          engine && !engine.available ? (
+          engine && !engine.available && engine.bootState !== "idle" ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"

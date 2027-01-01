@@ -4,7 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
   DEFAULT_SHOP_PROFILE_ID,
   PROJECT_SHOP_PROFILE_ID,

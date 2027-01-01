@@ -1,8 +1,8 @@
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import type {
   DesktopTelemetryRequestDesktopUpdate,
   DesktopUpdateRemoteOutcome,
-  DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +15,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -253,7 +254,7 @@ export const listen: Effect.Effect<
           // A host already running the target only needed its track saved; installing a newer
           // build here would restart it without the dialog having said so.
           const state = yield* updates.getState;
-          if (request.targetVersion === state.currentVersion) {
+          if (request.targetVersion === DesktopEnvironment.serverVersion(state.currentVersion)) {
             yield* publishReport(state, { outcome: "up-to-date" }, request.requestId);
             return;
           }
@@ -278,7 +279,8 @@ export const listen: Effect.Effect<
           desktopUpdateChannelOf(state.currentVersion) !== request.channel;
         const behindTarget = (version: string | null) => {
           const target = request.targetVersion;
-          if (target === undefined || version === null) return false;
+          // The request targets a T3 server, while a locked Ink installer uses its own versions.
+          if (latest.channelLocked || target === undefined || version === null) return false;
           // A stable client can update a nightly host without switching tracks. As in
           // the fleet planner, compare only the core version across tracks.
           return desktopUpdateChannelOf(version) === desktopUpdateChannelOf(target)
@@ -348,18 +350,27 @@ export const listen: Effect.Effect<
                 );
                 return true;
               }
-              yield* Ref.set(
-                preparedUpdateRef,
-                Option.some({
-                  requestId: request.requestId,
-                  channel: request.channel,
-                  targetVersion: request.targetVersion,
-                  downloadedVersion: state.downloadedVersion,
-                  status: "prepared",
-                  expiresAt:
-                    (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL),
-                }),
+              const downloadedVersion = state.downloadedVersion;
+              const expiresAt =
+                (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL);
+              // Check cancellation inside Ref.modify so a cancel completing before raceFirst
+              // subscribes or before this write cannot leave a stale prepared entry.
+              const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
+                Deferred.isDoneUnsafe(cancellation)
+                  ? ([false, current] as const)
+                  : ([
+                      true,
+                      Option.some({
+                        requestId: request.requestId,
+                        channel: request.channel,
+                        targetVersion: request.targetVersion,
+                        downloadedVersion,
+                        status: "prepared" as const,
+                        expiresAt,
+                      }),
+                    ] as const),
               );
+              if (!prepared) return true;
               yield* publishReport(state, { outcome: "ready-to-install" }, request.requestId);
               yield* logInfo("remote update prepared", { requestId: request.requestId });
               return true;

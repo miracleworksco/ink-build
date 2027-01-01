@@ -11,15 +11,14 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the one call that removes a folder only if it is empty; FileSystem has none.
 import * as NodeFSP from "node:fs/promises";
 
+import { GitCommandError, type GitCommandFailureReason } from "@t3tools/contracts/git";
 import {
-  GitCommandError,
   SourceControlProviderError,
   SourceControlRepositoryError,
-  type GitCommandFailureReason,
+  SourceControlProviderKind,
   type SourceControlCloneRepositoryInput,
   type SourceControlCloneRepositoryResult,
   type SourceControlCloneProtocol,
-  SourceControlProviderKind,
   type SourceControlPublishHostInput,
   type SourceControlPublishHostResult,
   type SourceControlPublishRepositoryInput,
@@ -27,7 +26,7 @@ import {
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryInfo,
   type SourceControlRepositoryLookupInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";

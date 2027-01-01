@@ -7,12 +7,13 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildInkBinaryEnv,
   extractAndStageInkArchive,
+  INK_UNIFIED_LICENSE_NOTICES,
   resolveBinPaths,
   verifyStagedInkBundle,
 } from "../../../../scripts/lib/ink-binaries.mjs";
@@ -572,7 +573,7 @@ describe("local binary capability probing", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
-  it("uses default inkbuild.com endpoint when x-ink-cloud-token is sent to a host without server WorkOS env, while honoring INK_CLOUD_API_URL=off", async () => {
+  it("uses the default cloud for a personal client but never on a managed or opted-out host", async () => {
     const projectRoot = makeProject();
     const bin = makeFakeBinary("ink", "#!/bin/sh\n");
     const probe = vi.fn<RunCli>(async () =>
@@ -657,6 +658,31 @@ describe("local binary capability probing", () => {
       configured: false,
       status: "not-configured",
     });
+
+    for (const env of [
+      { INK_PROJECT_SYNC_API_URL: "" },
+      { INK_PROJECT_SYNC_GRANT_FILE: "/run/project/grant.json" },
+      {
+        INK_PROJECT_SYNC_API_URL: "http://127.0.0.1:9030",
+        INK_PROJECT_SYNC_GRANT_FILE: "/run/project/grant.json",
+        INK_CLOUD_API_URL: "https://cloud.example",
+      },
+    ]) {
+      const managed = makeHandler({ ...env, INK_CLOUD_API_KEY: "host-key" });
+      for (const token of ["", WORKOS_TOKEN]) {
+        const response = await managed(
+          new Request("http://localhost/api/ink/cloud/status", {
+            headers: { authorization: SESSION, "x-ink-cloud-token": token },
+          }),
+        );
+        expect(await response.json()).toMatchObject({
+          configured: false,
+          authenticated: false,
+          authSource: "none",
+          status: "not-configured",
+        });
+      }
+    }
     expect(seenUrls).toHaveLength(1);
   });
   it("caches probes by binary + plugin stamps, invalidates on replacement, never caches failures, and strips INK_CLOUD_API_KEY", async () => {
@@ -1308,10 +1334,11 @@ describe("Windows unified release archive contract", () => {
     ["ink-buy", "buy"],
     ["ink-draw", "draw"],
     ["ink-step", "step"],
+    ["ink-slicer", "print"],
     ["ink-catalog", ""],
   ] as const;
 
-  it("stages, verifies, and resolves a verbatim package-private-binaries.py Windows unified .zip", () => {
+  it("stages, verifies, and resolves a unified Windows archive with STEP notices", () => {
     const root = makeTempDir("win-unified-");
     const tag = "internal-dev-3dbc0c5ba1";
     const target = "windows-x86_64" as const;
@@ -1327,6 +1354,14 @@ describe("Windows unified release archive contract", () => {
     const exeSha = NodeCrypto.createHash("sha256").update(exeBytes).digest("hex");
 
     const checksumLines = [`${exeSha}  bin/ink.exe`];
+    const notices = [...INK_UNIFIED_LICENSE_NOTICES].sort();
+    for (const rel of notices) {
+      const file = NodePath.join(stageRoot, rel);
+      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+      const body = `Notice for ${rel}\n`;
+      NodeFS.writeFileSync(file, body);
+      checksumLines.push(`${NodeCrypto.createHash("sha256").update(body).digest("hex")}  ${rel}`);
+    }
     const aliases: Array<{ name: string; path: string; runs: string }> = [];
     for (const [alias, command] of WINDOWS_SHIMS) {
       const shimBody = command ? `@"%~dp0ink.exe" ${command} %*\r\n` : '@"%~dp0ink.exe" %*\r\n';
@@ -1350,6 +1385,7 @@ describe("Windows unified release archive contract", () => {
       target,
       profile: "release",
       portable_rustflags: true,
+      resources: { notices },
       capabilities: [
         "core",
         "sim",
@@ -1360,6 +1396,7 @@ describe("Windows unified release archive contract", () => {
         "buy",
         "draw",
         "drawing",
+        "print",
         "step",
         "parts",
         "share",
@@ -1413,11 +1450,11 @@ describe("Windows unified release archive contract", () => {
       checksumPath,
       target,
       destBinDir,
-      requireAllPlugins: true,
       silent: true,
     });
     expect(staged.unified).toBe(true);
     expect(staged.stagedBinaries).toEqual(["ink.exe"]);
+    expect(staged.stagedNotices).toEqual(notices);
 
     for (const [alias, command] of WINDOWS_SHIMS) {
       const expected = command ? `@"%~dp0ink.exe" ${command} %*\r\n` : '@"%~dp0ink.exe" %*\r\n';

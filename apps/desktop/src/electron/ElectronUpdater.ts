@@ -9,9 +9,15 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
-import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
+import {
+  AppImageUpdater,
+  autoUpdater,
+  CancellationToken,
+  DebUpdater,
+  MacUpdater,
+} from "electron-updater";
 
-import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../app/DesktopAppImageRelaunch.ts";
+import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -169,13 +175,6 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
     return `Electron updater failed to quit and install the update on channel ${this.channel ?? "default"} (silent: ${this.isSilent}, force run after: ${this.isForceRunAfter}).`;
   }
 }
-
-export const ElectronUpdaterError = Schema.Union([
-  ElectronUpdaterCheckForUpdatesError,
-  ElectronUpdaterDownloadUpdateError,
-  ElectronUpdaterQuitAndInstallError,
-]);
-export type ElectronUpdaterError = typeof ElectronUpdaterError.Type;
 
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
@@ -341,12 +340,18 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  downloadUpdate: Effect.suspend(() => {
+  downloadUpdate: Effect.callback<void, ElectronUpdaterDownloadUpdateError>((resume) => {
     const channel = autoUpdater.channel;
-    return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
-      catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    const token = new CancellationToken();
+    const settled = Promise.try(() => autoUpdater.downloadUpdate(token)).then(
+      () => resume(Effect.void),
+      (cause) => resume(Effect.fail(new ElectronUpdaterDownloadUpdateError({ channel, cause }))),
+    );
+    // electron-updater reuses the same promise across channels until cancellation cleanup finishes.
+    return Effect.promise(() => {
+      token.cancel();
+      return settled;
+    });
   }),
   prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({

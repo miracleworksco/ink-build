@@ -73,7 +73,12 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
 
   return (
     <div ref={containerRef} className="chat-markdown-table-container @container/table tabular-nums">
-      <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
+      <ScrollArea
+        radius="none"
+        chainVerticalScroll
+        scrollFade="horizontal"
+        className="w-full max-w-full"
+      >
         <table
           {...props}
           className={cn(

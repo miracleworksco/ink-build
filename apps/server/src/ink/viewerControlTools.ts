@@ -4,11 +4,14 @@
  * the user's own clicks (so the matching button lights up and its slider is live), and answers with
  * the viewer's state afterwards. A tab showing another model revision refuses.
  */
-import { OrchestratorMcpFailure, type InkViewerControlCommand } from "@t3tools/contracts";
+import type { InkViewerControlCommand } from "@t3tools/contracts/inkViewerControl";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";

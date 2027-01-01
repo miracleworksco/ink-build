@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { modelStudies } from "../inkOverlays.logic";
 import type { InkEngineStateSummary } from "./types";
 import { modelCheckKey, useInkViewerStore } from "./viewerStore";
 
@@ -10,6 +11,7 @@ const LIMESTONE_BUILT: InkEngineStateSummary = {
   instanceId: "limestone-engine",
   project: LIMESTONE_ROOT,
   modelName: "Limestone",
+  studies: [{ name: "hang", kind: "stress" }],
   file: "limestone.ink",
   fileAbs: `${LIMESTONE_ROOT}/limestone.ink`,
   bundleRevision: 4,
@@ -103,6 +105,9 @@ describe("viewer store scene clearing", () => {
   const stale = () => {
     const store = useInkViewerStore.getState();
     store.setEngineState(LIMESTONE_BUILT);
+    expect(modelStudies(useInkViewerStore.getState().engineState)).toEqual([
+      { name: "hang", kind: "stress", label: "Stress" },
+    ]);
     store.setSelectedPart({ part: "frame/base" });
     store.setCheckTone("warn");
     store.setOverlaySelection("none");
@@ -129,7 +134,7 @@ describe("viewer store scene clearing", () => {
       jointsSceneKey: null,
     });
     expect(state.motion.sceneKey).toBeNull();
-    expect(state.availableStudies.fileAbs).toBeNull();
+    expect(modelStudies(state.engineState)).toEqual([]);
   };
 
   it("clearScene drops everything, whichever project it was", () => {

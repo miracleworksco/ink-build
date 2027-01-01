@@ -1,5 +1,5 @@
-import { AgentFeedbackKind } from "@t3tools/contracts";
-import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
+import { AgentFeedbackKind } from "@t3tools/contracts/agentFeedback";
+import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import * as Schema from "effect/Schema";
 import { InkFeedbackSubject, type FeedbackReport } from "../feedback/FeedbackReport.ts";
 
@@ -14,7 +14,8 @@ export async function sendInkFeedback(
 ): Promise<boolean> {
   const { kind, subject, userRequested, expected, actual, workaround } = report;
   if (!validSubject(subject) || !validKind(kind)) return false;
-  if (!userRequested && isDoNotTrackSet(process.env)) return false;
+  const doNotTrack = resolveTelemetryStatus({ env: process.env }).lockDetail === "DO_NOT_TRACK";
+  if (!userRequested && doNotTrack) return false;
   const response = await send("https://inkbuild.com/api/v1/studio-feedback", {
     method: "POST",
     credentials: "omit",

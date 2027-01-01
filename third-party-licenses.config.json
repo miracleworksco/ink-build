@@ -42,18 +42,6 @@
       ]
     },
     {
-      "bundles": ["desktop", "mobile", "web"],
-      "license": "MIT",
-      "name": "GitHub gemoji alias data",
-      "sourceUrl": "https://github.com/github/gemoji/blob/fadaeaf1f1a9be82b321316a6c5502e43138b2f6/db/emoji.json",
-      "generatedNotices": [
-        {
-          "licenseId": "MIT",
-          "copyrights": ["Copyright (c) 2019 GitHub, Inc."]
-        }
-      ]
-    },
-    {
       "name": "opencode Office viewers",
       "bundles": ["web"],
       "license": "MIT",
@@ -204,6 +192,32 @@
       ]
     },
     {
+      "bundles": ["desktop", "web"],
+      "license": "Unicode-3.0 AND OFL-1.1",
+      "name": "Words character widths and math metrics",
+      "sourceUrl": "https://github.com/pingdotgg/pierre/blob/95a24f167d41b1bd308c7b243e08e1b531a45d5b/packages/words/NOTICE.md",
+      "generatedNotices": [
+        {
+          "licenseId": "OFL-1.1",
+          "preamble": [
+            "Words embeds the wide and fullwidth ranges from https://www.unicode.org/Public/17.0.0/ucd/EastAsianWidth.txt.",
+            "UNICODE LICENSE V3",
+            "COPYRIGHT AND PERMISSION NOTICE",
+            "© 2025 Unicode®, Inc. Unicode and the Unicode Logo are registered trademarks of Unicode, Inc. in the U.S. and other countries.",
+            "NOTICE TO USER: Carefully read the following legal agreement. BY DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.",
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of data files and any associated documentation (the \"Data Files\") or software and any associated documentation (the \"Software\") to deal in the Data Files or Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, and/or sell copies of the Data Files or Software, and to permit persons to whom the Data Files or Software are furnished to do so, provided that either (a) this copyright and permission notice appear with all copies of the Data Files or Software, or (b) this copyright and permission notice appear in associated Documentation.",
+            "THE DATA FILES AND SOFTWARE ARE PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS.",
+            "IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.",
+            "Except as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale, use or other dealings in these Data Files or Software without prior written authorization of the copyright holder.",
+            "Words uses glyph metrics and constants from STIX Two Math."
+          ],
+          "copyrights": [
+            "Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts), with Reserved Font Name \"TM Math\". STIX Fonts™ is a trademark of The Institute of Electrical and Electronics Engineers, Inc."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["ios", "android", "mobile", "web", "desktop"],
       "license": "OFL-1.1",
       "name": "KaTeX mathematical fonts",
@@ -223,6 +237,58 @@
     }
   ],
   "packageOverrides": [
+    {
+      "repositoryUrl": "https://github.com/earendil-works/pi",
+      "version": "1.12.0",
+      "sourceUrl": "https://github.com/earendil-works/pi/blob/v1.12.0/LICENSE",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2026 Earendil Inc."]
+      }
+    },
+    {
+      "name": "@earendil-works/pi-schema",
+      "version": "1.12.0",
+      "sourceUrl": "https://github.com/earendil-works/pi/tree/v1.12.0/packages/schema",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 Earendil Inc."]
+        },
+        {
+          "preamble": ["TypeBox"],
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2017-2026 Haydn Paterson"]
+        }
+      ]
+    },
+    {
+      "name": "data-uri-to-buffer",
+      "version": "4.0.1",
+      "sourceUrl": "https://www.npmjs.com/package/data-uri-to-buffer/v/4.0.1",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2014 Nathan Rajlich <nathan@tootallnate.net>"]
+      }
+    },
+    {
+      "name": "@microsoft/copilot-sdk",
+      "version": "2.0.16",
+      "sourceUrl": "https://github.com/github/copilot-sdk/blob/v2.0.16/LICENSE",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright GitHub, Inc."]
+      }
+    },
+    {
+      "name": "standardwebhooks",
+      "version": "1.0.0",
+      "sourceUrl": "https://github.com/standard-webhooks/standard-webhooks/blob/929bf0c1928b188287eaf88d0a9f0a4e87df6499/libraries/LICENSE",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2023 Svix (https://www.svix.com)"]
+      }
+    },
     {
       "name": "entities",
       "version": "8.1.0",

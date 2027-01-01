@@ -32,7 +32,7 @@ const printer: BridgePrinter = {
  * A program that speaks the bridge's NDJSON. It logs its arguments and every request, answers a
  * `status` for the host `slow` only after the next one, and dies on a request for `die`.
  */
-function standIn({ exec = true, answerMs = 60_000, uploadMs = 60_000 } = {}) {
+function standIn({ exec = true } = {}) {
   const dir = temp();
   const log = NodePath.join(dir, "log");
   const script = NodePath.join(dir, "bridge.cjs");
@@ -70,10 +70,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       .map(
         (line) => JSON.parse(line) as { argv?: string[]; pid?: number; request?: { op: string } },
       );
-  const bridge = makePrintBridge(async () => ({ file: bin, args: ["print-bridge"] }), "linux", {
-    answerMs,
-    uploadMs,
-  });
+  const bridge = makePrintBridge(async () => ({ file: bin, args: ["print-bridge"] }), "linux");
   closing.push(() => bridge.close());
   return { bridge, entries };
 }
@@ -111,13 +108,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("the bridge pro
   it.each(["upload_and_start", "control"])(
     "stops a bridge that does not answer %s, wrapper and all, before saying so",
     async (op) => {
-      const { bridge, entries } = standIn({ exec: false, answerMs: 1500, uploadMs: 1500 });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], fakeNodeBuiltins: true });
+      closing.push(() => vi.useRealTimers());
+      const { bridge, entries } = standIn({ exec: false });
       const wedged = { ...printer, host: "wedged" };
       const asked =
         op === "control"
           ? bridge.control(wedged, "stop", "t")
           : bridge.uploadAndStart(wedged, { file: "/a.gcode", name: "a.gcode" });
-      await expect(asked).rejects.toMatchObject({ code: "unavailable", sent: "command" });
+      const stopped = expect(asked).rejects.toMatchObject({ code: "unavailable", sent: "command" });
+      // Let the real child read the command before expiring its deadline.
+      await vi.waitFor(() => expect(entries().at(-1)?.request?.op).toBe(op), { timeout: 15_000 });
+      // The wait above moves the clock at most 15 s, so 20 s short of the deadline it still runs.
+      vi.advanceTimersByTime((op === "control" ? 60_000 : 30 * 60_000) - 20_000);
+      expect(bridge.generation()).toBe(1);
+      vi.advanceTimersByTime(20_000);
+      await stopped;
       expect(bridge.generation()).toBe(0);
       const [started] = entries().flatMap((entry) => (entry.pid ? [entry.pid] : []));
       // Signal 0 only asks whether it is there. A dead child of the wrapper is reaped shortly.
@@ -173,6 +179,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("the bridge pro
       "linux",
     );
     await expect(gone.status(printer)).rejects.toMatchObject({ message: NOT_FOUND });
+  });
+
+  it("uses the viewer's Ink for printer control even with a slicing override", async () => {
+    const ink = NodePath.join(temp(), "ink");
+    const override = NodePath.join(temp(), "custom");
+    for (const file of [ink, override])
+      writeExecutableScript(file, "#!/bin/sh\necho print-bridge\n");
+    expect(await findBridge(temp(), "linux", { PATH: "", INK_SLICER_BIN: override }, ink)).toEqual({
+      file: ink,
+      args: ["print-bridge"],
+    });
   });
 
   it("passes over a program that lacks the bridge, such as an older ink", async () => {

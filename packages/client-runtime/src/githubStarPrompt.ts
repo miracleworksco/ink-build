@@ -1,5 +1,6 @@
 import { INK_BUILD_REPOSITORY } from "@t3tools/shared/inkBuildRepository";
-import { type EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 // The GitHub star prompt's rules, shared by every client: when to ask, what counts as a
 // dismissal, and which servers still need one written.

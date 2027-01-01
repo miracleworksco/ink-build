@@ -4,6 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import {
+  formatStudyDescriptors,
+  isEngineStudy,
+  VALID_STUDY,
+  type EngineStudyEntry,
+} from "@t3tools/shared/inkStudies";
+
 import type { InkProxyRequest, InkProxyResult } from "./InkEngineService.ts";
 import {
   bridgeFailure,
@@ -24,9 +31,10 @@ import type { ProcurementContext } from "./procurement.ts";
  * source fingerprint: a restarted engine (revisions start over) or a same-file edit never reuses one.
  */
 
+export { formatStudyDescriptors };
+
 export const VERIFY_TIMEOUT_MS = 180_000;
 const MAX_CACHE_ENTRIES = 16;
-const VALID_STUDY = /^[^\s()";]{1,128}$/;
 const STALE_REPORT = "The model changed while checks ran. Run them again.";
 /** Why a check waits: it would describe the file's own values, not the preview on screen. */
 export const PREVIEWING_ANSWER =
@@ -65,13 +73,6 @@ export type OverlayContext = Pick<
 
 export type EngineRequest = (request: InkProxyRequest) => Promise<InkProxyResult>;
 
-export type StudyKind = "thermal" | "stress" | "flow" | "sim";
-
-export interface EngineStudyEntry {
-  readonly name: string;
-  readonly kind: StudyKind;
-}
-
 export type FlowField = "velocity" | "pressure";
 
 export type OverlayColormap = "viridis" | "inferno" | "coolwarm" | "turbo";
@@ -83,66 +84,8 @@ export interface SolveRequest {
   readonly colormap?: OverlayColormap;
 }
 
-export interface StudyDescriptor {
-  readonly name: string;
-  readonly kind: StudyKind;
-  readonly label: string;
-}
-
-const KIND_LABELS: Record<StudyKind, string | null> = {
-  thermal: "Thermal",
-  stress: "Stress",
-  flow: "Flow",
-  sim: null,
-};
-
 const VALID_FLOW_FIELDS = new Set<FlowField>(["velocity", "pressure"]);
 const VALID_COLORMAPS = new Set<OverlayColormap>(["viridis", "inferno", "coolwarm", "turbo"]);
-
-function humanizeName(name: string): string {
-  const spaced = name.replace(/[-_]+/g, " ").trim();
-  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : name;
-}
-
-const isStudyKind = (value: unknown): value is StudyKind =>
-  typeof value === "string" && Object.hasOwn(KIND_LABELS, value);
-
-/**
- * Switcher entries for the engine's studies, in its order: one per `(study|flow, name)`, labelled
- * by kind, with the name added when several share a kind. Colliding humanized names fall back to
- * the raw name so distinct entries never share a label.
- */
-export function formatStudyDescriptors(studies: readonly EngineStudyEntry[]): StudyDescriptor[] {
-  const seen = new Set<string>();
-  const unique = studies.filter(({ name, kind }) => {
-    if (!VALID_STUDY.test(name) || !isStudyKind(kind)) return false;
-    const key = `${kind === "flow" ? "flow" : "study"}:${name}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const kindCounts = new Map<StudyKind, number>();
-  for (const study of unique) kindCounts.set(study.kind, (kindCounts.get(study.kind) ?? 0) + 1);
-  const draft = unique.map(({ name, kind }) => {
-    const kindLabel = KIND_LABELS[kind];
-    const multi = (kindCounts.get(kind) ?? 0) > 1;
-    const label = !kindLabel
-      ? humanizeName(name)
-      : multi
-        ? `${kindLabel} · ${humanizeName(name)}`
-        : kindLabel;
-    return { name, kind, kindLabel, multi, label };
-  });
-  const labelCounts = new Map<string, number>();
-  for (const entry of draft) {
-    labelCounts.set(entry.label, (labelCounts.get(entry.label) ?? 0) + 1);
-  }
-  return draft.map(({ name, kind, kindLabel, label }) => {
-    if ((labelCounts.get(label) ?? 0) <= 1) return { name, kind, label };
-    const disambiguated = !kindLabel ? name : `${kindLabel} · ${name}`;
-    return { name, kind, label: disambiguated };
-  });
-}
 
 /** The overlays and scene identity the engine's `/state` JSON reports. */
 export function readOverlayScene(
@@ -199,17 +142,7 @@ export function readOverlayScene(
     buildState: typeof build?.state === "string" ? build.state : null,
     buildError:
       build?.state === "failed" && typeof build.message === "string" ? build.message : null,
-    // Older engines omit `studies`; they list none rather than falling back to scanning source.
-    studies: Array.isArray(studies)
-      ? studies.flatMap((entry: unknown) =>
-          isRecord(entry) &&
-          typeof entry.name === "string" &&
-          VALID_STUDY.test(entry.name) &&
-          isStudyKind(entry.kind)
-            ? [{ name: entry.name, kind: entry.kind }]
-            : [],
-        )
-      : [],
+    studies: Array.isArray(studies) ? studies.filter(isEngineStudy) : [],
   };
 }
 

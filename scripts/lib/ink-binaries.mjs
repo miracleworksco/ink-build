@@ -8,31 +8,22 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
+import {
+  isBuiltinPluginManifest,
+  reservedInkCommands,
+} from "../../apps/server/src/ink/inkCommands.ts";
 import oshcutStarters from "../../apps/server/src/ink/oshcutStarters.json" with { type: "json" };
 
 export const MIRACLEWORKS_GH_REPO = "";
-export const DEFAULT_INK_BIN_TAG = "dev-latest";
-
-const INK_REQUIRED_BINARIES = Object.freeze(["ink", "ink-engine"]);
-const INK_PLUGIN_BINARIES = Object.freeze(["ink-step", "ink-bom", "ink-buy"]);
-export const INK_ALL_BINARIES = Object.freeze([...INK_REQUIRED_BINARIES, ...INK_PLUGIN_BINARIES]);
-
-// Unified runtime: one `ink` binary with the engine and former plugins built in.
-export const INK_UNIFIED_BINARIES = Object.freeze(["ink"]);
-export const INK_UNIFIED_BUILTINS = Object.freeze([
-  "engine",
-  "verify",
-  "bom",
-  "buy",
-  "draw",
-  "step",
-  "parts",
+// Required license and attribution files traveling with the unified +step runtime.
+export const INK_UNIFIED_LICENSE_NOTICES = Object.freeze([
+  "LICENSE",
+  "plugins/step/LICENSE",
+  "plugins/step/NOTICE",
+  "plugins/step/ATTRIBUTION.md",
 ]);
 // Legacy separate binaries that must never sit beside a unified `ink`.
-const INK_LEGACY_ONLY_BINARIES = Object.freeze(INK_ALL_BINARIES.filter((b) => b !== "ink"));
-// Plugin manifest names (after stripping `ink-`) that the unified binary replaces.
-const INK_BUILTIN_PLUGIN_NAMES = new Set([...INK_UNIFIED_BUILTINS, "drawing"]);
-
+const INK_LEGACY_ONLY_BINARIES = ["ink-engine", "ink-step", "ink-bom", "ink-buy"];
 export function sha256File(filePath) {
   const hash = NodeCrypto.createHash("sha256");
   hash.update(NodeFS.readFileSync(filePath));
@@ -64,8 +55,28 @@ export function resolvePrebuiltTarget(platform = NodeProcess.platform, arch = No
   return null;
 }
 
+const UNIFIED_REQUIRED =
+  "Expected a unified Ink runtime (manifest.json with unified: true). Replace the legacy archive with a current Ink build.";
+
 export function isUnifiedInkManifest(manifest) {
-  return Boolean(manifest && typeof manifest === "object" && manifest.unified === true);
+  return manifest?.unified === true;
+}
+
+export function hasStepFeature(manifest) {
+  if (!manifest || typeof manifest !== "object") return false;
+  const binaries = Array.isArray(manifest.binaries) ? manifest.binaries : [];
+  return binaries.some(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      Array.isArray(entry.features) &&
+      entry.features.includes("step"),
+  );
+}
+
+function isRegularNonEmptyFile(filePath) {
+  const stat = NodeFS.lstatSync(filePath, { throwIfNoEntry: false });
+  return Boolean(stat && stat.isFile() && stat.size > 0);
 }
 
 function readJsonFile(filePath) {
@@ -101,39 +112,22 @@ function isInkLink(path) {
   );
 }
 
-function isUnifiedLayout(binDir, isWindows, manifest) {
-  if (manifest?.unified !== undefined) return isUnifiedInkManifest(manifest);
-  // A local --bin-dir may be the bin/ subdirectory of an unpacked release, without its manifest.
-  return isWindows
-    ? !NodeFS.existsSync(NodePath.join(binDir, "ink-engine.exe")) &&
-        isFile(NodePath.join(binDir, "ink-engine.cmd"))
-    : isInkLink(NodePath.join(binDir, "ink-engine"));
-}
-
-export function resolveBinPaths(binDir, isWindows = NodeProcess.platform === "win32", expectedTag) {
-  const manifest = readInkManifest(binDir);
+export function resolveBinPaths(dir, isWindows = NodeProcess.platform === "win32", expectedTag) {
+  const binDir = isDirectory(NodePath.join(dir, "bin")) ? NodePath.join(dir, "bin") : dir;
+  const manifest = readInkManifest(dir);
   if (expectedTag !== undefined && manifest?.tag !== expectedTag) return null;
-  const ext = isWindows ? ".exe" : "";
-  const binary = (name) => {
-    const path = NodePath.join(binDir, `${name}${ext}`);
-    return isFile(path) ? path : null;
-  };
-  const inkCliBin = binary("ink");
-  if (!inkCliBin) return null;
-  const unified = isUnifiedLayout(binDir, isWindows, manifest);
-  const inkEngineBin = unified ? null : binary("ink-engine");
-  if (!unified && !inkEngineBin) return null;
-  const pluginsDir = NodePath.join(binDir, "plugins");
-  return {
-    binDir,
-    manifest,
-    inkCliBin,
-    inkEngineBin,
-    inkStepBin: unified ? null : binary("ink-step"),
-    inkBomBin: unified ? null : binary("ink-bom"),
-    inkBuyBin: unified ? null : binary("ink-buy"),
-    pluginsDir: isDirectory(pluginsDir) ? pluginsDir : null,
-  };
+  const inkCliBin = NodePath.join(binDir, isWindows ? "ink.exe" : "ink");
+  if (!isFile(inkCliBin)) return null;
+  if (!isUnifiedInkManifest(manifest)) {
+    // A developer can point directly at an unpacked bin/ with only compatibility aliases.
+    if (manifest || NodeFS.existsSync(NodePath.join(binDir, "manifest.json"))) return null;
+    const alias = isWindows
+      ? !NodeFS.existsSync(NodePath.join(binDir, "ink-engine.exe")) &&
+        isFile(NodePath.join(binDir, "ink-engine.cmd"))
+      : isInkLink(NodePath.join(binDir, "ink-engine"));
+    if (!alias) return null;
+  }
+  return { binDir, manifest, inkCliBin };
 }
 
 export function buildInkBinaryEnv(bins, baseEnv) {
@@ -149,37 +143,10 @@ export function buildInkBinaryEnv(bins, baseEnv) {
     [pathKey]: nextPath,
     INK_BIN: bins.inkCliBin,
   };
-  if (bins.inkEngineBin) {
-    env.INK_ENGINE_BIN = bins.inkEngineBin;
-    if (bins.inkBomBin) env.INK_BOM_BIN = bins.inkBomBin;
-  } else {
-    // An inherited standalone engine path would override unified discovery via INK_BIN.
-    delete env.INK_ENGINE_BIN;
-    delete env.INK_BOM_BIN;
-  }
-  if (bins.pluginsDir) {
-    env.INK_PLUGINS = baseEnv.INK_PLUGINS?.trim()
-      ? `${bins.pluginsDir}${NodePath.delimiter}${baseEnv.INK_PLUGINS.trim()}`
-      : bins.pluginsDir;
-  }
+  // An inherited standalone engine path would override unified discovery via INK_BIN.
+  delete env.INK_ENGINE_BIN;
+  delete env.INK_BOM_BIN;
   return env;
-}
-
-function normalizePluginName(name) {
-  return String(name)
-    .trim()
-    .toLowerCase()
-    .replace(/\.ink-plugin\.json$/u, "")
-    .replace(/^ink-/u, "");
-}
-
-function isBuiltinPluginManifest(srcPath, fileName) {
-  if (INK_BUILTIN_PLUGIN_NAMES.has(normalizePluginName(fileName))) return true;
-  const parsed = readJsonFile(srcPath);
-  return (
-    typeof parsed?.name === "string" &&
-    INK_BUILTIN_PLUGIN_NAMES.has(normalizePluginName(parsed.name))
-  );
 }
 
 function inkAliases(binDir, isWindows) {
@@ -196,7 +163,7 @@ function removeStaleInkBinaries(destBinDir, isWindows) {
   for (const alias of inkAliases(destBinDir, isWindows)) {
     NodeFS.rmSync(NodePath.join(destBinDir, alias.name));
   }
-  for (const base of INK_ALL_BINARIES) {
+  for (const base of ["ink", ...INK_LEGACY_ONLY_BINARIES]) {
     for (const ext of ["", ".exe"]) {
       NodeFS.rmSync(NodePath.join(destBinDir, `${base}${ext}`), { force: true });
     }
@@ -498,85 +465,97 @@ export function copyInkSkill(miracleworksOrCatalogDir, destInkDir) {
   return null;
 }
 
-export function stageInkBinariesFromLocalDir({
-  sourceDir,
-  destBinDir,
-  isWindows,
-  binTag = DEFAULT_INK_BIN_TAG,
-  target = "local",
-  requireAllPlugins = false,
-  unified = false,
-}) {
-  const exeExt = isWindows ? ".exe" : "";
-  const effectiveSourceBinDir = NodeFS.existsSync(NodePath.join(sourceDir, "bin"))
+export function copyInkNotices(monorepoOrCatalogDir, destInkDir) {
+  const candidates = [monorepoOrCatalogDir, NodePath.resolve(monorepoOrCatalogDir, "../..")];
+  const repoRoot = candidates.find((dir) =>
+    isRegularNonEmptyFile(NodePath.join(dir, "ink", "kernel", "LICENSE")),
+  );
+  if (!repoRoot) return [];
+  return stageNotices(destInkDir, (rel) =>
+    rel === "LICENSE"
+      ? NodePath.join(repoRoot, "ink", "kernel", rel)
+      : NodePath.join(repoRoot, "tools", "release", "ink", rel),
+  );
+}
+
+// The release owns this list. Archives never choose destination paths.
+function stageNotices(destInkDir, sourceFor) {
+  const staged = [...INK_UNIFIED_LICENSE_NOTICES].sort();
+  for (const rel of staged) {
+    const src = sourceFor(rel);
+    if (!isRegularNonEmptyFile(src)) {
+      throw new Error(`Missing required Ink runtime license notice: ${src} (${rel})`);
+    }
+    const dst = NodePath.join(destInkDir, rel);
+    NodeFS.mkdirSync(NodePath.dirname(dst), { recursive: true });
+    NodeFS.copyFileSync(src, dst);
+  }
+  return staged;
+}
+
+export function stageInkBinariesFromLocalDir({ sourceDir, destBinDir, isWindows }) {
+  const manifest = readInkManifest(sourceDir);
+  if (!isUnifiedInkManifest(manifest)) throw new Error(UNIFIED_REQUIRED);
+  const binDir = isDirectory(NodePath.join(sourceDir, "bin"))
     ? NodePath.join(sourceDir, "bin")
     : sourceDir;
-
-  let manifest = readInkManifest(sourceDir) ?? { tag: binTag, target, source: "local-bin-dir" };
-  const isUnified = unified === true || isUnifiedLayout(effectiveSourceBinDir, isWindows, manifest);
-
-  const binaries = isUnified ? INK_UNIFIED_BINARIES : INK_ALL_BINARIES;
-  const stagedBinaries = [];
-  for (const base of binaries) {
-    const fileName = `${base}${exeExt}`;
-    if (!isFile(NodePath.join(effectiveSourceBinDir, fileName))) {
-      if (!isUnified && !requireAllPlugins && INK_PLUGIN_BINARIES.includes(base)) continue;
-      throw new Error(`Missing required Ink binary in ${effectiveSourceBinDir}: ${fileName}`);
-    }
-    stagedBinaries.push(fileName);
-  }
+  const fileName = isWindows ? "ink.exe" : "ink";
+  const source = NodePath.join(binDir, fileName);
+  if (!isRegularNonEmptyFile(source)) throw new Error(`Missing required Ink binary: ${source}`);
 
   NodeFS.mkdirSync(destBinDir, { recursive: true });
   removeStaleInkBinaries(destBinDir, isWindows);
-  for (const fileName of stagedBinaries) {
-    const dst = NodePath.join(destBinDir, fileName);
-    NodeFS.copyFileSync(NodePath.join(effectiveSourceBinDir, fileName), dst);
-    if (!isWindows) NodeFS.chmodSync(dst, 0o755);
+  const dst = NodePath.join(destBinDir, fileName);
+  NodeFS.copyFileSync(source, dst);
+  if (!isWindows) NodeFS.chmodSync(dst, 0o755);
+
+  for (const { name } of inkAliases(binDir, isWindows)) {
+    const dest = NodePath.join(destBinDir, name);
+    if (isWindows) NodeFS.copyFileSync(NodePath.join(binDir, name), dest);
+    else NodeFS.symlinkSync("ink", dest);
   }
 
-  if (isUnified) {
-    for (const { name } of inkAliases(effectiveSourceBinDir, isWindows)) {
-      const dest = NodePath.join(destBinDir, name);
-      if (isWindows) NodeFS.copyFileSync(NodePath.join(effectiveSourceBinDir, name), dest);
-      else NodeFS.symlinkSync("ink", dest);
-    }
-  }
-
-  const srcPluginsDir = NodePath.join(effectiveSourceBinDir, "plugins");
+  const srcPluginsDir = NodePath.join(binDir, "plugins");
   let stagedPluginsDir = null;
   if (isDirectory(srcPluginsDir)) {
-    if (isUnified) {
-      // Built-in plugins live inside `ink`; only genuinely external manifests survive.
-      const external = NodeFS.readdirSync(srcPluginsDir)
-        .sort()
-        .filter(
-          (entry) =>
-            entry.endsWith(".ink-plugin.json") &&
-            !isBuiltinPluginManifest(NodePath.join(srcPluginsDir, entry), entry),
-        );
-      if (external.length > 0) {
-        stagedPluginsDir = NodePath.join(destBinDir, "plugins");
-        NodeFS.mkdirSync(stagedPluginsDir, { recursive: true });
-        for (const entry of external) {
-          NodeFS.copyFileSync(
-            NodePath.join(srcPluginsDir, entry),
-            NodePath.join(stagedPluginsDir, entry),
-          );
-        }
+    const reserved = reservedInkCommands(manifest.builtins);
+    const executables = new Set();
+    for (const entry of NodeFS.readdirSync(srcPluginsDir)) {
+      if (!entry.endsWith(".ink-plugin.json")) continue;
+      const src = NodePath.join(srcPluginsDir, entry);
+      const plugin = readJsonFile(src);
+      if (isBuiltinPluginManifest(plugin, entry, reserved)) continue;
+      if (typeof plugin?.executable === "string") {
+        executables.add(NodePath.resolve(srcPluginsDir, plugin.executable.trim()));
       }
-    } else {
       stagedPluginsDir = NodePath.join(destBinDir, "plugins");
-      NodeFS.cpSync(srcPluginsDir, stagedPluginsDir, { recursive: true });
+      NodeFS.mkdirSync(stagedPluginsDir, { recursive: true });
+      NodeFS.copyFileSync(src, NodePath.join(stagedPluginsDir, entry));
+    }
+    // Copy only declared executables found as regular files in the source tree.
+    if (executables.size) {
+      copyFilteredTree(
+        binDir,
+        destBinDir,
+        (path, name) =>
+          path !== source &&
+          !INK_LEGACY_ONLY_BINARIES.includes(name.replace(/\.exe$/, "")) &&
+          executables.has(NodePath.resolve(path)),
+      );
     }
   }
 
-  if (isUnified) {
-    manifest = {
-      ...manifest,
-      unified: true,
-      builtins: Array.isArray(manifest.builtins) ? manifest.builtins : [...INK_UNIFIED_BUILTINS],
-    };
-  }
+  // Older archives and local builds can get their notices from the source tree.
+  const noticeRoot =
+    NodePath.basename(sourceDir) === "bin" ? NodePath.dirname(sourceDir) : sourceDir;
+  const includesNotices =
+    Array.isArray(manifest.resources?.notices) ||
+    NodeFS.existsSync(NodePath.join(noticeRoot, "LICENSE"));
+  const stagedNotices =
+    includesNotices && NodePath.basename(destBinDir) === "bin"
+      ? stageNotices(NodePath.dirname(destBinDir), (rel) => NodePath.join(noticeRoot, rel))
+      : [];
+
   NodeFS.writeFileSync(
     NodePath.join(destBinDir, "manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,
@@ -585,10 +564,11 @@ export function stageInkBinariesFromLocalDir({
 
   return {
     destBinDir,
-    stagedBinaries,
+    stagedBinaries: [fileName],
     stagedPluginsDir,
+    stagedNotices,
     manifest,
-    unified: isUnified,
+    unified: true,
   };
 }
 
@@ -596,10 +576,7 @@ export function extractAndStageInkArchive({
   archivePath,
   checksumPath = null,
   target,
-  binTag = DEFAULT_INK_BIN_TAG,
   destBinDir,
-  requireAllPlugins = false,
-  unified = false,
   silent = false,
 }) {
   const spec = inkTargetSpec(target);
@@ -622,10 +599,6 @@ export function extractAndStageInkArchive({
       sourceDir: extractedRoot,
       destBinDir,
       isWindows: spec.isWindows,
-      binTag,
-      target: spec.target,
-      requireAllPlugins,
-      unified,
     });
   } finally {
     NodeFS.rmSync(tmpDir, { recursive: true, force: true });
@@ -634,12 +607,10 @@ export function extractAndStageInkArchive({
 
 export function downloadAndStageInkBinaries({
   target,
-  binTag = DEFAULT_INK_BIN_TAG,
+  binTag,
   destBinDir,
   ghToken = null,
   repo = MIRACLEWORKS_GH_REPO,
-  requireAllPlugins = false,
-  unified = false,
   silent = false,
 }) {
   const spec = inkTargetSpec(target);
@@ -686,10 +657,7 @@ export function downloadAndStageInkBinaries({
       archivePath: NodePath.join(tmpDir, archiveFile),
       checksumPath: shaFile ? NodePath.join(tmpDir, shaFile) : null,
       target: spec.target,
-      binTag,
       destBinDir,
-      requireAllPlugins,
-      unified,
       silent,
     });
   } finally {
@@ -711,7 +679,12 @@ function validatePluginManifests(pluginsDir, isWindows, invalidManifests) {
         continue;
       }
       const resolvedExec = NodePath.resolve(pluginsDir, executable);
-      if (!NodeFS.existsSync(resolvedExec) || !NodeFS.statSync(resolvedExec).isFile()) {
+      const binRoot = NodePath.resolve(pluginsDir, "..") + NodePath.sep;
+      if (
+        NodePath.isAbsolute(executable) ||
+        !resolvedExec.startsWith(binRoot) ||
+        !isFile(resolvedExec)
+      ) {
         invalidManifests.push(
           `bin/plugins/${entry}: executable '${executable}' does not resolve to a bundled binary`,
         );
@@ -736,50 +709,35 @@ function isDirectory(fullPath) {
 export function verifyStagedInkBundle({
   inkDir,
   isWindows,
-  requireAllBinaries = true,
   expectCatalog = false,
+  expectNotices = false,
 }) {
   const exeExt = isWindows ? ".exe" : "";
   const binDir = NodePath.join(inkDir, "bin");
-  const unified = isUnifiedInkManifest(readInkManifest(inkDir));
-  const expectedBinaries = unified
-    ? INK_UNIFIED_BINARIES
-    : requireAllBinaries
-      ? INK_ALL_BINARIES
-      : INK_REQUIRED_BINARIES;
+  const manifest = readInkManifest(binDir);
+  const unified = isUnifiedInkManifest(manifest);
   const missingFiles = [];
   const invalidManifests = [];
   const nonExecutableFiles = [];
   const duplicateBinaries = [];
 
-  for (const base of expectedBinaries) {
-    const fileName = `${base}${exeExt}`;
-    const fullPath = NodePath.join(binDir, fileName);
-    if (!NodeFS.existsSync(fullPath) || !NodeFS.statSync(fullPath).isFile()) {
-      missingFiles.push(`bin/${fileName}`);
-      continue;
-    }
-    if (!isWindows) {
-      const mode = NodeFS.statSync(fullPath).mode;
-      if ((mode & 0o111) === 0) {
-        nonExecutableFiles.push(`bin/${fileName}`);
-      }
-    }
+  if (!unified) invalidManifests.push(UNIFIED_REQUIRED);
+  const runtime = `bin/ink${exeExt}`;
+  const fullPath = NodePath.join(inkDir, runtime);
+  if (!isRegularNonEmptyFile(fullPath)) {
+    missingFiles.push(runtime);
+  } else if (!isWindows && (NodeFS.statSync(fullPath).mode & 0o111) === 0) {
+    nonExecutableFiles.push(runtime);
   }
 
-  if (unified) {
-    // A unified `ink` already contains these; a leftover copy is stale weight.
-    for (const base of INK_LEGACY_ONLY_BINARIES) {
-      for (const ext of ["", ".exe"]) {
-        const fileName = `${base}${ext}`;
-        const path = NodePath.join(binDir, fileName);
-        if (!isWindows && !ext && isInkLink(path)) continue;
-        if (NodeFS.existsSync(path)) {
-          duplicateBinaries.push(`bin/${fileName}`);
-          invalidManifests.push(
-            `bin/${fileName}: duplicate legacy binary next to unified ink (remove it; ink has it built in)`,
-          );
-        }
+  for (const base of INK_LEGACY_ONLY_BINARIES) {
+    for (const ext of ["", ".exe"]) {
+      const fileName = `${base}${ext}`;
+      const path = NodePath.join(binDir, fileName);
+      if (!isWindows && !ext && isInkLink(path)) continue;
+      if (NodeFS.existsSync(path)) {
+        duplicateBinaries.push(`bin/${fileName}`);
+        invalidManifests.push(`bin/${fileName}: duplicate legacy binary next to unified ink`);
       }
     }
   }
@@ -788,12 +746,16 @@ export function verifyStagedInkBundle({
   let pluginManifests = [];
   if (isDirectory(pluginsDir)) {
     pluginManifests = validatePluginManifests(pluginsDir, isWindows, invalidManifests);
-  } else if (!unified && requireAllBinaries) {
-    missingFiles.push("bin/plugins");
   }
 
   if (expectCatalog && !isDirectory(NodePath.join(inkDir, "catalog"))) {
     missingFiles.push("catalog");
+  }
+
+  if (expectNotices || hasStepFeature(manifest) || Array.isArray(manifest?.resources?.notices)) {
+    for (const rel of INK_UNIFIED_LICENSE_NOTICES) {
+      if (!isRegularNonEmptyFile(NodePath.join(inkDir, rel))) missingFiles.push(rel);
+    }
   }
 
   return {

@@ -4,7 +4,6 @@ import { cdp } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "~/index.css";
-import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { decodeImagePreview } from "./decodeImagePreview";
 import PreviewImageContent from "./PreviewImageContent";
 import { PreviewError } from "./previewFailure";

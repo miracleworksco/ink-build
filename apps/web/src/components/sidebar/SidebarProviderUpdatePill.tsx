@@ -1,8 +1,9 @@
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CircleCheckIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import { use, useEffect, useEffectEvent, useState, type CSSProperties } from "react";

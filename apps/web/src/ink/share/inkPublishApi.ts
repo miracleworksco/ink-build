@@ -1,6 +1,6 @@
 import {
   formatInkError,
-  getInkCloudHeaders,
+  getInkCloudHeadersForHost,
   inkAnswerError,
   inkJsonRequest,
   type InkApiTarget,
@@ -103,7 +103,7 @@ async function request<T>(
   timeoutMs: number,
 ): Promise<InkPublishAnswer<T>> {
   try {
-    const headers = await getInkCloudHeaders();
+    const headers = await getInkCloudHeadersForHost(target);
     const answer = await inkJsonRequest(url, body, target, { headers, timeoutMs });
     if (answer.ok && answer.body) return { ok: true, value: answer.body as unknown as T };
     const code = typeof answer.body?.code === "string" ? answer.body.code : "";

@@ -1,4 +1,4 @@
-import type { QuitShortcutHintEvent } from "@t3tools/contracts";
+import type { QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
 import { expect, it } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../test/render";

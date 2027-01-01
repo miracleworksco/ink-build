@@ -1,23 +1,9 @@
 export declare const MIRACLEWORKS_GH_REPO: "";
-export declare const DEFAULT_INK_BIN_TAG: "dev-latest";
-
-export declare const INK_ALL_BINARIES: readonly [
-  "ink",
-  "ink-engine",
-  "ink-step",
-  "ink-bom",
-  "ink-buy",
-];
-
-export declare const INK_UNIFIED_BINARIES: readonly ["ink"];
-export declare const INK_UNIFIED_BUILTINS: readonly [
-  "engine",
-  "verify",
-  "bom",
-  "buy",
-  "draw",
-  "step",
-  "parts",
+export declare const INK_UNIFIED_LICENSE_NOTICES: readonly [
+  "LICENSE",
+  "plugins/step/LICENSE",
+  "plugins/step/NOTICE",
+  "plugins/step/ATTRIBUTION.md",
 ];
 
 export type InkPrebuiltTarget = "windows-x86_64" | "macos-aarch64" | "linux-x86_64";
@@ -38,9 +24,9 @@ export interface StagedInkBinariesResult {
   readonly destBinDir: string;
   readonly stagedBinaries: readonly string[];
   readonly stagedPluginsDir: string | null;
+  readonly stagedNotices: readonly string[];
   readonly manifest: Record<string, unknown>;
-  /** True when the staged bundle is the single unified `ink` binary. */
-  readonly unified: boolean;
+  readonly unified: true;
 }
 
 export interface StagedInkBundleVerification {
@@ -66,9 +52,6 @@ export declare function resolvePrebuiltTarget(
 interface InkLaunchBinaries {
   readonly binDir: string | null;
   readonly inkCliBin: string;
-  readonly inkEngineBin: string | null;
-  readonly inkBomBin?: string | null;
-  readonly pluginsDir?: string | null;
 }
 
 export declare function resolveBinPaths(
@@ -78,8 +61,6 @@ export declare function resolveBinPaths(
 ):
   | (InkLaunchBinaries & {
       readonly manifest: Record<string, unknown> | null;
-      readonly inkStepBin: string | null;
-      readonly inkBuyBin: string | null;
     })
   | null;
 
@@ -89,6 +70,7 @@ export declare function buildInkBinaryEnv(
 ): NodeJS.ProcessEnv;
 
 export declare function isUnifiedInkManifest(manifest: unknown): boolean;
+export declare function hasStepFeature(manifest: unknown): boolean;
 
 /** Reads `<dir>/bin/manifest.json` or `<dir>/manifest.json`; null when absent or unparseable. */
 export declare function readInkManifest(dir: string): Record<string, unknown> | null;
@@ -115,44 +97,37 @@ export declare function copyInkSkill(
   destInkDir: string,
 ): string | null;
 
+export declare function copyInkNotices(
+  monorepoOrCatalogDir: string,
+  destInkDir: string,
+): readonly string[];
+
 export declare function stageInkBinariesFromLocalDir(input: {
   readonly sourceDir: string;
   readonly destBinDir: string;
   readonly isWindows: boolean;
-  readonly binTag?: string;
-  readonly target?: string;
-  readonly requireAllPlugins?: boolean;
-  /** Force unified staging even without `unified: true` in the manifest. */
-  readonly unified?: boolean;
 }): StagedInkBinariesResult;
 
 export declare function extractAndStageInkArchive(input: {
   readonly archivePath: string;
   readonly checksumPath?: string | null;
   readonly target: InkPrebuiltTarget;
-  readonly binTag?: string;
   readonly destBinDir: string;
-  readonly requireAllPlugins?: boolean;
-  /** Force unified staging even without `unified: true` in the manifest. */
-  readonly unified?: boolean;
   readonly silent?: boolean;
 }): StagedInkBinariesResult;
 
 export declare function downloadAndStageInkBinaries(input: {
   readonly target: InkPrebuiltTarget;
-  readonly binTag?: string;
   readonly destBinDir: string;
+  readonly binTag: string;
   readonly ghToken?: string | null;
   readonly repo?: string;
-  readonly requireAllPlugins?: boolean;
-  /** Force unified staging even without `unified: true` in the manifest. */
-  readonly unified?: boolean;
   readonly silent?: boolean;
 }): StagedInkBinariesResult;
 
 export declare function verifyStagedInkBundle(input: {
   readonly inkDir: string;
   readonly isWindows: boolean;
-  readonly requireAllBinaries?: boolean;
   readonly expectCatalog?: boolean;
+  readonly expectNotices?: boolean;
 }): StagedInkBundleVerification;

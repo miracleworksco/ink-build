@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { AuthStandardClientScopes, mcpClientScopes } from "@t3tools/contracts";
+import { AuthStandardClientScopes, mcpClientScopes } from "@t3tools/contracts/auth";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 
@@ -33,6 +33,36 @@ export const cliRun = (stdout = "", code: number | null = 0, stderr = ""): CliRu
   stderr,
   timedOut: false,
 });
+
+/** The export operations in a unified runtime, with unrelated fields omitted. */
+export function exportManifest() {
+  const op = (id: string, flags: string, output_formats?: object) => ({
+    id,
+    available: true,
+    writes: true,
+    cli_path: id.split("."),
+    flags: flags.split(" "),
+    output_formats,
+  });
+  return {
+    ok: true,
+    schema_version: 1,
+    manifest_digest: "test",
+    binary_version: "0.3.10",
+    commands: ["mesh", "step", "drawing", "print"],
+    operations: [
+      op("mesh", "out target"),
+      op("drawing", "out target json dpi projection", {
+        out_file_extensions: ["pdf", "svg", "dxf", "png"],
+      }),
+      op("step.export", "target threads freeform"),
+      op("print.slice", "machine target json verify gcode gcode-3mf", {
+        gcode: ["mini", "mk4s"],
+        "gcode-3mf": ["x2d"],
+      }),
+    ],
+  };
+}
 
 /** Tracks temp directories created during a test suite and cleans them up in `afterEach`. */
 export function createTempDirTracker(defaultPrefix = "ink-test-"): {

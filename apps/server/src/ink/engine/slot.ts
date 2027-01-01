@@ -125,7 +125,7 @@ export function createSlot(
     stopCustom: null,
     endpoint: null,
     stderrBuffer: createStderrRingBuffer(),
-    bootState: hasSpawner ? "starting" : "unavailable",
+    bootState: hasSpawner ? "idle" : "unavailable",
     startupAttempts: 0,
     consecutiveFailures: 0,
     startedAtIso: null,
@@ -785,7 +785,7 @@ export function makeSlotHandle(
     const toolbelt = runtime.toolbelt();
     return {
       available: slot?.endpoint !== null && slot?.endpoint !== undefined,
-      bootState: slot?.bootState ?? (runtime.spawnEngine() ? "starting" : "unavailable"),
+      bootState: slot?.bootState ?? (runtime.spawnEngine() ? "idle" : "unavailable"),
       mcpUrl: slot?.endpoint?.mcpUrl ?? null,
       inkCli: slot?.endpoint?.inkCli ?? toolbelt.inkBin,
       project: slot?.endpoint?.project ?? canonicalRoot,

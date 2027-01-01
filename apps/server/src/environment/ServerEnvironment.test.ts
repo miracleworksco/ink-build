@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -127,11 +127,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
-    { desktopAppUpdate: false, advertised: undefined },
-    { desktopAppUpdate: true, advertised: true },
+    { desktopAppUpdate: false, advertised: undefined, desktopAppVersion: undefined },
+    { desktopAppUpdate: true, advertised: true, desktopAppVersion: undefined },
+    { desktopAppUpdate: true, advertised: true, desktopAppVersion: "0.3.13" },
   ])(
-    "advertises desktop app updates only when the desktop can install them ($desktopAppUpdate)",
-    ({ desktopAppUpdate, advertised }) =>
+    "advertises desktop updates ($desktopAppUpdate) and compatible tracks for $desktopAppVersion",
+    ({ desktopAppUpdate, advertised, desktopAppVersion }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -151,12 +152,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
                   mode: "desktop",
                   desktopTelemetryControlFd: 5,
                   desktopAppUpdate,
+                  desktopAppVersion,
                 }),
               ),
             ),
           ),
           Effect.provideService(HostProcess.Environment, {}),
         );
+        expect(descriptor.desktopAppVersion).toBe(desktopAppVersion);
         const capabilities = descriptor.capabilities;
         expect({
           serverSelfUpdate: capabilities.serverSelfUpdate,
@@ -166,7 +169,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         }).toEqual({
           serverSelfUpdate: "desktop-managed",
           desktopAppUpdate: advertised,
-          desktopAppChannelSwitch: advertised,
+          desktopAppChannelSwitch: desktopAppVersion ? false : advertised,
           serverSelfUpdateProgress: advertised,
         });
       }),

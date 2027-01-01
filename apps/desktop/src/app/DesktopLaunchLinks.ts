@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import type * as Electron from "electron";
 
@@ -18,6 +19,8 @@ import { AUTHKIT_CALLBACK_PATH, normalizeAuthkitDomain } from "@t3tools/shared/c
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppImageRelaunch from "./DesktopAppImageRelaunch.ts";
+import * as DesktopState from "./DesktopState.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -32,6 +35,7 @@ export class DesktopLaunchLinks extends Context.Service<
       never,
       | ElectronApp.ElectronApp
       | ElectronWindow.ElectronWindow
+      | DesktopState.DesktopState
       | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
     >;
@@ -133,10 +137,22 @@ export const make = Effect.gen(function* () {
     if (handleOpenUrl(url)) event.preventDefault();
   });
 
+  // macOS can also deliver files before configure, while managed policy is loading.
+  const pendingOpenFiles: Array<string> = [];
+  let handleOpenFile = (file: string): void => {
+    pendingOpenFiles.push(file);
+  };
+  yield* electronApp.on("open-file", (event: { preventDefault: () => void }, file: string) => {
+    if (!DesktopWebLinks.isWebPageFile(file)) return;
+    event.preventDefault();
+    handleOpenFile(file);
+  });
+
   return DesktopLaunchLinks.of({
     configure: Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
@@ -175,30 +191,11 @@ export const make = Effect.gen(function* () {
         );
         return true;
       };
-      const resumeProviderAuth = (value: string | undefined) => {
-        const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = ElectronProtocol.getDesktopOrigin(environment.isDevelopment);
-        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
-        void runPromise(
-          Effect.gen(function* () {
-            const mainWindow = yield* electronWindow.currentMainOrFirst;
-            if (Option.isNone(mainWindow)) return;
-            yield* Effect.promise(() => mainWindow.value.loadURL(destination));
-            yield* electronWindow.reveal(mainWindow.value);
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not return to provider setup", cause),
-            ),
-          ),
-        );
-        return true;
-      };
-      // AuthKit returns the desktop sign-in here; the renderer exchanges the code it carries. A
-      // callback that arrives before the main window exists waits for its first load.
+      // A browser can return before the main window exists. Deliver the newest sign-in
+      // to the hash router once the window has loaded.
       const pendingAccountCallbacks: Array<string> = [];
       const flushAccountCallbacks = Effect.gen(function* () {
         const mainWindow = yield* electronWindow.main;
-        // Only the newest sign-in matches the PKCE request the renderer saved.
         const callback = pendingAccountCallbacks.at(-1);
         if (Option.isNone(mainWindow) || callback === undefined) return;
         pendingAccountCallbacks.length = 0;
@@ -218,8 +215,13 @@ export const make = Effect.gen(function* () {
         },
       );
       const resumeAccountSignIn = (value: string | undefined) => {
-        const callback = desktopAccountCallbackUrl(value, environment.isDevelopment);
-        if (callback === null) return false;
+        let callback = desktopAccountCallbackUrl(value, environment.isDevelopment);
+        if (callback === null) {
+          const destination = providerAuthReturnUrl(value);
+          const origin = ElectronProtocol.getDesktopOrigin(environment.isDevelopment);
+          if (!destination?.startsWith(`${origin}/`)) return false;
+          callback = `${origin}/#${destination.slice(origin.length)}`;
+        }
         pendingAccountCallbacks.push(callback);
         void runPromise(flushAccountCallbacks);
         return true;
@@ -252,30 +254,53 @@ export const make = Effect.gen(function* () {
         return (
           startProviderAuthHandoff(url) ||
           resumeAccountSignIn(url) ||
-          resumeProviderAuth(url) ||
           openWebLink(url) ||
           openAppLink(url)
         );
       };
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
-      yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
-        if (!DesktopWebLinks.isWebPageFile(path)) return;
-        event.preventDefault();
-        void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
-      });
+      handleOpenFile = (file) => {
+        void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
+      };
+      for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
+      let relaunchAfterQuit = false;
       handleSecondInstance = (argv) => {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
+        // Quit still holds the lock. Restart once after exit, trusting only our own executable
+        // and entry point. The other process can supply links, never switches or paths.
+        if (Ref.getUnsafe(quitClosedWindows)) {
+          if (relaunchAfterQuit) return;
+          relaunchAfterQuit = true;
+          const prefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+          const relaunchArgs = (argv?.slice(1) ?? []).filter(
+            (arg) => canonical(arg).toLowerCase().startsWith(prefix) && URL.canParse(arg),
+          );
+          if (!environment.isPackaged) {
+            relaunchArgs.unshift(environment.path.join(environment.dirname, "main.cjs"));
+          }
+          void runPromise(
+            Effect.gen(function* () {
+              const options = { execPath: yield* HostProcess.ExecutablePath, args: relaunchArgs };
+              const execPath =
+                environment.platform === "linux" && Option.isSome(environment.appImagePath)
+                  ? yield* DesktopAppImageRelaunch.relaunchAppImage(
+                      environment.appImagePath.value,
+                      options,
+                    )
+                  : options.execPath;
+              if (execPath !== null) yield* electronApp.relaunch({ ...options, execPath });
+            }),
+          );
+          return;
+        }
         if (
           argv
             ?.map(canonical)
             .some(
               (value) =>
-                startProviderAuthHandoff(value) ||
-                resumeAccountSignIn(value) ||
-                resumeProviderAuth(value) ||
-                openAppLink(value),
+                startProviderAuthHandoff(value) || resumeAccountSignIn(value) || openAppLink(value),
             )
         )
           return;

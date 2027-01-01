@@ -6,7 +6,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeTls from "node:tls";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { inkTreeDetached, stopInkTree } from "./inkUtil.ts";
+import { inkTreeDetached, stopInkTree, withoutSupplierSecrets } from "./inkUtil.ts";
 import { findExecutable } from "./slicerBridge.ts";
 import { refusal, rtspCameraModels, type Printer } from "./printersStore.ts";
 
@@ -185,7 +185,12 @@ export function camera(p: Printer, { port, ffmpeg }: CameraOptions = {}) {
             "mjpeg",
             "pipe:1",
           ],
-          { stdio: ["pipe", "pipe", "ignore"], detached: inkTreeDetached(), windowsHide: true },
+          {
+            env: withoutSupplierSecrets(),
+            stdio: ["pipe", "pipe", "ignore"],
+            detached: inkTreeDetached(),
+            windowsHide: true,
+          },
         );
         // A package manager's ffmpeg may be a launcher shim; stop the real one under it too.
         held.push(() => stopInkTree(child));

@@ -26,6 +26,7 @@ import {
 } from "./projectsHomeCreate.ts";
 import oshcutStarters from "./oshcutStarters.json" with { type: "json" };
 import { importStepFile } from "./stepImport.ts";
+import { scanFolder } from "./syncFiles.ts";
 import {
   createTempDirTracker,
   gitOutput,
@@ -631,6 +632,41 @@ describe("starter examples", () => {
     expect(dirs(false)).toEqual([checkout]);
     expect(dirs(true)).toEqual([]);
   });
+
+  it.live("commits and syncs copied print models without their generated siblings", () =>
+    Effect.gen(function* () {
+      const { assemblies } = makeExamples();
+      const models = ["prints/cradle.ink", "lib/sweeps/yaw/set/pose.INK", "exports/set/base.ink"];
+      const outputs = [
+        "prints/cradle.stl",
+        "lib/sweeps/yaw/set/frame.png",
+        "exports/set/base.step",
+      ];
+      for (const path of [...models, ...outputs]) write(assemblies, `corexy/${path}`, "part");
+      const parent = makeTempDir();
+      const examples = listStarterExamples({ engineExamples: [], exampleDirs: [assemblies] });
+      yield* copyExampleToProject({ exampleId: "corexy", parentDir: parent }, examples, "/home");
+      const root = NodePath.join(parent, "corexy-gantry");
+      yield* projectGitSettled(root);
+      const committed = gitOutput(root, ["ls-tree", "-r", "--name-only", "HEAD"]).split("\n");
+      const scan = yield* Effect.promise(() => scanFolder(root));
+      for (const path of models) {
+        expect(committed).toContain(path);
+        expect(scan.files[path]).toBe("part");
+      }
+      for (const path of outputs) {
+        expect(committed).not.toContain(path);
+        expect(scan.files[path]).toBeUndefined();
+      }
+      expect(gitOutput(root, ["status", "--porcelain"])).toBe("");
+
+      // An older default is indistinguishable from a user's explicit folder exclusion.
+      NodeFS.appendFileSync(NodePath.join(root, ".gitignore"), "prints/\n");
+      const ignored = yield* Effect.promise(() => scanFolder(root));
+      expect(ignored.excluded).toContain("prints");
+      expect(ignored.files["prints/cradle.ink"]).toBeUndefined();
+    }).pipe(Effect.provide(inkTestProcessRunnerLayer)),
+  );
 
   it.live("copies an example by id into a fresh, auto-suffixed folder", () =>
     Effect.gen(function* () {

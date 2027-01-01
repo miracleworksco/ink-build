@@ -45,9 +45,11 @@ function setupAccount() {
   });
   const status = vi.fn(async () => Response.json(accountStatus));
   const network = globalThis.fetch.bind(globalThis);
-  const fetch = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-    input === "/api/ink/cloud/status" ? status() : network(input, init),
-  );
+  const fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === "/api/ink/cloud/sync")
+      return Response.json({ managed: false, configured: false });
+    return input === "/api/ink/cloud/status" ? status() : network(input, init);
+  });
   return {
     openExternal,
     status,

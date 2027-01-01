@@ -83,7 +83,6 @@ interface StageActionsContext {
   readonly isDisposed: () => boolean;
   readonly setStageError: (error: StageError | null) => void;
   readonly clearOverlayError: () => void;
-  readonly clearDismissedBuildFailure?: () => void;
   /** Registers an accepted (`202`) overlay job, or settles it immediately if its SSE event already arrived. */
   readonly registerOverlayJob: (jobId: string, job: PendingOverlayJob) => void;
   /** Set once this Ink Verify answered 501 (missing, or too old for 3D checks). */
@@ -99,6 +98,8 @@ interface StageActionsContext {
 
 /** The actions, plus what the stage session calls when its scene goes or it unmounts. */
 interface InkStageActionsHandle extends InkStageActions {
+  /** Retract a refused pick locally. Sending a clear could undo a newer choice on the engine. */
+  readonly clearLocalSelection: () => void;
   /** Takes back the offer to undo what a check put away: its parts are another revision's now. */
   readonly dismissUndo: () => void;
   /** Names the parts the view at rest could not be drawn whole for; none takes the note back. */
@@ -452,6 +453,11 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       .catch(finish);
   };
 
+  const clearLocalSelection = () => {
+    useInkViewerStore.getState().setSelectedPart(null);
+    refs.viewportRef.current?.selectPart(null);
+  };
+
   const frameParts = (parts: readonly InkSelectionSummary[]) => {
     const viewport = refs.viewportRef.current;
     if (!viewport || holdViewForMarks()) return;
@@ -481,7 +487,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
       witnessEcho = null;
       return true;
     },
-    focusPart: (query) => {
+    focusPart: (query, match) => {
       cancelPendingFocus();
       useInkViewerStore.getState().setOpen(true);
       if (holdViewForMarks()) return;
@@ -502,7 +508,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
               viewport?.selectInstances([picked.instance]);
               return;
             }
-            store.setSelectedPart({ part, instance: null });
+            store.setSelectedPart({ part, instance: null, ...(match && { match }) });
             ctx.postSelection(part);
           },
         },
@@ -616,9 +622,9 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
               return;
             }
             settle({ report });
-          } else if (answer.status === 409) {
-            settle({ stale: true });
           } else {
+            // A save can invalidate a run without a rebuild. Offer Retry on the still-open
+            // scene. The store drops errors as well as reports once the scene moves on.
             settle({ error: inkAnswerError(answer) });
           }
         },
@@ -717,7 +723,6 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
     },
     openModel: (file) => {
       missingPartNote.dismiss();
-      ctx.clearDismissedBuildFailure?.();
       // Bump the run sequence without deleting pending jobs: late SSE frames for old jobs must
       // still find their job record and fail the ownership check.
       overlayRunSeq += 1;
@@ -788,11 +793,7 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
           instanceId: shown.instanceId,
           bundleRevision: shown.revision,
         },
-        () => {
-          if (useInkViewerStore.getState().selectedParts !== selectedParts) return;
-          state.setSelectedPart(null);
-          viewport.selectPart(null);
-        },
+        clearLocalSelection,
       );
     },
     selectParts: (parts) => {
@@ -815,17 +816,13 @@ export function createInkStageActions(ctx: StageActionsContext): InkStageActions
           instanceId: shown.instanceId,
           bundleRevision: shown.revision,
         },
-        () => {
-          if (useInkViewerStore.getState().selectedParts !== parts) return;
-          useInkViewerStore.getState().setSelectedPart(null);
-          viewport.selectPart(null);
-        },
+        clearLocalSelection,
       );
     },
+    clearLocalSelection,
     clearSelection: () => {
       ctx.pointAt?.(null);
-      useInkViewerStore.getState().setSelectedPart(null);
-      refs.viewportRef.current?.selectPart(null);
+      clearLocalSelection();
       ctx.postSelection(null);
     },
     showCameraPose: (pose) => {

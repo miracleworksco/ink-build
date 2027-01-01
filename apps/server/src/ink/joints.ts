@@ -27,7 +27,9 @@ import {
 
 import type { InkProjectEngineHandle } from "./engine/types.ts";
 import {
+  describeRunFailure,
   formatInkError,
+  inkErrorMessage,
   isRecord,
   parseJsonEnvelope,
   rememberBounded,
@@ -1886,20 +1888,6 @@ export function readJointsModelState(state: unknown): JointsModelState {
   };
 }
 
-/** The `error` (string or `{ message }`) of a JSON envelope, if any. */
-function readJsonError(text: string): string | null {
-  const error = parseJsonEnvelope(text)?.error;
-  if (typeof error === "string") return error;
-  return isRecord(error) && typeof error.message === "string" ? error.message : null;
-}
-
-function checkFailure(stdout: string, stderr: string, code: number | null): string {
-  const fromEnvelope = readJsonError(stdout);
-  if (fromEnvelope) return fromEnvelope;
-  const tail = stderr.trim().split("\n").slice(-3).join(" ").trim();
-  return tail || `ink check exited with code ${code ?? "unknown"}.`;
-}
-
 export interface LoadProjectJointsInput {
   /** Supplies `/state` (when `state` is omitted) and the `ink` CLI path (when `inkBin` is omitted). */
   readonly engineHandle?: Pick<InkProjectEngineHandle, "proxyJson" | "getToolbelt" | "status">;
@@ -1957,7 +1945,7 @@ export function makeJointsLoader(
         ok: false,
         ...base,
         joints: [],
-        error: checkFailure(run.stdout, run.stderr, run.code),
+        error: inkErrorMessage(parsed?.error) || describeRunFailure("ink check", run),
       };
     }
     const { joints, jointsByParam } = extractJointControls(parsed, state.target);
@@ -1969,8 +1957,9 @@ export function makeJointsLoader(
     let state = input.state ?? null;
     if (input.state === undefined && input.engineHandle) {
       const result = await Effect.runPromise(input.engineHandle.proxyJson("GET", "/state"));
+      const body = new TextDecoder().decode(result.body);
       if (result.status !== 200) {
-        const reason = readJsonError(new TextDecoder().decode(result.body));
+        const reason = inkErrorMessage(parseJsonEnvelope(body)?.error);
         return {
           ok: false,
           file: null,
@@ -1979,7 +1968,7 @@ export function makeJointsLoader(
           error: reason ?? `ink-engine state is unavailable (HTTP ${result.status}).`,
         };
       }
-      state = readJointsModelState(new TextDecoder().decode(result.body));
+      state = readJointsModelState(body);
     }
     if (!state?.fileAbs) return { ok: true, file: null, bundleRevision: null, joints: [] };
     const modelState = { ...state, fileAbs: state.fileAbs };

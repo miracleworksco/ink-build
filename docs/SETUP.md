@@ -4,16 +4,16 @@ Start with [Build from source](../README.md#build-from-source).
 
 ## Add Ink
 
-[Ink](https://github.com/miracleworksco/ink) includes the CAD kernel, simulation tools, the live engine (`ink engine`) and the 3D viewer (`viewport/`) under the MIT license. The desktop app includes Ink. For a source build, use Rust 1.95 or newer to build the full CLI from the Ink checkout.
+[Ink](https://github.com/miracleworksco/ink) includes the CAD kernel, simulation tools, the live engine (`ink engine`), the 3D viewer (`viewport/`) and the built-in engineering tools under the MIT license, with STEP support (`plugins/step/`, powered by SolidCore) under Apache-2.0. The desktop app includes Ink. For a source build, use Rust 1.95 or newer to build the unified CLI with STEP from the Ink checkout.
 
 ```sh
 git clone https://github.com/miracleworksco/ink.git
-cd ink/engine
-cargo build --release
-./target/release/ink doctor
+cd ink
+cargo build --manifest-path runtime/Cargo.toml --locked --release --features step --bin ink
+./runtime/target/release/ink doctor
 ```
 
-Put the engine workspace's `target/release` directory on your PATH or set `INK_BIN` to the absolute path of the resulting `ink` executable before starting Ink Build. Chat and projects work without the engine.
+Put `runtime/target/release` on your PATH or set `INK_BIN` to the absolute path of the resulting `ink` executable before starting Ink Build. Chat and projects work without the engine.
 
 ## Multiple provider accounts
 

@@ -1,3 +1,4 @@
+import { resolvePart } from "./inkStageFocus";
 import { cameraBasis } from "./inkViewCube.logic";
 import type { PickResult, ViewportHandle } from "./vendor/ink-viewport.js";
 import type { InkSelectionSummary } from "./viewer/types";
@@ -48,6 +49,23 @@ export function selectHit(
   return retained.length === previous.length ? [...previous, picked] : retained;
 }
 
+/** All occurrences of an exact pick, excluding child paths and substring matches. */
+export function exactPathIndices(paths: readonly string[], part: string): number[] {
+  const indices: number[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    if (paths[i] === part) indices.push(i);
+  }
+  return indices;
+}
+
+function partIndices(player: ViewportHandle["player"], part: InkSelectionSummary) {
+  if (part.instance != null) return [part.instance];
+  if (part.exact) return exactPathIndices(player.getInstancePaths(), part.part);
+  if (part.match === "placement")
+    return resolvePart(player, part.part, part.match)?.instances ?? [];
+  return player.matchParts(part.part);
+}
+
 /** `parts` one instance at a time, so a whole part picked by name can lose one of its bodies. */
 export function exactParts(
   player: ViewportHandle["player"],
@@ -56,7 +74,7 @@ export function exactParts(
   const paths = player.getInstancePaths();
   return parts.flatMap((part) =>
     part.instance == null
-      ? player.matchParts(part.part).map((instance): InkSelectionSummary => ({
+      ? partIndices(player, part).map((instance): InkSelectionSummary => ({
           part: paths[instance] ?? part.part,
           instance,
           point: null,
@@ -69,7 +87,5 @@ export function selectedIndices(
   player: ViewportHandle["player"],
   parts: readonly InkSelectionSummary[],
 ) {
-  return parts.flatMap((part) =>
-    part.instance == null ? player.matchParts(part.part) : [part.instance],
-  );
+  return parts.flatMap((part) => partIndices(player, part));
 }

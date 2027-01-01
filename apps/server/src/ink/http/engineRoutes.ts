@@ -6,17 +6,15 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeStreams from "@effect/platform-node/NodeStream";
-import { AuthDiagnosticsReadScope } from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { InkJointsResponse } from "@t3tools/shared/inkJoints";
 import * as ByteSize from "effect/ByteSize";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import {
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse,
-} from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { isSameMachineRequest } from "../../auth/utils.ts";
 import { collectInkDiagnostics } from "../diagnostics.ts";
@@ -234,7 +232,8 @@ export const switchProject = Effect.fn("ink.http.switchProject")(function* (
     "/project",
     projectBody(request, project, explicitModel),
   );
-  if (switched.status !== 200) return switched;
+  // When the stage owns the initial pick, pass the entire scene through without decoding it.
+  if (switched.status !== 200 || (!explicitModel && request?.autoOpen === false)) return switched;
   const state = parseRecord(new TextDecoder().decode(switched.body));
   if (!state) return switched;
 
@@ -247,7 +246,6 @@ export const switchProject = Effect.fn("ink.http.switchProject")(function* (
     return opened.status === 200 ? opened : switched;
   }
 
-  if (request?.autoOpen === false) return switched;
   if (openPath && existingPathInside(project, openPath)) return switched;
   const primary = listProjectModels(project)[0]?.path ?? firstCatalogModelInProject(state, project);
   if (!primary) return switched;

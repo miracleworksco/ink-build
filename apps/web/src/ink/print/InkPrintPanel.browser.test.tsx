@@ -258,6 +258,63 @@ it("uses exact body IDs and each material even when three parts share a display 
   });
 });
 
+it("fits and slices a second placement using its row's print target and never the reflected hand", async () => {
+  using device = setup("offline");
+  const normal = {
+    ...arm("custom:root/reflected", "PETG"),
+    quantity: 2,
+    instance_paths: ["root/normal", "root/normal-2"],
+    cad: { target: "root/normal" },
+  };
+  const mirror = {
+    ...arm("mirror:root/reflected", "ABS"),
+    instance_paths: ["root/reflected"],
+    cad: null,
+  };
+  const report = makeBomReport({ print_3d: [normal, mirror] });
+  const view = (target: string, value = report) =>
+    act(() => {
+      useInkViewerStore.setState((s) => ({ engineState: { ...s.engineState, target } }));
+      useInkProcurementStore.setState({
+        partsOutdated: false,
+        revision: 1,
+        bom: { status: "ready", value },
+      });
+    });
+  await view("root/reflected");
+  await using _view = await render(<InkPrintPanel />);
+  await button("Print").click();
+  await expect.element(page.getByText(/no unique printable body/)).toBeVisible();
+  expect(button("Slice").query()).toBeNull();
+  expect(device.calls.some(({ action }) => action.startsWith("fit"))).toBe(false);
+
+  await view("root/normal-2");
+  await expect.element(page.getByText("Fits bed")).toBeVisible();
+  await button("Slice").click();
+  await expect.element(button("Download G-code")).toBeVisible();
+
+  const other = { ...arm("custom:other", "PLA"), instance_paths: ["root/normal-2"] };
+  await view("root/normal-2", makeBomReport({ print_3d: [normal, other] }));
+  await expect.element(page.getByText(/no unique printable body/)).toBeVisible();
+  expect(button("Download G-code").query()).toBeNull();
+  expect(button("Slice").query()).toBeNull();
+
+  await view("root", makeBomReport({ print_3d: [mirror, other, other, normal] }));
+  await expect.element(picker("Part")).toHaveValue("root/normal");
+  const select = picker("Part").element() as HTMLSelectElement;
+  expect(Array.from(select.options, (option) => option.value)).toEqual(["root/normal", ""]);
+  await expect.element(page.getByText("Fits bed")).toBeVisible();
+
+  await view("root", makeBomReport({ total_placed_instances: 1, print_3d: [mirror] }));
+  await expect.element(page.getByText(/no unique printable body/)).toBeVisible();
+  expect(button("Slice").query()).toBeNull();
+  expect(device.calls.filter(({ action }) => /^(fit|slice)/.test(action))).toMatchObject([
+    { action: "fit-part", body: { part: "root/normal" } },
+    { action: "slice-part", body: { part: "root/normal", material: "petg" } },
+    { action: "fit-part", body: { part: "root/normal" } },
+  ]);
+});
+
 it("keeps the local print queue live across failed builds, empty projects and missing revisions", async () => {
   using device = setup("printing");
   using _confirm = stubGlobal("confirm", () => true);
@@ -316,6 +373,7 @@ it("never falls back to whole-model slicing for an unmatched viewer target", asy
   }));
   useInkProcurementStore.setState({
     revision: 1,
+    partsOutdated: false,
     bom: { status: "ready", value: makeBomReport({ print_3d: [] }) },
   });
   await using _view = await render(<Stage />);
@@ -420,7 +478,11 @@ it.each(["viewer target", "only body"])(
       total_placed_instances: scope === "viewer target" ? 3 : 1,
       print_3d: [arm("custom:left.arm", "PETG")],
     });
-    useInkProcurementStore.setState({ revision: 1, bom: { status: "ready", value } });
+    useInkProcurementStore.setState({
+      revision: 1,
+      partsOutdated: false,
+      bom: { status: "ready", value },
+    });
     await using _view = await render(<Stage />);
     await open();
     await picker("Printer").selectOptions(printer.id);

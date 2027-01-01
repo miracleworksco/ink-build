@@ -8,7 +8,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
@@ -22,10 +23,19 @@ import {
 import { scanProjectArtifacts, type OpenedServeFile } from "./exportFiles.ts";
 import { serveStoredFile } from "./http/overlaysAndExport.ts";
 import type { ProcurementContext, RunCli } from "./procurement.ts";
-import { cliRun, createTempDirTracker } from "./testHelpers.ts";
+import { cliRun, createTempDirTracker, exportManifest } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-export-");
 afterEach(cleanup);
+
+function testBridge({ runCli }: { runCli: RunCli }) {
+  return makeExportBridge({
+    runCli: async (cli, args, options) =>
+      args[0] === "capabilities"
+        ? cliRun(JSON.stringify(exportManifest()))
+        : runCli(cli, args, options),
+  });
+}
 
 /** What `ink drawing --out DIR/STEM.pdf` writes: the sheet and its companions. */
 function writeDrawing(
@@ -91,17 +101,9 @@ describe("ink export bridge", () => {
       "wiring-sheet",
     ]);
 
-    const fakeRunCli: RunCli = async (_cli, args) => {
-      if (args[0] === "help" && args[1] === "slicer") {
-        return cliRun("slicer help");
-      }
-      if (args[0] === "help" && args[1] === "step") {
-        return cliRun("step help");
-      }
-      return cliRun("", 1, "no command");
-    };
-
-    const bridge = makeExportBridge({ runCli: fakeRunCli });
+    const manifest = exportManifest();
+    manifest.operations = manifest.operations.filter((op) => op.id !== "drawing");
+    const bridge = makeExportBridge({ runCli: async () => cliRun(JSON.stringify(manifest)) });
     const ctx: ProcurementContext = {
       inkCli: "/fake/ink",
       project: dir,
@@ -162,7 +164,7 @@ describe("ink export bridge", () => {
       };
     };
 
-    const bridge = makeExportBridge({ runCli: fakeRunCli });
+    const bridge = testBridge({ runCli: fakeRunCli });
     const ctx: ProcurementContext = {
       inkCli: "/fake/ink",
       project: dir,
@@ -187,15 +189,15 @@ describe("ink export bridge", () => {
     expect(stored?.contentType).toBe("model/3mf");
   });
 
-  /** A fake `ink` whose `help` probes answer at once and whose meshes finish when told to. */
+  /** A fake Ink whose meshes finish when told to. */
   function heldMeshCli() {
     const meshes: Array<{ readonly model: string; readonly finish: (bytes: string) => void }> = [];
-    const helps: string[] = [];
+    const probes: string[] = [];
     let onMesh: (() => void) | null = null;
     const run: RunCli = (_cli, args) => {
-      if (args[0] === "help") {
-        helps.push(args[1]!);
-        return Promise.resolve(cliRun());
+      if (args[0] === "capabilities") {
+        probes.push(args.join(" "));
+        return Promise.resolve(cliRun(JSON.stringify(exportManifest())));
       }
       return new Promise((resolve) => {
         meshes.push({
@@ -212,7 +214,7 @@ describe("ink export bridge", () => {
       new Promise<void>((resolve) => {
         onMesh = resolve;
       });
-    return { run, meshes, helps, nextMesh };
+    return { run, meshes, probes, nextMesh };
   }
 
   const modelCtx = (fileAbs: string, overrides: Partial<ProcurementContext> = {}) =>
@@ -239,16 +241,114 @@ describe("ink export bridge", () => {
     return text;
   };
 
+  it("rechecks an in-place downgrade and refuses a directory-only drawing before writing", async () => {
+    const dir = makeTempDir();
+    const inkCli = NodePath.join(dir, "ink");
+    const ctx = modelCtx(NodePath.join(dir, "plate.ink"), { inkCli });
+    const calls: string[] = [];
+    NodeFS.writeFileSync(inkCli, "current");
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        calls.push(args.join(" "));
+        if (args[0] === "capabilities") {
+          return NodeFS.readFileSync(inkCli, "utf8") === "current"
+            ? cliRun(JSON.stringify(exportManifest()))
+            : cliRun("", 1, "unknown command 'capabilities'");
+        }
+        if (args[0] === "--help")
+          return cliRun("commands:\n  drawing  Draw a sheet\n  mesh  Write STL or 3MF");
+        return cliRun("--target NAME --out DIR  where MODEL.svg and MODEL.dxf go --json");
+      },
+    });
+    const options = async () =>
+      ((await bridge.options(ctx)).body as InkExportOptionsResponse).options;
+    expect((await options()).find((o) => o.id === "drawing")?.drawingDpi).toBe(300);
+    expect(calls).toEqual(["capabilities --json"]);
+    NodeFS.writeFileSync(inkCli, "0.3.0");
+    const answer = await bridge.run(ctx, "drawing");
+    expect(answer.status).toBe(422);
+    expect(calls).toEqual([
+      "capabilities --json",
+      "capabilities --json",
+      "--help",
+      "drawing --help",
+    ]);
+    const rows = await options();
+    expect(rows.find((o) => o.id === "drawing")).toMatchObject({
+      available: false,
+      unavailableHint: expect.stringContaining("PDF"),
+    });
+    expect(rows.find((o) => o.id === "stl")?.available).toBe(true);
+    expect(NodeFS.existsSync(NodePath.join(dir, "exports"))).toBe(false);
+  });
+
+  it("checks named PDFs and standalone slicer presets on early schema 1", async () => {
+    const dir = makeTempDir();
+    const benchPath = NodePath.join(dir, "shop.md");
+    NodeFS.writeFileSync(benchPath, "- Prusa MK4S");
+    const ctx = modelCtx(NodePath.join(dir, "plate.ink"), { benchPath });
+    const manifest = exportManifest();
+    manifest.commands = ["drawing", "slicer"];
+    const drawing = manifest.operations.find((op) => op.id === "drawing")!;
+    manifest.operations = [{ ...drawing, output_formats: undefined }];
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        if (args[0] === "capabilities") return cliRun(JSON.stringify(manifest));
+        if (args[0] === "drawing") return cliRun("--out NAME.pdf --target NAME --json");
+        if (args[1] === "--help")
+          return cliRun(
+            "--machine <preset> bambu | mk4s (default: bambu)\n--target NAME --verify --json --gcode FILE",
+          );
+        expect(args.slice(0, 2)).toEqual(["slicer", ctx.fileAbs]);
+        NodeFS.writeFileSync(args[args.indexOf("--gcode") + 1]!, "G28");
+        return cliRun("{}");
+      },
+    });
+    const rows = ((await bridge.options(ctx)).body as InkExportOptionsResponse).options;
+    expect(rows.find((o) => o.id === "drawing")).toMatchObject({
+      available: true,
+      format: ".pdf / .svg / .dxf",
+    });
+    expect((await bridge.run(ctx, "drawing", undefined, undefined, "first")).status).toBe(422);
+    expect((await bridge.run(ctx, "gcode-3mf")).status).toBe(200);
+  });
+
+  it("honors the installed machine list and STEP flags even when all command names exist", async () => {
+    const dir = makeTempDir();
+    const benchPath = NodePath.join(dir, "shop.md");
+    NodeFS.writeFileSync(benchPath, "- Prusa MINI");
+    const ctx = modelCtx(NodePath.join(dir, "plate.ink"), { benchPath });
+    const manifest = exportManifest();
+    manifest.operations.find((op) => op.id === "step.export")!.flags = ["target"];
+    manifest.operations.find((op) => op.id === "print.slice")!.output_formats = { gcode: ["mk4s"] };
+    const commands: string[] = [];
+    const bridge = makeExportBridge({
+      runCli: async (_, args) => {
+        commands.push(args.join(" "));
+        return cliRun(JSON.stringify(manifest));
+      },
+    });
+    const rows = ((await bridge.options(ctx)).body as InkExportOptionsResponse).options;
+    for (const kind of ["step", "gcode-3mf"] as const) {
+      const row = rows.find((o) => o.id === kind)!;
+      expect(row.available).toBe(false);
+      expect((await bridge.run(ctx, kind)).body).toEqual({ error: row.unavailableHint });
+    }
+    expect(new Set(commands)).toEqual(new Set(["capabilities --json"]));
+  });
+
   it("joins an identical export anywhere in the queue and runs newer revisions after it", async () => {
     const dir = makeTempDir("ink-export-coalesce-");
     const modelFile = NodePath.join(dir, "bracket.ink");
     NodeFS.writeFileSync(modelFile, "(body root (box 10 10 10))\n", "utf8");
     const cli = heldMeshCli();
     const bridge = makeExportBridge({ runCli: cli.run });
-    const ctx = modelCtx(modelFile);
+    const inkCli = NodePath.join(dir, "ink");
+    NodeFS.writeFileSync(inkCli, "test");
+    const ctx = modelCtx(modelFile, { inkCli });
 
     await Promise.all([bridge.options(ctx), bridge.options(ctx)]);
-    expect(cli.helps.toSorted()).toEqual(["drawing", "slicer", "step"]);
+    expect(cli.probes).toEqual(["capabilities --json"]);
 
     const firstStarted = cli.nextMesh();
     const revisionOne = [bridge.run(ctx, "3mf"), bridge.run(ctx, "3mf")];
@@ -287,12 +387,14 @@ describe("ink export bridge", () => {
     expect(detect("Bambu Lab P1S")).toEqual(["p1s", "P1S"]);
     // No machine of its own in Ink Slicer: never sliced as a printer with another bed.
     expect(detect("Bambu Lab H2D")).toEqual(["generic", "H2D"]);
+    expect(detect("Prusa XL")).toEqual(["generic", "XL"]);
+    expect(detect("Prusa MK4")).toEqual(["generic", "MK4"]);
     expect(detect("Prusa MK4S")).toEqual(["mk4s", "MK4S"]);
     expect(detect("Prusa CORE One")).toEqual(["coreone", "CORE One"]);
     expect(detect("Original Prusa MINI+")).toEqual(["mini", "Prusa MINI"]);
 
     const calls: string[][] = [];
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
         calls.push([...args]);
         const file = args[args.indexOf("--gcode") + 1];
@@ -315,6 +417,7 @@ describe("ink export bridge", () => {
     expect((answer.body as InkExportRunResponse).files.map((f) => f.name)).toEqual([
       "bracket.gcode",
     ]);
+    expect(calls.at(-1)?.slice(0, 2)).toEqual(["print", "slice"]);
     expect(calls.at(-1)).toEqual(expect.arrayContaining(["--machine", "mini", "--verify"]));
     expect(calls.at(-1)).not.toContain("--gcode-3mf");
   });
@@ -337,9 +440,8 @@ capabilities: [3d-printer]
   it("exports a tapped part to STEP at tap-drill size and says so", async () => {
     const model = NodePath.join(makeTempDir(), "plate.ink");
     const threads = [{ op: "thread-iso", nominal_diameter_mm: 4, mode: "tap-drill" }];
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
-        if (args[0] === "help") return cliRun("{}");
         expect(args.slice(args.indexOf("--threads")).slice(0, 2)).toEqual([
           "--threads",
           "tap-drill",
@@ -359,9 +461,8 @@ capabilities: [3d-printer]
     const refusal = { ok: false, status: "refused_unsupported_geometry", message: "gear teeth" };
     const runs: boolean[] = [];
     let fits = true;
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
-        if (args[0] === "help") return cliRun("{}");
         const fitted = args.includes("--freeform");
         runs.push(fitted);
         if (!fitted || !fits) return cliRun(JSON.stringify(refusal), 1);
@@ -386,17 +487,15 @@ capabilities: [3d-printer]
     NodeFS.writeFileSync(benchPath, JSON.stringify({ schema_version: "1.0.0", items: [x2d] }));
     const ctx = modelCtx(NodePath.join(dir, "bracket.ink"), { target: "case/panel", benchPath });
     const calls: string[][] = [];
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
-        if (args[0] !== "help") {
-          calls.push([...args]);
-          const file =
-            args[0] === "step"
-              ? args[3]
-              : args[args.indexOf(args[0] === "slicer" ? "--gcode-3mf" : "--out") + 1];
-          if (args[0] === "drawing") writeDrawing(args);
-          else if (file && NodePath.isAbsolute(file)) NodeFS.writeFileSync(file, "selected body");
-        }
+        calls.push([...args]);
+        const file =
+          args[0] === "step"
+            ? args[3]
+            : args[args.indexOf(args[0] === "print" ? "--gcode-3mf" : "--out") + 1];
+        if (args[0] === "drawing") writeDrawing(args);
+        else if (file && NodePath.isAbsolute(file)) NodeFS.writeFileSync(file, "selected body");
         return cliRun("{}");
       },
     });
@@ -429,7 +528,7 @@ capabilities: [3d-printer]
       sourceFingerprint: "same",
     });
     const cli = heldMeshCli();
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (...params) =>
         params[1][0] === "check"
           ? {
@@ -461,9 +560,8 @@ capabilities: [3d-printer]
     const finish = Promise.withResolvers<void>();
     const ok = { code: 0, timedOut: false, stdout: "", stderr: "" };
     let draws = 0;
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args, { signal }) => {
-        if (args[0] === "help") return ok;
         if (++draws === 1) {
           started.resolve(signal);
           await finish.promise;
@@ -625,7 +723,7 @@ capabilities: [3d-printer]
         NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "bytes");
         return cliRun('{"ok":true}');
       };
-      const bridge = makeExportBridge({ runCli });
+      const bridge = testBridge({ runCli });
       const runsDir = NodePath.join(dir, "exports", ".runs");
 
       // `.runs` itself a symlink out of the project: refused before anything runs.
@@ -650,7 +748,7 @@ capabilities: [3d-printer]
     const modelFile = NodePath.join(dir, "bracket.ink");
     NodeFS.writeFileSync(modelFile, "(body root)\n");
     const failWith = async (run: { stdout: string; stderr: string }) => {
-      const bridge = makeExportBridge({
+      const bridge = testBridge({
         runCli: async () => ({ code: 1, timedOut: false, ...run }),
       });
       return (await bridge.run(modelCtx(modelFile), "3mf")).body;
@@ -716,7 +814,7 @@ capabilities: [3d-printer]
       error: "error: invalid block {}",
     });
 
-    const timedOut = makeExportBridge({
+    const timedOut = testBridge({
       runCli: async () => ({ code: 1, timedOut: true, stdout: refusal, stderr: "" }),
     });
     expect((await timedOut.run(modelCtx(modelFile), "3mf")).body).toEqual({
@@ -741,7 +839,7 @@ capabilities: [3d-printer]
         ],
       },
     };
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async () => ({
         code: 1,
         timedOut: false,
@@ -817,7 +915,7 @@ capabilities: [3d-printer]
     const ctx = modelCtx(file, { buildState: "ok", sourceFingerprint: "shown" });
     let disk = "shown";
     const cli = heldMeshCli();
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (bin, args, options) =>
         args[0] === "check"
           ? {
@@ -881,7 +979,7 @@ capabilities: [3d-printer]
     const file = NodePath.join(dir, "bracket.ink");
     NodeFS.writeFileSync(file, "(body root)\n");
     const cli = heldMeshCli();
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (bin, args, options) =>
         args[0] === "check" ? cliRun('{"ok":true,"sources":"shown"}') : cli.run(bin, args, options),
     });
@@ -1076,14 +1174,14 @@ capabilities: [3d-printer]
       NodeFS.writeFileSync(file, "96 mm");
       const ctx = modelCtx(file, { benchPath, sourceFingerprint: "shown" });
       let sources: string | undefined;
-      const bridge = makeExportBridge({
+      const bridge = testBridge({
         runCli: async (_, args) => {
           if (args[0] === "check") return cliRun('{"ok":true,"sources":"shown"}');
-          if (args[0] === "slicer") expect(args).toContain("--json");
+          if (args[0] === "print") expect(args).toContain("--json");
           const output =
             args[0] === "step"
               ? args[3]
-              : args[args.indexOf(args[0] === "slicer" ? "--gcode" : "--out") + 1];
+              : args[args.indexOf(args[0] === "print" ? "--gcode" : "--out") + 1];
           NodeFS.writeFileSync(output!, sources ? "132 mm" : "96 mm");
           return cliRun(JSON.stringify({ passed: true, sources }));
         },
@@ -1107,9 +1205,8 @@ capabilities: [3d-printer]
     NodeFS.writeFileSync(record, '{"thread":"M6"}');
     const ctx = modelCtx(file, { sourceFingerprint: "original" });
     let edit: string | undefined;
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_cli, args) => {
-        if (args[0] === "help") return cliRun("drawing --dpi N, projection first|third");
         if (args[0] === "check") return cliRun('{"ok":true,"sources":"original"}');
         // Undo by rename leaves the same file, size and modification time.
         if (edit) {
@@ -1150,7 +1247,7 @@ capabilities: [3d-printer]
       const ctx = modelCtx(NodePath.join(dir, "main.ink"));
       const record = NodePath.join(dir, "plate.json");
       NodeFS.symlinkSync("plate.json", record);
-      const bridge = makeExportBridge({
+      const bridge = testBridge({
         runCli: async (_, args) => {
           if (args[0] === "drawing") writeDrawing(args);
           return cliRun('{"record_sources":{"plate.json":null}}');
@@ -1166,7 +1263,7 @@ capabilities: [3d-printer]
   it("keeps the drawing but flags missing dimensions even without a named frame", async () => {
     const ctx = modelCtx(NodePath.join(makeTempDir(), "plate.ink"));
     const draw = async (report: object) => {
-      const bridge = makeExportBridge({
+      const bridge = testBridge({
         runCli: async (_, args) => {
           if (args[0] === "drawing") writeDrawing(args);
           return cliRun(JSON.stringify(report));
@@ -1189,9 +1286,8 @@ capabilities: [3d-printer]
   it("keeps both 300 dpi projections on disk and rejects incomplete or mismatched sheets", async () => {
     const ctx = modelCtx(NodePath.join(makeTempDir(), "bracket.ink"));
     const draws: string[] = [];
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
-        if (args[0] === "help") return cliRun("drawing --dpi N, projection first|third");
         if (!args.includes("--projection")) {
           writeDrawing(args, "legacy");
           return cliRun("{}");
@@ -1245,9 +1341,8 @@ capabilities: [3d-printer]
     const ctx = modelCtx(file, { sourceFingerprint: "same" });
     const preview = { ...ctx, showsFile: false, bundleRevision: 2 };
     let shown = ctx;
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_cli, args) => {
-        if (args[0] === "help") return cliRun("drawing");
         if (args[0] === "check") return cliRun('{"ok":true,"sources":"same"}');
         writeDrawing(args);
         shown = preview;
@@ -1272,7 +1367,7 @@ capabilities: [3d-printer]
     const sheet = NodePath.join(out, "bracket.svg");
     NodeFS.writeFileSync(sheet, "previous");
     let writeDxf = false;
-    const bridge = makeExportBridge({
+    const bridge = testBridge({
       runCli: async (_, args) => {
         if (args[0] === "drawing") {
           writeDrawing(args, "next", writeDxf ? undefined : ["pdf", "svg"]);
@@ -1303,7 +1398,7 @@ capabilities: [3d-printer]
     ]);
   });
 
-  it("falls back to the unified `ink draw` when `ink help drawing` fails", async () => {
+  it("keeps the legacy draw alias for a three-file named sheet", async () => {
     const dir = makeTempDir("ink-export-draw-");
     const modelFile = NodePath.join(dir, "bracket.ink");
     NodeFS.writeFileSync(modelFile, "(body root (box 10 10 10))\n", "utf8");
@@ -1311,9 +1406,10 @@ capabilities: [3d-printer]
     const calls: string[][] = [];
     const fakeRunCli: RunCli = async (_cli, args) => {
       calls.push([...args]);
-      if (args[0] === "help") {
-        return args[1] === "draw" ? cliRun("draw help") : cliRun("", 1, "unknown command");
-      }
+      if (args[0] === "capabilities") return cliRun("", 1, "unknown command 'capabilities'");
+      if (args[0] === "--help") return cliRun("commands:\n  draw   Draw a sheet");
+      if (args[0] === "draw" && args[1] === "--help")
+        return cliRun("--target NAME --out NAME.pdf (or NAME.svg, NAME.dxf) --json");
       if (args[0] === "draw") {
         writeDrawing(args, "<svg/>");
         return {
@@ -1338,14 +1434,7 @@ capabilities: [3d-printer]
     };
 
     const bridge = makeExportBridge({ runCli: fakeRunCli });
-    const ctx: ProcurementContext = {
-      inkCli: "/fake/ink",
-      project: dir,
-      fileAbs: modelFile,
-      modelName: "bracket",
-      bundleRevision: 1,
-      benchPath: NodePath.join(dir, "missing-bench.json"),
-    };
+    const ctx = modelCtx(modelFile);
 
     const options = (await bridge.options(ctx)).body as InkExportOptionsResponse;
     expect(options.options.find((o) => o.id === "drawing")?.available).toBe(true);
@@ -1367,7 +1456,7 @@ capabilities: [3d-printer]
       uncalledHoles: ["tap-A"],
       bends: [{ start_mm: [30, 0], end_mm: [50, 40], angle_deg: -67.5, inside_radius_mm: 2.25 }],
     });
-    const draw = calls.find((args) => args[0] === "draw")!;
+    const draw = calls.find((args) => args[0] === "draw" && args[1] === modelFile)!;
     expect(draw.toSpliced(3, 1)).toEqual(["draw", modelFile, "--out", "--json"]);
     // The run writes into its own folder, then publishes into `exports/`.
     expect(NodePath.dirname(NodePath.dirname(draw[3]!))).toBe(

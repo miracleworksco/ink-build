@@ -1,7 +1,7 @@
 import { makeBomReport, seedProcurementStore } from "./testHelpers";
 import { useInkProcurementStore } from "./useInkProcurement";
 import { useRightPanelStore } from "../rightPanelStore";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRef } from "react";
 import { it, expect, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";

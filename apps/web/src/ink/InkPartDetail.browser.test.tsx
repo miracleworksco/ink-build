@@ -3,6 +3,7 @@ import { page } from "vite-plus/test/browser";
 
 import "../index.css";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { selectedIndices } from "./inkMeasure.logic";
 import { InkPartsSurface } from "./InkPartsSurface";
 import { usePartInspection } from "./InkViewerOverlay";
 import { makeBomReport, seedProcurementStore } from "./testHelpers";
@@ -96,6 +97,7 @@ function setup() {
   }
   return {
     Panel,
+    instances,
     refs,
     focusInstances,
     selectInstances,
@@ -126,6 +128,25 @@ function makePart(name: string, instance_paths: string[]) {
 }
 
 describe("Part detail in the viewer", () => {
+  it("never switches Show in 3D to a similarly named replacement during an edit", async () => {
+    using stage = setup();
+    const { Panel } = stage;
+    await using screen = await render(<Panel />);
+    await screen.getByRole("button", { name: "Details for Screw" }).click();
+    await screen.getByRole("button", { name: "Show in 3D" }).click();
+    expect(useInkViewerStore.getState().inspected?.paths).toEqual(["root/screw-a"]);
+    await act(() => useInkProcurementStore.getState().retireRevision({ keepParts: true }));
+    await screen.rerender(<Panel bundle={null} />);
+    stage.instances[3]!.path = "root/screw-a2";
+    stage.refs.loadedBundleKeyRef.current = "engine:2";
+    await screen.rerender(<Panel bundle="engine:2" />);
+    const { inspected, selectedParts } = useInkViewerStore.getState();
+    expect(inspected).toBeNull();
+    expect(stage.focusInstances).toHaveBeenCalledOnce();
+    // The selection can outlive the open detail. It must not outline the replacement either.
+    expect(selectedIndices(stage.refs.viewportRef.current!.player, selectedParts)).toEqual([]);
+  });
+
   it("only fits and slices the current BOM body and retires its slice when that body changes", async () => {
     const viewer = useInkViewerStore.getState();
     const procurement = useInkProcurementStore.getState();

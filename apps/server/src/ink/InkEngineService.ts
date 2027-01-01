@@ -3,7 +3,7 @@
  * `types.ts` (contracts), `spawn.ts` (binary discovery + startup), `slot.ts` (one project's engine
  * lifecycle and proxying) and `pool.ts` (default + lazy per-project engines with idle reaping).
  */
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -105,8 +105,8 @@ export const getActiveInkMcpServers = (
 export const sessionInkMcpServers = Effect.fn("InkEngineService.sessionInkMcpServers")(function* (
   projectRoot: string | null,
 ) {
-  const startup = activePool?.defaultStartup;
-  if (startup && projectRoot && canonicalizePath(projectRoot) === activePool?.service.projectRoot) {
+  const startup = projectRoot && activePool?.startupFor(projectRoot);
+  if (startup) {
     yield* Effect.promise(() => startup).pipe(Effect.timeoutOption("5 seconds"));
   }
   return getActiveInkMcpServers(projectRoot);
@@ -222,7 +222,8 @@ const make = Effect.gen(function* () {
     },
   });
 
-  if (launch) {
+  // Desktop's default project is empty. Its first viewer request starts the slot.
+  if (launch && config.mode !== "desktop") {
     // HTTP route registration waits for this layer. Engine requests already share
     // the slot's in-flight start, so a slow project must not hold up the whole server.
     const spec = launch;

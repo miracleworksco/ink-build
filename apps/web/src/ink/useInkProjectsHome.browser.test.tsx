@@ -1,7 +1,7 @@
 import { RegistryProvider } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createContext, use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -9,8 +9,19 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
-import { useEnvironmentHttpBaseUrl } from "../state/environments";
+import {
+  readProjects,
+  waitForProject,
+  useDelegatedUnderParent,
+  useVisibleThreadShells,
+} from "../state/entities";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironment,
+  useEnvironmentHttpBaseUrl,
+} from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
+import { useAtomCommand } from "../state/use-atom-command";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { resolveBotRoster } from "./botRoster.logic";
 import { inkJsonRequest, isInkStaticOrigin, type InkJsonAnswer } from "./inkApi";
@@ -35,6 +46,8 @@ vi.mock(import("../state/primaryEnvironment"), async (original) => {
   return { ...(await original()), localEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null) };
 });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/session", { spy: true });
+vi.mock("../state/use-atom-command", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("./botRoster.logic", { spy: true });
@@ -128,10 +141,33 @@ const HOME_REQUESTS = [
 ];
 
 function resetHomeTestState() {
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([HOST_A, HOST_B]);
   window.localStorage.clear();
   resetInkHomeStoreForTests();
   vi.mocked(inkJsonRequest).mockReset();
 }
+
+it("waits for a remote connection and retries all unfinished Home reads on reconnect", async () => {
+  resetHomeTestState();
+  const requests = holdRequests();
+  function Probe() {
+    useInkProjectSummaries([{ environmentId: HOST_A, root: "/arm" }]);
+    useInkDiscoveredProjects(HOST_A);
+    useInkHomeDefaults(HOST_A);
+    useInkStarterExamples(HOST_A);
+    return null;
+  }
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([]);
+  await using screen = await render(<Probe />);
+  expect(requests.seen).toEqual([]);
+  for (const connected of [true, false, true]) {
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue(connected ? [HOST_A] : []);
+    await screen.rerender(<Probe />);
+    expect(requests.active(HOST_A).toSorted()).toEqual(connected ? HOME_REQUESTS : []);
+  }
+  expect(requests.active(null)).toEqual([]);
+  requests.answer(HOST_A);
+});
 
 it("refreshes a cached empty card when the desktop connection becomes usable", async () => {
   resetHomeTestState();
@@ -358,6 +394,68 @@ function homeProject(environmentId: EnvironmentId, name: string): EnvironmentPro
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
 }
+
+it("registers and opens a remote folder even when this computer already has the same path", async () => {
+  resetHomeTestState();
+  const requests = holdRequests();
+  const remote = homeProject(HOST_B, "arm");
+  const create = vi.fn().mockResolvedValue({ _tag: "Success" });
+  const start = vi.fn().mockResolvedValue("draft");
+  vi.mocked(useEnvironment).mockImplementation(
+    (id) =>
+      ({
+        environmentId: id,
+        connection: { phase: "connected" },
+      }) as ReturnType<typeof useEnvironment>,
+  );
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(readProjects).mockReturnValue([homeProject(HOST_A, "arm")]);
+  vi.mocked(useAtomCommand).mockReturnValue(create);
+  vi.mocked(useNewThreadHandler).mockReturnValue(start);
+  vi.mocked(useVisibleThreadShells).mockReturnValue([]);
+  vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+  vi.mocked(waitForProject).mockImplementation(async (ref) => ({ ...remote, id: ref.projectId }));
+  function Probe() {
+    const { openFolder } = useInkProjectOpener(HOST_B);
+    return (
+      <button
+        type="button"
+        onClick={() => void openFolder({ path: remote.workspaceRoot, title: "Arm" })}
+      >
+        Open
+      </button>
+    );
+  }
+  try {
+    await using screen = await render(
+      <RegistryProvider initialValues={[[localEnvironmentIdAtom, HOST_A]]}>
+        <Probe />
+      </RegistryProvider>,
+    );
+    await screen.getByRole("button", { name: "Open" }).click();
+    await vi.waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          environmentId: HOST_B,
+          input: expect.objectContaining({ workspaceRoot: remote.workspaceRoot }),
+        }),
+      ),
+    );
+    const ref = scopeProjectRef(HOST_B, create.mock.calls[0]![0].input.projectId);
+    expect(waitForProject).toHaveBeenCalledWith(ref);
+    expect(start).toHaveBeenCalledWith(ref);
+    expect(requests.seen).toEqual([
+      { environmentId: HOST_B, body: { project: remote.workspaceRoot } },
+    ]);
+  } finally {
+    requests.drain();
+    vi.mocked(useEnvironment).mockReset();
+    vi.mocked(useAtomCommand).mockReset();
+    vi.mocked(readProjects).mockReset();
+    vi.mocked(waitForProject).mockReset();
+    vi.mocked(useEnvironmentScope).mockReset();
+  }
+});
 
 it("lands on a project's bot without waiting for its engine, and drops a replaced open's follow-up", async () => {
   resetHomeTestState();

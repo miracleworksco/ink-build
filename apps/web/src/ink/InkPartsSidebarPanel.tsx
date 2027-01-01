@@ -51,7 +51,7 @@ import {
 } from "./inkProcurement.logic";
 import { formatMoney } from "./inkProcurement.money";
 import type { ProcurementUnavailable } from "./inkProcurement.types";
-import { bomReportOf, useInkProcurementStore } from "./useInkProcurement";
+import { bomReportOf, livePricesStale, useInkProcurementStore } from "./useInkProcurement";
 import { useChecklistParts } from "./printers/PartBuild";
 import { INK_INSET_FOCUS_RING } from "./inkFocus";
 import { stepViewerBack } from "./viewer/useViewerEscape";
@@ -363,8 +363,8 @@ function PartsPanel({
   const listScrollRef = useRef<number | undefined>(undefined);
   /** Set when the list opens a part, so Back takes focus; a part opened any other way leaves it. */
   const focusBackRef = useRef(false);
-  // A list arriving or a build failing can remove the focused row or search field.
-  const modelFocus = useRef(false);
+  // A list arriving or a shop taking a part can replace the focused row.
+  const listFocus = useRef<{ partId: string | null } | null>(null);
   /** The part just closed, whose row takes focus when the list comes back. */
   const returnKeyRef = useRef<string | null>(null);
   /** The part on screen, so a refresh that removes it can still hand focus back to the list. */
@@ -377,6 +377,7 @@ function PartsPanel({
     bench,
     everyLine,
     canAct,
+    canAskLive,
     wiresNotCut,
     loading,
     failed,
@@ -384,7 +385,7 @@ function PartsPanel({
     askLive,
     actions,
   } = order;
-  const wholeOrderFailed = actions.live.status === "failed" && actions.live.vendor === null;
+  const wholeOrderFailed = livePricesStale(actions.live);
   const buyLineCount = everyLine.filter((line) => line.category === "buy").length;
   const makeLineCount = everyLine.filter((line) => line.category === "make").length;
   const hasBothCategories = buyLineCount > 0 && makeLineCount > 0;
@@ -473,9 +474,10 @@ function PartsPanel({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- if a focused placement vanished, keep keyboard input in Parts
   useLayoutEffect(() => {
-    if (modelFocus.current && listRef.current && document.activeElement === document.body) {
-      modelFocus.current = false;
-      returnToRow(listRef.current, null);
+    if (listFocus.current && listRef.current && document.activeElement === document.body) {
+      const { partId } = listFocus.current;
+      listFocus.current = null;
+      returnToRow(listRef.current, partId);
     }
   });
   const firstOpener = () => listRef.current?.querySelector<HTMLElement>(OPEN_ROW) ?? null;
@@ -570,9 +572,9 @@ function PartsPanel({
           <Button
             ref={(button: HTMLButtonElement | null) => {
               if (!button) return;
-              const fromPreview = modelFocus.current && document.activeElement === document.body;
+              const fromPreview = listFocus.current && document.activeElement === document.body;
               if (!focusBackRef.current && !fromPreview) return;
-              modelFocus.current = false;
+              listFocus.current = null;
               focusBackRef.current = false;
               button.focus();
             }}
@@ -746,13 +748,17 @@ function PartsPanel({
     <div
       data-ink-parts-panel="list"
       onFocus={(event) => {
-        modelFocus.current = loading || event.target === searchRef.current;
+        const partId = event.target.dataset.partId;
+        listFocus.current =
+          loading || event.target === searchRef.current || partId
+            ? { partId: partId ?? null }
+            : null;
         if (preview && event.target === searchRef.current && !fromModel) {
           setSearch({ scope, text: query, fromModel: true });
         }
       }}
       onBlur={() => {
-        modelFocus.current = false;
+        listFocus.current = null;
       }}
       className="@container/parts flex min-h-0 flex-1 flex-col"
       onKeyDown={focusSearchOnSlash}
@@ -955,7 +961,11 @@ function PartsPanel({
             {/* Quotes are asked vendor by vendor, from each section's own Get quote. */}
             <OrderStatus onLive={askLive} />
           </div>
-          <OrderMenu canAct={canAct && actions.live.status !== "running"} onLive={askLive} />
+          <OrderMenu
+            canAct={canAct && actions.live.status !== "running"}
+            canAskLive={canAskLive}
+            onLive={askLive}
+          />
         </div>
       ) : null}
     </div>

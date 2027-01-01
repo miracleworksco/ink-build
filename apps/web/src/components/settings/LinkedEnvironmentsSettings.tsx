@@ -11,12 +11,9 @@ import {
   staleLinkChoices,
   linkRequestFailureMessage,
 } from "@t3tools/client-runtime/link-request";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type PeerLinkSummary,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -29,6 +26,7 @@ import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { brandAppText } from "../../ink/features";
 import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -778,7 +776,9 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         toastManager.add({
           type: "warning",
           title: gt`${{ label: link.label }} did not answer`,
-          description: gt`Revoke "Ink Build · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
+          description: brandAppText(
+            gt`Revoke "Ink Build · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
+          ),
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {

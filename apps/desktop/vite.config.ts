@@ -1,14 +1,15 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { defaultInclude, defineConfig } from "vite-plus";
-import { Rolldown } from "vite-plus/pack";
+import { type PackUserConfig, Rolldown } from "vite-plus/pack";
 
 import { inkVersionPlugin } from "../../scripts/lib/ink-version.ts";
 import serverPackage from "../server/package.json" with { type: "json" };
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
 
 const repoEnv = loadRepoEnv();
 
@@ -39,6 +40,17 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };
 
+// vp pack uses Rolldown directly, without Vite's ?raw loader.
+const rawAssets: Rolldown.Plugin = {
+  name: "t3code:raw-assets",
+  async load(id) {
+    if (!id.endsWith("?raw")) return null;
+    const file = id.slice(0, -4);
+    this.addWatchFile(file);
+    return { code: await this.fs.readFile(file, { encoding: "utf8" }), moduleType: "text" };
+  },
+};
+
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
 /**
@@ -60,6 +72,29 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
     }
   },
 });
+
+// Main and its workers each load their whole bundle into a process of their own.
+const mainProcessBundle = {
+  // V8 keeps every loaded module's source resident. Drop only whitespace: ssh/tunnel.ts sends
+  // the source of its functions to run on the remote, and renaming breaks the calls between them.
+  // This replaces the default "dce-only" pass, which leaves a little dead code in main.
+  minify: { compress: false, mangle: false, codegen: true },
+  // One non-ASCII character makes V8 store a chunk's whole source as UTF-16. This keeps the worker
+  // chunks ASCII. Main still has a few in tagged templates and a license comment, which it skips.
+  outputOptions: { charset: "ascii" },
+  // They use a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
+  inputOptions: {
+    treeshake: {
+      moduleSideEffects: [
+        { test: /[\\/]packages[\\/]contracts[\\/]src[\\/][^\\/]+\.ts$/, sideEffects: false },
+        {
+          test: /[\\/]packages[\\/]client-runtime[\\/]src[\\/][^\\/]+[\\/]index\.ts$/,
+          sideEffects: false,
+        },
+      ],
+    },
+  },
+} satisfies PackUserConfig;
 
 export default defineConfig({
   run: {
@@ -92,6 +127,15 @@ export default defineConfig({
         dependsOn: ["t3#build"],
         cache: false,
       },
+      test: {
+        command: "vp test run --passWithNoTests",
+        cache: {
+          // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+          input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
+          output: [],
+          untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+        },
+      },
     },
   },
   pack: [
@@ -102,21 +146,10 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
-      // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
-      inputOptions: {
-        treeshake: {
-          moduleSideEffects: [
-            { test: /[\\/]packages[\\/]contracts[\\/]src[\\/][^\\/]+\.ts$/, sideEffects: false },
-            {
-              test: /[\\/]packages[\\/]client-runtime[\\/]src[\\/][^\\/]+[\\/]index\.ts$/,
-              sideEffects: false,
-            },
-          ],
-        },
-      },
-      outputOptions: { codeSplitting: false },
+      ...mainProcessBundle,
+      outputOptions: { ...mainProcessBundle.outputOptions, codeSplitting: false },
       entry: ["src/main.ts"],
-      plugins: inkBundled ? [inkVersionPlugin(serverPackage.version)] : [],
+      plugins: inkBundled ? [rawAssets, inkVersionPlugin(serverPackage.version)] : [rawAssets],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -132,12 +165,14 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: [
+        "src/app/DesktopWaylandOutputWorker.ts",
         "src/backend/DesktopBackendRecoveryWorker.ts",
         "src/electron/WindowsForegroundFocusWorker.ts",
         "src/snapShot/GlobalShiftShortcutWorker.ts",
         "src/snapShot/RegionSnapShotWorker.ts",
         "src/snapShot/SnapShotAccessibilityWorker.ts",
       ],
+      ...mainProcessBundle,
       clean: false,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -198,6 +233,7 @@ export default defineConfig({
     },
   ],
   test: {
+    ...testWorkerLimit(),
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.
     testTimeout: 15_000,

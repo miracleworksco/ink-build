@@ -3,10 +3,12 @@
  * what the shop can do. Read-only except the checklist and prepared prints; a print only starts
  * when someone presses Start print in the Printers panel.
  */
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -23,8 +25,7 @@ import {
 import { printerModels, PrinterRefusal, refusal, unknownPrinter } from "./printersStore.ts";
 import {
   activeShopRuntime,
-  connectedVendors,
-  KEYLESS_VENDORS,
+  LIVE_VENDORS,
   readShopProfileFacts,
   type ShopRuntime,
 } from "./shopContext.ts";
@@ -182,14 +183,18 @@ const UpdateChecklistTool = Tool.make("ink_update_build_checklist", {
 const ShopCapabilitiesTool = Tool.make("ink_shop_capabilities", {
   ...shared,
   description:
-    "The active Shop Profile's capabilities and sourcing region, vendors ready to quote, printers and slicers.",
+    "Shop Profile capabilities and region, what vendors answer live (needs Ink sign-in and user OK), printers, slicers.",
   success: Schema.Struct({
     profile: Schema.NullOr(Schema.String),
     capabilities: Schema.Array(Schema.String),
     sourcingRegion: Schema.Literals(["us", "eu", "asia", "any"]),
     vendors: Schema.Struct({
-      noKeyNeeded: Schema.Array(Schema.String),
-      keyConnected: Schema.Array(Schema.String),
+      liveWithInkAccount: Schema.Struct({
+        quotes: Schema.Array(Schema.String),
+        estimates: Schema.Array(Schema.String),
+        stockAndPrices: Schema.Array(Schema.String),
+        preflight: Schema.Array(Schema.String),
+      }),
     }),
     printers: Schema.Array(
       Schema.Struct({
@@ -259,10 +264,11 @@ const callerProject = Effect.gen(function* () {
   return { runtime, projectId: caller.projectId as string, root };
 });
 
-const slicers = (runtime: ShopRuntime) => {
-  const found = runtime.printers.slicers();
-  return { inkSlicer: found.ink, studio: found.studio };
-};
+const slicers = (runtime: ShopRuntime) =>
+  attempt(async () => {
+    const found = await runtime.printers.slicers();
+    return { inkSlicer: found.ink, studio: found.studio };
+  }, "Could not check installed slicers.");
 
 const STATE_OUT: Record<ChecklistState, "ordered" | "printed" | "on_hand"> = {
   ordered: "ordered",
@@ -346,7 +352,7 @@ export const layer = McpToolAccess.toLayer(InkShopToolkit, {
       const shown = printerId === undefined ? printers : printers.filter((p) => p.id === printerId);
       if (printerId !== undefined && shown.length === 0)
         return yield* refuse(unknownPrinter(printers.length).message);
-      return { printers: shown, slicers: slicers(runtime) };
+      return { printers: shown, slicers: yield* slicers(runtime) };
     }),
   ),
   ink_slice_part: McpToolAccess.readsAsCaller(({ file, printerId, printerModel, material }) =>
@@ -449,11 +455,10 @@ export const layer = McpToolAccess.toLayer(InkShopToolkit, {
         capabilities: profile.capabilities,
         sourcingRegion: profile.region,
         vendors: {
-          noKeyNeeded: [...KEYLESS_VENDORS],
-          keyConnected: connectedVendors(runtime.vendorSecrets),
+          liveWithInkAccount: LIVE_VENDORS,
         },
         printers: printers.map(({ id, name, model, status }) => ({ id, name, model, status })),
-        slicers: slicers(runtime),
+        slicers: yield* slicers(runtime),
       };
     }),
   ),

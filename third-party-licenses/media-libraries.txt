@@ -6,14 +6,14 @@ struktur AG and contributors (LGPL v3 or later). Ink Build uses LAME
 (https://lame.sourceforge.net/) through @breezystack/lamejs 1.2.7,
 the JavaScript port by Alex Zhukov and contributors (LGPL v3).
 Ink Build uses FFmpeg (https://ffmpeg.org/) under the LGPL v2.1 or later
-as a shared library supplied with Electron 44.12.2.
+as a shared library supplied with Electron 44.13.3.
 
 These libraries are provided without warranty. You may modify and replace
 the libraries, and reverse engineer the application for debugging those
 modifications. Their licenses and individual copyright notices apply.
 See heic-to for the GNU Lesser General Public License v3 and JSZip for
 the accompanying GNU General Public License v3 in these notices. See
-Electron's LICENSES.chromium.html for the FFmpeg terms.
+Electron's LICENSES.chromium.html for the FFmpeg and Opus terms.
 
 Download Ink-Build-third-party-sources.tar.gz beside the installer for
 the same release at https://github.com/miracleworksco/ink-build/releases.

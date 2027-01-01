@@ -1,5 +1,7 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
+import { inkDesktopScheme } from "./inkProjectLinks.ts";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
@@ -66,10 +68,9 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
 
 export function codexAuthHandoffUrl(
   input: CodexAuthHandoff,
-  options: { readonly development?: boolean; readonly windows?: boolean } = {},
+  options: { readonly development?: boolean } = {},
 ) {
-  // Windows routes t3code: to T3 Code. Ink Build normalizes its branded link on receipt.
-  const scheme = options.development ? "t3code-dev" : options.windows ? "inkbuild" : "t3code";
+  const scheme = inkDesktopScheme(options.development === true);
   const url = new URL(`${scheme}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
@@ -80,7 +81,8 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "t3code-dev:" : "t3code:") ||
+      (url.protocol !== `${inkDesktopScheme(development)}:` &&
+        url.protocol !== (development ? "t3code-dev:" : "t3code:")) ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

@@ -10,7 +10,7 @@ import type {
   QualityTier,
   ResolvedQualityTier,
 } from "../vendor/ink-viewport.js";
-import { focusQueryCandidates } from "../inkStageFocus";
+import { focusQueryCandidates, matchesPlacement } from "../inkStageFocus";
 import { modelMass, type InkModelMass } from "../inkMass";
 import type { MotionCheck } from "../inkMotion.logic";
 import {
@@ -19,11 +19,7 @@ import {
   sameMotionSpan,
   type InkMotionSpan,
 } from "../inkMotion.logic";
-import type {
-  InkFlowPresentation,
-  InkOverlaySelection,
-  InkStudyDescriptor,
-} from "../inkOverlays.logic";
+import type { InkFlowPresentation, InkOverlaySelection } from "../inkOverlays.logic";
 import {
   IDLE_REQUIREMENTS,
   isInkBuildReady,
@@ -62,7 +58,6 @@ import {
   IDLE_MOTION,
   NO_JOINTS,
   NO_WIRES,
-  NO_STUDIES,
   NOOP_ACTIONS,
   type InkEngineStateSummary,
   type InkJointDescriptor,
@@ -309,11 +304,7 @@ function writeInkViewportQuality(quality: InkViewportQuality, storage = browserS
 
 /** Match picked bodies to BOM placements, including the bodies of a grouped assembly. */
 export function matchesPartPath(query: string, picked: string): boolean {
-  const path = picked.trim().toLowerCase();
-  return focusQueryCandidates(query).some((candidate) => {
-    const key = candidate.toLowerCase();
-    return path === key || path.startsWith(`${key}/`) || path.endsWith(`/${key}`);
-  });
+  return focusQueryCandidates(query).some((candidate) => matchesPlacement(candidate, picked));
 }
 
 /** Two picked points, and the instance each was picked on. */
@@ -405,11 +396,6 @@ interface InkViewerStore {
     readonly checkReport?: string | undefined;
   } | null;
   readonly overlaySelection: InkOverlaySelection;
-  /** Studies the open model declares, tagged with the file they were read from. */
-  readonly availableStudies: {
-    readonly fileAbs: string | null;
-    readonly studies: readonly InkStudyDescriptor[];
-  };
   /**
    * `verify`, `study:<name>`, `flow:<name>:<field>` or `check:<key>` while that overlay is being
    * computed for the scene it was asked about. An edit, another model or a restarted engine ends it.
@@ -456,10 +442,6 @@ interface InkViewerStore {
   readonly suggestStarter: (text: string) => void;
   readonly clearPendingChatPrompt: (nonce: number) => void;
   readonly setOverlaySelection: (selection: InkOverlaySelection) => void;
-  readonly setAvailableStudies: (
-    fileAbs: string | null,
-    studies: readonly InkStudyDescriptor[],
-  ) => void;
   readonly setBusyOverlayKey: (key: string | null) => void;
   readonly setFlowPresentation: (overlayId: string, mode: InkFlowPresentation) => void;
   /** The latest on-demand requirements run; any other model, revision or source drops it. */
@@ -776,7 +758,6 @@ const CLEARED_SCENE = {
   ...CLOSED_EXPLODE,
   checkTone: "idle",
   overlaySelection: null,
-  availableStudies: { fileAbs: null, studies: NO_STUDIES },
   motionCheck: null,
   busyOverlayKey: null,
   flowPresentationByOverlay: {},
@@ -897,7 +878,6 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   pendingPartPrompt: null,
   pendingChatPrompt: null,
   overlaySelection: null,
-  availableStudies: { fileAbs: null, studies: NO_STUDIES },
   motionCheck: null,
   busyOverlayKey: null,
   flowPresentationByOverlay: {},
@@ -922,6 +902,9 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
   setEngineState: (engineState) =>
     set((state) => ({
       engineState,
+      // The old controls no longer belong to the requested target. Cancel its pending
+      // gestures now, even when the switch fails before the new controls can load.
+      ...(engineState?.sceneForFile === false ? CLEARED_JOINTS : {}),
       paramSweepScenes: rememberSweepScene(state.paramSweepScenes, engineState),
       ...massForDisplay(state, engineState),
       resolvedTarget:
@@ -1025,7 +1008,6 @@ export const useInkViewerStore = create<InkViewerStore>((set, get) => ({
       state.pendingChatPrompt?.nonce === nonce ? { pendingChatPrompt: null } : state,
     ),
   setOverlaySelection: (overlaySelection) => set({ overlaySelection }),
-  setAvailableStudies: (fileAbs, studies) => set({ availableStudies: { fileAbs, studies } }),
   setBusyOverlayKey: (busyOverlayKey) => set({ busyOverlayKey }),
   setFlowPresentation: (overlayId, mode) =>
     set((state) => ({

@@ -5,7 +5,7 @@ import { isLoadedSceneForProject, type LoadedViewportScene } from "../inkProject
 import type { SceneBundle, ViewportHandle } from "../vendor/ink-viewport.js";
 import { adoptAgentHighlight, syncPartOverrides } from "./overlayController";
 import { ownCamera, withViewportScene, type CameraState } from "./stageFrame";
-import { selectedIndices } from "../inkMeasure.logic";
+import { exactPathIndices, selectedIndices } from "../inkMeasure.logic";
 import {
   engineBundleKey,
   type InkEngineStateSummary,
@@ -39,6 +39,7 @@ function syncSelectionAfterLoad(
   viewport: ViewportHandle,
   preserveCamera: boolean,
   postSelection: BundleLoader["postSelection"],
+  remap: ReturnType<typeof instanceRemap> | null,
 ) {
   const store = useInkViewerStore.getState();
   const sel = store.selectedPart;
@@ -56,8 +57,13 @@ function syncSelectionAfterLoad(
     if (!currentSelected || currentSelected.length > 0) viewport.selectPart(null);
     return;
   }
-  // Query selections (`instance` absent/null without `exact`, e.g. Show in 3D on a subsystem) stay
-  // prefix-matched so a reload never narrows a subsystem selection down to one child.
+  if (sel.match === "placement") {
+    const instances = selectedIndices(viewport.player, [sel]);
+    if (!instances.length) clearDeleted();
+    else if (!sameIndices(currentSelected, instances)) viewport.selectInstances(instances);
+    return;
+  }
+  // A free-text selection keeps the viewport's own search rules.
   if (typeof sel.instance !== "number" && !sel.exact) {
     const matches = viewport.selectPart(sel.part);
     if (matches.length === 0) clearDeleted();
@@ -68,18 +74,20 @@ function syncSelectionAfterLoad(
       ? viewport.player.getInstancePaths()
       : null;
   if (paths) {
-    if (typeof sel.instance === "number" && paths[sel.instance] === sel.part) {
-      if (!sameIndices(currentSelected, [sel.instance])) viewport.selectInstance(sel.instance);
-      return;
-    }
-    const exact: number[] = [];
-    for (let i = 0; i < paths.length; i++) {
-      if (paths[i] === sel.part) exact.push(i);
-    }
+    // A different occurrence can now occupy the same index. If the count changed,
+    // let the exact path lookup below handle a split or a single survivor.
+    const instance = remap ? remap(sel.instance, true) : sel.instance;
+    const exact =
+      instance != null && paths[instance] === sel.part
+        ? [instance]
+        : exactPathIndices(paths, sel.part);
     if (exact.length === 1) {
       const nextIdx = exact[0]!;
       if (sel.instance !== nextIdx || sel.exact) {
         store.setSelectedPart({ part: sel.part, instance: nextIdx });
+      } else if (sel.point) {
+        // A later Shift-click must not measure from a point on the previous scene.
+        store.setSelectedPart({ ...sel, point: null });
       }
       if (!sameIndices(currentSelected, exact)) viewport.selectInstance(nextIdx);
       return;
@@ -106,10 +114,7 @@ function syncSelectionAfterLoad(
 }
 
 /** Which instance of `after` each instance of `before` became: the same path's same occurrence. */
-function instanceRemap(
-  before: readonly string[],
-  after: readonly string[],
-): (index: number | null | undefined) => number | null {
+function instanceRemap(before: readonly string[], after: readonly string[]) {
   const slots = new Map<string, number[]>();
   after.forEach((path, i) => {
     const list = slots.get(path);
@@ -123,11 +128,13 @@ function instanceRemap(
     occurrence.push(n);
     seen.set(path, n + 1);
   }
-  return (index) => {
+  return (index: number | null | undefined, requireSameCount = false) => {
     if (index == null) return null;
     const path = before[index];
     if (path === undefined) return null;
-    return slots.get(path)?.[occurrence[index]!] ?? null;
+    const matches = slots.get(path);
+    if (requireSameCount && matches?.length !== seen.get(path)) return null;
+    return matches?.[occurrence[index]!] ?? null;
   };
 }
 
@@ -154,12 +161,11 @@ type CarriedInspection = Pick<
  */
 function remapInspection(
   state: CarriedInspection,
-  before: readonly string[],
+  remap: ReturnType<typeof instanceRemap>,
   after: readonly string[],
-  matches: (query: string) => boolean,
+  matches: (selection: InkSelectionSummary) => boolean,
   moved: (beforeIndex: number, afterIndex: number) => boolean,
 ): CarriedInspection {
-  const remap = instanceRemap(before, after);
   const same = <T>(a: readonly T[], b: readonly T[]) =>
     a.length === b.length && a.every((value, i) => value === b[i]);
 
@@ -177,7 +183,7 @@ function remapInspection(
               ? [sel]
               : [{ ...sel, instance: next, point: null }];
           }
-          if (sel.exact ? !after.includes(sel.part) : !matches(sel.part)) return [];
+          if (sel.exact ? !after.includes(sel.part) : !matches(sel)) return [];
           return [sel.point ? { ...sel, point: null } : sel];
         })
       : state.selectedParts;
@@ -342,24 +348,26 @@ export function createBundleLoader({
 
   // The engine mirrors the stage. Send one choice at a time so a late reply can't
   // undo a newer click or clear. Only the latest unsent choice still matters.
-  let sending = false;
+  let sending: { refused: (() => void) | undefined } | null = null;
   let queued: (() => void) | null = null;
   const postSelection: BundleLoader["postSelection"] = (part, hit, refused) => {
     if (isDisposed()) return;
     if (sending) {
+      // A rebuild can replace the selection objects. Only a new choice supersedes this write.
+      sending.refused = undefined;
       queued = () => postSelection(part, hit, refused);
       return;
     }
-    sending = true;
+    sending = { refused };
     const body = { part, instance: null, point: null, ...hit };
     // A browser timeout would release the next pick while the proxy was still writing this one.
     void inkJsonRequest("/api/ink/select", body, activeTargetRef.current)
       .then(({ status }) => {
-        if (status === 409 && !isDisposed()) refused?.();
+        if (status === 409 && !isDisposed()) sending?.refused?.();
       })
       .catch(() => undefined)
       .finally(() => {
-        sending = false;
+        sending = null;
         const next = queued;
         queued = null;
         next?.();
@@ -394,24 +402,25 @@ export function createBundleLoader({
     const previous = lastShown?.viewport === viewport ? lastShown : null;
     lastShown = paths ? { viewport, paths: [...paths], manifest, older } : null;
     const previousPaths = previous?.paths ?? null;
-    const carry = preserveCamera && previousPaths !== null && paths !== null;
-    if (!carry) record.lastFresh = record.shown;
+    const remap =
+      preserveCamera && previousPaths && paths ? instanceRemap(previousPaths, paths) : null;
+    if (!remap) record.lastFresh = record.shown;
     shownScenes.set(viewport, record);
     // A new revision of the same model keeps what the user hid, isolated and measured, by path, so
     // a measured gap stays measured while the agent edits it. Indices are remapped before the
     // overrides are recomposed below.
     const prior = useInkViewerStore.getState();
     const wasIsolated = prior.isolated;
-    if (carry) {
+    if (remap && paths) {
       const before = previous?.older ? null : (previous?.manifest ?? null);
       const next = remapInspection(
         prior,
-        previousPaths,
+        remap,
         paths,
-        (query) =>
+        (part) =>
           typeof viewport.player?.matchParts === "function"
-            ? viewport.player.matchParts(query).length > 0
-            : paths.includes(query),
+            ? selectedIndices(viewport.player, [part]).length > 0
+            : paths.includes(part.part),
         // Without both manifests nothing says the part stayed put, so its measurement goes.
         (from, to) =>
           !before ||
@@ -447,7 +456,7 @@ export function createBundleLoader({
     }
     bumpSceneRevision();
     const { selectedParts } = useInkViewerStore.getState();
-    if (carry && prior.selectedParts.length > 1) {
+    if (remap && prior.selectedParts.length > 1) {
       // A multi-selection follows its parts as a whole; its primary is its last pick.
       const primary = selectedParts.at(-1) ?? null;
       if (primary && primary.part !== prior.selectedPart?.part) postSelection(primary.part);
@@ -464,7 +473,7 @@ export function createBundleLoader({
         postSelection(null);
       }
     } else {
-      syncSelectionAfterLoad(viewport, preserveCamera, postSelection);
+      syncSelectionAfterLoad(viewport, preserveCamera, postSelection, remap);
     }
     // The player starts a scene it did not hold at the routine's start. Nothing else moves it to
     // a playhead that has not changed: a model first seen mid-routine, a scene lost to a capture.
@@ -731,6 +740,7 @@ export function createBundleLoader({
       kept = camera && { file: drawn.file, camera };
     },
     forgetFile: () => {
+      if (sending) sending.refused = undefined;
       queued = null;
       // (The newest goes on: the next load drops it, unless it is the very same.)
       if (goingUp?.controller !== bundleAbort) goingUp?.controller.abort();

@@ -3,14 +3,19 @@ import { isLoopbackHost } from "./preview.ts";
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
-    const url = new URL(value);
-    const desktop = ["t3code:", "t3code-dev:"].includes(url.protocol) && url.host === "app";
+    const input = new URL(value);
+    if (input.username || input.password) return undefined;
+    const desktop = ["t3code:", "t3code-dev:"].includes(input.protocol) && input.host === "app";
+    // The desktop router keeps its path in the fragment. Validate that path exactly as
+    // we would a direct app link, keeping the host fixed and discarding outer parameters.
+    const url =
+      desktop && input.pathname === "/" && input.hash.startsWith("#/")
+        ? new URL(`${input.protocol}//app${input.hash.slice(1)}`)
+        : input;
     const web =
       ["http:", "https:"].includes(url.protocol) &&
       (isLoopbackHost(url.hostname) || url.origin === "https://app.ink.build");
     if (
-      url.username ||
-      url.password ||
       (!desktop && !web) ||
       (url.pathname !== "/welcome" &&
         url.pathname !== "/settings" &&

@@ -2,16 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  type AgentFeedbackMode,
-  DEFAULT_SERVER_SETTINGS,
-  type OrchestrationV2Run,
-  type Project,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -338,7 +333,7 @@ it.effect("stores nothing and fails when agent feedback is off", () =>
       const feedback = yield* Feedback.FeedbackService;
       const error = yield* Effect.flip(feedback.submit(input, fromThread));
       expect(error._tag).toBe("FeedbackOffError");
-      expect(error.message).toContain("Settings > Labs");
+      expect(error.message).toContain("Settings > Maintenance");
       expect((yield* Effect.flip(listFeedbackReports))._tag).toBe("FeedbackOffError");
     }).pipe(Effect.provide(layer));
     expect(events).toEqual([]);

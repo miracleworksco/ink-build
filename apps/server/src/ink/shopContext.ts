@@ -1,6 +1,6 @@
 /**
- * The shop as bots see it: printers, sourcing region, build progress and connected vendors, read
- * live and without secrets. Feeds the shop tools and one short per-turn context line.
+ * The shop as bots see it: printers, sourcing region, and build progress, read live and
+ * without secrets. Feeds the shop tools and one short per-turn context line.
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -13,13 +13,11 @@ import {
 import { readSourcingRegion, type SourcingRegion } from "./benchStore.ts";
 import { checklistProgress, type ChecklistProgress } from "./checklist.ts";
 import type { PrinterHub, PrinterView } from "./printersRoutes.ts";
-import type { VendorSecrets } from "./vendorSecrets.ts";
 
 export interface ShopRuntime {
   /** Ink Build's state folder, where checklists live. */
   readonly baseDir: string;
   readonly printers: PrinterHub;
-  readonly vendorSecrets: VendorSecrets | null;
   readonly resolveProjectRoot: (projectId: string) => Effect.Effect<string | null>;
 }
 
@@ -35,31 +33,16 @@ export function registerShopRuntime(runtime: ShopRuntime): () => void {
 
 export const activeShopRuntime = (): ShopRuntime | undefined => active;
 
-/** Vendors `ink buy` quotes live without an account (matches Settings). */
-export const KEYLESS_VENDORS = [
-  "OSH Cut",
-  "Slant 3D",
-  "AndyMark",
-  "WestCoast Products",
-  "McMaster-Carr",
-  "goBILDA",
-] as const;
-
-const VENDOR_NAMES: Record<string, string> = {
-  fabworks: "Fabworks",
-  digikey: "DigiKey",
-  mouser: "Mouser",
-  craftcloud: "Craftcloud",
-};
-
-/** Key-gated vendors with a key saved in Settings or set in the server's environment. Names only. */
-export function connectedVendors(secrets: VendorSecrets | null): string[] {
-  if (!secrets) return [];
-  return secrets
-    .status()
-    .filter((entry) => entry.configured || entry.fromEnvironment)
-    .map((entry) => VENDOR_NAMES[entry.vendor] ?? entry.vendor);
-}
+/**
+ * What `ink buy` can ask each supplier live, matching its vendor directory. Each request needs the
+ * user's Ink Account and their go-ahead. Shops left out, like Craftcloud, take manual uploads only.
+ */
+export const LIVE_VENDORS = {
+  quotes: ["OSH Cut", "Fabworks", "Slant 3D"],
+  estimates: ["SSG MFG"],
+  stockAndPrices: ["DigiKey", "Mouser", "AndyMark", "WestCoast Products"],
+  preflight: ["OSH Cut", "Fabworks", "Slant 3D", "SSG MFG", "SendCutSend"],
+} as const;
 
 export interface ShopProfileFacts {
   readonly name: string | null;
@@ -87,7 +70,6 @@ export interface ShopFacts {
   readonly region: SourcingRegion;
   readonly printers: readonly PrinterView[];
   readonly checklist: ChecklistProgress | null;
-  readonly vendors: readonly string[];
 }
 
 const REGIONS: Record<SourcingRegion, string> = { us: "US", eu: "EU", asia: "Asia", any: "" };
@@ -121,7 +103,7 @@ export const SHOP_CONTEXT_MAX_TOKENS = 50;
 
 /**
  * One line, e.g. `Shop: US | Printers: X1C idle 256mm, P1S printing 64% 18m left 256mm |
- * Checklist: 4/12 ready, 3 ordered | Vendor keys: Fabworks`. Empty when nothing is set up, so an
+ * Checklist: 4/12 ready, 3 ordered`. Empty when nothing is set up, so an
  * unconfigured shop costs no tokens. Printers past the token budget collapse into "+N more".
  */
 export function formatShopContextLine(facts: ShopFacts): string {
@@ -136,7 +118,6 @@ export function formatShopContextLine(facts: ShopFacts): string {
       `Checklist: ${ready} ready${progress.ordered > 0 ? `, ${progress.ordered} ordered` : ""}`,
     );
   }
-  if (facts.vendors.length > 0) tail.push(`Vendor keys: ${facts.vendors.join(", ")}`);
   const line = (shown: number) => {
     const printers = facts.printers.slice(0, shown).map(printerPhrase);
     const more = facts.printers.length - shown;
@@ -180,7 +161,6 @@ async function readShopFacts(
     region: readShopProfileFacts(projectRoot).region,
     printers,
     checklist,
-    vendors: connectedVendors(runtime.vendorSecrets),
   };
 }
 

@@ -266,7 +266,7 @@ export function InkPartDetail(props: InkPartDetailProps) {
       {part.details
         .filter((entry) => entry.advisory)
         .map((entry) => (
-          <p key={entry.value} className="mt-2 text-xs text-warning-foreground">
+          <p key={entry.value} className="mt-2 text-xs wrap-anywhere text-warning-foreground">
             {entry.value}
           </p>
         ))}

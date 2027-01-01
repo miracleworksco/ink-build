@@ -30,7 +30,7 @@
     [data-eyes] {
       transform-box: fill-box;
       transform-origin: center;
-      animation: workshop-blink 13s infinite;
+      animation: workshop-blink 13s;
       animation-play-state: var(--visible-animation-state, paused);
     }
   }

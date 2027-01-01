@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as zip from "yauzl";
+import { supportsLocalPrint } from "./localCapabilities.ts";
 import { modelSlug } from "./exportFiles.ts";
 import {
   isKlipper,
@@ -19,9 +20,11 @@ import {
 import {
   inkSourceIdentity,
   inkTreeDetached,
+  isInkCliBinaryName,
   isRecord,
   parseJsonEnvelope,
   runInkCli,
+  withoutSupplierSecrets,
   stopInkTree,
 } from "./inkUtil.ts";
 import { findOnPath, resolveExecutablePath, stripSurroundingQuotes } from "./toolbelt.ts";
@@ -98,44 +101,101 @@ function studioInstalls(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): stri
   return [];
 }
 
-export function detectSlicers(
+/** The running viewer knows its CLI even when the desktop install is off PATH. */
+export function findInk(inkCli: string | null, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  return findExecutable(["ink"], {
+    explicit: [
+      inkCli ?? undefined,
+      env.INK_BIN,
+      env.INK_ENGINE_BIN && isInkCliBinaryName(env.INK_ENGINE_BIN) ? env.INK_ENGINE_BIN : undefined,
+    ],
+    env,
+    platform,
+  });
+}
+
+// Report a broken override instead of silently picking another program on PATH.
+function named(
+  variable: "INK_SLICER_BIN" | "INK_STUDIO_BIN",
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+) {
+  const value = env[variable]?.trim();
+  if (!value) return { found: null, problem: null };
+  const found = findExecutable([], { explicit: [value], env, platform });
+  return {
+    found,
+    problem: found
+      ? null
+      : `${variable} is set to ${JSON.stringify(value)}, which is not a program this machine can run${platform === "win32" ? " (it must be an .exe)" : ""}. Fix it or unset it.`,
+  };
+}
+
+export async function resolvePrint(
+  inkCli: string | null,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
 ) {
-  const checkouts = [env.INK_SOURCE, process.cwd()].flatMap((root) =>
-    root
-      ? ["release", "debug"].map((mode) =>
-          NodePath.join(root, "ink/plugins/slicer/target", mode, "ink-slicer"),
-        )
-      : [],
-  );
-  // A slicer named in the environment is the one meant: one that cannot run is reported, never
-  // quietly swapped for another found on PATH.
-  const named = (variable: "INK_SLICER_BIN" | "INK_STUDIO_BIN") => {
-    const value = env[variable]?.trim();
-    if (!value) return { found: null, problem: null };
-    const found = findExecutable([], { explicit: [value], env, platform });
+  const { found, problem } = named("INK_SLICER_BIN", env, platform);
+  const unavailable = (reason: string | null) => ({
+    file: null,
+    problem: reason,
+    slice: [],
+    fit: [],
+  });
+  if (problem) return unavailable(problem);
+  // A standalone override takes the input directly. INK_BIN can be a renamed unified build.
+  const candidate = async (file: string, unified: boolean) => {
+    if (!(await supportsLocalPrint(file, unified, env, platform))) return null;
     return {
-      found,
-      problem: found
-        ? null
-        : `${variable} is set to ${JSON.stringify(value)}, which is not a program this machine can run${platform === "win32" ? " (it must be an .exe)" : ""}. Fix it or unset it.`,
+      file,
+      problem: null,
+      slice: unified ? ["print", "slice"] : [],
+      fit: unified ? ["print", "fit"] : ["fit"],
     };
   };
-  const ink = named("INK_SLICER_BIN");
-  const studio = named("INK_STUDIO_BIN");
+  if (found)
+    return (
+      (await candidate(found, isInkCliBinaryName(found))) ??
+      unavailable("Could not verify slicing and fit support in INK_SLICER_BIN. Fix it or unset it.")
+    );
+  const ink = findInk(inkCli, env, platform);
+  const print = ink && (await candidate(ink, true));
+  if (print) return print;
+  const standalone = findExecutable(["ink-slicer"], { env, platform });
+  return (
+    (standalone ? await candidate(standalone, false) : null) ??
+    unavailable(
+      ink || standalone
+        ? "Could not verify slicing and fit support. Update Ink or install Ink Slicer."
+        : null,
+    )
+  );
+}
+
+function resolveStudio(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  const { found, problem } = named("INK_STUDIO_BIN", env, platform);
+  const file = problem
+    ? null
+    : (found ??
+      findExecutable(["bambu-studio", "orca-slicer"], {
+        installed: studioInstalls(env, platform),
+        env,
+        platform,
+      }));
+  return { file, problem };
+}
+
+export async function detectSlicers(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  inkCli: string | null = null,
+) {
+  const ink = await resolvePrint(inkCli, env, platform);
+  const studio = resolveStudio(env, platform);
   return {
-    ink: ink.problem
-      ? null
-      : (ink.found ?? findExecutable(["ink-slicer"], { explicit: checkouts, env, platform })),
-    studio: studio.problem
-      ? null
-      : (studio.found ??
-        findExecutable(["bambu-studio", "orca-slicer"], {
-          installed: studioInstalls(env, platform),
-          env,
-          platform,
-        })),
+    ink: ink.file,
+    studio: studio.file,
     /** Why a slicer named in the environment cannot be used. */
     problems: { ink: ink.problem, studio: studio.problem },
   };
@@ -196,7 +256,7 @@ function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-/** Reads `ink-slicer --json` output: layers, time, filament and risk counts. */
+/** Reads `ink print slice --json` output: layers, time, filament and risk counts. */
 function inkSlicerStats(stdout: string) {
   const data = parseJsonEnvelope(stdout);
   if (!data) return null;
@@ -330,12 +390,15 @@ export async function slice(
   material: unknown = "pla",
   signal?: AbortSignal,
   vet?: VetGcode,
+  inkCli: string | null = null,
 ) {
   signal?.throwIfAborted();
   if (material !== "pla" && material !== "petg" && material !== "abs") throw Error();
   const input = projectInput(root, file);
-  const { ink, studio, problems } = detectSlicers();
   const direct = input.toLowerCase().endsWith(".ink");
+  const print = direct ? await resolvePrint(inkCli) : null;
+  signal?.throwIfAborted();
+  const slicer = print ?? resolveStudio(process.env, HostProcess.Platform.defaultValue());
   const prusa = printer && isPrusa(printer.model) ? prusaMachines[printer.model] : undefined;
   const klipper = printer && isKlipper(printer.model) ? klipperMachines[printer.model] : undefined;
   if (klipper === null)
@@ -348,15 +411,16 @@ export async function slice(
     throw refusal(
       `Ink Build prints only .ink parts on a ${printer?.model}. Slice an .stl for it in ${prusa ? "PrusaSlicer" : "OrcaSlicer"}.`,
     );
-  const bin = direct ? ink : studio;
+  const bin = slicer.file;
   if (!bin)
     throw refusal(
-      (direct ? problems.ink : problems.studio) ??
+      slicer.problem ??
         (direct
           ? "Ink Slicer is not installed on this machine, so .ink files cannot be sliced here."
           : "Neither Bambu Studio nor OrcaSlicer is installed on this machine, so .stl files cannot be sliced here. Give the .ink file instead: Ink slices it itself."),
     );
-  const identity = () => inkSourceIdentity(input, { includeAssets: true });
+  const identity = () =>
+    inkSourceIdentity(input, { includeAssets: true, ...(direct && { inkCli: bin }) });
   const source = identity();
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ink-slice-"));
   const dispose = () => NodeFS.rmSync(dir, { recursive: true, force: true });
@@ -376,8 +440,9 @@ export async function slice(
     const machine =
       gcode ?? (printer?.model === "X2D" ? "x2d" : printer?.model === "A1" ? "a1" : "bambu");
     const profiles = process.env.INK_STUDIO_SETTINGS;
-    const args = direct
+    const args = print
       ? [
+          ...print.slice,
           input,
           "--machine",
           machine,
@@ -403,6 +468,7 @@ export async function slice(
       // since the real slicer holds our pipes open.
       const child = NodeChildProcess.spawn(bin, args, {
         cwd: dir,
+        env: withoutSupplierSecrets(),
         stdio: ["ignore", direct ? "pipe" : "ignore", "pipe"],
         detached: inkTreeDetached(),
         windowsHide: true,
@@ -484,8 +550,8 @@ export async function slice(
     // same slicer to load it again without slicing, including its imports.
     const changed = () => refusal("The model changed. Check the file and slice again.");
     if (direct && !reported) throw sliceFailed(["Ink Slicer did not return a report."]);
-    if (reported?.sources !== undefined) {
-      const fit = await runInkCli(bin, ["fit", input, "--machine", machine], {
+    if (print && reported?.sources !== undefined) {
+      const fit = await runInkCli(bin, [...print.fit, input, "--machine", machine], {
         cwd: dir,
         timeoutMs: 180000,
         ...(signal && { signal }),

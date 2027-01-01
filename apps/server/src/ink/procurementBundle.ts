@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import { fabricationTarget, placementsAgree } from "@t3tools/shared/inkFabrication";
 import {
   bridgeFailure,
   describeRunFailure,
@@ -10,12 +11,59 @@ import {
   type RunCli,
   type BridgeAnswer,
 } from "./inkUtil.ts";
-import { bomArgs, slugifyAssembly } from "./procurementPacket.ts";
+import { bomArgs, shellWord, slugifyAssembly } from "./procurementPacket.ts";
+
+/** Older packets can use a bare body name, or a separate vendor and line ID.
+ * Never take the first match when those identifiers disagree. */
+function fabricationLine(parts: readonly Record<string, unknown>[], item: Record<string, unknown>) {
+  const ids = [item.id, item.line_id].filter((id): id is string => typeof id === "string" && !!id);
+  const matches = parts.filter((part) =>
+    ids.some((id) => part.id === id || part.line_id === id || part.id === "custom:" + id),
+  );
+  const [part] = matches;
+  if (!part || matches.length !== 1) return;
+  if (ids.some((id) => /^(custom|mirror):/.test(id) && id !== part.id)) return;
+  if (!placementsAgree(item.instance_paths, part.instance_paths)) return;
+  return part;
+}
+
+/** A mirror has no body to manufacture. A drawing of the actual placement lets
+ * the buyer review that hand without mistaking the other body's file for it. */
+function mirrorNote(
+  id: string,
+  part: Record<string, unknown> | undefined,
+  source: string | null,
+  parts: readonly Record<string, unknown>[],
+) {
+  const paths = part?.instance_paths;
+  const path = Array.isArray(paths) && paths.length === 1 ? paths[0] : null;
+  if (
+    !source ||
+    part?.mirror_image_of !== "custom:" + id.slice("mirror:".length) ||
+    typeof path !== "string" ||
+    !path.includes("/") ||
+    path.startsWith("-") ||
+    parts.some(
+      (row) =>
+        row !== part && Array.isArray(row.instance_paths) && row.instance_paths.includes(path),
+    ) ||
+    /\p{Cc}/u.test(path + source)
+  )
+    return `${id}: Mirror image missing. Confirm its placement before making this part.`;
+  return `${id}: Mirror image missing. Check its orientation in a drawing before making it. With the saved model unchanged, run in an empty folder.\nink drawing ${shellWord(source)} --target ${shellWord(path)}`;
+}
 
 /** Save exactly the server-held packet. Never call buy again or follow paths supplied by a client. */
 export async function saveViewedPacket(
   run: RunCli,
-  job: { cli: string; cwd: string; fileAbs: string; benchPath: string; env: NodeJS.ProcessEnv },
+  job: {
+    cli: string;
+    cwd: string;
+    fileAbs: string;
+    source: string;
+    partsListTimeout: number;
+    env: NodeJS.ProcessEnv;
+  },
   packet: Record<string, unknown>,
 ): Promise<BridgeAnswer> {
   const { fileAbs, env, cli } = job;
@@ -54,12 +102,16 @@ export async function saveViewedPacket(
         await add(`${++n}-${slugifyAssembly(String(h.vendor))}.csv`, h.handoff.csv_content);
     }
     if (Array.isArray(packet.custom_fabrication) && packet.custom_fabrication.length) {
-      // Resolve the target, bend count and slice axis from the same verified inputs as the CAD.
-      const bom = await run(cli, bomArgs(job, { volume: false, bench: true }), {
-        env,
-        cwd,
-        timeoutMs: 60000,
-      });
+      // Resolve the target and slice axis from the same private model as the CAD.
+      const bom = await run(
+        cli,
+        bomArgs({ fileAbs, benchPath: null }, { volume: false, bench: false }),
+        {
+          env,
+          cwd,
+          timeoutMs: job.partsListTimeout,
+        },
+      );
       const report = parseJsonEnvelope(bom.stdout);
       if (bom.code !== 0 || !report)
         return bridgeFailure(502, describeRunFailure("ink bom", bom, report));
@@ -72,43 +124,29 @@ export async function saveViewedPacket(
         if (!isRecord(h) || !Array.isArray(h.items)) continue;
         for (const item of h.items) {
           if (!isRecord(item) || typeof item.id !== "string") continue;
-          const part = parts.find(
-            (p) =>
-              p.id === item.id ||
-              p.id === "custom:" + item.id ||
-              (item.line_id && p.line_id === item.line_id),
-          );
-          if (!part || typeof part.id !== "string") {
-            omissions.push(`No fabrication target for ${item.id}. Check the BOM before exporting.`);
-            continue;
-          }
-          const target = part.id.replace(/^custom:/, "");
-          if (seen.has(target)) continue;
-          seen.add(target);
-          const flat =
-            (part.process === "laser_cut" || part.process === "sheet_metal") &&
-            !(Number(part.bend_count) > 0) &&
-            !part.flat_blank_mm;
-          const print = Array.isArray(report.print_3d) && report.print_3d.includes(part);
-          const ext = print ? "stl" : flat ? "dxf" : "step";
-          const name = `${++n}-${slugifyAssembly(target)}.${ext}`;
-          const path = NodePath.join(dir, name);
-          const dims = Array.isArray(part.envelope_mm) ? part.envelope_mm.map(Number) : [];
-          const axis = part.cutting_axis ?? "xyz"[dims.indexOf(Math.min(...dims))];
-          if (
-            flat &&
-            (typeof axis !== "string" ||
-              !/^[xyz]$/.test(axis) ||
-              target.includes("/") ||
-              part.unresolved_fold ||
-              dims.length !== 3 ||
-              !dims.every((d) => Number.isFinite(d) && d > 0))
-          ) {
+          const part = fabricationLine(parts, item);
+          const target = part && fabricationTarget(part);
+          if (!part || !target) {
+            const id = typeof part?.id === "string" ? part.id : item.id;
             omissions.push(
-              `Cannot verify the cutting plane for ${target}. Review the sheet body before exporting.`,
+              id.startsWith("mirror:")
+                ? mirrorNote(id, part, packet.source_file === job.source ? job.source : null, parts)
+                : `No unique fabrication target for ${item.id}. Check the part and its placement before exporting.`,
             );
             continue;
           }
+          // Only the fresh BOM knows the proven through-cut in the chosen target's coordinates.
+          // A flat-looking envelope can still hide a pocket. Older lists get verified solids.
+          const axis = isRecord(part.cad) ? part.cad.dxf_axis : undefined;
+          const print = Array.isArray(report.print_3d) && report.print_3d.includes(part);
+          const cut =
+            h.adapter !== "fabworks_mcp" && (axis === "x" || axis === "y" || axis === "z");
+          const ext = print ? "stl" : cut ? "dxf" : "step";
+          const key = `${target}.${ext}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const name = `${++n}-${slugifyAssembly(target)}.${ext}`;
+          const path = NodePath.join(dir, name);
           const args =
             ext === "step"
               ? ["step", "export", fileAbs, path, "--target", target]
@@ -117,7 +155,9 @@ export async function saveViewedPacket(
                   fileAbs,
                   "--target",
                   target,
-                  ...(flat && typeof axis === "string" ? ["--axis", axis, "--cut-only"] : []),
+                  ...(ext === "dxf" && typeof axis === "string"
+                    ? ["--axis", axis, "--cut-only"]
+                    : []),
                   "--out",
                   path,
                 ];
@@ -130,6 +170,15 @@ export async function saveViewedPacket(
             await NodeFSP.rm(path, { force: true });
             continue;
           }
+          if (ext === "dxf") {
+            const slice = parseJsonEnvelope(cad.stdout);
+            const warnings = Array.isArray(slice?.warnings) ? slice.warnings.join(" ") : "";
+            if (slice?.ok !== true || slice.axis !== axis || warnings) {
+              omissions.push(`${target}: ${warnings || "Could not confirm the cutting plane."}`);
+              await NodeFSP.rm(path, { force: true });
+              continue;
+            }
+          }
           if (ext === "step") {
             const receiptPath = path.replace(/\.step$/, ".step-receipt.json");
             const receipt = parseJsonEnvelope(
@@ -138,9 +187,14 @@ export async function saveViewedPacket(
             const hash = NodeCrypto.createHash("sha256")
               .update(await NodeFSP.readFile(path))
               .digest("hex");
-            if (receipt?.verified !== true || receipt.step_sha256 !== hash) {
+            if (
+              receipt?.verified !== true ||
+              typeof receipt.step_sha256 !== "string" ||
+              receipt.step_sha256.toLowerCase() !== hash
+            ) {
               omissions.push(`${target}: Ink did not verify these STEP bytes against the model.`);
               await NodeFSP.rm(path, { force: true });
+              await NodeFSP.rm(receiptPath, { force: true });
               continue;
             }
           }

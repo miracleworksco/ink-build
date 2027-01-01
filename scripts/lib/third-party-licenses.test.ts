@@ -98,8 +98,59 @@ describe("third-party license generation", () => {
     ]);
   });
 
+  it("merges both Windows installs into the server's client notices", async () => {
+    const app = await createFixture();
+    const server = await createFixture();
+    const file = NodePath.join(server.root, "apps/server/dist/client/third-party-licenses.json");
+    await writeJson(
+      file,
+      await generateThirdPartyLicenseManifest({
+        configFile: app.configFile,
+        packageManifests: [{ bundle: "web", path: app.appManifest }],
+      }),
+    );
+    for (const [install, native] of [
+      [app, "desktop-native"],
+      [server, "server-native"],
+    ] as const) {
+      await writeJson(NodePath.join(install.dependencyRoot, "package.json"), {
+        name: "demo-dependency",
+        version: "1.2.3",
+        license: "MIT",
+        optionalDependencies: { [native]: "2.0.0" },
+      });
+      const root = NodePath.join(install.root, "node_modules", native);
+      await writeJson(NodePath.join(root, "package.json"), {
+        name: native,
+        version: "2.0.0",
+        license: "MIT",
+      });
+      await NodeFSP.writeFile(NodePath.join(root, "LICENSE"), native);
+    }
+    await mergeDesktopNotices(app.root, app.configFile, server.root);
+    expect(JSON.parse(await NodeFSP.readFile(file, "utf8")).entries).toMatchObject([
+      { name: "demo-asset" },
+      { name: "demo-dependency", bundles: ["desktop", "server", "web"] },
+      { name: "desktop-native", bundles: ["desktop"], noticeText: "desktop-native" },
+      { name: "server-native", bundles: ["server"], noticeText: "server-native" },
+    ]);
+  });
+
   it("collects production packages and custom asset notices", async () => {
     const fixture = await createFixture();
+    await NodeFSP.mkdir(NodePath.join(fixture.dependencyRoot, "dist"));
+    await NodeFSP.writeFile(
+      NodePath.join(fixture.dependencyRoot, "dist", "THIRD_PARTY_LICENSES"),
+      "Bundled licenses",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(fixture.dependencyRoot, "THIRD-PARTY.md"),
+      "Bundled notices",
+    );
+    await NodeFSP.writeFile(
+      NodePath.join(fixture.dependencyRoot, "thirdpartynotices.txt"),
+      "Additional notices",
+    );
     const manifest = await generateThirdPartyLicenseManifest({
       configFile: fixture.configFile,
       packageManifests: [{ bundle: "web", path: fixture.appManifest }],
@@ -122,7 +173,12 @@ describe("third-party license generation", () => {
           kind: "package",
           license: "MIT",
           name: "demo-dependency",
-          noticeText: "Demo MIT license text",
+          noticeText: [
+            NodePath.join("dist", "THIRD_PARTY_LICENSES") + "\n\nBundled licenses",
+            "LICENSE\n\nDemo MIT license text",
+            "THIRD-PARTY.md\n\nBundled notices",
+            "thirdpartynotices.txt\n\nAdditional notices",
+          ].join("\n\n---\n\n"),
           sourceUrl: "https://github.com/example/demo-dependency",
           version: "1.2.3",
         },

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -29,6 +29,7 @@ import {
   createTempDirTracker,
   inkTestProcessRunnerLayer,
   ownerSession,
+  writeTestFile,
 } from "./testHelpers.ts";
 
 const { makeTempDir, cleanup } = createTempDirTracker("ink-thumb-");
@@ -161,15 +162,21 @@ describe("makeModelThumbnails", () => {
     expect(cached.filter((name) => name.endsWith(".png"))).toHaveLength(1);
   });
 
-  it("uses the ordinary render with an older CLI that rejects --load-pose", async () => {
+  it.each([
+    { known: ["--load-pose"], rejects: "--picture-only" },
+    { known: [], rejects: "--load-pose and --picture-only" },
+  ])("leaves out what an older CLI rejects: $rejects", async ({ known }) => {
     const { model, calls, runCli, baseDir } = setup();
     const thumbnails = makeModelThumbnails({
       baseDir,
       runCli: async (cli, args, options) => {
-        if (args.includes("--load-pose")) {
+        const unknown = ["--load-pose", "--picture-only"].find(
+          (flag) => args.includes(flag) && !known.includes(flag),
+        );
+        if (unknown) {
           calls.push([...args]);
           return cliRun(
-            JSON.stringify({ error: { message: "unknown option --load-pose for 'render'" } }),
+            JSON.stringify({ error: { message: `unknown option ${unknown} for 'render'` } }),
             1,
           );
         }
@@ -177,8 +184,10 @@ describe("makeModelThumbnails", () => {
       },
     });
     expect(await thumbnails.render(model, "/bin/ink")).not.toBeNull();
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toEqual([...calls[1]!, "--load-pose"]);
+    const plain = calls.at(-1)!.filter((arg) => !known.includes(arg));
+    expect(calls).toHaveLength(3 - known.length);
+    expect(calls[0]).toEqual([...plain, "--load-pose", "--picture-only"]);
+    expect(calls.at(-1)).toEqual([...plain, ...known]);
   });
 
   it("re-renders once the model or a file it imports changes", async () => {
@@ -195,6 +204,33 @@ describe("makeModelThumbnails", () => {
     await thumbnails.render(model, "/bin/ink");
     await thumbnails.render(model, "/bin/ink");
     expect(calls).toHaveLength(3);
+  });
+
+  it("draws and watches the project's own part ahead of the installed one", async () => {
+    const { dir, calls, runCli, baseDir } = setup();
+    const installed = makeTempDir();
+    vi.stubEnv("INK_PATH", installed);
+    const model = writeTestFile(dir, "models/arm.ink", '(import "parts/pin.ink")');
+    const local = writeTestFile(dir, "parts/pin.ink", "(body pin)");
+    const fallback = writeTestFile(installed, "parts/pin.ink", "(body pin)");
+    const roots: string[] = [];
+    const thumbnails = makeModelThumbnails({
+      baseDir,
+      runCli: (cli, args, options) => {
+        roots.push(options.env?.INK_PATH ?? "");
+        return runCli(cli, args, options);
+      },
+    });
+    const image = await thumbnails.render(model, "/bin/ink");
+    expect(image).not.toBeNull();
+    NodeFS.writeFileSync(fallback, "(body other)");
+    expect(thumbnails.lookup(model, null)).toMatchObject({ state: "ready", png: image });
+    NodeFS.writeFileSync(local, "(body longer-pin)");
+    expect(thumbnails.lookup(model, null).state).toBe("stale");
+    expect(await thumbnails.render(model, "/bin/ink")).not.toBeNull();
+    expect(calls).toHaveLength(2);
+    const path = [NodeFS.realpathSync(dir), installed].join(NodePath.delimiter);
+    expect(roots).toEqual([path, path]);
   });
 
   it("keeps a late render of an older edit from replacing the newest Home preview", async () => {
@@ -263,6 +299,75 @@ describe("makeModelThumbnails", () => {
     thumbnails.dispose();
   });
 
+  it.each([false, true])(
+    "skips abandoned cards with staggered polls when a slot opens (last card still polled: %s)",
+    async (keepPolling) => {
+      const { dir, model, baseDir } = setup();
+      const hidden = NodePath.join(dir, "hidden.ink");
+      const visible = NodePath.join(dir, "visible.ink");
+      NodeFS.writeFileSync(hidden, "(assembly hidden)");
+      NodeFS.writeFileSync(visible, "(assembly visible)");
+      const started: string[] = [];
+      const thumbnails = makeModelThumbnails({
+        baseDir,
+        maxConcurrent: 1,
+        runCli: async (_cli, args, { signal }) => {
+          started.push(args[1]!);
+          await new Promise<void>((resolve) => signal!.addEventListener("abort", () => resolve()));
+          return cliRun("", null);
+        },
+      });
+      vi.useFakeTimers();
+      try {
+        thumbnails.lookup(model, "/bin/ink");
+        // Home closes between polls. The queued cards were last seen later than the running one.
+        await vi.advanceTimersByTimeAsync(750);
+        thumbnails.lookup(hidden, "/bin/ink");
+        thumbnails.lookup(visible, "/bin/ink");
+        await vi.advanceTimersByTimeAsync(3_250);
+        if (keepPolling) thumbnails.lookup(visible, "/bin/ink");
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(started).toEqual(keepPolling ? [model, visible] : [model]);
+      } finally {
+        thumbnails.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("drops a superseded edit immediately but keeps a render joined by a direct caller", async () => {
+    const { dir, model, baseDir, runCli } = setup();
+    const imported = NodePath.join(dir, "part.ink");
+    NodeFS.writeFileSync(model, '(import "part.ink")\n(assembly a)');
+    NodeFS.writeFileSync(imported, "(part original)");
+    const signals: AbortSignal[] = [];
+    const release = Promise.withResolvers<void>();
+    const thumbnails = makeModelThumbnails({
+      baseDir,
+      runCli: async (cli, args, options) => {
+        signals.push(options.signal!);
+        await release.promise;
+        return runCli(cli, args, options);
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      thumbnails.lookup(model, "/bin/ink");
+      NodeFS.writeFileSync(imported, "(part modified-part)");
+      thumbnails.lookup(model, "/bin/ink");
+      expect(signals[0]?.aborted).toBe(true);
+      const answer = thumbnails.render(model, "/bin/ink");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(signals[1]?.aborted).toBe(false);
+      release.resolve();
+      expect(await answer).not.toBeNull();
+    } finally {
+      release.resolve();
+      thumbnails.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("finishes active renders but never launches a queued CLI after shutdown", async () => {
     const { dir, model, calls, runCli, baseDir } = setup();
     const other = NodePath.join(dir, "other.ink");
@@ -328,29 +433,35 @@ describe("makeModelThumbnails", () => {
   it("answers cached models at once while another model is still rendering", async () => {
     const { dir, model: cachedModel, runCli, baseDir } = setup();
     await makeModelThumbnails({ baseDir, runCli }).render(cachedModel, "/bin/ink");
-    const coldModel = NodePath.join(dir, "cold.ink");
-    NodeFS.writeFileSync(coldModel, "(assembly cold)");
+    vi.stubEnv("INK_PATH", undefined);
+    const bin = makeTempDir();
+    const cli = writeTestFile(bin, "ink");
+    writeTestFile(bin, "catalog/parts/pin.ink", "(body pin)");
+    const coldModel = writeTestFile(dir, "cold.ink", '(import "parts/pin.ink")');
+    let renderSignal: AbortSignal | undefined;
     let finishCold!: () => void;
     const thumbnails = makeModelThumbnails({
       baseDir,
       runCli: async (cli, args, options) => {
+        renderSignal = options.signal;
         await new Promise<void>((resolve) => (finishCold = resolve));
         return runCli(cli, args, options);
       },
     });
 
-    expect(thumbnails.lookup(coldModel, "/bin/ink")).toEqual({ state: "rendering" });
+    expect(thumbnails.lookup(coldModel, cli)).toEqual({ state: "rendering" });
     const cached = thumbnails.lookup(cachedModel, "/bin/ink");
     expect(cached).toMatchObject({
       state: "ready",
       etag: expect.stringMatching(/^"[0-9a-f]{64}"$/),
     });
     expect(thumbnails.lookup(coldModel, null)).toEqual({ state: "unavailable" });
+    expect(renderSignal?.aborted).toBe(false);
 
-    const coldRender = thumbnails.render(coldModel, "/bin/ink");
+    const coldRender = thumbnails.render(coldModel, cli);
     finishCold();
     expect(await coldRender).not.toBeNull();
-    expect(thumbnails.lookup(coldModel, "/bin/ink").state).toBe("ready");
+    expect(thumbnails.lookup(coldModel, cli).state).toBe("ready");
   });
 
   it("answers null for a failed render and waits before retrying it", async () => {

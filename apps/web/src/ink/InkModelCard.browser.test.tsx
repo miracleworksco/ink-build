@@ -8,7 +8,7 @@ import { applyThemePalette } from "../themePalette";
 import { refreshTheme } from "../hooks/useTheme";
 import { textContrast } from "../../test/contrast";
 import { render, stubGlobal } from "../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ThreadDetailsCard } from "../components/chat/ThreadDetailsCard";
 import { PopoverCreateHandle } from "../components/ui/popover";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -129,6 +129,38 @@ describe("model card checks", () => {
     }
     await row.click();
     expect(screen.container.textContent).not.toContain(FAIL.detail);
+  });
+
+  it("offers to rerun an interrupted check without asking for design edits or a jump to nowhere", async () => {
+    const onFocusCheck = vi.fn();
+    const onAskBot = vi.fn();
+    const interrupted = {
+      name: "Model check",
+      status: "warn",
+      detail: "The model changed during the check. Run it again on the latest version.",
+    };
+    await using screen = await render(
+      <Card
+        activeModelPath="/work/gimbal.ink"
+        checks={[FAIL, interrupted]}
+        checksState="failed"
+        onFocusCheck={onFocusCheck}
+        onAskBot={onAskBot}
+      />,
+    );
+    await screen.getByRole("button", { name: /Model checks didn't finish/ }).click();
+    expect(screen.container.textContent).toContain(interrupted.detail);
+    expect(screen.container.textContent).toContain(FAIL.detail);
+    const jumps = screen.getByRole("button", { name: /Show in 3D/ });
+    expect(jumps.elements()).toHaveLength(1);
+    await jumps.click();
+    expect(onFocusCheck).toHaveBeenCalledWith(FAIL);
+    expect(screen.getByRole("button", { name: "Ask bot", exact: true }).query()).toBeNull();
+    await screen.getByRole("button", { name: "Ask bot to run check" }).click();
+    expect(useInkViewerStore.getState().pendingChatPrompt?.text).toBe(
+      "Run ink check on /work/gimbal.ink and report the results. Do not edit the design.",
+    );
+    expect(onAskBot).not.toHaveBeenCalled();
   });
 
   it("keeps a narrow check summary inside its button above the findings", async () => {
@@ -497,11 +529,48 @@ describe("model card across edits", () => {
     await expect.element(screen.getByText("1 warning")).toBeVisible();
     expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
 
+    // Save again before the requirements finish. Only the latest warning can carry over.
+    await screen.rerender(<Card {...A} checks={[]} checksState="unavailable" modelBuilding />);
+    expect(summary()?.textContent).toContain("1 warning");
+    expect(summary()?.dataset.inkChecksRechecking).toBe("true");
+
+    // Even an empty quick report supersedes the old warning, without claiming a pass.
+    await screen.rerender(
+      <Card
+        {...A}
+        checks={[]}
+        checksState="pending"
+        checksMeta={{ stopped: false, notChecked: [] }}
+      />,
+    );
+    expect(summary()?.textContent).toBe("Checking model…");
+    expect(summary()?.dataset.inkChecksSummary).toBe("idle");
+
     // The new answer replaces them.
     await screen.rerender(<Card {...A} checks={[PASS, PASS]} checksState="ready" />);
     await expect.element(screen.getByText("Quick checks pass")).toBeVisible();
     expect(summary()?.dataset.inkChecksRechecking).toBeUndefined();
     expect(page.getByText("1 check failed").elements()).toHaveLength(0);
+  });
+
+  it("keeps unanswered requirements dimmed through the quick report but not a second save", async () => {
+    const failed = { ...FAIL, id: "require:fit" };
+    await using screen = await render(
+      <Card {...A} checks={[OVERHANG, failed]} checksState="ready" />,
+    );
+    await screen.rerender(
+      <Card
+        {...A}
+        checks={[]}
+        checksState="pending"
+        checksMeta={{ stopped: false, notChecked: [] }}
+      />,
+    );
+    expect(summary()?.textContent).toContain("1 check failed");
+    expect(summary()?.textContent).not.toContain("warning");
+    expect(summary()?.dataset.inkChecksRechecking).toBe("true");
+    await screen.rerender(<Card {...A} checks={[]} checksState="unavailable" modelBuilding />);
+    expect(summary()?.textContent).toBe("Building model…");
   });
 
   it("starts clean on another model or project, and drops the checks when the rebuild fails", async () => {

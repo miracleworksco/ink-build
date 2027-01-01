@@ -10,7 +10,7 @@ import type {
   InkViewerControlResult,
   InkViewerControlState,
   InkVec3,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/inkViewerControl";
 
 import { inkJsonRequest, type InkApiTarget } from "../inkApi";
 import { selectedIndices } from "../inkMeasure.logic";

@@ -8,7 +8,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as Response from "effect/http/HttpServerResponse";
 import { NO_STORE, unauthorized, type InkHttpDeps } from "./http/shared.ts";
 import { isRecord } from "./inkUtil.ts";
 import {
@@ -245,9 +246,13 @@ export function printerView(
 export function makePrinterHub(
   base: string,
   home: string,
-  bridge: PrintBridge = makePrintBridge(() => findBridge(process.cwd())),
+  providedBridge?: PrintBridge,
   idleMs = IDLE_DISCONNECT_MS,
+  inkCli: () => string | null = () => null,
 ) {
+  const bridge =
+    providedBridge ??
+    makePrintBridge(() => findBridge(process.cwd(), undefined, process.env, inkCli()));
   const store = makeStore(base, home);
   const connections = new Map<string, { monitor: Monitor; since: number }>();
   const prepared = new Map<string, Prepared>();
@@ -318,7 +323,7 @@ export function makePrinterHub(
     if (slicing) throw refusal("Another slice is running. Try again when it finishes.");
     slicing = true;
     try {
-      return await slice(root, file, target, material, shutdown.signal, bridge.vetGcode);
+      return await slice(root, file, target, material, shutdown.signal, bridge.vetGcode, inkCli());
     } finally {
       slicing = false;
     }
@@ -340,8 +345,8 @@ export function makePrinterHub(
     reach,
     connect,
     sliceExclusive,
-    slicers: () => {
-      const tools = detectSlicers();
+    slicers: async () => {
+      const tools = await detectSlicers(process.env, undefined, inkCli());
       return { ink: Boolean(tools.ink), studio: Boolean(tools.studio) };
     },
     /** The prepared print the panel offers for this printer. */
@@ -467,7 +472,13 @@ export type PrinterHub = ReturnType<typeof makePrinterHub>;
 
 export function makePrinterRoutes(
   deps: InkHttpDeps,
-  hub: PrinterHub = makePrinterHub(deps.config.baseDir, deps.homeDir),
+  hub: PrinterHub = makePrinterHub(
+    deps.config.baseDir,
+    deps.homeDir,
+    undefined,
+    undefined,
+    () => deps.engine.status().inkCli,
+  ),
   openCamera: (p: Printer, options?: CameraOptions) => ReadableStream<Uint8Array> = camera,
   locateFfmpeg: () => string | null = findFfmpeg,
 ) {
@@ -637,7 +648,7 @@ export function makePrinterRoutes(
         printers,
         importable: Boolean(store.detected()),
         ...(notice ? { notice } : {}),
-        ...hub.slicers(),
+        ...(await hub.slicers()),
       });
     }
     if (action === "discover") return json({ devices: discoveries(await bridge.discover()) });

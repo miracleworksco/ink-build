@@ -16,7 +16,7 @@ export function InstallT3Commands({
     <div className={cn("space-y-2", className)}>
       <a
         className="text-xs underline"
-        href="https://github.com/miracleworksco/ink-build#run-from-source"
+        href="https://github.com/miracleworksco/ink-build#build-from-source"
         target="_blank"
         rel="noreferrer noopener"
       >

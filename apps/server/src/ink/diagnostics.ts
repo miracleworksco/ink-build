@@ -9,13 +9,13 @@ import type {
 } from "./InkEngineService.ts";
 import {
   BUILTIN_MECHANICAL_CAPABILITIES,
-  isBuiltinMechanicalPluginName,
   isInkCliBinaryName,
   normalizeInkPluginName,
   parseJsonEnvelope,
   runInkCli,
   type BuiltinMechanicalCapability,
 } from "./inkUtil.ts";
+import { probeLocalInkCapabilities, type LocalInkBinaryCapabilities } from "./localCapabilities.ts";
 import type { InkToolbeltEnv } from "./toolbelt.ts";
 
 const DEFAULT_DOCTOR_TIMEOUT_MS = 3_000;
@@ -178,57 +178,80 @@ export interface InkDiagnosticsCapabilities {
   readonly externalPlugins: readonly InkExternalPluginReport[];
 }
 
-/** Maps a manifest path to its plugin id, folding `drawing`/`drawings` onto `draw`. */
-function manifestPluginId(manifestPath: string): string {
-  const id = normalizeInkPluginName(manifestPath);
-  return id === "drawing" || id === "drawings" ? "draw" : id;
+function mechanicalId(command: string) {
+  if (command === "slicer") return "print";
+  return command === "drawing" || command === "drawings" ? "draw" : command;
 }
 
-function buildInkDiagnosticsCapabilities(input: {
-  readonly runtimeMode: InkRuntimeMode;
-  readonly inkCli: string | null;
-  readonly pluginManifests: readonly string[];
-}): InkDiagnosticsCapabilities {
-  const hasCli = Boolean(input.inkCli);
-  const localById = new Map<string, string>();
-  for (const manifest of input.pluginManifests) {
-    const id = manifestPluginId(manifest);
-    if (!localById.has(id)) localById.set(id, manifest);
+function isMechanical(command: string) {
+  return BUILTIN_MECHANICAL_CAPABILITIES.some((id) => id === mechanicalId(command));
+}
+
+function buildInkDiagnosticsCapabilities(
+  runtimeMode: InkRuntimeMode,
+  local: LocalInkBinaryCapabilities | null,
+  manifests: readonly string[],
+): InkDiagnosticsCapabilities {
+  const externalPlugins: InkExternalPluginReport[] = [];
+  let electronicsManifest: string | null | undefined;
+  const addPlugin = (name: string, manifest: string | null, owner: string) => {
+    if (name === "electronics") {
+      electronicsManifest = manifest;
+    } else {
+      const id = externalPlugins.some((plugin) => plugin.id === name) ? owner : name;
+      externalPlugins.push({
+        id,
+        name,
+        status: "local",
+        localManifestPath: manifest,
+        installHint: null,
+      });
+    }
+  };
+  const builtin = new Set<string>();
+  const plugins = new Set<string>();
+  if (local?.probed) {
+    for (const command of local.commands) {
+      const source = local.pluginCommands.includes(command) ? plugins : builtin;
+      source.add(mechanicalId(command));
+    }
+    // The probe reports healthy command owners as name@manifest or name#index.
+    const externalOwners = Object.entries(local.pluginOwners ?? {})
+      .filter(([command]) => !isMechanical(command))
+      .map(([, owner]) => owner);
+    for (const owner of new Set(externalOwners)) {
+      const [name = "", ...path] = owner.split("@");
+      const id = normalizeInkPluginName(name.replace(/#\d+$/, ""));
+      const manifest = path.join("@") || manifests.find((m) => normalizeInkPluginName(m) === id);
+      addPlugin(id, manifest ?? null, owner);
+    }
+  } else if (runtimeMode === "separate") {
+    // Legacy separate engines can predate both capability and plugin listings.
+    if (local) builtin.add("parts");
+    for (const manifest of manifests) {
+      const id = normalizeInkPluginName(manifest);
+      plugins.add(mechanicalId(id));
+      if (!isMechanical(id)) addPlugin(id, manifest, manifest);
+    }
   }
 
   const builtinMechanical = BUILTIN_MECHANICAL_CAPABILITIES.map(
     (id): InkBuiltinCapabilityReport => {
-      if (input.runtimeMode === "unified" || id === "parts") {
-        return { id, available: hasCli, source: hasCli ? "built-in" : "unavailable" };
-      }
-      return localById.has(id)
-        ? { id, available: true, source: "local-plugin" }
-        : { id, available: false, source: "unavailable" };
+      if (builtin.has(id)) return { id, available: true, source: "built-in" };
+      if (plugins.has(id)) return { id, available: true, source: "local-plugin" };
+      return { id, available: false, source: "unavailable" };
     },
   );
 
-  const electronicsManifest = localById.get("electronics") ?? null;
-  const externalPlugins: InkExternalPluginReport[] = [
-    {
-      id: "electronics",
-      name: "Electronics / PCB",
-      status: electronicsManifest ? "local" : "not-installed",
-      localManifestPath: electronicsManifest,
-      installHint: "ink plugins install electronics",
-    },
-  ];
-  for (const [id, manifest] of localById) {
-    if (id === "electronics" || isBuiltinMechanicalPluginName(manifest)) continue;
-    externalPlugins.push({
-      id,
-      name: id,
-      status: "local",
-      localManifestPath: manifest,
-      installHint: null,
-    });
-  }
+  externalPlugins.unshift({
+    id: "electronics",
+    name: "Electronics / PCB",
+    status: electronicsManifest === undefined ? "not-installed" : "local",
+    localManifestPath: electronicsManifest ?? null,
+    installHint: "ink plugins install electronics",
+  });
 
-  return { runtimeMode: input.runtimeMode, builtinMechanical, externalPlugins };
+  return { runtimeMode, builtinMechanical, externalPlugins };
 }
 
 export interface InkServerDiagnosticsReport {
@@ -290,13 +313,12 @@ export async function collectInkDiagnostics(input: {
     status.runtimeMode ??
     input.toolbelt.runtimeMode ??
     (status.binaryPath && isInkCliBinaryName(status.binaryPath) ? "unified" : "separate");
-  const capabilities = buildInkDiagnosticsCapabilities({
-    runtimeMode,
-    inkCli,
-    pluginManifests: input.toolbelt.pluginManifests,
-  });
-
-  const [engineHealth, engineDiagnostics, doctor] = await Promise.all([
+  const [local, engineHealth, engineDiagnostics, doctor] = await Promise.all([
+    probeLocalInkCapabilities({
+      toolbelt: { ...input.toolbelt, inkBin: inkCli },
+      projectRoot: input.cwd,
+      platform,
+    }),
     status.available && input.probeEngineEndpoint
       ? input.probeEngineEndpoint("/health").catch(() => null)
       : Promise.resolve(null),
@@ -306,11 +328,12 @@ export async function collectInkDiagnostics(input: {
     (input.runDoctor ?? ((cli) => runInkDoctorJson(cli, { cwd: input.cwd })))(inkCli),
   ]);
 
+  const engineFailed = status.bootState === "failed" || status.bootState === "unavailable";
   const hints: string[] = [];
   if (status.lastErrorHint) {
     hints.push(status.lastErrorHint);
   }
-  if (!status.available && !status.binaryPath) {
+  if (engineFailed && !status.binaryPath) {
     hints.push(
       "Re-extract the Ink Build package cleanly or set INK_ENGINE_BIN to ink (or legacy ink-engine).",
     );
@@ -324,7 +347,7 @@ export async function collectInkDiagnostics(input: {
   }
   if (platform === "win32") {
     // The engine's own failure hint already names the binary and the fix; this covers the rest.
-    if (!status.available && !status.lastErrorHint) {
+    if (engineFailed && !status.lastErrorHint) {
       hints.push(
         "Windows Security may have blocked or removed Ink Build's engine. Open Windows Security → Protection history, allow it, then Retry. If it keeps happening, reinstall Ink Build.",
       );
@@ -341,7 +364,7 @@ export async function collectInkDiagnostics(input: {
       : null;
 
   let overallStatus: "healthy" | "degraded" | "error" = "healthy";
-  if (!status.available || doctor.report?.status === "fail") {
+  if (engineFailed || doctor.report?.status === "fail") {
     overallStatus = "error";
   } else if (
     doctor.report?.status === "warn" ||
@@ -391,7 +414,11 @@ export async function collectInkDiagnostics(input: {
       skillPath: input.toolbelt.skillPath,
       builderAltitude: input.toolbelt.builderAltitude,
     },
-    capabilities,
+    capabilities: buildInkDiagnosticsCapabilities(
+      runtimeMode,
+      local,
+      input.toolbelt.pluginManifests,
+    ),
     doctor,
     hints: [...new Set(hints)],
   };

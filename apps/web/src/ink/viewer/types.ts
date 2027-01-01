@@ -7,7 +7,7 @@ import type { InkRequirementItem } from "../inkEvidence.logic";
 import type { InkCheckSummary } from "../inkChecks.logic";
 import type { CameraPose, EngineEvent, EngineStateDto, Selection } from "../vendor/engine-dto";
 import type { InkMotionMode, InkMotionSpan } from "../inkMotion.logic";
-import type { InkOverlayChoice, InkOverlaySummary, InkStudyDescriptor } from "../inkOverlays.logic";
+import type { InkOverlayChoice, InkOverlaySummary } from "../inkOverlays.logic";
 import type {
   PartOverride,
   PickResult,
@@ -22,6 +22,8 @@ export type InkSelectionSummary = Pick<Selection, "part"> &
   Partial<Selection> & {
     readonly instance?: number | null;
     readonly exact?: boolean;
+    /** A placement from Parts can include child bodies but never a substring match. */
+    readonly match?: "placement";
   };
 
 type WireState = Omit<
@@ -51,7 +53,7 @@ export type InkEngineStateSummary = Readonly<Partial<WireState>> & {
   readonly partColors?: Readonly<Record<string, readonly number[]>>;
   readonly keepParts?: readonly string[];
   readonly catalog?: readonly EngineStateDto["catalog"][number][];
-  readonly studies?: readonly InkStudyDescriptor[];
+  readonly studies?: readonly EngineStateDto["studies"][number][];
   readonly checks?: readonly InkCheckSummary[];
   readonly checksMeta?: import("../inkEvidence.logic").InkChecksMeta | null;
   readonly declaredRequirements?: readonly import("../inkEvidence.logic").InkDeclaredRequirement[];
@@ -137,7 +139,7 @@ export function isChoiceControl(target: EventTarget | null): boolean {
 }
 
 export interface InkStageActions {
-  readonly focusPart: (query: string) => void;
+  readonly focusPart: (query: string, match?: "placement") => void;
   /** Fly to the check's witness in 3D, running Ink Verify first when no Checks overlay is loaded. */
   readonly focusCheck: (check: InkCheckSummary) => void;
   readonly selectOverlay: (choice: InkOverlayChoice) => void;
@@ -195,7 +197,7 @@ export const NOOP_ACTIONS: InkStageActions = {
  */
 export interface StageError {
   readonly kind: "build" | "bundle" | "overlay" | "webgpu" | "open";
-  readonly savedDrawing?: boolean;
+  readonly drawing?: "saved" | "built" | "unknown";
   readonly title: string;
   readonly detail?: string | null;
   readonly modelName?: string | null;
@@ -211,7 +213,7 @@ export interface ViewportRecoveryNotice {
 
 export interface InkEngineStatusReply {
   readonly available?: boolean;
-  readonly bootState?: "starting" | "ready" | "failed" | "unavailable";
+  readonly bootState?: "idle" | "starting" | "ready" | "failed" | "unavailable";
   readonly reason?: string | null;
   readonly lastError?: string | null;
   readonly lastErrorHint?: string | null;
@@ -220,7 +222,6 @@ export interface InkEngineStatusReply {
 }
 
 export const NO_OVERLAYS: readonly InkOverlaySummary[] = [];
-export const NO_STUDIES: readonly InkStudyDescriptor[] = [];
 
 /** The stage's motion playhead. The stage mirrors `time` into the viewport on every change. */
 export interface InkMotionState {

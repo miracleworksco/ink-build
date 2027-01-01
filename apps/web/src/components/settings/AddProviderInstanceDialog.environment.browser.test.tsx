@@ -1,4 +1,6 @@
-import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -35,8 +37,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useEnvironmentSettings: settingsHooks.read as never,
   useUpdateEnvironmentSettings: () => settingsHooks.update,
+  useEnvironmentSettings: settingsHooks.read as never,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
 vi.mock(import("../../state/session"), async (original) => {
@@ -88,7 +90,7 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ),
 }));
 
-import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { UsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
@@ -126,6 +128,8 @@ async function type(selector: string, value: string) {
   await userEvent.fill(input(selector), value);
   await act(async () => input(selector).blur());
 }
+const choose = (provider: string) =>
+  page.getByRole("radio").getByText(provider, { exact: true }).click();
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
 function setup() {
@@ -133,42 +137,75 @@ function setup() {
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
+  settingsHooks.update.mockReset();
   settingsHooks.mutate.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
   settingsHooks.useMutation.mockReset().mockReturnValue(settingsHooks.mutate);
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("returns focus to the invalid ID when Next is blocked", async () => {
-    setup();
-    await using _screen = await render(dialog());
-    await click("Configure manually");
-    const id = input("#add-provider-instance-id");
-    await type("#add-provider-instance-id", "2 invalid");
-    await click("Next");
-    await expect.poll(() => document.activeElement === id).toBe(true);
-    expect(id.getAttribute("aria-invalid")).toBe("true");
-    expect(id.getAttribute("aria-describedby")).toBe("add-provider-instance-id-error");
-  });
-
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
     });
     await using _screen = await render(dialog());
-    await click("Configure manually");
+    await choose("Codex");
     await click("Next");
-    await click("Add instance");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "codex_3",
       instance: {
         driver: "codex",
         enabled: true,
-        displayName: "Codex",
+        displayName: "Codex 3",
         config: { setupMode: "existing" },
       },
     });
+  });
+
+  // regression: #2813 the wizard advanced past an invalid instance id
+  it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    await type("#add-provider-instance-id", "1 bad id");
+    await click("Advanced");
+    await click("Add provider");
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    expect(button("Advanced").getAttribute("aria-expanded")).toBe("true");
+    const id = input("#add-provider-instance-id");
+    expect(document.activeElement).toBe(id);
+    expect(id.getAttribute("aria-invalid")).toBe("true");
+    expect(id.getAttribute("aria-describedby")?.split(" ")).toContain(
+      "add-provider-instance-id-error",
+    );
+
+    await type("#add-provider-instance-id", "claude_work");
+    await userEvent.fill(input("#add-provider-claudeAgent-binaryPath"), "/opt/claude");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("The settings update failed."),
+    );
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claude_work",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude 2",
+        config: { binaryPath: "/opt/claude" },
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    expect(actions.toast).not.toHaveBeenCalled();
+
+    await click("Back");
+    await click("Next");
+    expect(input("#add-provider-instance-id").value).toBe("claude_work");
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
@@ -176,11 +213,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use Kilo Code");
 
-    expect(document.body.textContent).toContain("v4.2.0 · binary");
-    await click("Continue to sign-in");
+    expect(document.body.textContent).toContain("Version 4.2.0");
+    await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "acpRegistry_kilo_code",
@@ -208,18 +244,19 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Show more");
     await click("Use local command");
-    await click("Next");
-    expect(document.body.textContent).toContain("Executable is required.");
+    await type("#add-provider-label", "Deepseek Harness");
+    await click("Add provider");
+    expect(document.body.textContent).toContain("Enter the command that starts the agent.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
 
-    await type("#add-provider-acpRegistry-manual-commandPath", "dsh");
+    await type("#add-provider-command-commandPath", "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
       if (argument) await type(`input[aria-label="Argument ${index + 1}"]`, argument);
     }
+    await click("Advanced");
     await click("Add variable");
     await type('input[aria-label="Environment variable name 1"]', "DSH_PROFILE");
     await act(async () =>
@@ -230,9 +267,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         .click(),
     );
     await type('input[aria-label="Environment variable value 1"]', "work");
-    await click("Next");
-    await type("#add-provider-label", "Deepseek Harness");
-    await click("Add instance");
+    await click("Add provider");
 
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -249,6 +284,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(actions.toast).toHaveBeenCalledWith({
+      type: "success",
+      title: "Deepseek Harness added",
+    });
     expect(signInStep()).toBeNull();
   });
 });
@@ -258,13 +297,12 @@ it("keeps the endpoint available for retry until the server saves it", async () 
   const { update } = settingsHooks;
   const close = vi.fn();
   await using _screen = await render(
-    <AddUsageLimitSourceDialog
-      open
+    <UsageLimitSourceDialog
       environmentId={remoteEnvironmentId}
       environmentLabel="Remote device"
-      kind="http"
+      target={{ kind: "http", saved: null }}
       sources={{}}
-      onOpenChange={close}
+      onClose={close}
     />,
   );
   const url = page.getByLabelText("Endpoint URL");
@@ -280,18 +318,18 @@ it("keeps the endpoint available for retry until the server saves it", async () 
   await expect.element(url).toHaveValue("https://example.com/quota");
   await click("Add source");
   await act(async () => update.mock.calls[1]![1].onSaved());
-  expect(close).toHaveBeenCalledWith(false);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("flags invalid hub URLs and keeps credentials out of the URL", async () => {
   setup();
   await using _screen = await render(
-    <AddUsageLimitSourceDialog
-      open
+    <UsageLimitSourceDialog
       environmentId={remoteEnvironmentId}
       environmentLabel="Remote device"
       sources={{}}
-      onOpenChange={actions.onOpenChange}
+      target={{ kind: "cliproxy", saved: null }}
+      onClose={actions.onOpenChange}
     />,
   );
   const url = page.getByLabelText("Hub URL");
@@ -299,9 +337,9 @@ it("flags invalid hub URLs and keeps credentials out of the URL", async () => {
   await expect.element(url).toHaveAttribute("aria-invalid", "true");
   await userEvent.fill(url, "https://user@hub.example.com");
   await expect
-    .element(page.getByRole("status"))
-    .toHaveTextContent("Remove the username and password from the URL.");
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Enter an http:// or https:// URL without a user name or password.");
   await userEvent.fill(url, "https://hub.example.com");
   await expect.element(url).toHaveAttribute("aria-invalid", "false");
-  await expect.element(page.getByRole("button", { name: "Add hub" })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Add source" })).toBeDisabled();
 });

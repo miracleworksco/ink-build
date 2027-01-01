@@ -4,7 +4,7 @@ import { observeResize } from "../lib/observeResize";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useWorkspaceDock } from "./workspaceDock";
 import { useThreadFindStore } from "../components/chat/threadFindStore";
 import { SidebarFolderDrop } from "../components/sidebar/SidebarFolderDrop";

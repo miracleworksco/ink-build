@@ -1,18 +1,40 @@
-import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig, ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { APP_VERSION, PRODUCT_VERSION } from "~/branding";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { toastManager } from "../ui/toast";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
-import type { UpdateEverythingRun } from "./updateEverything.logic";
+import * as updateLogic from "./updateEverything.logic";
+import { useUpdateEverything } from "./useUpdateEverything";
 import {
   retryFailedUpdateRunServers,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
 } from "./updateEverythingRun";
 
-function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
+it.each(["0.3.13", "0.3.13-nightly.20261201.1", "0.3.13-preview.20261201.1"])(
+  "keeps the desktop offer %s out of the CLI update plan",
+  (offer) => {
+    using plan = vi.spyOn(updateLogic, "collectServerUpdateTargets");
+    function UpdatePlan() {
+      return useUpdateEverything(offer).version;
+    }
+    expect(renderToStaticMarkup(createElement(UpdatePlan))).toBe(offer);
+    expect(plan.mock.calls[0]?.[1]).toBe(APP_VERSION);
+  },
+);
+
+function relaunchWhileRestarting(
+  environmentId: EnvironmentId,
+  updateId?: string,
+  localVersion: string | null = null,
+) {
   const now = 1_800_000_000_000;
   vi.useFakeTimers({ now });
   const store = new Map([
@@ -20,7 +42,7 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
       "t3code:update-everything-result:v1",
       JSON.stringify({
         savedAt: now,
-        localVersion: null,
+        localVersion,
         updatedServers: 0,
         updatedProviders: 0,
         failures: [],
@@ -28,7 +50,7 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
           {
             environmentId,
             label: "Slow",
-            targetVersion: "9.9.9",
+            targetVersion: localVersion ?? "9.9.9",
             startedAt: now,
             ...(updateId === undefined ? {} : { updateId }),
           },
@@ -47,8 +69,49 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
 
 describe("startDesktopUpdateLaunchNotice", () => {
   afterEach(() => {
+    appAtomRegistry.reset();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("reports Ink Build success and repairs an older app’s saved CLI target", async () => {
+    using addToast = vi.spyOn(toastManager, "add");
+    const id = EnvironmentId.make("legacy-handoff");
+    const stop = relaunchWhileRestarting(id, undefined, PRODUCT_VERSION);
+    try {
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "success", title: "Updated this app" }),
+      );
+      expect(appAtomRegistry.get(serverEnvironment.updateStateAtom(id))).toMatchObject({
+        targetVersion: APP_VERSION,
+      });
+    } finally {
+      await vi.advanceTimersByTimeAsync(32 * 60 * 1000);
+      stop();
+    }
+  });
+
+  it("names the installed Ink Build version when an update did not apply", async () => {
+    using addToast = vi.spyOn(toastManager, "add");
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        onUpdateState: () => () => {},
+        getUpdateState: async () => ({ notAppliedVersion: "0.3.14" }),
+      },
+    });
+    const stop = startDesktopUpdateLaunchNotice();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          description: `Ink Build is still on ${PRODUCT_VERSION}. Install 0.3.14 again from the update button.`,
+        }),
+      );
+    } finally {
+      stop();
+    }
   });
 
   it("keeps a server that is still restarting from looking idle after the app relaunches", async () => {
@@ -169,18 +232,20 @@ describe("retryFailedUpdateRunServers", () => {
 
     retryFailedUpdateRunServers(update);
 
-    let run: UpdateEverythingRun | null = null;
+    let run: updateLogic.UpdateEverythingRun | null = null;
     setUpdateEverythingRun((current) => {
       run = current;
       return null;
     });
     expect(update.mock.calls.map(([target]) => target.environmentId)).toEqual(["behind"]);
     expect(
-      (run as UpdateEverythingRun | null)?.machines.map(({ environmentId, result, server }) => ({
-        environmentId,
-        result,
-        retryable: server !== null,
-      })),
+      (run as updateLogic.UpdateEverythingRun | null)?.machines.map(
+        ({ environmentId, result, server }) => ({
+          environmentId,
+          result,
+          retryable: server !== null,
+        }),
+      ),
     ).toEqual([
       { environmentId: "already-updated", result: "done", retryable: false },
       { environmentId: "behind", result: null, retryable: true },

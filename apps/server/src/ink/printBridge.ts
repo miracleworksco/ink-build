@@ -7,8 +7,8 @@ import * as NodeTimers from "node:timers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import { resolveInkEngineLaunch } from "./engine/spawn.ts";
-import { inkTreeDetached, isRecord, stopInkTree } from "./inkUtil.ts";
-import { findExecutable, detectSlicers } from "./slicerBridge.ts";
+import { inkTreeDetached, isRecord, stopInkTree, withoutSupplierSecrets } from "./inkUtil.ts";
+import { findExecutable, findInk } from "./slicerBridge.ts";
 import { isKlipper, isPrusa, MOONRAKER_PORT, type Printer } from "./printersStore.ts";
 
 /*
@@ -59,21 +59,18 @@ function hasBridge(file: string) {
   });
 }
 
-/**
- * The first installed program that has the bridge: a slicer named in the environment, the `ink`
- * that runs the viewer engine, `ink` on PATH, then `ink-slicer`.
- */
+/** A slicing override never selects the process entrusted with printer credentials. */
 export async function findBridge(
   cwd: string,
   platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
   env: NodeJS.ProcessEnv = process.env,
+  inkCli: string | null = null,
 ): Promise<BridgeCommand | null> {
   const launch = resolveInkEngineLaunch(cwd, platform, env);
   const candidates = [
-    findExecutable([], { explicit: [env.INK_SLICER_BIN], env, platform }),
-    launch?.runtimeMode === "unified" ? launch.binary : null,
-    findExecutable(["ink"], { explicit: [env.INK_BIN], env, platform }),
-    detectSlicers(env, platform).ink,
+    findInk(inkCli ?? (launch?.runtimeMode === "unified" ? launch.binary : null), env, platform),
+    findExecutable(["ink"], { env, platform }),
+    findExecutable(["ink-slicer"], { env, platform }),
   ];
   for (const file of new Set(candidates))
     if (file && (await hasBridge(file))) return { file, args: ["print-bridge"] };
@@ -298,8 +295,6 @@ interface Running {
 export function makePrintBridge(
   find: () => Promise<BridgeCommand | null>,
   platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
-  /** How long to wait for an answer, and for an upload's, in ms. Tests shorten them. */
-  { answerMs = DEADLINE_MS, uploadMs = UPLOAD_DEADLINE_MS } = {},
 ) {
   let running: Running | undefined;
   let starting: Promise<Running> | undefined;
@@ -335,6 +330,7 @@ export function makePrintBridge(
     if (!command) throw missing();
     // No credential is ever an argument: those go in requests, down the pipe.
     const child = NodeChildProcess.spawn(command.file, [...command.args], {
+      env: withoutSupplierSecrets(),
       stdio: ["pipe", "pipe", "ignore"],
       // A group of its own, so that a wrapper script's bridge stops with it.
       detached: inkTreeDetached(),
@@ -369,7 +365,7 @@ export function makePrintBridge(
   async function request(
     op: string,
     fields: Record<string, unknown>,
-    deadline = answerMs,
+    deadline = DEADLINE_MS,
   ): Promise<Record<string, unknown> & { readonly generation: number }> {
     const acts = op === "upload_and_start" || op === "control";
     let run: Running;
@@ -446,7 +442,7 @@ export function makePrintBridge(
     },
     /** Refuses a file unless a Voron levels before every move of it and stays within its height. */
     async vetGcode(model: string, file: string) {
-      const answer = await request("vet_gcode", { model, file }, 2 * answerMs);
+      const answer = await request("vet_gcode", { model, file }, 2 * DEADLINE_MS);
       const maxZ = number(answer.max_z_mm);
       const leveling = text(answer.leveling_command);
       if (maxZ === undefined || answer.self_levels !== true || !leveling)
@@ -463,7 +459,7 @@ export function makePrintBridge(
     },
     /** Sends the file and starts it. Call only for a print a person confirmed. */
     async uploadAndStart(printer: BridgePrinter, print: PrintRequest) {
-      await request("upload_and_start", { ...print, printer, confirm: true }, uploadMs);
+      await request("upload_and_start", { ...print, printer, confirm: true }, UPLOAD_DEADLINE_MS);
     },
     /** Acts on the run `runToken` stands for. Call only for a press a person confirmed. */
     async control(printer: BridgePrinter, action: string, runToken: string) {

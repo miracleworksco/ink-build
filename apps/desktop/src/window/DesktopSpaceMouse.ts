@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
-import type { DesktopSpaceMouseEvent } from "@t3tools/contracts";
+import type { DesktopSpaceMouseEvent } from "@t3tools/contracts/ipc";
 import type * as Electron from "electron";
 
 import { isUnifiedManifestJson, resolveBundledInkLayout } from "../backend/DesktopInkBundle.ts";
@@ -103,11 +103,8 @@ export function resolveSpaceMouseBridgeLaunch(
 
   if (input.isPackaged && !input.isDevelopment) {
     const layout = resolveBundledInkLayout(input.resourcesPath, input.platform);
-    const hasInk = isExecutableFile(layout.inkBin);
-    const hasEngine = isExecutableFile(layout.inkEngineBin);
-    if (hasInk && isUnifiedManifest(layout.binDir)) return viaInk(layout.inkBin);
-    if (hasEngine) return viaEngine(layout.inkEngineBin);
-    if (hasInk) return viaInk(layout.inkBin);
+    if (isExecutableFile(layout.inkBin) && isUnifiedManifest(layout.binDir))
+      return viaInk(layout.inkBin);
   }
 
   const envInk = env.INK_BIN ? stripQuotes(env.INK_BIN) : "";
@@ -123,6 +120,9 @@ export function resolveSpaceMouseBridgeLaunch(
   const monoRoot = NodePath.resolve(input.rootDir, "../..");
   const target = NodePath.join(monoRoot, "ink/app/target");
   const devCandidates = [
+    ...["release", "fast", "debug"].map((profile) =>
+      viaInk(NodePath.join(monoRoot, "ink/runtime/target", profile, "ink")),
+    ),
     viaEngine(NodePath.join(target, "release/ink-engine")),
     viaEngine(NodePath.join(target, "debug/ink-engine")),
     viaInk(NodePath.join(target, "release/ink")),

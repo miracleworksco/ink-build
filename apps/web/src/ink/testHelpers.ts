@@ -89,6 +89,7 @@ export function seedProcurementStore(options: {
     partKey: null,
     search: null,
     liveAgreed: false,
+    sendsAgreed: [],
   });
   const shop = options.shop;
   return options.stubGlobal(

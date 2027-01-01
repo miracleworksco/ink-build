@@ -9,6 +9,7 @@ import { cn } from "~/lib/utils";
 import { INK_UI_FEATURES } from "~/ink/features";
 import { Button } from "~/components/ui/button";
 import { Input, type InputProps } from "~/components/ui/input";
+import { closeOpenPopups } from "~/components/ui/open-popups";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   Sheet,
@@ -17,16 +18,11 @@ import {
   SheetPopup,
   SheetTitle,
 } from "~/components/ui/sheet";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
-import {
-  getLocalStorageItem,
-  setLocalStorageItem,
-  writeLocalStorageValue,
-} from "~/hooks/useLocalStorage";
+import { getLocalStorageItem, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
 import * as Schema from "effect/Schema";
 import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
@@ -34,7 +30,6 @@ import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
 const SIDEBAR_WIDTH = "16rem";
 const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing) * 3)";
 const SIDEBAR_WIDTH_ICON = "3rem";
-const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 const SIDEBAR_COLLAPSE_DRAG_RATIO = 0.75;
 
 type SidebarContextProps = {
@@ -52,39 +47,19 @@ type SidebarContextProps = {
 };
 
 type SidebarResizableOptions = {
-  collapseOnResize?: boolean;
-  maxWidth?: number;
-  minWidth?: number;
-  onResize?: (width: number) => void;
-  shouldAcceptWidth?: (context: {
-    currentWidth: number;
-    nextWidth: number;
-    rail: HTMLButtonElement;
-    side: "left" | "right";
-    sidebarRoot: HTMLElement;
-    wrapper: HTMLElement;
-  }) => boolean;
-  storageKey?: string;
-};
-
-type SidebarResolvedResizableOptions = {
   collapseOnResize: boolean;
   maxWidth: number;
   minWidth: number;
-  onResize?: (width: number) => void;
-  shouldAcceptWidth?: (context: {
+  onResize: (width: number) => void;
+  shouldAcceptWidth: (context: {
     currentWidth: number;
     nextWidth: number;
-    rail: HTMLButtonElement;
-    side: "left" | "right";
-    sidebarRoot: HTMLElement;
     wrapper: HTMLElement;
   }) => boolean;
-  storageKey: string | null;
 };
 
 type SidebarInstanceContextProps = {
-  resizable: SidebarResolvedResizableOptions | null;
+  resizable: SidebarResizableOptions | null;
   side: "left" | "right";
 };
 
@@ -183,7 +158,10 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
   };
   const setOpenMobile = (openMobile: boolean) => {
-    if (openMobile !== state.openMobile) publish({ ...state, openMobile });
+    if (openMobile === state.openMobile) return;
+    // Popups stack above the sheet, and a keyboard shortcut gives them no outside press.
+    if (openMobile) closeOpenPopups();
+    publish({ ...state, openMobile });
   };
   return {
     subscribe: (listener: () => void) => {
@@ -274,35 +252,11 @@ function SidebarProvider({
   );
 }
 
-function resolveSidebarResizable({
-  collapsible,
-  isMobile,
-  resizable,
-}: {
-  collapsible: "offcanvas" | "icon" | "none";
-  isMobile: boolean;
-  resizable: boolean | SidebarResizableOptions;
-}): SidebarResolvedResizableOptions | null {
-  if (isMobile || collapsible === "none" || !resizable) {
-    return null;
-  }
-
-  const options = typeof resizable === "boolean" ? {} : resizable;
-  return {
-    collapseOnResize: options.collapseOnResize ?? false,
-    maxWidth: options.maxWidth ?? Number.POSITIVE_INFINITY,
-    minWidth: options.minWidth ?? SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH,
-    storageKey: options.storageKey ?? null,
-    ...(options.onResize ? { onResize: options.onResize } : {}),
-    ...(options.shouldAcceptWidth ? { shouldAcceptWidth: options.shouldAcceptWidth } : {}),
-  };
-}
-
 function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
-  resizable = false,
+  resizable,
   className,
   children,
   ...props
@@ -310,7 +264,7 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
-  resizable?: boolean | SidebarResizableOptions;
+  resizable?: SidebarResizableOptions;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
@@ -322,7 +276,7 @@ function Sidebar({
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
 
-  const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
+  const resolvedResizable = isMobile || collapsible === "none" ? null : (resizable ?? null);
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
 
   if (collapsible === "none") {
@@ -481,27 +435,16 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
   );
 }
 
-function clampSidebarWidth(width: number, options: SidebarResolvedResizableOptions): number {
+function clampSidebarWidth(width: number, options: SidebarResizableOptions): number {
   return Math.max(options.minWidth, Math.min(width, options.maxWidth));
 }
 
-function commitSidebarWidth(
-  wrapper: HTMLElement,
-  options: SidebarResolvedResizableOptions,
-  width: number,
-) {
+function commitSidebarWidth(wrapper: HTMLElement, options: SidebarResizableOptions, width: number) {
   wrapper.style.setProperty("--sidebar-width", `${width}px`);
-  if (options.storageKey) {
-    try {
-      setLocalStorageItem(options.storageKey, width, Schema.Finite);
-    } catch (error) {
-      console.error("Could not persist sidebar width.", error);
-    }
-  }
-  options.onResize?.(width);
+  options.onResize(width);
 }
 
-function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOptions }) {
+function SidebarRestoreHandle({ options }: { options: SidebarResizableOptions }) {
   const { setOpen } = useSidebar();
   const gt = useGT();
   const [near, setNear] = React.useState(false);
@@ -656,16 +599,7 @@ function SidebarRail({
           collapsePending = shouldCollapse;
           wrapper.dataset.sidebarDragState = collapsePending ? "collapsed" : "expanded";
         }
-        const accepted =
-          options.shouldAcceptWidth?.({
-            currentWidth: width,
-            nextWidth,
-            rail,
-            side,
-            sidebarRoot,
-            wrapper,
-          }) ?? true;
-        if (accepted) {
+        if (options.shouldAcceptWidth({ currentWidth: width, nextWidth, wrapper })) {
           width = nextWidth;
         }
         setTargetWidth(width);
@@ -925,16 +859,12 @@ function SidebarMenuButton({
   isActive = false,
   variant = "default",
   size = "default",
-  tooltip,
   className,
   render,
   ...props
 }: useRender.ComponentProps<"button"> & {
   isActive?: boolean;
-  tooltip?: string | React.ComponentProps<typeof TooltipPopup>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
-  const { isMobile, state } = useSidebar();
-
   const defaultProps = {
     className: cn(sidebarMenuButtonVariants({ size, variant }), className),
     "data-active": isActive,
@@ -945,33 +875,11 @@ function SidebarMenuButton({
 
   const buttonProps = mergeProps<"button">(defaultProps, props);
 
-  const buttonElement = useRender({
+  return useRender({
     defaultTagName: "button",
     props: buttonProps,
     render,
   });
-
-  if (!tooltip) {
-    return buttonElement;
-  }
-
-  if (typeof tooltip === "string") {
-    tooltip = {
-      children: tooltip,
-    };
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={buttonElement as React.ReactElement<Record<string, unknown>>} />
-      <TooltipPopup
-        align="center"
-        hidden={state !== "collapsed" || isMobile}
-        side="right"
-        {...tooltip}
-      />
-    </Tooltip>
-  );
 }
 
 function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {

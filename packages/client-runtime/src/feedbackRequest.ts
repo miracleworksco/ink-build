@@ -3,8 +3,8 @@ import type { M } from "gt-i18n";
 import {
   INK_FEEDBACK_CARD_PREFIX,
   type AgentFeedbackPreview,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentFeedback";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,

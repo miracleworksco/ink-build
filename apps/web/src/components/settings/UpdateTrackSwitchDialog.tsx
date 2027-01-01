@@ -2,19 +2,20 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { APP_VERSION } from "~/branding";
+import { PRODUCT_VERSION } from "~/branding";
 import { brandAppText } from "~/ink/features";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
+import { getDesktopUpdateDownloadedVersion } from "../desktopUpdate.logic";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
 import {
@@ -94,7 +95,7 @@ function SwitchPlan({
   const m = useMessages();
   const updateState = useDesktopUpdateState();
   const { environments } = useEnvironments();
-  const crossesLocal = desktopUpdateChannelOf(APP_VERSION) !== release.channel;
+  const crossesLocal = desktopUpdateChannelOf(PRODUCT_VERSION) !== release.channel;
   const updatesOff = localUpdaterStaysPut(updateState, release.channel);
   // After a partial switch this app may already be on the track; then only remotes move.
   const switchesLocal = crossesLocal && !updatesOff;
@@ -115,7 +116,7 @@ function SwitchPlan({
   );
   // This app's reinstall restarts every server it hosts, so each of their databases must allow it.
   const localBlocked = localSwitchBlockReason(
-    APP_VERSION,
+    PRODUCT_VERSION,
     release,
     environments.filter(isHostedByThisApp).map((environment) => ({
       connected: environment.connection.phase === "connected",
@@ -150,9 +151,11 @@ function SwitchPlan({
       return;
     }
     const { local } = prepared;
+    // Recheck against the Ink Build offer the feed just returned, not the npm release.
+    const offeredVersion = local && getDesktopUpdateDownloadedVersion(local);
     const result = await settlePromise(() =>
       everything.run(
-        local === null
+        local === null || offeredVersion === null
           ? {}
           : {
               ...(local.status === "available"
@@ -166,13 +169,13 @@ function SwitchPlan({
                 const { downloadedVersion } = await bridge.getUpdateState();
                 if (
                   downloadedVersion === null ||
-                  !acceptsTrackSwitchRelease(downloadedVersion, release.channel, release.version)
+                  !acceptsTrackSwitchRelease(downloadedVersion, release.channel, offeredVersion)
                 ) {
                   reportError(
                     gt`Could not install update`,
                     downloadedVersion === null
-                      ? gt`This app downloaded nothing, not ${{ version: release.version }} or newer.`
-                      : gt`This app downloaded ${{ downloaded: downloadedVersion }}, not ${{ version: release.version }} or newer.`,
+                      ? gt`This app downloaded nothing, not ${{ version: offeredVersion }} or newer.`
+                      : gt`This app downloaded ${{ downloaded: downloadedVersion }}, not ${{ version: offeredVersion }} or newer.`,
                   );
                   return null;
                 }
@@ -198,7 +201,8 @@ function SwitchPlan({
       open
       onOpenChange={(open) => !open && !checking && onClose()}
       title={gt`Switch to ${{ label }}?`}
-      version={release.version}
+      serversOnly
+      version={everything.rows.some((row) => row.app === "server") ? release.version : null}
       providerCount={0}
       rows={everything.rows}
       notes={[

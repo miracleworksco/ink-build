@@ -460,18 +460,23 @@ it("explains feedback on hover and keyboard focus without changing the switch", 
   const change = vi.fn();
   await using screen = await render(<AgentFeedbackOptInView checked onCheckedChange={change} />);
   const learn = screen.getByRole("button", { name: "Learn more" });
-  const tip = page.getByRole("tooltip");
   const details =
     "When enabled, agents can send anonymous bug reports and feedback to the Ink Build team. Only the bug category and area are sent automatically; any written details wait for your approval first. No account needed, and no files or chat history are ever sent.";
+  // The portal stays out of screen readers' browse order. The button describes the text.
+  const tip = page.getByText(details);
   await userEvent.hover(learn);
-  await expect.element(tip).toHaveTextContent(details);
+  await expect.element(tip).toBeVisible();
+  await expect.element(learn).toHaveAccessibleDescription(details);
   await userEvent.unhover(learn);
   await expect.element(tip).not.toBeInTheDocument();
   screen.container.querySelector<HTMLElement>('[role="switch"]')!.focus();
   await userEvent.tab();
   await expect.element(learn).toHaveFocus();
-  await expect.element(tip).toHaveTextContent(details);
-  expect(learn.element().getAttribute("aria-describedby")).toBe(tip.element().id);
+  await expect.element(tip).toBeVisible();
+  await expect.element(learn).toHaveAccessibleDescription(details);
+  const popup = tip.element().closest('[role="tooltip"]');
+  expect(popup?.id).toBeTruthy();
+  expect(learn.element().getAttribute("aria-describedby")).toBe(popup?.id);
   await userEvent.keyboard("{Escape}");
   await expect.element(tip).not.toBeInTheDocument();
   expect(change).not.toHaveBeenCalled();

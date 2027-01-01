@@ -1,9 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stores a small metadata snapshot under the server state directory.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { isRecord, writeFileAtomic } from "../inkUtil.ts";
 import {
   authorizeSession,

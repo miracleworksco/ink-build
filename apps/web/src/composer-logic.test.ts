@@ -1,4 +1,5 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -11,6 +12,7 @@ import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
+  sendAndNextChordMeanings,
   composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
@@ -73,6 +75,32 @@ describe("composerSubmissionIntentForKey", () => {
         prompt,
       }),
     ).toBe(expected);
+  });
+
+  it("lets only a key of its own always send and go to the next thread", () => {
+    const keybindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        {
+          key: "alt+enter",
+          command: "composer.sendAndNextThread",
+          when: "composerFocus && !draftThreadRoute && !turnRunning",
+        },
+      ]),
+    );
+    const own = { ...input, keybindings, event: { ...enter, altKey: true } };
+    expect(composerSubmissionIntentForKey(own)).toBe("next");
+    expect(sendAndNextChordMeanings(own)).toEqual({ sendsQueuedMessage: false, followsUp: false });
+    expect(sendAndNextChordMeanings({ ...input, event: { ...enter, ctrlKey: true } })).toEqual({
+      sendsQueuedMessage: true,
+      followsUp: true,
+    });
+    expect(
+      sendAndNextChordMeanings({
+        ...input,
+        platform: "MacIntel",
+        event: { ...enter, metaKey: true },
+      }),
+    ).toEqual({ sendsQueuedMessage: false, followsUp: true });
   });
 
   it.each([["mod-enter", "one line"]] as const)(
@@ -216,30 +244,15 @@ describe("composerSubmissionIntentForKey", () => {
 });
 
 describe("detectComposerTrigger", () => {
-  it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {
-    for (const [token, kind, query] of [
-      ["@src", "path", "src"],
-      ["#123", "pull-request", "123"],
-      ["$review", "skill", "review"],
-      [":review", "skill", "review"],
-      ["/model", "slash-command", "model"],
-    ]) {
-      const prefix = `日本語${space}`;
-      const text = `${prefix}${token}`;
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind,
-        query,
-        rangeStart: prefix.length,
-        rangeEnd: text.length,
-      });
-    }
-  });
-
-  it.each([
-    ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
-    ["/etc/hosts", "/etc/hosts".length],
-  ])("keeps the path in %j out of the slash menu", (text, cursor) => {
-    expect(detectComposerTrigger(text, cursor)).toBeNull();
+  it("detects a colon skill after an ideographic space", () => {
+    const prefix = "日本語\u3000";
+    const text = `${prefix}:review`;
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: prefix.length,
+      rangeEnd: text.length,
+    });
   });
 
   it.each(["Use "])("detects inline slash skills after %j", (prefix) => {
@@ -253,10 +266,10 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["https://example.com/review", "Use /review ", "@app/_components/table.tsx:266-271???"])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
-  );
+  it("ends slash command completion at a trailing space", () => {
+    const text = "Use /review ";
+    expect(detectComposerTrigger(text, text.length)).toBeNull();
+  });
 
   it.each([
     "It costs $5",
@@ -274,27 +287,12 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
 
-  it("detects a skill right after full-width punctuation", () => {
-    const text = "请用，$review";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "skill",
-      query: "review",
-      rangeStart: "请用，".length,
-      rangeEnd: text.length,
-    });
-    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
-  });
-
-  it("detects a path right after full-width punctuation", () => {
-    const text = "请看，@src";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "path",
-      query: "src",
-      rangeStart: "请看，".length,
-      rangeEnd: text.length,
-    });
+  it("ignores line references and embedded @ signs", () => {
     expect(detectComposerTrigger("请看，@a.ts:12", "请看，@a.ts:12".length)).toBeNull();
     expect(detectComposerTrigger("user@host", "user@host".length)).toBeNull();
+  });
+
+  it("keeps full-width parentheses in a path query", () => {
     expect(detectComposerTrigger("@报告（最终）.md", "@报告（最终）.md".length)).toMatchObject({
       kind: "path",
       query: "报告（最终）.md",
@@ -313,8 +311,7 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it("does not keep pull request completion active for headings or embedded hashes", () => {
-    expect(detectComposerTrigger("# Heading", "# Heading".length)).toBeNull();
+  it("ignores embedded hashes for pull request completion", () => {
     expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
   });
 

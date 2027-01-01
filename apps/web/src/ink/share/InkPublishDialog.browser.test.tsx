@@ -70,6 +70,7 @@ function serve(answers: Record<string, Array<{ status: number; body: Json }>>) {
       location.href,
     );
     const path = `${init?.method ?? "GET"} ${pathname.replace("/api/ink/", "")}`;
+    if (path === "GET cloud/sync") return Response.json({ managed: false, configured: false });
     const list = answers[path];
     if (!list) return pathname.startsWith("/api/ink/") ? Response.json({}) : network(input, init);
     sent.push({ path, body: init?.body ? (JSON.parse(String(init.body)) as Json) : null });
@@ -506,7 +507,10 @@ describe("InkOpenProjectDialog", () => {
 
   it("takes a pasted page address and explains one it can't open", async () => {
     await account.signOut();
-    using _desktop = stubGlobal("desktopBridge", { connectConfig });
+    using _desktop = stubGlobal("desktopBridge", {
+      connectConfig,
+      getLocalEnvironmentEnabled: () => true,
+    });
     using server = serve({
       [OPEN]: [
         { status: 404, body: { code: "not-found", error: "not found" } },

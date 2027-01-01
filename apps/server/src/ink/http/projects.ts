@@ -1,8 +1,9 @@
 /** Projects Home routes: starter examples, managed project discovery/creation, reveal, and model thumbnails. */
-import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { INK_THUMBNAIL_STALE_HEADER } from "../../httpCors.ts";
 import * as ProcessRunner from "../../processRunner.ts";

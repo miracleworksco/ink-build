@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { inkApiTarget, inkFetch } from "./inkApi";
@@ -97,6 +97,8 @@ export function useModelThumbnail(
       try {
         const response = await inkFetch(inkApiTarget(fetchHost), url, {
           signal: controller.signal,
+          // Only send the ETag of a picture we can show, even if HTTP cached this URL.
+          cache: "no-store",
           ...(priority ? { priority } : {}),
           // A `git pull` changes the version but not the render (304); a matching stale ETag returns 202.
           ...(known?.etag ? { headers: { "If-None-Match": known.etag } } : {}),

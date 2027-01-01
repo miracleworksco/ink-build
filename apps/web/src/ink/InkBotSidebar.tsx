@@ -6,7 +6,8 @@ import type {
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, EyeIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
-import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, useState } from "react";
 
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
@@ -43,6 +44,7 @@ import {
   type BotCustomizing,
 } from "./InkBotSidebarActions";
 import { projectKeyOf, useActiveInkProject } from "./useActiveInkProject";
+import { InkProjectSync } from "./InkProjectSync";
 import { InkDock, useDockCentered } from "./InkWorkspaceLayout";
 import { useWorkspaceDock } from "./workspaceDock";
 import { useInkViewerStore } from "./viewer/viewerStore";
@@ -165,6 +167,7 @@ export function InkBotSidebar() {
       setCustomizing((current) => (current?.threadId === threadId ? null : current)),
   };
   const newBotInList = newBotId !== null && primary !== null;
+  const shown = routeThread ?? routeDraft;
   const botList = (
     <SidebarContent className="min-h-full">
       <SidebarGroup>
@@ -269,6 +272,9 @@ export function InkBotSidebar() {
       ) : (
         botList
       )}
+      {activeProject &&
+        shown?.environmentId === activeProject.environmentId &&
+        shown.projectId === activeProject.id && <InkProjectSync project={activeProject} />}
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );

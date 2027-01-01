@@ -1,8 +1,6 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -80,6 +78,23 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("leaves desktop hosts on their own feed when npm advances", () => {
+    const { targets } = collectServerUpdateTargets(
+      [
+        machine("current-app", "0.1.18", "desktop-managed"),
+        machine("older-app", "0.1.17", "desktop-managed"),
+        machine("service", "0.1.18", "boot-service"),
+      ],
+      "0.1.19",
+      undefined,
+      "0.1.18",
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["older-app", "0.1.18"],
+      ["service", "0.1.19"],
+    ]);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [

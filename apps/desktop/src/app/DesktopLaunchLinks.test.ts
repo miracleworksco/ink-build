@@ -3,9 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
 import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -13,6 +15,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
 const launchStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
@@ -28,6 +31,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopState from "./DesktopState.ts";
 import * as DesktopLaunchLinks from "./DesktopLaunchLinks.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -58,6 +62,7 @@ const layerDesktopLaunchLinks = (
     stateDir,
     isDevelopment,
     isPackaged: true,
+    appImagePath: Option.none(),
     appDataDirectory: "/tmp/app-data",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -89,6 +94,7 @@ const layerDesktopLaunchLinks = (
   } as unknown as ElectronApp.ElectronApp["Service"];
 
   return DesktopLaunchLinks.layer.pipe(
+    Layer.provideMerge(DesktopState.layer),
     Layer.provide(
       Layer.mergeAll(
         NodePathLayer.layerPosix,
@@ -148,6 +154,7 @@ describe("DesktopLaunchLinks", () => {
         "requestSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
+        "on:open-file",
       ]);
     },
   );
@@ -191,6 +198,42 @@ describe("DesktopLaunchLinks", () => {
     },
   );
 
+  it.effect("relaunches once with only this build’s links after quit closes the windows", () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const relaunch = vi.fn(() => Effect.void);
+    const receive = vi.fn(() => Effect.void);
+    const links = ["inkbuild://app/open?project=charlie/gantry", "t3code://new?prompt=hello"];
+    return Effect.gen(function* () {
+      yield* (yield* DesktopLaunchLinks.DesktopLaunchLinks).configure;
+      receive.mockClear();
+      yield* Ref.set((yield* DesktopState.DesktopState).quitClosedWindows, true);
+      const launch = listeners.get("second-instance")!;
+      launch({}, ["ink", "--t3code-dev-supervised"]);
+      launch(
+        {},
+        ["/other", "--inspect", "/script", "https://example.com", "inkbuild-dev://app", ...links],
+        "/",
+        { execPath: "/other" },
+      );
+      launch({}, ["ink"]);
+      assert.deepEqual(relaunch.mock.calls, [[{ execPath: "/installed/ink", args: links }]]);
+      assert.isEmpty(receive.mock.calls);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerDesktopLaunchLinks(false, [], "linux", undefined, undefined, listeners)),
+      Effect.provideService(HostProcess.ExecutablePath, "/installed/ink"),
+      Effect.provideService(HostProcess.Arguments, ["ink", "inkbuild://new?prompt=old"]),
+      Effect.provideService(ElectronApp.ElectronApp, {
+        on: () => Effect.void,
+        relaunch,
+      } as unknown as ElectronApp.ElectronApp["Service"]),
+      Effect.provideService(ElectronWindow.ElectronWindow, {
+        currentMainOrFirst: Effect.succeedNone,
+      } as unknown as ElectronWindow.ElectronWindow["Service"]),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, { ...ignoreWebLinks, receive }),
+    );
+  });
+
   it.effect("delivers each queued startup link once, before later links", () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const received: string[] = [];
@@ -217,13 +260,21 @@ describe("DesktopLaunchLinks", () => {
       openUrl(`inkbuild-dev://${project}`);
       openUrl(`inkbuild-dev://${project}&server=https://evil.test`);
       openUrl("inkbuild-dev://app/open?project=charlie/../gantry&release=2");
+      listeners.get("open-file")?.({ preventDefault: () => undefined }, "/tmp/page.html");
       assert.deepEqual(received, []);
 
       yield* launchLinks.configure;
       listeners.get("second-instance")!({}, ["t3", later]);
       yield* Effect.promise(() => delivered.promise);
 
-      assert.deepEqual(received, [launchPair, `t3code-dev://${project}`, first, second, later]);
+      assert.deepEqual(received, [
+        launchPair,
+        `t3code-dev://${project}`,
+        NodeURL.pathToFileURL("/tmp/page.html").href,
+        first,
+        second,
+        later,
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopLaunchLinks(true, [], "darwin", undefined, undefined, listeners)),
@@ -285,7 +336,7 @@ it.effect("provider auth deep links navigate and reveal the running desktop", ()
       }),
   } as unknown as ElectronApp.ElectronApp["Service"];
   const electronWindow = {
-    currentMainOrFirst: Effect.succeedSome(window),
+    main: Effect.succeedSome(window),
     reveal: () => Effect.sync(() => revealed.resolve()),
   } as unknown as ElectronWindow.ElectronWindow["Service"];
   return Effect.gen(function* () {
@@ -297,10 +348,12 @@ it.effect("provider auth deep links navigate and reveal the running desktop", ()
     assert.equal(event.preventDefault.mock.calls.length, 0);
     listeners.get("second-instance")!({}, [
       "t3",
-      "t3code-dev://app/settings/providers?instanceId=work&code=never-forward",
+      "inkbuild-dev://app/settings/providers?instanceId=work&code=never-forward",
     ]);
     yield* Effect.promise(() => revealed.promise);
-    assert.deepEqual(loadURL.mock.calls, [["t3code-dev://app/settings/providers?instanceId=work"]]);
+    assert.deepEqual(loadURL.mock.calls, [
+      ["t3code-dev://app/#/settings/providers?instanceId=work"],
+    ]);
     listeners.get("open-url")!(event, "t3code-dev://app/welcome#agents:machine-id");
     assert.equal(event.preventDefault.mock.calls.length, 1);
   }).pipe(
@@ -574,6 +627,7 @@ it.effect.each([
   { entry: "open-url", platform: "darwin", development: true },
   { entry: "early-second-instance", platform: "darwin", development: true },
   { entry: "early-second-instance", platform: "win32", development: false },
+  { entry: "startup", platform: "linux", development: false },
 ] as const)(
   "receives hosted web sign-in through the desktop $entry handler on $platform",
   ({ entry, platform, development }) =>
@@ -602,11 +656,8 @@ it.effect.each([
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
       };
-      const link = codexAuthHandoffUrl(request, { development, windows: platform === "win32" });
-      assert.strictEqual(
-        new URL(link).protocol,
-        platform === "win32" ? "inkbuild:" : "t3code-dev:",
-      );
+      const link = codexAuthHandoffUrl(request, { development });
+      assert.strictEqual(new URL(link).protocol, development ? "inkbuild-dev:" : "inkbuild:");
       const delivered = Promise.withResolvers<string>();
       const shell = ElectronShell.ElectronShell.of({
         openExternal: (value) =>

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { CheckIcon, EllipsisIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -135,9 +135,11 @@ type Controls = ReturnType<typeof useProjectFolders>;
 export function ProjectFolderBar({
   controls,
   projects,
+  totalCount,
 }: {
   controls: Controls;
   projects: readonly { root: string }[];
+  totalCount: number;
 }) {
   const gt = useGT();
   const [over, setOver] = useState<string | null>(null);
@@ -157,7 +159,7 @@ export function ProjectFolderBar({
       {[null, ...folders].map((folder) => {
         const id = folder?.id ?? null;
         const key = id ?? "";
-        const count = folder ? (counts.get(folder.id) ?? 0) : projects.length;
+        const count = folder ? (counts.get(folder.id) ?? 0) : totalCount;
         return (
           <div
             key={key}

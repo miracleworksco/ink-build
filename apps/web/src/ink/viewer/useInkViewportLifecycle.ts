@@ -147,13 +147,20 @@ function showsOwnScene(state: InkEngineStateSummary): boolean {
   if (!hasRenderableScene(state)) return false;
   // A restarted engine can recover this file's drawing before the tab has seen it build.
   if (state.sceneForFile !== undefined) return state.sceneForFile;
-  const lastBuilt = state.instanceId ? builtByEngine.get(state.instanceId) : undefined;
   return (
     isInkBuildReady(state) ||
     (state.refining === true && state.build?.state === "building") ||
-    (lastBuilt !== undefined &&
-      lastBuilt.revision === state.bundleRevision &&
-      isSamePath(lastBuilt.file, state.fileAbs || state.file))
+    wasBuilt(state)
+  );
+}
+
+// Even this file's own drawing can be a partial preview left by an interrupted first build.
+function wasBuilt(state: InkEngineStateSummary): boolean {
+  const lastBuilt = state.instanceId ? builtByEngine.get(state.instanceId) : undefined;
+  return (
+    lastBuilt !== undefined &&
+    lastBuilt.revision === state.bundleRevision &&
+    isSamePath(lastBuilt.file, state.fileAbs || state.file)
   );
 }
 
@@ -161,7 +168,12 @@ function modelFailure(state: InkEngineStateSummary, copy: ViewportCopy): StageEr
   const modelName = engineModelName(state);
   return {
     kind: "build",
-    savedDrawing: state.older === true && showsOwnScene(state),
+    drawing:
+      state.older === true && showsOwnScene(state)
+        ? "saved"
+        : wasBuilt(state)
+          ? "built"
+          : "unknown",
     title: modelName ? copy.buildFailedNamed(modelName) : copy.buildFailedTitle,
     detail: state.build?.state === "failed" ? state.build.message?.trim() || null : null,
     modelName,
@@ -169,26 +181,9 @@ function modelFailure(state: InkEngineStateSummary, copy: ViewportCopy): StageEr
   };
 }
 
-function sameStageError(a: StageError | null, b: StageError): boolean {
-  return (
-    a !== null &&
-    a.kind === b.kind &&
-    a.savedDrawing === b.savedDrawing &&
-    a.title === b.title &&
-    (a.detail ?? null) === (b.detail ?? null) &&
-    (a.modelName ?? null) === (b.modelName ?? null) &&
-    (a.modelPath ?? null) === (b.modelPath ?? null)
-  );
-}
-
-/** Which build failure a dismissal hides, so later state frames of the same failure stay quiet. */
-function buildFailureKey(error: Pick<StageError, "detail" | "modelName" | "modelPath">): string {
-  return `${error.modelPath ?? ""}\0${error.modelName ?? ""}\0${error.detail ?? ""}`;
-}
-
-/** Resetting or drawing the previous scene says nothing about a newer pick or build. */
-function keepModelError(prev: StageError | null): StageError | null {
-  return prev?.kind === "build" || prev?.kind === "open" ? prev : null;
+/** Resetting or drawing the previous scene says nothing about a newer pick. */
+function keepOpenError(prev: StageError | null): StageError | null {
+  return prev?.kind === "open" ? prev : null;
 }
 
 /** Drops everything a stage session left in the shared stores, so nothing outlives it. */
@@ -258,10 +253,6 @@ export function useInkViewportLifecycle({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const retryViewportRef = useRef<(() => void) | null>(null);
   const retryStageErrorRef = useRef<((kind: StageError["kind"]) => void) | null>(null);
-  const dismissedBuildFailureRef = useRef<{
-    readonly key: string;
-    readonly modelPath: string | null;
-  } | null>(null);
   const forgetSceneRef = useRef<(() => void) | null>(null);
   const verifyUnsupportedRef = useRef(false);
   const lastRequestedProjectRef = useRef<string | null>(null);
@@ -486,7 +477,7 @@ export function useInkViewportLifecycle({
       onSceneShown: (freshModel) => {
         sceneShownAt = performance.now();
         noteDrawing(true);
-        setStageError(keepModelError);
+        setStageError(keepOpenError);
         const viewport = viewportRef.current;
         if (freshModel) {
           stageActions.dismissSceneNotes();
@@ -604,7 +595,7 @@ export function useInkViewportLifecycle({
       viewportRef.current?.clearSimOverlays();
       viewportRef.current?.selectPart(null);
       setFlowLayer(refs, null);
-      setStageError(keepModelError);
+      setStageError(keepOpenError);
       useInkMarkupStore.getState().reset();
     };
     forgetSceneRef.current = forgetScene;
@@ -633,13 +624,7 @@ export function useInkViewportLifecycle({
           instanceId: shown.instanceId,
           bundleRevision: shown.revision,
         },
-        () => {
-          // Only retract this click, even if the next click picked the very same part.
-          const store = useInkViewerStore.getState();
-          if (!selection || store.selectedPart !== selection) return;
-          store.setSelectedPart(null);
-          viewportRef.current?.selectPart(null);
-        },
+        hit ? stageActions.clearLocalSelection : undefined,
       );
     };
 
@@ -683,7 +668,6 @@ export function useInkViewportLifecycle({
       const store = useInkViewerStore.getState();
       if (!engineStateBelongsToProject(state, projectRoot)) {
         // Engine is still on another project; drop any stale scene and keep syncing.
-        dismissedBuildFailureRef.current = null;
         forgetScene();
         setStageError(null);
         store.clearSceneForProject(projectRoot);
@@ -744,30 +728,18 @@ export function useInkViewportLifecycle({
       const stateModelPath = state.fileAbs || state.file || null;
       const renderable = showsOwnScene(state);
       if (!renderable) forgetScene();
-      if (state.build?.state === "failed") {
-        if (renderable) void bundles.loadEngineScene(state);
-        const failure = modelFailure(state, copyRef.current);
-        const failureKey = buildFailureKey(failure);
-        if (failure.savedDrawing || dismissedBuildFailureRef.current?.key !== failureKey) {
-          dismissedBuildFailureRef.current = null;
-          setStageError((prev) => (sameStageError(prev, failure) ? prev : failure));
-        }
-        return;
-      }
-      const dismissed = dismissedBuildFailureRef.current;
-      if (
-        dismissed !== null &&
-        (state.build?.state !== "building" ||
-          (stateModelPath !== null && stateModelPath !== dismissed.modelPath))
-      ) {
-        dismissedBuildFailureRef.current = null;
-      }
       setStageError((prev) => {
-        if (prev?.kind === "build") return null;
         if (prev?.kind === "open" && isSamePath(prev.modelPath, stateModelPath)) return null;
+        // A previous Verify failure must not cover a new build, even if its drawing stays up.
+        if (prev?.kind === "overlay" && state.build?.state !== store.engineState?.build?.state)
+          return null;
         return prev;
       });
       if (!renderable) return;
+      if (state.build?.state === "failed") {
+        void bundles.loadEngineScene(state);
+        return;
+      }
       // During a rebuild the engine reports the requested target (often null). Compare
       // resolved models only, including a switch superseded before its download finishes.
       const model: ShownModel = {
@@ -785,7 +757,7 @@ export function useInkViewportLifecycle({
         if (!shown && !refined) bundles.forgetFile();
         lastReady = model;
         previewed = null;
-        if (state.instanceId && state.sceneForFile === undefined) {
+        if (state.instanceId) {
           // Keep each recent project's last good revision, never the scenes themselves.
           builtByEngine.delete(state.instanceId);
           builtByEngine.set(state.instanceId, {
@@ -907,7 +879,7 @@ export function useInkViewportLifecycle({
           if (disposed) return;
           bundles.distrustDelta();
           if (doubtedAt !== null) bundles.askAgain(doubtedAt);
-          setStageError(keepModelError);
+          setStageError(keepOpenError);
         },
         onSilent: () => {
           if (disposed || eventsStream !== stream) return;
@@ -1141,9 +1113,6 @@ export function useInkViewportLifecycle({
       isDisposed,
       setStageError,
       clearOverlayError: () => setStageError((error) => (error?.kind === "overlay" ? null : error)),
-      clearDismissedBuildFailure: () => {
-        dismissedBuildFailureRef.current = null;
-      },
       registerOverlayJob,
       verifyUnsupportedRef,
       postSelection: bundles.postSelection,
@@ -1380,24 +1349,14 @@ export function useInkViewportLifecycle({
     sceneRevision,
     loadingBundle,
     awaitingFrame,
-    // Dismissing an unrelated error must not leave a saved picture looking current.
+    // Other errors can cover a failed build. Only the engine can clear it.
     stageError:
       stageError ??
-      (engineState?.older &&
-      engineState.build?.state === "failed" &&
-      engineStateBelongsToProject(engineState, projectRoot) &&
-      showsOwnScene(engineState)
+      (engineState?.build?.state === "failed" &&
+      engineStateBelongsToProject(engineState, projectRoot)
         ? modelFailure(engineState, copy)
         : null),
-    dismissStageError: () => {
-      if (stageError?.kind === "build") {
-        dismissedBuildFailureRef.current = {
-          key: buildFailureKey(stageError),
-          modelPath: stageError.modelPath ?? null,
-        };
-      }
-      setStageError(null);
-    },
+    dismissStageError: () => setStageError(null),
     retryStageError: () => {
       if (stageError) retryStageErrorRef.current?.(stageError.kind);
     },

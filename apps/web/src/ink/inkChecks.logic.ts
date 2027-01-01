@@ -72,6 +72,8 @@ export function isCheckDiagnostic(check: InkCheckSummary): boolean {
 
 /** Display only. Keep the original names, paths and expressions for focus and repair. */
 export function checkText(text: string): string {
+  // In a read error the file name is the problem, not a source location.
+  if (/^Ink could not read [^\\/\n]+\.ink\.$/i.test(text)) return text;
   return text
     .replace(/\(docs[/\\][^)]+\.md[^)]*\)/gi, " ")
     .replace(/(\d+ of \d+ sample points).*?An undefined case gives 0.*/gi, "$1.")

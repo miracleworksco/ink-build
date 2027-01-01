@@ -1,4 +1,4 @@
-import type { PartTrust, PartTrustSourceTier } from "@t3tools/contracts";
+import type { PartTrust, PartTrustSourceTier } from "@t3tools/contracts/inkPartTrust";
 import { useGT } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 

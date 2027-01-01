@@ -1,4 +1,4 @@
-import { decodePartTrust, partImportPath, type PartTrust } from "@t3tools/contracts";
+import { decodePartTrust, partImportPath, type PartTrust } from "@t3tools/contracts/inkPartTrust";
 
 import {
   describeRunFailure,

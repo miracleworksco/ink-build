@@ -26,38 +26,43 @@ import {
   makeOrderPacketWriter,
   PROCUREMENT_SCOPE,
   keepEarlierLiveQuotes,
-  onlyShopForUploads,
   runBuyPlan,
   stripEnvelope,
-  withVendorCredentials,
   type BomQuery,
   type PlanRequest,
-  type VendorCredentialEnv,
 } from "./procurementPacket.ts";
 import type { InkProjectEngineHandle } from "./engine/types.ts";
 import { gradeReport, modelPartImports } from "./partTrust.ts";
 import { saveViewedPacket } from "./procurementBundle.ts";
-import { stalePlan, withLiveModel } from "./procurementSnapshot.ts";
+import { mismatch, stalePlan, withLiveModel } from "./procurementSnapshot.ts";
 import { modelCliEnv } from "./requirements.ts";
 import { framePartRenderPng } from "./modelThumbnail.ts";
+import {
+  SUPPLIERS_OFFLINE,
+  SUPPLIERS_SIGNED_OUT,
+  withSupplierAccess,
+  type SupplierAccess,
+  type SupplierAccount,
+} from "./supplierAccess.ts";
 
 /**
  * Bridge to `ink bom` / `ink buy`: a missing capability answers 200 `{ available: false }`, real
- * failures 502 `{ error }`. Nothing here orders or pays. Vendors are contacted only for `live`:
- * every vendor, or just `liveVendor`, keeping other vendors' live quotes from the plan on screen.
+ * failures 502 `{ error }`. Suppliers are contacted only when someone asks, with an Ink account:
+ * `liveCatalog` with `refresh` asks stores for prices and photos, and only `live` can send part
+ * files for a quote, optionally to just `liveVendor`. Nothing here orders or pays.
  */
 
 const PROCUREMENT_TIMEOUTS_MS = {
-  // Cold wired assemblies can spend over a minute tracing cables. Finishing
-  // the list lets the order reuse it instead of starting the same work again.
-  bom: 120_000,
+  // The desktop CNC can spend over two minutes solving wires before the
+  // list is ready. Let that shared job finish so pricing can reuse the result.
+  partsList: 5 * 60_000,
+  partRender: 120_000,
   /** Grading loads each catalog part's model once. */
   partsInfo: 30_000,
   offlinePlan: 60_000,
-  liveCatalog: 30_000,
+  liveCatalog: 60_000,
   live: 180_000,
   probe: 10_000,
-  thumbnail: 15_000,
 } as const;
 
 const PROBE_RETRY_MS = 30_000;
@@ -66,7 +71,7 @@ const MAX_CACHE_ENTRIES = 16;
 const MAX_VIEWED_PLANS = 64;
 const MAX_THUMBNAIL_ENTRIES = 128;
 /** Bump when the part render arguments or framing change so stale disk entries are ignored. */
-const PART_THUMB_VERSION = 2;
+const PART_THUMB_VERSION = 3;
 /** A failed part render is retried after this long, or as soon as its source changes. */
 const THUMBNAIL_FAILURE_RETRY_MS = 60_000;
 /**
@@ -165,6 +170,8 @@ interface BenchSnapshot {
   /** Null pins the command to --no-bench. It cannot read even a transient profile. */
   readonly benchPath: string | null;
   readonly identity: string;
+  /** The exact bytes hashed for a selected profile. */
+  readonly content?: Buffer;
   /** File/ancestor metadata token to detect ABA edits during CLI runs. */
   readonly statToken: string;
   /** False for symlinks or untrackable paths whose targets can change outside the path's own stat. */
@@ -267,6 +274,7 @@ function readBenchSnapshot({ benchPath, project }: ProcurementContext): BenchSna
       const hash = NodeCrypto.createHash("sha256").update(content).digest("hex");
       return {
         benchPath,
+        content,
         identity: `${benchPath}\0${hash}`,
         statToken: `file:${statTokenOf(lstat)}:${chain}`,
         cacheable: true,
@@ -302,15 +310,25 @@ export interface ProcurementBridge {
     query: BomQuery,
     onBundleRetired?: InkProjectEngineHandle["onBundleRetired"],
   ) => Promise<BridgeAnswer>;
-  readonly plan: (ctx: ProcurementContext, req: PlanRequest) => Promise<BridgeAnswer>;
+  /** `access` is read only when the request asks for suppliers. Without it, that is refused. */
+  readonly plan: (
+    ctx: ProcurementContext,
+    req: PlanRequest,
+    access?: () => SupplierAccess,
+  ) => Promise<BridgeAnswer>;
   readonly exportPacket: (
     ctx: ProcurementContext,
     request: Pick<PlanRequest, "live" | "confirmed" | "planId">,
+    access?: () => SupplierAccess,
   ) => Promise<BridgeAnswer>;
-  /** A custom part's iso render, keyed by its source files so it survives restarts on disk. */
+  /**
+   * A custom part's iso render, keyed by its source files so it survives restarts on disk. Requests
+   * for the same picture share one render, which stops once every one of them has aborted.
+   */
   readonly partThumbnail: (
     ctx: ProcurementContext,
     target: string,
+    signal?: AbortSignal,
   ) => Promise<PartThumbnail | null>;
 }
 
@@ -319,24 +337,33 @@ interface PartThumbnail {
   readonly etag: string;
 }
 
+interface ThumbnailJob {
+  readonly work: Promise<PartThumbnail | null>;
+  readonly controller: AbortController;
+  waiting: number;
+}
+
 // A target never starts with a dash or whitespace, so it can never read as a CLI option.
-const VALID_TARGET = /^[A-Za-z0-9._:/][A-Za-z0-9._:/ -]{0,159}$/;
+export function isThumbnailTarget(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z0-9._:/][A-Za-z0-9._:/ -]{0,159}$/.test(value) &&
+    !value.includes("..")
+  );
+}
 
 export function makeProcurementBridge(
-  baseRunCli: RunCli = runInkCli,
+  runCli: RunCli = runInkCli,
   now: () => number = Date.now,
   options: {
     /** Ink Build's state folder; part renders are kept under `cache/part-thumbnails`. */
     readonly baseDir?: string;
     readonly maxConcurrentThumbnails?: number;
-    /** Vendor keys saved in Settings; a save or removal makes every cached plan stale. */
-    readonly vendorCredentials?: VendorCredentialEnv;
   } = {},
 ): ProcurementBridge {
-  const vendorCredentials = options.vendorCredentials;
-  const runCli = vendorCredentials
-    ? withVendorCredentials(baseRunCli, vendorCredentials)
-    : baseRunCli;
+  const offline = ["1", "true"].includes(process.env.INK_OFFLINE?.trim() ?? "");
+  const reachSuppliers = (access?: () => SupplierAccess): SupplierAccess =>
+    offline ? SUPPLIERS_OFFLINE : (access?.() ?? SUPPLIERS_SIGNED_OUT);
   const probes = new Map<string, { readonly ok: boolean; readonly at: number }>();
   const probeInFlight = new Map<string, Promise<boolean>>();
   const cache = new Map<string, BridgeAnswer>();
@@ -353,7 +380,7 @@ export function makeProcurementBridge(
     string,
     { readonly identity: string | null; readonly at: number }
   >();
-  const thumbnailInFlight = new Map<string, Promise<PartThumbnail | null>>();
+  const thumbnailInFlight = new Map<string, ThumbnailJob>();
   const limitThumbnails = createConcurrencyLimiter(
     options.maxConcurrentThumbnails ?? BACKGROUND_RENDER_CONCURRENCY,
   );
@@ -386,13 +413,13 @@ export function makeProcurementBridge(
   };
 
   /** Reused only within one engine process's revision; without both there is nothing to scope by. */
-  const sourceIdentity = (ctx: ProcurementContext & { readonly fileAbs: string }) => {
-    const { fileAbs, bundleRevision, engineInstance } = ctx;
-    if (bundleRevision === null || engineInstance == null) return inkSourceIdentity(fileAbs);
-    const key = `${engineInstance}\0${fileAbs}\0${bundleRevision}`;
+  const sourceIdentity = (ctx: ProcurementContext, read: () => string | null) => {
+    const { fileAbs, bundleRevision, engineInstance, inkCli } = ctx;
+    if (bundleRevision === null || engineInstance == null) return read();
+    const key = `${engineInstance}\0${inkCli}\0${fileAbs}\0${bundleRevision}`;
     const known = sourceIdentities.get(key);
     if (known && now() - known.at < SOURCE_IDENTITY_REUSE_MS) return known.identity;
-    const identity = inkSourceIdentity(fileAbs);
+    const identity = read();
     rememberBounded(sourceIdentities, key, { identity, at: now() }, MAX_CACHE_ENTRIES);
     return identity;
   };
@@ -490,6 +517,10 @@ export function makeProcurementBridge(
       const cached = cache.get(key);
       if (cached) return cached;
     }
+    // A profile's parent directories (including home) can change many times
+    // while a big assembly loads. Give the CLI the bytes we keyed this list on.
+    const pinned = query.bench ? beforeBench.content : undefined;
+    const isolated = !query.bench || beforeBench.benchPath === null || pinned !== undefined;
     const execute = async (): Promise<BridgeAnswer> => {
       const env = modelCliEnv(gate.fileAbs, gate.cli, process.env);
       const controller = new AbortController();
@@ -502,24 +533,52 @@ export function makeProcurementBridge(
       if (controller.signal.aborted) return bridgeFailure(409, "Parts have changed.");
       runningBoms.set(controller, ctx);
       let run: CliRun;
+      let directory: string | undefined;
+      let benchPath = beforeBench.benchPath;
       try {
-        const args = bomArgs({ fileAbs: gate.fileAbs, benchPath: beforeBench.benchPath }, query);
+        if (pinned && benchPath) {
+          try {
+            directory = NodeFS.mkdtempSync(
+              NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "ink-stock-"),
+            );
+            // The filename determines the profile ID and whether it is legacy JSON.
+            benchPath = NodePath.join(directory, NodePath.basename(benchPath));
+            NodeFS.writeFileSync(benchPath, pinned, { mode: 0o600 });
+          } catch {
+            return bridgeFailure(502, "Could not copy the Shop Profile for this parts list.");
+          }
+        }
+        const args = bomArgs({ fileAbs: gate.fileAbs, benchPath }, query);
         run = await runCli(gate.cli, args, {
           cwd: gate.cwd,
-          timeoutMs: PROCUREMENT_TIMEOUTS_MS.bom,
+          timeoutMs: PROCUREMENT_TIMEOUTS_MS.partsList,
           env,
           signal: controller.signal,
         });
       } finally {
+        if (directory) {
+          try {
+            await NodeFS.promises.rm(directory, { recursive: true, force: true, maxRetries: 2 });
+          } catch {
+            process.emitWarning("Could not remove a temporary Ink Shop Profile.");
+          }
+        }
         release?.();
         runningBoms.delete(controller);
       }
       if (controller.signal.aborted) return bridgeFailure(409, "Parts have changed.");
       const envelope = parseJsonEnvelope(run.stdout);
       if (run.code !== 0 || !envelope || !Array.isArray(envelope.buy_by_vendor)) {
-        return bridgeFailure(502, describeRunFailure("ink bom", run, envelope));
+        const why = describeRunFailure("ink bom", run, envelope);
+        return bridgeFailure(
+          502,
+          directory && benchPath ? why.replaceAll(benchPath, () => ctx.benchPath) : why,
+        );
       }
       const report = stripEnvelope(envelope);
+      if (directory && isRecord(report.bench) && report.bench.profile_path === benchPath) {
+        report.bench.profile_path = ctx.benchPath;
+      }
       const imports = beforeBench.cacheable
         ? modelPartImports(report, gate.fileAbs, env, gate.cli)
         : [];
@@ -561,15 +620,20 @@ export function makeProcurementBridge(
           },
         });
       }
-      // Recheck both the selected profile and any path the command could have read.
-      if (beforeBench.cacheable && sameBenchSnapshot(beforeBench, readBenchSnapshot(ctx))) {
+      // Only a command reading a mutable path needs a second metadata check.
+      if (
+        beforeBench.cacheable &&
+        (isolated || sameBenchSnapshot(beforeBench, readBenchSnapshot(ctx)))
+      ) {
         // A `--skip-volume` report lacks the volume, weight and print estimates a plan prices.
         if (query.volume) rememberBomJson(`${revKey}\0${query.bench}`, JSON.stringify(report));
         remember(key, answer);
       }
       return answer;
     };
-    return beforeBench.cacheable ? dedupe(`${key}\0${beforeBench.statToken}`, execute) : execute();
+    return beforeBench.cacheable
+      ? dedupe(isolated ? key : `${key}\0${beforeBench.statToken}`, execute)
+      : execute();
   };
 
   const changedShop = () => stalePlan("The Shop Profile changed while pricing. Refresh the order.");
@@ -577,6 +641,7 @@ export function makeProcurementBridge(
     ctx: ProcurementContext,
     req: PlanRequest,
     expectedKey: string,
+    account: SupplierAccount | null,
   ): Promise<BridgeAnswer> => {
     const gate = await ready(ctx, "buy", true);
     if (!gate.ok) return gate.answer;
@@ -594,23 +659,14 @@ export function makeProcurementBridge(
           : undefined,
     };
 
-    if (!req.live) {
-      const mode = req.liveCatalog ? "catalog" : "offline";
-      const keys = vendorCredentials?.version() ?? 0;
-      const key = `plan\0${revKey}\0${req.bench}\0${mode}\0${keys}`;
+    if (!account) {
+      const key = `plan\0${revKey}\0${req.bench}`;
       if (beforeBench.cacheable && !req.refresh) {
         const cached = cache.get(key);
         if (cached) return cached;
       }
       const execute = async (): Promise<BridgeAnswer> => {
-        const answer = await runBuyPlan(
-          runCli,
-          job,
-          req,
-          req.liveCatalog
-            ? PROCUREMENT_TIMEOUTS_MS.liveCatalog
-            : PROCUREMENT_TIMEOUTS_MS.offlinePlan,
-        );
+        const answer = await runBuyPlan(runCli, job, req, PROCUREMENT_TIMEOUTS_MS.offlinePlan);
         if (
           answer.status === 200 &&
           beforeBench.cacheable &&
@@ -625,28 +681,50 @@ export function makeProcurementBridge(
         : execute();
     }
 
-    // A cached BOM points at editable files. Rebuild it from the same copy as the CAD.
+    // Supplier answers belong to the account that asked, so they are never cached or shared.
     return withLiveLock(gate.cwd, () =>
-      checkedLiveModel(
-        runCli,
-        ctx,
-        req.confirmed,
-        (fileAbs, env) =>
-          runBuyPlan(runCli, { ...job, fileAbs, env }, req, PROCUREMENT_TIMEOUTS_MS.live),
-        "pricing",
+      withSupplierAccess(runCli, account, (run) =>
+        req.live
+          ? // A cached BOM points at editable files. Rebuild it from the same copy as the CAD.
+            checkedLiveModel(
+              runCli,
+              ctx,
+              req.confirmed,
+              (fileAbs, env) =>
+                runBuyPlan(run, { ...job, fileAbs, env }, req, PROCUREMENT_TIMEOUTS_MS.live),
+              "pricing",
+            )
+          : runBuyPlan(run, job, req, PROCUREMENT_TIMEOUTS_MS.liveCatalog),
       ),
     );
   };
 
-  const partThumbnail = async (
-    ctx: ProcurementContext,
-    target: string,
-  ): Promise<PartThumbnail | null> => {
+  /** A render whose last request left makes way: a later request starts afresh, never joins it. */
+  const awaitThumbnail = (key: string, job: ThumbnailJob, signal?: AbortSignal) => {
+    job.waiting += 1;
+    signal?.addEventListener(
+      "abort",
+      () => {
+        job.waiting -= 1;
+        if (job.waiting > 0) return;
+        if (thumbnailInFlight.get(key) === job) thumbnailInFlight.delete(key);
+        job.controller.abort();
+      },
+      { once: true },
+    );
+    return job.work;
+  };
+
+  const partThumbnail: ProcurementBridge["partThumbnail"] = async (ctx, target, signal) => {
+    if (signal?.aborted) return null;
     const { inkCli, fileAbs } = ctx;
     if (!inkCli || !fileAbs) return null;
     const trimmed = target.trim();
-    if (!VALID_TARGET.test(trimmed) || trimmed.includes("..")) return null;
-    const identity = sourceIdentity({ ...ctx, fileAbs });
+    if (!isThumbnailTarget(trimmed)) return null;
+    // Look up the same part as the list, even when a project shadows an installed catalog.
+    const env = modelCliEnv(fileAbs, inkCli, process.env);
+    const readIdentity = () => inkSourceIdentity(fileAbs, { inkCli, env, includeAssets: true });
+    const identity = sourceIdentity(ctx, readIdentity);
     if (!identity) return null;
     const key = NodeCrypto.createHash("sha256")
       .update(`${PART_THUMB_VERSION}\0${identity}\0${trimmed}`)
@@ -657,9 +735,13 @@ export function makeProcurementBridge(
     const failedAt = thumbnailFailures.get(key);
     if (failedAt !== undefined && now() - failedAt < THUMBNAIL_FAILURE_RETRY_MS) return null;
     const pending = thumbnailInFlight.get(key);
-    if (pending) return pending;
+    if (pending) return awaitThumbnail(key, pending, signal);
 
+    const controller = new AbortController();
+    const abandoned = controller.signal;
     const work = limitThumbnails(async (): Promise<PartThumbnail | null> => {
+      // The files can change while this waits or draws; `key` must only ever hold its own version.
+      if (abandoned.aborted || readIdentity() !== identity) return null;
       const outPath = NodePath.join(
         NodeOS.tmpdir(),
         `ink-thumb-${NodeCrypto.randomBytes(8).toString("hex")}.png`,
@@ -683,13 +765,16 @@ export function makeProcurementBridge(
           ],
           {
             cwd: ctx.project ?? NodePath.dirname(fileAbs),
-            timeoutMs: PROCUREMENT_TIMEOUTS_MS.thumbnail,
-            env: buildInkBackgroundSubprocessEnv(),
+            timeoutMs: PROCUREMENT_TIMEOUTS_MS.partRender,
+            env: buildInkBackgroundSubprocessEnv(env),
+            signal: abandoned,
           },
         );
+        if (readIdentity() !== identity) return null;
         const bytes = run.code === 0 ? NodeFS.readFileSync(outPath) : null;
         if (!bytes || bytes.byteLength === 0) {
-          rememberBounded(thumbnailFailures, key, now(), MAX_THUMBNAIL_ENTRIES);
+          if (!abandoned.aborted)
+            rememberBounded(thumbnailFailures, key, now(), MAX_THUMBNAIL_ENTRIES);
           return null;
         }
         const png = await framePartRenderPng(new Uint8Array(bytes));
@@ -697,47 +782,62 @@ export function makeProcurementBridge(
         thumbnailCache.set(key, png);
         return { png, etag };
       } catch {
-        rememberBounded(thumbnailFailures, key, now(), MAX_THUMBNAIL_ENTRIES);
+        if (!abandoned.aborted)
+          rememberBounded(thumbnailFailures, key, now(), MAX_THUMBNAIL_ENTRIES);
         return null;
       } finally {
         NodeFS.rmSync(outPath, { force: true });
       }
-    }).finally(() => thumbnailInFlight.delete(key));
+    }).finally(() => {
+      if (thumbnailInFlight.get(key) === job) thumbnailInFlight.delete(key);
+    });
 
-    thumbnailInFlight.set(key, work);
-    return work;
+    const job: ThumbnailJob = { work, controller, waiting: 0 };
+    thumbnailInFlight.set(key, job);
+    return awaitThumbnail(key, job, signal);
   };
 
-  const viewed = new Map<string, { key: string; packet: Record<string, unknown> }>();
-  /** A shown plan holds only for the revision and vendor keys it was priced with. */
-  const pricedKey = (key: string) => `${key}\0${vendorCredentials?.version() ?? 0}`;
-  const plan = async (ctx: ProcurementContext, request: PlanRequest): Promise<BridgeAnswer> => {
+  /** `account` names whose supplier answers the packet holds; null when nobody was asked. */
+  const viewed = new Map<
+    string,
+    { key: string; packet: Record<string, unknown>; account: string | null }
+  >();
+  const plan: ProcurementBridge["plan"] = async (ctx, request, access) => {
     if (request.liveVendorInvalid) return bridgeFailure(400, "That is not a vendor name.");
+    // Older clients ask for store prices as Parts opens. Only an explicit check contacts anyone.
+    const liveCatalog = request.liveCatalog && request.refresh;
+    const reached = request.live || liveCatalog ? reachSuppliers(access) : null;
+    if (reached && "refusal" in reached) return reached.refusal;
+    const account = reached?.account ?? null;
+    if (liveCatalog && !request.live && request.confirmed) {
+      const changed = mismatch(ctx, request.confirmed);
+      if (changed) return stalePlan(changed);
+    }
     const key = revisionKey(ctx);
-    const priced = pricedKey(key);
     const viewedBase = request.live && request.liveVendor && request.basePlanId;
-    const base = viewedBase ? viewed.get(viewedBase) : undefined;
+    const seen = viewedBase ? viewed.get(viewedBase) : undefined;
+    const base = seen?.account && seen.account !== account?.id ? undefined : seen;
     // Reading a plan keeps it, so a buyer quoting vendor by vendor never loses the first quote.
     if (viewedBase && base) rememberBounded(viewed, viewedBase, base, MAX_VIEWED_PLANS);
     const req: PlanRequest = {
       ...request,
-      wholeOrderFallback: Boolean(
-        base &&
-        base.key === priced &&
-        request.liveVendor &&
-        onlyShopForUploads(base.packet, request.liveVendor),
-      ),
+      liveCatalog,
     };
-    const answer = await runPlanRequest(ctx, req, key);
+    const answer = await runPlanRequest(ctx, req, key, account);
     if (answer.status !== 200 || !isRecord(answer.body) || !isRecord(answer.body.packet))
       return answer;
     if (key !== revisionKey(ctx)) return changedShop();
     const packet =
-      base && base.key === priced && req.liveVendor
+      base && base.key === key && req.liveVendor
         ? keepEarlierLiveQuotes(base.packet, answer.body.packet, req.liveVendor)
         : answer.body.packet;
     const planId = NodeCrypto.randomUUID();
-    rememberBounded(viewed, planId, { key: priced, packet }, MAX_VIEWED_PLANS);
+    rememberBounded(
+      viewed,
+      planId,
+      { key, packet, account: account?.id ?? null },
+      MAX_VIEWED_PLANS,
+    );
     return { ...answer, body: { ...answer.body, packet, planId } };
   };
 
@@ -748,13 +848,14 @@ export function makeProcurementBridge(
 
     partThumbnail,
 
-    exportPacket: async (ctx, { live, confirmed, planId }) => {
+    exportPacket: async (ctx, { live, confirmed, planId }, access) => {
       if (planId !== undefined) {
         const saved = viewed.get(planId);
-        if (!saved || saved.key !== pricedKey(revisionKey(ctx)) || !ctx.inkCli || !ctx.fileAbs)
+        if (!saved || saved.key !== revisionKey(ctx) || !ctx.inkCli || !ctx.fileAbs)
           return stalePlan("This order is no longer current. Refresh the order before saving.");
         const cli = ctx.inkCli;
-        const cwd = ctx.project ?? NodePath.dirname(ctx.fileAbs);
+        const source = ctx.fileAbs;
+        const cwd = ctx.project ?? NodePath.dirname(source);
         return checkedLiveModel(runCli, ctx, confirmed, (fileAbs, env) =>
           saveViewedPacket(
             runCli,
@@ -762,22 +863,30 @@ export function makeProcurementBridge(
               cli,
               fileAbs,
               env,
-              benchPath: ctx.benchPath,
               cwd,
+              source,
+              partsListTimeout: PROCUREMENT_TIMEOUTS_MS.partsList,
             },
             saved.packet,
           ),
         );
       }
+      const reached = live ? reachSuppliers(access) : null;
+      if (reached && "refusal" in reached) return reached.refusal;
       const gate = await ready(ctx, "buy", true);
       if (!gate.ok) return gate.answer;
-      const write = () =>
-        writeOrderPacket(
-          { ...gate, benchPath: ctx.benchPath, modelName: ctx.modelName },
-          live ? PROCUREMENT_TIMEOUTS_MS.live : PROCUREMENT_TIMEOUTS_MS.offlinePlan,
-          live ? (work) => checkedLiveModel(runCli, ctx, confirmed, work) : undefined,
-        );
-      return live ? withLiveLock(gate.cwd, write) : write();
+      const job = { ...gate, benchPath: ctx.benchPath, modelName: ctx.modelName };
+      if (!reached) return writeOrderPacket(job, PROCUREMENT_TIMEOUTS_MS.offlinePlan);
+      return withLiveLock(gate.cwd, () =>
+        withSupplierAccess(runCli, reached.account, (run) =>
+          writeOrderPacket(
+            job,
+            PROCUREMENT_TIMEOUTS_MS.live,
+            (work) => checkedLiveModel(runCli, ctx, confirmed, work),
+            run,
+          ),
+        ),
+      );
     },
   };
 }

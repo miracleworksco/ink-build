@@ -1,13 +1,15 @@
 /** `/api/ink/p/:projectId/*`: the same domain handlers, routed to that project's isolated engine. */
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { ENGINE_JSON_POST_ROUTES, type EngineHandlers } from "./engineRoutes.ts";
 import type { makePrintRoutes } from "./printRoutes.ts";
 import type { OverlayExportHandlers } from "./overlaysAndExport.ts";
 import type { InkPublishHandlers } from "./publishRoutes.ts";
 import type { InkShareHandlers } from "./shareRoutes.ts";
+import type { makeSyncRoutes } from "./syncRoutes.ts";
 import {
   decodeSingleSegment,
   jsonError,
@@ -35,6 +37,7 @@ export function makeProjectScopedDispatcher(
   print: ReturnType<typeof makePrintRoutes>["handle"],
   shareHandlers: InkShareHandlers,
   publishHandlers: InkPublishHandlers,
+  sync: Effect.Success<ReturnType<typeof makeSyncRoutes>>["project"],
 ) {
   const { auth, engine, resolveProjectRoot } = deps;
   const e = engineHandlers;
@@ -82,6 +85,8 @@ export function makeProjectScopedDispatcher(
     }
     const { projectId, subPath } = parsed;
     const method = request.method;
+    // Sync authorizes before looking up the workspace and needs no running viewer.
+    if (subPath === "/sync") return yield* sync(request, projectId);
     const workspaceRoot = yield* resolveProjectRoot(projectId);
     if (!workspaceRoot) {
       // Verify session before leaking project existence on non-signed routes.

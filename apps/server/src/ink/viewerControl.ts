@@ -11,7 +11,7 @@ import type {
   InkViewerControlReply,
   InkViewerControlResult,
   InkViewerDeclineReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/inkViewerControl";
 
 import type { InkProjectEngineHandle } from "./engine/types.ts";
 import { isRecord } from "./inkUtil.ts";

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveIcon,
@@ -22,6 +22,7 @@ import {
   MenuTrigger,
 } from "../components/ui/menu";
 import { Spinner } from "../components/ui/spinner";
+import { observeIntersection } from "../lib/observeIntersection";
 import { cn } from "../lib/utils";
 import type { projectFolderProps } from "./InkProjectFolders";
 import { useModelThumbnail, type ThumbnailFetchPriority } from "./inkHomeThumbnails";
@@ -34,7 +35,7 @@ import { useInkHomeRequestHost } from "./useInkProjectsHome";
 
 /** The card's keyboard stop; `ThumbnailFrame`'s top overlay paints its ring above loaded thumbnails. */
 const CARD_OPENER_CLASS =
-  "group/frame block w-full cursor-pointer rounded-xl text-left outline-none disabled:cursor-wait";
+  "group/frame block w-full cursor-pointer rounded-xl text-left outline-none disabled:cursor-default aria-busy:cursor-wait";
 
 /** Find came up empty: say so, with one way back to the whole gallery. */
 export function NoProjectsMatch({
@@ -157,26 +158,29 @@ function ModelPreview({
   readonly environmentId?: EnvironmentId | null;
   readonly priority?: ThumbnailFetchPriority | undefined;
 }) {
+  // Keep cached pictures mounted, but only poll for cards in the viewport.
+  const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
+  const observe = (node: HTMLSpanElement | null) => {
+    if (node) return observeIntersection(node, (entry) => setInView(entry.isIntersecting));
+  };
   const requestHost = useInkHomeRequestHost(environmentId);
   const thumbnail = useModelThumbnail(
     modelPath,
     version ?? null,
     environmentId,
     priority,
-    requestHost === undefined ? false : requestHost,
+    !inView || requestHost === undefined ? false : requestHost,
   );
   const [cachedAtMount] = useState(() => thumbnail.state === "ready");
   const [loaded, setLoaded] = useState(false);
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const url = thumbnail.state === "ready" ? thumbnail.url : null;
-  if (!modelPath || thumbnail.state === "failed" || (url !== null && url === brokenUrl)) {
-    return <EmptyWorkspaceMark />;
-  }
-  const shown = cachedAtMount || loaded;
+  const empty = !modelPath || thumbnail.state === "failed" || (url !== null && url === brokenUrl);
+  const shown = !empty && (cachedAtMount || loaded);
   return (
-    <span className={cn("absolute inset-0", shown && "ink-home-thumbnail")}>
-      {shown ? null : <LoadingSheen />}
-      {url ? (
+    <span ref={observe} className={cn("absolute inset-0", shown && "ink-home-thumbnail")}>
+      {empty ? <EmptyWorkspaceMark /> : shown ? null : <LoadingSheen />}
+      {!empty && url ? (
         <img
           src={url}
           alt=""
@@ -270,6 +274,7 @@ export function ProjectCard({
   onCopyExample,
   title,
   environmentId,
+  machine,
   summary,
   activityMs,
   nowMs,
@@ -285,10 +290,11 @@ export function ProjectCard({
   readonly starterView: boolean;
   readonly markStarter: boolean;
   readonly example: InkStarterExample | null;
-  readonly onCopyExample: (example: InkStarterExample) => void;
-  readonly folderProps: ReturnType<typeof projectFolderProps>;
+  readonly onCopyExample: ((example: InkStarterExample) => void) | undefined;
+  readonly folderProps: ReturnType<typeof projectFolderProps> | undefined;
   readonly title: string;
   readonly environmentId: EnvironmentId | null;
+  readonly machine: string | undefined;
   readonly summary: InkProjectSummary | null;
   readonly activityMs: number | null;
   readonly nowMs: number;
@@ -296,14 +302,14 @@ export function ProjectCard({
   readonly priority?: ThumbnailFetchPriority | undefined;
   readonly revealLabel: string;
   readonly onOpen: (() => void) | undefined;
-  readonly onReveal: () => void;
+  readonly onReveal: (() => void) | undefined;
   readonly onCopyPath: () => void;
   /** Registered projects only; a folder Home found on its own has nothing to unlist. */
   readonly onRemove?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const projectMeta = useProjectMeta(summary, activityMs, nowMs);
-  const meta = example ? example.description : projectMeta;
+  const meta = [machine, example ? example.description : projectMeta].filter(Boolean).join(" · ");
   const primaryModel = example?.modelPath ?? summary?.primaryModelPath ?? null;
   const missing = summary !== null && !summary.exists;
   const metaId = useId();
@@ -311,8 +317,8 @@ export function ProjectCard({
   const titleId = useId();
   return (
     <div
-      draggable={folderProps.draggable}
-      onDragStart={folderProps.onDragStart}
+      draggable={folderProps?.draggable}
+      onDragStart={folderProps?.onDragStart}
       className={cn(
         "group/card flex flex-col gap-2.5",
         starterView && "max-md:grid max-md:grid-cols-[2fr_3fr] max-md:items-center max-md:gap-4",
@@ -362,7 +368,7 @@ export function ProjectCard({
         <button
           type="button"
           tabIndex={-1}
-          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none disabled:cursor-wait"
+          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none disabled:cursor-default"
           disabled={!onOpen}
           onClick={onOpen}
         >
@@ -385,7 +391,7 @@ export function ProjectCard({
                 <span className="sr-only"> ·</span>
               </span>
             ) : null}
-            {folderProps.folderTag}
+            {folderProps?.folderTag}
           </span>
           <span
             id={metaId}
@@ -411,8 +417,8 @@ export function ProjectCard({
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="end" side="top" sideOffset={6} elevation="subtle">
-              {folderProps.folderMenu}
-              {example ? (
+              {folderProps?.folderMenu}
+              {example && onCopyExample ? (
                 <MenuItem onClick={() => onCopyExample(example)}>
                   <CopyPlusIcon />
                   <MenuItemLabel>
@@ -420,10 +426,12 @@ export function ProjectCard({
                   </MenuItemLabel>
                 </MenuItem>
               ) : null}
-              <MenuItem disabled={missing} onClick={onReveal}>
-                <FolderOpenIcon />
-                <MenuItemLabel>{revealLabel}</MenuItemLabel>
-              </MenuItem>
+              {onReveal && (
+                <MenuItem disabled={missing} onClick={onReveal}>
+                  <FolderOpenIcon />
+                  <MenuItemLabel>{revealLabel}</MenuItemLabel>
+                </MenuItem>
+              )}
               <MenuItem onClick={onCopyPath}>
                 <CopyIcon />
                 <MenuItemLabel>

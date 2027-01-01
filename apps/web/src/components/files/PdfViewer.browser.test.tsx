@@ -45,6 +45,7 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
+import { readPdfBinaryAsset } from "./pdfDocument";
 
 import { testPdf } from "../../../test/testPdf";
 
@@ -202,6 +203,9 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect
       .element(screen.getByRole("button", { name: "Load anyway" }))
       .not.toBeInTheDocument();
+    // The document had not loaded when the connection came back.
+    await screen.rerender(<PdfViewer key="missing" src={url} title="Missing PDF" reconnects={1} />);
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
 
     fetch
       .mockResolvedValueOnce(new Response(null, { status: 413 }))
@@ -345,4 +349,13 @@ it("keeps the point under a pinch in place when the parent stores each view chan
   } finally {
     URL.revokeObjectURL(url);
   }
+});
+
+it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs", async () => {
+  const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+  const dataUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
+  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+
+  expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
+  expect(fetch).not.toHaveBeenCalled();
 });

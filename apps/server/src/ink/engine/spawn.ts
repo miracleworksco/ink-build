@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 
 import type { ServerConfig } from "../../config.ts";
 import {
@@ -135,7 +135,7 @@ const separateLaunch = (binary: string): InkEngineLaunchSpec => ({
 /**
  * Resolves the engine launch for a unified `ink` (`ink engine ...`) or legacy `ink-engine`.
  * Order: INK_ENGINE_BIN (no fallback), INK_BIN, PATH (unified manifest, then ink-engine),
- * dev ink-engine builds, bare `ink` on PATH, dev `ink` builds.
+ * checkout runtime, legacy dev ink-engine, bare `ink` on PATH, legacy dev `ink`.
  */
 export function resolveInkEngineLaunch(
   cwd: string,
@@ -179,6 +179,21 @@ export function resolveInkEngineLaunch(
     firstPathEngine ??= resolveExecutablePath(engineExe, platform, dir);
   }
   if (firstPathEngine) return separateLaunch(firstPathEngine);
+
+  // Desktop runs from ink/build, and the server can run from ink/build/apps/server.
+  const checkout = NodePath.resolve(cwd).replace(
+    /[\\/]ink[\\/]build(?:[\\/]apps[\\/]server)?$/,
+    "",
+  );
+  for (const root of [checkout, NodePath.resolve(cwd, "../miracleworks")]) {
+    for (const profile of ["release", "fast", "debug"]) {
+      const runtime = resolveExecutablePath(
+        NodePath.join(root, "ink/runtime/target", profile, inkExe),
+        platform,
+      );
+      if (runtime) return unifiedLaunch(runtime);
+    }
+  }
 
   const devEngine = newestExecutable(
     [

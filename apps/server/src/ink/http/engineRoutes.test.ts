@@ -9,14 +9,15 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import type { InkProxyRequest, InkProxyResult } from "../engine/types.ts";
 import { makeExportBridge } from "../export.ts";
 import { scanProjectArtifacts } from "../exportFiles.ts";
 import type { OverlayContext } from "../overlays.ts";
 import { makeProcurementBridge, type ProcurementContext } from "../procurement.ts";
-import { cliRun, createTempDirTracker, ownerSession } from "../testHelpers.ts";
+import { cliRun, createTempDirTracker, exportManifest, ownerSession } from "../testHelpers.ts";
 import { engineBundlePath, makeEngineHandlers, switchProject } from "./engineRoutes.ts";
 import { makeOverlayExportHandlers } from "./overlaysAndExport.ts";
 import {
@@ -122,6 +123,10 @@ describe("switchProject", () => {
       expect(calls.map((call) => call.subpath)).toEqual(["/project", "/open"]);
       expect(calls[1]?.body).toEqual({ file: model });
       expect(answer.fileAbs).toBe(model);
+
+      const named = fakeEngine({ project, file: null });
+      yield* switchProject(named.handle, JSON.stringify({ project, model, autoOpen: false }));
+      expect(named.calls[1]?.body).toEqual({ file: model });
     }),
   );
 
@@ -315,6 +320,7 @@ it.effect(
         signer: Option.none(),
         exporter: makeExportBridge({
           runCli: async (_cli, args) => {
+            if (args[0] === "capabilities") return cliRun(JSON.stringify(exportManifest()));
             if (args[0] === "mesh") NodeFS.writeFileSync(args[args.indexOf("--out") + 1]!, "mesh");
             return cliRun("{}");
           },
@@ -422,6 +428,7 @@ it.effect(
 
 it.effect("refuses a live quote for a model the server has already switched away from", () =>
   Effect.gen(function* () {
+    vi.stubEnv("INK_OFFLINE", undefined);
     const project = makeTempDir();
     vi.stubEnv("INK_SHOP_PROFILE", NodePath.join(project, "shop.md"));
     vi.stubEnv("INK_PATH", project);
@@ -431,11 +438,13 @@ it.effect("refuses a live quote for a model the server has already switched away
     NodeFS.writeFileSync(current, '(import "std")');
     const engine = switchedEngine(project, confirmed, current);
     const runs: Array<readonly string[]> = [];
-    const handlers = makeOverlayExportHandlers({
+    const accounts: unknown[] = [];
+    const deps = {
       auth: { getSessionState: () => Effect.succeed(ownerSession) },
       signer: Option.none(),
-      procurement: makeProcurementBridge(async (_cli, args) => {
+      procurement: makeProcurementBridge(async (_cli, args, { supplierEnv }) => {
         if (args[1] !== "--version") runs.push(args);
+        if (supplierEnv) accounts.push(supplierEnv.INK_CLOUD_API_KEY);
         return {
           code: 0,
           stdout: JSON.stringify({ ok: true, sources: "shown", handoffs: [], summary: {} }),
@@ -443,14 +452,22 @@ it.effect("refuses a live quote for a model the server has already switched away
           timedOut: false,
         };
       }),
-    } as unknown as InkHttpDeps);
-    const plan = (body: Record<string, unknown>, action: "plan" | "export" = "plan") =>
-      (action === "plan" ? handlers.buyPlan : handlers.buyExport)(
+    } as unknown as InkHttpDeps;
+    const cloud = { INK_CLOUD_API_URL: "https://cloud.example" };
+    const handlers = (env: Record<string, string>) => makeOverlayExportHandlers(deps, { env });
+    const plan = (
+      body: Record<string, unknown>,
+      action: "plan" | "export" = "plan",
+      env: Record<string, string> = cloud,
+      headers: Record<string, string> = { "x-ink-cloud-token": "personal" },
+    ) =>
+      (action === "plan" ? handlers(env).buyPlan : handlers(env).buyExport)(
         engine,
         null,
         HttpServerRequest.fromWeb(
           new Request(`http://localhost/api/ink/buy/${action}`, {
             method: "POST",
+            headers,
             body: JSON.stringify(body),
           }),
         ),
@@ -482,15 +499,43 @@ it.effect("refuses a live quote for a model the server has already switched away
     }
     expect(runs).toEqual([]);
 
-    // A catalog plan uploads nothing and names no model: it follows the open one, as before.
-    expect((yield* plan({ live: false, liveCatalog: true })).status).toBe(200);
-    expect(runs.at(-1)).toEqual(expect.arrayContaining(["plan", current, "--live-catalog"]));
+    // A plan asked for as Parts opens contacts nobody and follows the open model, signed in or not.
+    expect((yield* plan({ live: false, liveCatalog: true }, "plan", cloud, {})).status).toBe(200);
+    expect(runs.at(-1)).toEqual(expect.arrayContaining(["plan", current]));
+    expect(runs.at(-1)).not.toContain("--live-catalog");
 
-    const live = yield* plan({ live: true, expectedFileAbs: current, expectedRevision: 4 });
+    // A price check names the model it was asked about, so it never prices another one.
+    const prices = { liveCatalog: true, refresh: true, expectedRevision: 4 };
+    expect(yield* plan({ ...prices, expectedFileAbs: confirmed })).toMatchObject({
+      status: 409,
+      body: { stalePlan: true },
+    });
+
+    const quote = { live: true, expectedFileAbs: current, expectedRevision: 4 };
+    const before = runs.length;
+    for (const [env, headers, status, code] of [
+      [cloud, {}, 401, "signed-out"],
+      [{ INK_CLOUD_API_URL: "off" }, { "x-ink-cloud-token": "personal" }, 503, "not-configured"],
+      // An operator's private workspace never spends a visitor's account or the host's key.
+      [
+        { ...cloud, INK_PROJECT_SYNC_API_URL: "off", INK_CLOUD_API_KEY: "host-key" },
+        { "x-ink-cloud-token": "personal" },
+        503,
+        "not-configured",
+      ],
+    ] as const)
+      expect(yield* plan(quote, "plan", env, headers)).toMatchObject({ status, body: { code } });
+    expect(runs).toHaveLength(before);
+    expect(accounts).toEqual([]);
+
+    const live = yield* plan(quote);
+    expect(accounts).toEqual(["personal"]);
     expect(live).toMatchObject({ status: 200, body: { available: true, live: true, revision: 4 } });
     expect(runs.at(-1)).toEqual(
       expect.arrayContaining(["plan", expect.stringContaining("ink-quote-"), "--live"]),
     );
+    yield* plan(quote, "plan", { ...cloud, INK_CLOUD_API_KEY: "host-key" }, {});
+    expect(accounts).toEqual(["personal", "host-key"]);
   }),
 );
 

@@ -5,23 +5,31 @@ import {
   ServerUpdateTerminalError,
   nudgeReconnectDuringUpdateRestart,
   serverUpdateStateAtom,
+  splitMoreInfoLink,
 } from "@t3tools/client-runtime/state/server";
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, msg } from "gt-react";
 
-import { APP_VERSION } from "~/branding";
+import { APP_VERSION, PRODUCT_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
 import { brandAppText } from "~/ink/features";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
 import { resolveVersionMismatch } from "~/versionSkew";
-import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+import {
+  ServerUpdateErrorText,
+  type ServerUpdateOutcome,
+  type ServerUpdateTarget,
+} from "../ServerUpdateAction";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   closeFinishedUpdateRun,
@@ -236,10 +244,9 @@ export function saveUpdateEverythingResult(result: UpdateEverythingResult): void
   const handedOff = (run?.machines ?? []).flatMap((machine): HandedOffServer[] => {
     if (machine.result !== null) return [];
     const state = appAtomRegistry.get(serverEnvironment.updateStateAtom(machine.environmentId));
-    // Only the desktop-managed server's update state knows its own feed version.
-    const targetVersion =
-      machine.handedOffVersion ??
-      (state.status === "running" ? state.targetVersion : machine.server?.targetVersion);
+    // Reconnection and retry use the planned T3 server version. A remote desktop can
+    // report its Ink Build installer version in the running update state.
+    const targetVersion = machine.handedOffVersion ?? machine.server?.targetVersion;
     if (targetVersion === undefined) return [];
     const updateId = state.status === "running" ? state.updateId : undefined;
     return [
@@ -290,15 +297,36 @@ function takeSavedUpdateEverythingResult(): typeof SavedResult.Type | null {
   }
 }
 
+function formatUpdateEverythingToastDescription(text: string) {
+  const lines = text.split("\n");
+  if (!lines.some((line) => splitMoreInfoLink(line).moreInfoUrl !== null)) {
+    return <span className="whitespace-pre-line">{text}</span>;
+  }
+  const seen = new Map<string, number>();
+  return (
+    <span className="flex max-h-48 flex-col gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
+      {lines.map((line) => {
+        const count = (seen.get(line) ?? 0) + 1;
+        seen.set(line, count);
+        return (
+          <span key={count === 1 ? line : `${line}#${count}`} className="break-words">
+            <ServerUpdateErrorText message={line} />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 export function showUpdateEverythingResult(result: UpdateEverythingResult, m: M): void {
-  const view = getUpdateEverythingToastView(result, APP_VERSION, m);
+  const view = getUpdateEverythingToastView(result, PRODUCT_VERSION, m);
   if (!view) return;
   toastManager.add(
     stackedThreadToast({
       type: view.type,
       title: view.title,
       ...(view.description
-        ? { description: <span className="whitespace-pre-line">{view.description}</span> }
+        ? { description: formatUpdateEverythingToastDescription(view.description) }
         : {}),
     }),
   );
@@ -428,7 +456,13 @@ function followHandedOffServers(
 export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   const saved = takeSavedUpdateEverythingResult();
   if (saved) {
-    const handedOff = saved.handedOff ?? [];
+    // Older builds copied the local installer version into server handoffs. Reconnect and
+    // retry against the bundled CLI instead of asking npm for that desktop release.
+    const handedOff = (saved.handedOff ?? []).map((server) =>
+      !saved.trackSwitch && server.targetVersion === saved.localVersion
+        ? { ...server, targetVersion: APP_VERSION }
+        : server,
+    );
     showUpdateEverythingResult(
       { ...saved, restarting: handedOff.map((server) => server.label) },
       m,
@@ -450,7 +484,7 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
           title: m(msg("Update did not apply")),
           description: brandAppText(
             m(
-              msg`Ink Build is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
+              msg`Ink Build is still on ${{ current: PRODUCT_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
             ),
           ),
         }),

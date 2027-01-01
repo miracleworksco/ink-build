@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Builds the native bridge and stands in for printers.
 /*
- * Ink Build against the real print bridge (`ink-slicer print-bridge`), with stand-in printers on
- * this machine. Runs wherever the slicer's source and cargo are: the public export has neither.
+ * Ink Build against the real print bridge (`ink print-bridge`), with stand-in printers on
+ * this machine. Runs wherever the runtime source and cargo are: the public export has neither.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -15,19 +15,20 @@ import * as NodeTls from "node:tls";
 import * as NodeURL from "node:url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { InkHttpDeps } from "./http/shared.ts";
 import { makePrintBridge, type BridgeFailure, type BridgePrinter } from "./printBridge.ts";
+import { standaloneHelp } from "./printers.testkit.ts";
 import { makePrinterHub, makePrinterRoutes } from "./printersRoutes.ts";
 import { lanHost, makeStore } from "./printersStore.ts";
 import { slice } from "./slicerBridge.ts";
 import { createTempDirTracker, selfSigned, writeExecutableScript } from "./testHelpers.ts";
 
-const workspace = NodeURL.fileURLToPath(new URL("../../../../../plugins/slicer", import.meta.url));
+const workspace = NodeURL.fileURLToPath(new URL("../../../../../runtime", import.meta.url));
 const available =
   HostProcess.Platform.defaultValue() !== "win32" &&
-  NodeFS.existsSync(NodePath.join(workspace, "ink-slicer/Cargo.toml")) &&
+  NodeFS.existsSync(NodePath.join(workspace, "Cargo.toml")) &&
   // In a box, a missing cargo is a failure, never a skip.
   (Boolean(process.env.MW_IN_BOX) ||
     NodeChildProcess.spawnSync("cargo", ["--version"]).status === 0);
@@ -52,40 +53,36 @@ NodeDiagnosticsChannel.channel("child_process").subscribe((message) => {
 });
 
 /**
- * The slicer's own test build of `ink-slicer`, so warm artifacts are reused. Built while the file is
+ * The runtime's test build of `ink`, so warm artifacts are reused. Built while the file is
  * collected: a cold build outlasts any test's time limit.
  */
 function build() {
   const built = NodeChildProcess.execFileSync(
     "cargo",
     [
-      ..."build --locked --profile test -p ink-slicer --bin ink-slicer".split(" "),
-      ..."--features print-server --message-format=json-render-diagnostics".split(" "),
+      ..."build --locked --profile test --bin ink".split(" "),
+      ..."--message-format=json-render-diagnostics".split(" "),
     ],
     { cwd: workspace, maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
   );
   for (const line of built.toString().split("\n")) {
     if (!line.startsWith("{")) continue;
     const message = JSON.parse(line) as { executable?: string | null };
-    if (message.executable && NodePath.basename(message.executable) === "ink-slicer")
+    if (message.executable && NodePath.basename(message.executable) === "ink")
       return message.executable;
   }
-  throw Error("cargo built no ink-slicer");
+  throw Error("cargo built no ink");
 }
 const binary = available ? build() : "";
-function bridge(deadlines?: { readonly uploadMs?: number }) {
-  const made = makePrintBridge(
-    async () => ({ file: binary, args: ["print-bridge"] }),
-    undefined,
-    deadlines,
-  );
+function bridge() {
+  const made = makePrintBridge(async () => ({ file: binary, args: ["print-bridge"] }));
   closing.push(() => made.close());
   return made;
 }
 
 /** The panel's requests over the real bridge. */
-function panel(dir = temp(), deadlines?: { readonly uploadMs?: number }) {
-  const hub = makePrinterHub(dir, dir, bridge(deadlines));
+function panel(dir = temp()) {
+  const hub = makePrinterHub(dir, dir, bridge());
   const routes = makePrinterRoutes(
     {
       config: { baseDir: dir },
@@ -298,6 +295,7 @@ function slicerWriting(dir: string, gcode: string) {
     bin,
     [
       "#!/bin/sh",
+      standaloneHelp,
       `prev=""; for a in "$@"; do [ "$prev" = --gcode ] && cp '${written}' "$a"; prev="$a"; done`,
       `echo '{"passed":true,"verification":{},"summary":{"estimated_time_s":600}}'`,
     ].join("\n"),
@@ -326,7 +324,7 @@ describe.skipIf(!available)("over the native print bridge", () => {
     printer.key = "s3cret-api-key";
     const app = panel();
     // The real slicer's own G-code must pass the bridge's check, at slicing and at the start.
-    vi.stubEnv("INK_SLICER_BIN", binary);
+    vi.stubEnv("INK_BIN", binary);
     NodeFS.writeFileSync(
       NodePath.join(app.dir, "Bracket..v2.ink"),
       '(import "std") (body b (shape (box 8 8 2)))',
@@ -494,7 +492,9 @@ describe.skipIf(!available)("over the native print bridge", () => {
 
   it("kills a bridge whose upload times out before the printer can be removed", async () => {
     const printer = await klipper();
-    const app = panel(temp(), { uploadMs: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], fakeNodeBuiltins: true });
+    closing.push(() => vi.useRealTimers());
+    const app = panel();
     const { id, print } = await sliced(app, printer);
     printer.held = [];
     const answer = print();
@@ -503,6 +503,7 @@ describe.skipIf(!available)("over the native print bridge", () => {
     const uploading = running.at(-1)!;
     // While the upload is on its way, the printer stays.
     expect((await app.post("remove", { id })).status).toBe(400);
+    vi.advanceTimersByTime(30 * 60_000);
     expect((await answer).body.message).toContain("can’t confirm whether the print started");
     // The answer came only once the process that could still send the start was gone.
     expect(uploading.signalCode).toBe("SIGKILL");
@@ -602,7 +603,7 @@ describe.skipIf(!available)("over the native print bridge", () => {
 
   it("accepts what Ink Slicer writes for each Voron and material", async () => {
     const dir = temp();
-    vi.stubEnv("INK_SLICER_BIN", binary);
+    vi.stubEnv("INK_BIN", binary);
     NodeFS.writeFileSync(
       NodePath.join(dir, "part.ink"),
       [

@@ -136,7 +136,7 @@ export function savePrivate(file: string, data: unknown) {
 export function lanHost(host: string) {
   return NodeNet.isIPv4(host) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
 }
-function prusaModel(value: unknown): PrusaModel | undefined {
+export function prusaModel(value: unknown): PrusaModel | undefined {
   // PrusaSlicer writes "Original Prusa MINI & MINI+", MINIIS and COREONE.
   const name = String(value)
     .toUpperCase()

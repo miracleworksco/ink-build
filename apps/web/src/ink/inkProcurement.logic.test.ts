@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ornamentState } from "./fixtures/nameOrnament";
 import { enclosureCutParts, oshCutPackets } from "./fixtures/oshcutOrderPackets";
-import { orderPadText, sortHandoffs, vendorActions } from "./inkProcurement.actions";
+import { canGetQuote, orderPadText, sortHandoffs, vendorActions } from "./inkProcurement.actions";
 import { vendorProblems } from "./inkProcurement.checks";
 import { decodeOrderPacket, decodeShopSummary } from "./inkProcurement.decode";
 import { partKindOf, resolvePartUrls, safeThumbnailUrl } from "./inkProcurement.facts";
@@ -14,6 +14,7 @@ import type {
   BuyItem,
   HandoffAction,
   OrderPacket,
+  PrintPart,
   ProcurementHandoff,
   VendorGroup,
 } from "./inkProcurement.types";
@@ -208,6 +209,51 @@ describe("buildOrderView", () => {
       handoffs: [handoff(pad, { items: [line("bolt", { order_cost: 4 })] })],
     });
     expect(buildOrderView(null, packet)).toMatchObject({ total: 4, partialTotal: partial });
+  });
+
+  it("explains unknown sizes, keeps measured zeros and labels the known cost as a subtotal", () => {
+    const blank = { quantity: 1, envelope_mm: [0, 0, 0] as const };
+    const bom = report({
+      buy_by_vendor: [group([item({ id: "bolt", price: usd(4), order_cost: 4 })])],
+      unclassified: [
+        {
+          ...blank,
+          id: "lead",
+          name: "Lead",
+          reason: "Extent search stopped. Size unknown (shown as zeros).",
+          cut_length_mm: 50,
+        },
+        {
+          ...blank,
+          id: "empty",
+          name: "Empty",
+          reason: "Empty shape",
+          solid_volume_cm3: 0,
+          unit_mass_g: 0,
+        },
+        { ...blank, id: "foil", name: "Foil", reason: "No process", envelope_mm: [20, 0.04, 0] },
+      ],
+    });
+    const view = buildOrderView(bom, null);
+    expect(view).toMatchObject({ total: 4, partialTotal: true });
+    const [lead, empty, foil] = view.unsourced!.lines;
+    expect(lead!.details).toEqual([
+      { label: "Cut length", value: "50 mm" },
+      { label: "Notes", value: "Extent search stopped. Size unknown.", advisory: true },
+    ]);
+    expect(empty!.details.map((entry) => entry.value)).toEqual([
+      "0 × 0 × 0 mm",
+      "0 g",
+      "Empty shape",
+    ]);
+    expect(foil!.details.map((entry) => entry.value)).toEqual(["20 × 0.04 × 0 mm", "No process"]);
+
+    // A vendor line in an older order must not inherit the lead's warning or cut length.
+    const packet = packetOf([handoff(pad, { items: [line("vendor-id", { name: "Lead" })] })]);
+    expect(buildOrderView(bom, packet).groups[0]!.lines[0]).toMatchObject({
+      source: "buy",
+      details: [],
+    });
   });
 
   it("keeps a budgetary estimate separate from catalog and live prices", () => {
@@ -733,6 +779,49 @@ describe("Shop Profile capabilities", () => {
     classification_reason: "",
   };
 
+  it("tells a shop that estimates from dimensions apart from one that takes files", () => {
+    const ssg = handoff(upload, {
+      vendor: "SSG MFG",
+      adapter: "ssgmfg_mcp",
+      workflow: "budget_estimate",
+      pricing: quoteRequired,
+      items: [line("Milled hub")],
+    });
+    const cnc = buildOrderView(null, packetOf([], [ssg]));
+    expect(cnc).toMatchObject({
+      sendsPartFiles: false,
+      estimateVendor: "SSG MFG",
+      checksStores: false,
+    });
+    expect(cnc.priceProvenanceDetail).not.toContain("CAD");
+    const [shop] = cnc.makeGroups;
+    expect(canGetQuote(shop!)).toBe(true);
+    // Uploading by hand needs no account, so its files stay available.
+    expect(vendorActions(shop!).primary?.id).toBe("download-files");
+
+    const slant = handoff(upload, {
+      vendor: "Slant 3D",
+      adapter: "slant3d_mcp",
+      pricing: quoteRequired,
+      items: [line("shroud")],
+    });
+    expect(buildOrderView(null, packetOf([], [ssg, slant]))).toMatchObject({
+      sendsPartFiles: true,
+      estimateVendor: "SSG MFG",
+    });
+    const manual = handoff(upload, {
+      vendor: "SendCutSend",
+      adapter: "sendcutsend_preflight",
+      pricing: quoteRequired,
+      items: [line("Intake plate")],
+    });
+    expect(buildOrderView(null, packetOf([], [manual]))).toMatchObject({
+      sendsPartFiles: false,
+      estimateVendor: null,
+      checksStores: false,
+    });
+  });
+
   it("leaves vendor routing to Ink Buy even with local equipment", () => {
     const packet = packetOf(
       [],
@@ -897,14 +986,29 @@ it("slices the exact printed body even if the short name also names an assembly"
     estimation_assumptions: "",
     classification_reason: "print material",
   };
-  const target = (id: string) =>
-    buildOrderView(report({ print_3d: [{ ...body, id }] }), null, null).unsourced?.lines[0]
-      ?.printTarget;
+  const target = (id: string, extra: Partial<PrintPart> = {}) =>
+    buildOrderView(report({ print_3d: [{ ...body, id, ...extra }] }), null, null).unsourced
+      ?.lines[0]?.printTarget;
   expect(target(body.id)).toBe("fixture.arm.part");
   expect(target("mirror:fixture.arm.part")).toBeUndefined();
   expect(target("arm")).toBeUndefined();
   for (const invalid of ["", " ", " arm", "arm ", "a rm", "arm\0", "mirror:arm", "a".repeat(513)])
     expect(target("custom:" + invalid)).toBeUndefined();
+
+  const generated = "custom:root/reflected";
+  const placed = { quantity: 2, instance_paths: ["root/normal", "root/normal-2"] };
+  expect(target(generated, { ...placed, cad: { target: "root/normal" } })).toBe("root/normal");
+  expect(target(generated, { ...placed, cad: { target: "root/reflected" } })).toBeUndefined();
+  expect(target(generated, placed)).toBe("root/normal");
+  expect(target(generated, { ...placed, cad: null })).toBeUndefined();
+  expect(target(generated)).toBeUndefined();
+  expect(target(generated, { instance_paths: ["root/not printable"] })).toBeUndefined();
+  expect(target("mirror:root/reflected", { instance_paths: ["root/reflected"] })).toBeUndefined();
+
+  const current = report({ print_3d: [{ ...body, id: generated, ...placed }] });
+  const prior = line(generated, { name: body.name, instance_paths: ["root/reflected"] });
+  const stale = buildOrderView(current, packetOf([], [handoff(upload, { items: [prior] })]));
+  expect(stale.groups[0]!.lines[0]!.printTarget).toBeUndefined();
 
   const part = { ...body, line_id: "print-1" };
   const other = { ...body, line_id: "print-2", id: "custom:other.arm" };
@@ -1404,16 +1508,20 @@ describe("packets", () => {
       /Missing part numbers: 2.*Partial cart/,
     );
     expect(vendorActions(group).primary?.label).toBe("Open cart");
+    // Only the live answer needs an account; the cart planned from the catalog works without one.
     for (const flags of [
       { credentials_required: true },
-      { holds: ["unknown_hold"] },
-      { readiness: "blocked" },
+      { holds: ["credentials_required"], readiness: "credentials_required" },
     ]) {
+      const planned = buildOrderView(null, packetOf([{ ...h, ...flags }])).groups[0]!;
+      expect(vendorActions(planned).primary?.label).toBe("Open cart");
+    }
+    for (const flags of [{ holds: ["unknown_hold"] }, { readiness: "blocked" }]) {
       const blocked = buildOrderView(null, packetOf([{ ...h, ...flags }])).groups[0]!;
       expect(vendorActions(blocked).primary).toBeNull();
     }
   });
-  it("says holds and readiness in words, and points a keyless vendor to Vendor accounts", () => {
+  it("says holds and readiness in words, and a missing account is not a problem with the order", () => {
     const action = { kind: "unknown", instructions: "" } as const;
     const texts = (overrides: Partial<ProcurementHandoff>) =>
       vendorProblems([handoff(action, overrides)]).map((problem) => problem.text);
@@ -1439,9 +1547,14 @@ describe("packets", () => {
     expect(texts({ items: [line("nut", { purchase_hold: "Check lot_42 before use." })] })).toEqual([
       "Check lot_42 before use.",
     ]);
-    expect(texts({ vendor: "Fabworks", credentials_required: true })).toEqual([
-      "Add a Fabworks key in Vendor accounts.",
-    ]);
+    expect(
+      texts({
+        vendor: "Fabworks",
+        credentials_required: true,
+        readiness: "credentials_required",
+        preflight: { status: "warn", warnings: ["Fabworks needs credentials: Set FABWORKS_KEY."] },
+      }),
+    ).toEqual([]);
   });
 
   it("sorts failed preflights first", () => {

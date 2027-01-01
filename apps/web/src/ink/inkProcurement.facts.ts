@@ -1,4 +1,5 @@
-import { decodePartTrust, type PartTrust } from "@t3tools/contracts";
+import { decodePartTrust, type PartTrust } from "@t3tools/contracts/inkPartTrust";
+import { fabricationTarget, placementsAgree } from "@t3tools/shared/inkFabrication";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m } from "../i18n/messages";
@@ -104,7 +105,7 @@ function formatNumber(value: number, maximumFractionDigits = 1, minimumFractionD
 }
 
 function formatMm(dims: readonly number[]): string {
-  return `${dims.map((dim) => formatNumber(dim)).join(" × ")} mm`;
+  return `${dims.map((dim) => formatNumber(dim, dim < 0.1 ? 3 : 1)).join(" × ")} mm`;
 }
 
 function massFacts(part: PartMass): PartFact[] {
@@ -342,10 +343,8 @@ export function buyFacts(item: BuyItem, revision: number | null, vendor: string 
 
 export function printTargetOf(part: PrintPart): string | undefined {
   // Keep the exact Ink symbol (including qualified names and generated instance paths).
-  const body =
-    typeof part.id === "string" && part.id.startsWith("custom:")
-      ? part.id.slice("custom:".length)
-      : "";
+  const body = fabricationTarget(part);
+  if (!body) return undefined;
   const printable =
     body.length <= 512 && body.split("/").every((name) => /^[^\s\p{Cc}():;"]+$/u.test(name));
   return printable ? body : undefined;
@@ -513,6 +512,15 @@ export function pcbFacts(board: PcbFabItem, revision: number | null): PartFacts 
 }
 
 export function unclassifiedFacts(part: UnclassifiedPart, revision: number | null): PartFacts {
+  // The BOM uses three zeros without a volume when it can't bound the part.
+  // Empty parts have a known zero volume, and a flat part can have a zero axis.
+  const dims = part.envelope_mm;
+  const hasSize =
+    Array.isArray(dims) &&
+    dims.length === 3 &&
+    dims.every((mm) => Number.isFinite(mm) && mm >= 0) &&
+    (dims.some((mm) => mm > 0) || Number.isFinite(part.solid_volume_cm3));
+  const reason = typeof part.reason === "string" ? part.reason.trim() : "";
   return {
     ...UNKNOWN_FACTS,
     source: "unclassified",
@@ -527,8 +535,17 @@ export function unclassifiedFacts(part: UnclassifiedPart, revision: number | nul
         m(msg("Cut length")),
         typeof part.cut_length_mm === "number" ? `${formatNumber(part.cut_length_mm, 3)} mm` : null,
       ),
-      ...fact(m(msg("Size")), formatMm(part.envelope_mm)),
+      ...fact(m(msg("Size")), hasSize ? formatMm(dims) : null),
       ...massFacts(part),
+      ...(!hasSize && reason
+        ? [
+            {
+              label: m(msg("Notes")),
+              value: reason.replace(" (shown as zeros)", ""),
+              advisory: true,
+            },
+          ]
+        : fact(m(msg("Notes")), reason)),
     ],
   };
 }
@@ -540,14 +557,14 @@ export function bomFactsIndex(report: BomReport | null, revision: number | null)
   const ids = new Map<string, IndexedFacts | null>();
   const names = new Map<string, IndexedFacts | null>();
   const boards = new Map<string, IndexedFacts | null>();
-  const add = (part: { line_id?: string; id?: string; name: string }, facts: PartFacts) => {
-    const entry = { ...facts, canonicalPartId: part.id || part.line_id || part.name };
+  const add = (part: { line_id?: string; id?: string; name: string }, facts: PartFacts | null) => {
+    const entry = facts && { ...facts, canonicalPartId: part.id || part.line_id || part.name };
     for (const id of [part.line_id, part.id]) {
       if (typeof id !== "string" || !id.trim() || ids.get(id) === entry) continue;
       ids.set(id, ids.has(id) ? null : entry);
     }
     names.set(part.name, names.has(part.name) ? null : entry);
-    if (facts.source === "pcb") boards.set(part.name, boards.has(part.name) ? null : entry);
+    if (facts?.source === "pcb") boards.set(part.name, boards.has(part.name) ? null : entry);
   };
   for (const group of report?.buy_by_vendor ?? []) {
     for (const item of group.items) {
@@ -558,7 +575,8 @@ export function bomFactsIndex(report: BomReport | null, revision: number | null)
   for (const part of report?.print_3d ?? []) add(part, printFacts(part, revision));
   for (const part of report?.cnc_laser ?? []) add(part, machinedFacts(part, revision));
   for (const board of report?.pcb_fab ?? []) add(board, pcbFacts(board, revision));
-  for (const part of report?.unclassified ?? []) add(part, unclassifiedFacts(part, revision));
+  // These never enter a vendor order. Reserve their names and IDs against false matches.
+  for (const part of report?.unclassified ?? []) add(part, null);
 
   return (item: ProcurementItem): IndexedFacts | undefined => {
     // Vendor IDs may differ, but two known IDs must agree. A body or mirror ID
@@ -570,7 +588,14 @@ export function bomFactsIndex(report: BomReport | null, revision: number | null)
     for (const id of [item.id, item.line_id]) {
       if (id && /^(custom|mirror):/.test(id) && id !== match?.canonicalPartId) return;
     }
-    if (match) return match;
+    if (match) {
+      if (
+        (match.source === "print" || match.source === "machined") &&
+        !placementsAgree(item.instance_paths, match.usedIn)
+      )
+        return;
+      return match;
+    }
     // The plan adds a machine-specific source path to PCB IDs. The BOM and
     // checklist use the board name, which must be unique among boards.
     if (item.id.startsWith("pcb:")) return boards.get(item.name) ?? undefined;

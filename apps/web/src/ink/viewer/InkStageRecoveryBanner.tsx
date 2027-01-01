@@ -92,7 +92,10 @@ function BuildStatus({
     return (
       <StageErrorCard
         {...props}
-        onDismiss={props.error.savedDrawing ? () => setExpanded(false) : props.onDismiss}
+        onDismiss={() => {
+          setExpanded(false);
+          props.onDismiss();
+        }}
       />
     );
   }
@@ -104,9 +107,11 @@ function BuildStatus({
     >
       {!hasVisibleScene
         ? gt`Model unavailable`
-        : props.error.savedDrawing
+        : props.error.drawing === "saved"
           ? gt`Saved drawing · view only`
-          : gt`Showing last good version`}
+          : props.error.drawing === "built"
+            ? gt`Showing last good version`
+            : props.error.title}
     </button>
   );
 }
@@ -193,9 +198,9 @@ function StageErrorCard({
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5 py-0.5 wrap-anywhere">
           <p className="font-medium leading-snug text-balance">
-            {error.savedDrawing ? gt`Saved drawing · view only` : error.title}
+            {error.drawing === "saved" ? gt`Saved drawing · view only` : error.title}
           </p>
-          {error.savedDrawing ? (
+          {error.drawing === "saved" ? (
             <p className="text-xs leading-relaxed text-muted-foreground">
               {gt`Ink couldn’t rebuild this model. Checks and ordering are paused.`}
             </p>

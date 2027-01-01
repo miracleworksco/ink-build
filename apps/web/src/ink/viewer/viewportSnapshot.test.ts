@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { exactParts } from "../inkMeasure.logic";
 import { useInkMarkupStore } from "../InkMarkupOverlay";
 import { makeStageRefs } from "./stageTestHelpers";
 import type { SlicePlane, ViewportHandle } from "../vendor/ink-viewport.js";
@@ -725,6 +726,8 @@ describe("viewportBundles and viewportSnapshot", () => {
   it("remaps selection by path across live reloads, clears removed/model-switch selections, syncs overrides before revision bump, and skips redundant setTime", async () => {
     let rev = 0;
     let instancePaths = ["root/base", "root/arm", "root/cap"];
+    const matchParts = (query: string) =>
+      instancePaths.flatMap((p, i) => (p === query || p.startsWith(`${query}/`) ? [i] : []));
     let selectedIndices: number[] = [];
     let playerTime = 0;
     const callOrder: string[] = [];
@@ -735,6 +738,7 @@ describe("viewportBundles and viewportSnapshot", () => {
         },
         getInstancePaths: () => instancePaths,
         getSelectedInstances: () => selectedIndices,
+        matchParts,
       },
       get bundleRevision() {
         return rev;
@@ -748,9 +752,7 @@ describe("viewportBundles and viewportSnapshot", () => {
           selectedIndices = [];
           return [];
         }
-        selectedIndices = instancePaths.flatMap((p, i) =>
-          p === query || p.startsWith(`${query}/`) ? [i] : [],
-        );
+        selectedIndices = matchParts(query);
         return selectedIndices;
       }),
       selectInstance: vi.fn((idx: number | null) => {
@@ -894,10 +896,25 @@ describe("viewportBundles and viewportSnapshot", () => {
     });
     expect(selectedIndices).toEqual([0, 1]);
 
-    // Switching to a different model (preserveCamera: false) clears previous model's selection.
+    // Shift-click expands the same two exact picks, never the child bolt.
+    const picks = exactParts(viewport.player, useInkViewerStore.getState().selectedParts);
+    expect.soft(picks.map((pick) => pick.instance)).toEqual([0, 1]);
+
+    // Pick the second arm. After an insertion, index 1 is still an arm but is now the first.
+    useInkViewerStore.getState().setSelectedPart(picks[1]!);
     servedRev = 8;
+    instancePaths.unshift("root/shim");
+    await loader.load("inst-1:8", TEST_FILE, TEST_PROJECT);
+    expect(useInkViewerStore.getState().selectedPart).toMatchObject({
+      part: "root/arm",
+      instance: 2,
+    });
+    expect(selectedIndices).toEqual([2]);
+
+    // Switching to a different model (preserveCamera: false) clears previous model's selection.
+    servedRev = 9;
     const otherFile = `${TEST_PROJECT}/claw.ink`;
-    await loader.load("inst-1:8", otherFile, TEST_PROJECT);
+    await loader.load("inst-1:9", otherFile, TEST_PROJECT);
     expect(useInkViewerStore.getState().selectedPart).toBeNull();
   });
 });

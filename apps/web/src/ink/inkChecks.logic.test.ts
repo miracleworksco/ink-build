@@ -11,6 +11,7 @@ it("keeps the measurement, unit and limit while removing source locations and ex
       "At /home/me/Ink Projects/plate.ink:11:4: thin_wall near `pivot_pin` (subtract a (min 0 g))",
     ),
   ).toBe("thin wall near pivot pin");
+  expect(checkText("Ink could not read arm-mount.ink.")).toBe("Ink could not read arm-mount.ink.");
   expect(checkText("Make the turn gentler (docs/IR.md, Paths)")).toBe("Make the turn gentler");
   expect(
     checkText(

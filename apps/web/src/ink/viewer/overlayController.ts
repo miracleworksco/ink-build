@@ -6,7 +6,6 @@ import { useEffect } from "react";
 import { m } from "../../i18n/messages";
 import {
   formatInkError,
-  inkApiTarget,
   inkFetch,
   inkJsonRequest,
   sameInkApiTarget,
@@ -20,7 +19,6 @@ import {
   overlaySignature,
   prepareFluidOverlayForMode,
   type InkOverlaySummary,
-  type InkStudyDescriptor,
 } from "../inkOverlays.logic";
 import { sectionCutPlane } from "../inkSectionCut";
 import { parseInkvAsync, type SimOverlay } from "../vendor/ink-viewport.js";
@@ -28,22 +26,12 @@ import { agentHighlights, agentKeep, composePartOverrides } from "./partOverride
 import {
   engineBundleKey,
   NO_OVERLAYS,
-  NO_STUDIES,
   NO_WIRES,
   type FlowLayer,
   type InkEngineStateSummary,
   type InkStageRefs,
 } from "./types";
 import { useInkViewerStore, type ViewerState } from "./viewerStore";
-
-/** The studies of the open model (none while the list is for another file). */
-export function useInkModelStudies(fileAbs: string | null): readonly InkStudyDescriptor[] {
-  return useInkViewerStore((state) =>
-    fileAbs && state.availableStudies.fileAbs === fileAbs
-      ? state.availableStudies.studies
-      : NO_STUDIES,
-  );
-}
 
 interface OverlayAnswer {
   readonly overlay?: InkOverlaySummary;
@@ -330,53 +318,5 @@ export function useInkOverlayPush(refs: InkStageRefs, sceneRevision: number): vo
     activeOverlayKey,
     overlayListKey,
     sceneRevision,
-  ]);
-}
-
-/** The studies the loaded model declares, imports included; a model without them shows no switcher. */
-export function useInkAvailableStudiesSync(
-  target: InkApiTarget | null,
-  engineFileAbs: string | null,
-  engineBundleRevision: number | null,
-  engineStudies: InkEngineStateSummary["studies"],
-): void {
-  const studiesKey = Array.isArray(engineStudies)
-    ? engineStudies
-        .flatMap((entry) =>
-          entry !== null &&
-          typeof entry === "object" &&
-          typeof entry.kind === "string" &&
-          typeof entry.name === "string"
-            ? [`${entry.kind}:${entry.name}`]
-            : [],
-        )
-        .join("\n")
-    : "";
-  const environmentId = target?.environmentId ?? null;
-  const projectId = target?.projectId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the open model's study list from the active environment server per bundle revision
-  useEffect(() => {
-    if (!engineFileAbs) return;
-    const controller = new AbortController();
-    const studyTarget = inkApiTarget(environmentId, projectId);
-    void inkJsonRequest("/api/ink/overlays/available", undefined, studyTarget, {
-      signal: controller.signal,
-    })
-      .then(({ ok, body }) => {
-        const studies = ok ? body?.studies : null;
-        if (controller.signal.aborted || !Array.isArray(studies)) return;
-        useInkViewerStore
-          .getState()
-          .setAvailableStudies(engineFileAbs, studies as readonly InkStudyDescriptor[]);
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [
-    environmentId,
-    projectId,
-    engineFileAbs,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- An edit to the open file, or the engine finishing a load, can add or remove studies.
-    engineBundleRevision,
-    studiesKey,
   ]);
 }

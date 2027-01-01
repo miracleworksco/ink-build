@@ -29,13 +29,27 @@ export interface GroupQuote {
 
 /** Legacy Ink names the adapter but does not publish a workflow. */
 export function quotesLive(h: ProcurementHandoff): boolean {
-  if (needsCredentials(h)) return false;
+  if (needsCredentials(h)) return true;
   const workflow = h.workflow_kind ?? h.workflow;
   if (workflow && workflow !== "cart_link")
-    return ["live_quote", "automated_quote", "draft_cart", "automatic_quote"].includes(workflow);
+    return [
+      "live_quote",
+      "automated_quote",
+      "draft_cart",
+      "automatic_quote",
+      "budget_estimate",
+    ].includes(workflow);
   return ["oshcut_mcp", "slant3d_mcp", "fabworks_mcp", "ssgmfg_mcp"].includes(h.adapter);
 }
 
+/** Answers from dimensions and material with a budget estimate: no part file is sent, and it makes
+ * no draft cart. */
+export function estimatesOnly(h: ProcurementHandoff): boolean {
+  return h.adapter === "ssgmfg_mcp" || (h.workflow_kind ?? h.workflow) === "budget_estimate";
+}
+
+/** Planned without an Ink account, which this vendor needs before it answers live. Its catalog prices
+ * and links still hold. */
 export function needsCredentials(h: ProcurementHandoff) {
   return (
     h.credentials_required ||
@@ -43,6 +57,18 @@ export function needsCredentials(h: ProcurementHandoff) {
     h.readiness === "credentials_required" ||
     (h.workflow_kind ?? h.workflow) === "credentials_required" ||
     h.holds?.includes("credentials_required")
+  );
+}
+
+/** The shop itself priced this, built a cart or refused the design. */
+export function answeredLive(h: ProcurementHandoff): boolean {
+  return (
+    ["live_quote", "live_store_price", "budgetary_estimate"].includes(h.pricing.freshness) ||
+    h.items.some((item) =>
+      ["live_quote", "live_store_price", "budgetary_estimate"].includes(item.price_freshness ?? ""),
+    ) ||
+    (h.pricing.freshness === "quote_required" && cartLinkOf(h) !== null) ||
+    h.preflight.status === "fail"
   );
 }
 
@@ -60,9 +86,9 @@ export function refused(h: ProcurementHandoff): boolean {
             "out_of_stock",
             "budget_estimate",
             "missing_sku",
+            "credentials_required",
           ].includes(hold),
       ) ||
-      needsCredentials(h) ||
       h.preflight.missing_export ||
       h.preflight.cited_rules?.some((rule) => !rule.passed) ||
       h.items.some((i) => i.holds?.length || i.purchase_hold),
@@ -75,6 +101,7 @@ export function refused(h: ProcurementHandoff): boolean {
         "draft",
         "awaiting_configuration",
         "awaiting_pricing",
+        "credentials_required",
       ].includes(h.readiness)) ||
     (h.readiness === "on_hold" && !h.holds?.length)
   );

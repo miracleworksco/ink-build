@@ -41,13 +41,13 @@ const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 /** Default `.gitignore` written to newly created or copied Ink projects. */
 const DEFAULT_PROJECT_GITIGNORE = [
   "# Ink Build caches, renders, and generated outputs",
+  // Ignore contents, leaving Git free to descend into folders containing models.
+  ...["renders", "exports", "artifacts", "generated", "prints", "sweeps"].flatMap((name) => [
+    `**/${name}/**`,
+    `!**/${name}/**/`,
+    `!**/${name}/**/*.[iI][nN][kK]`,
+  ]),
   "target/",
-  "renders/",
-  "exports/",
-  "artifacts/",
-  "generated/",
-  "prints/",
-  "sweeps/",
   "cache/",
   ".ink/origin.json",
   "tmp/",
@@ -322,10 +322,12 @@ export const createProjectFolder = Effect.fn("ink.projectsHome.createProjectFold
 });
 
 /** `<parent>/<folder>`, else the first free `<folder>-2`, `<folder>-3`, …; null past 999. */
-function uniqueTarget(parent: string, folder: string): string | null {
+function uniqueTarget(parent: string, folder: string, reserved?: string): string | null {
   for (let suffix = 1; suffix < 1000; suffix++) {
     const candidate = NodePath.join(parent, suffix === 1 ? folder : `${folder}-${suffix}`);
-    if (!NodeFS.existsSync(candidate)) return candidate;
+    // A dangling link also occupies the name. Retrying mkdir on it would never make progress.
+    if (candidate !== reserved && !NodeFS.lstatSync(candidate, { throwIfNoEntry: false }))
+      return candidate;
   }
   return null;
 }
@@ -597,8 +599,12 @@ export const copyExampleToProject = Effect.fn("ink.projectsHome.copyExampleToPro
 });
 
 /** Makes `<parent>/<folder>`, or the first free `<folder>-2`, …, never one that was there. */
-function claimNewFolder(parent: string, folder: string): string | null {
-  for (let target = uniqueTarget(parent, folder); target; target = uniqueTarget(parent, folder)) {
+export function claimNewFolder(parent: string, folder: string, reserved?: string): string | null {
+  for (
+    let target = uniqueTarget(parent, folder, reserved);
+    target;
+    target = uniqueTarget(parent, folder, reserved)
+  ) {
     try {
       NodeFS.mkdirSync(target);
       return target;

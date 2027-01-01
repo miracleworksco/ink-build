@@ -3,6 +3,11 @@
  * its page address, and the "Open in Ink Build" link that page offers.
  */
 
+// Public links use Ink Build's own handler. The desktop renderer keeps its original storage origin.
+export function inkDesktopScheme(development: boolean) {
+  return development ? "inkbuild-dev" : "inkbuild";
+}
+
 export interface InkProjectLink {
   readonly owner: string;
   readonly project: string;

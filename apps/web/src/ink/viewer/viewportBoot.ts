@@ -82,7 +82,8 @@ export function engineRecoveryNotice(
   text: ViewportCopy,
   startingForMs: number,
   desktop = isElectron,
-): ViewportRecoveryNotice {
+): ViewportRecoveryNotice | null {
+  if (status.bootState === "idle") return null;
   if (status.viewerMissing === true) {
     return {
       kind: "engine_missing",

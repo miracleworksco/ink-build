@@ -103,6 +103,7 @@ export declare function formulaScratch(alloc: number, maxBind: number, lut: {
     };
 } | null, liveRoom?: number, binned?: boolean): {
     cap: number;
+    limited: boolean;
     boxes: number;
     layout: {
         jobAt: number;

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { InkApiTarget, InkJsonAnswer } from "./inkApi";
@@ -15,8 +15,32 @@ interface PendingRequest {
 
 const requests: PendingRequest[] = [];
 
+const account = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  let user: string | null = null;
+  return {
+    headers: async (): Promise<Record<string, string>> => ({}),
+    signInAs(next: string | null) {
+      user = next;
+      for (const listener of listeners) listener();
+    },
+    getState: () =>
+      user === null ? { _tag: "SignedOut" } : { _tag: "SignedIn", identity: { userId: user } },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+
+vi.mock("../cloud/inkAccount", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../cloud/inkAccount")>()),
+  inkAccount: account,
+}));
+
 vi.mock("./inkApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./inkApi")>()),
+  getInkCloudHeadersForHost: () => account.headers(),
   inkJsonRequest: (
     url: string,
     body: Record<string, unknown> | undefined,
@@ -80,6 +104,8 @@ async function openModel(target: InkApiTarget, revision: number) {
 }
 
 beforeEach(() => {
+  account.headers = async () => ({});
+  account.signInAs(null);
   requests.length = 0;
   useInkViewerStore.setState({ engineState: null });
   store().setTarget(null);
@@ -174,7 +200,8 @@ describe("useInkProcurementStore live checks", () => {
     take("bom", "alpha").resolve(bomAnswer("alpha r7"));
     await settle();
     const catalog = take("plan", "alpha");
-    expect(catalog.body).toEqual({ live: false, liveCatalog: true, refresh: false });
+    // Opening Parts asks no supplier.
+    expect(catalog.body).toEqual({ live: false, refresh: false });
     catalog.resolve(packetAnswer("alpha r7"));
     await settle();
 
@@ -634,22 +661,153 @@ describe("useInkProcurementStore background refreshes", () => {
     expect(planName()).toBe("updated");
   });
 
-  it("re-plans a live order when a vendor key changes and the profile does not", async () => {
+  it("drops one account's live prices, and any on their way, when it signs out", async () => {
     await openModel(PROJECT_A, 1);
+    store().dropLivePrices();
+    expect(planName()).toBe("alpha r1");
     void store().runLive({ vendor: "Fabworks" });
-    take("live").resolve(packetAnswer("needs a key"));
+    take("live").resolve(packetAnswer("private cart"));
     await settle();
     expect(planStateOf(store().plan)?.mode).toBe("vendor");
+    void store().runLive({ vendor: "OSH Cut" });
 
-    void store().refreshShop({ keysChanged: true });
+    store().dropLivePrices();
     expect(planName()).toBeNull();
-    take("shop").resolve(shopAnswer("alpha shop"));
-    take("bom").resolve(bomAnswer("alpha r1"));
+    take("live").resolve(packetAnswer("late private cart"));
+    take("plan").resolve(packetAnswer("offline"));
     await settle();
-    take("plan").resolve(packetAnswer("keyed"));
-    await settle();
-    expect(planName()).toBe("keyed");
+    expect(planName()).toBe("offline");
     expect(planStateOf(store().plan)?.mode).toBe("catalog");
+  });
+
+  it("asks once per vendor and revision before sending, and sends nothing on a no", async () => {
+    await openModel(PROJECT_A, 1);
+    const ask = vi.fn(async () => false);
+    const quote = (key: string) => store().runLive({ vendor: "OSH Cut", consent: { key, ask } });
+    await quote("files:OSH Cut");
+    expect(requests).toHaveLength(0);
+    ask.mockResolvedValue(true);
+    void quote("files:OSH Cut");
+    await settle();
+    take("live").resolve(packetAnswer("quoted"));
+    await settle();
+    void quote("files:OSH Cut");
+    await settle();
+    take("live").resolve(packetAnswer("again"));
+    await settle();
+    expect(ask).toHaveBeenCalledTimes(2);
+    // Another vendor, or another revision, is another thing to send.
+    void store().runLive({ vendor: "Slant 3D", consent: { key: "files:Slant 3D", ask } });
+    await settle();
+    take("live").resolve(packetAnswer("both"));
+    await settle();
+    await openModel(PROJECT_A, 2);
+    void quote("files:OSH Cut");
+    await settle();
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
+  it("names the one estimating shop in a whole-order check, even after an upload was agreed", async () => {
+    await openModel(PROJECT_A, 1);
+    useInkProcurementStore.setState({ liveAgreed: true });
+    const ask = vi.fn(async () => true);
+    void store().runLive({ estimateVendor: "SSG MFG", consent: { key: "prices+estimates", ask } });
+    await settle();
+    const request = take("live");
+    expect(request.body).toEqual({
+      live: true,
+      liveVendor: "SSG MFG",
+      liveCatalog: true,
+      refresh: true,
+    });
+    request.resolve(packetAnswer("estimated"));
+    await settle();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(planStateOf(store().plan)?.mode).toBe("prices");
+  });
+
+  describe("a partial live answer", () => {
+    const partial = (freshness: string, preflight: Record<string, unknown>) =>
+      ok({
+        planId: "partial",
+        passed: false,
+        packet: {
+          summary: {},
+          assembly_name: "partial",
+          live_network_used: true,
+          handoffs: [
+            {
+              rung: 4,
+              vendor: "DigiKey",
+              adapter: "digikey_api",
+              preflight,
+              pricing: { freshness, priced_items: 1, unpriced_items: 0 },
+              handoff: { kind: "open_links", links: [], instructions: "" },
+              items: [],
+              safety: {
+                order_placed: false,
+                payment_submitted: false,
+                human_approval_required: true,
+              },
+            },
+          ],
+        },
+      });
+    const down = { status: "warn", warnings: ["Supplier unavailable (HTTP 503)."] };
+
+    it("keeps the shops that answered a whole-order check, and says some did not", async () => {
+      await openModel(PROJECT_A, 1);
+      void store().runLive();
+      take("live").resolve(partial("observed_catalog", down));
+      await settle();
+      expect(planName()).toBe("partial");
+      expect(planStateOf(store().plan)).toMatchObject({ mode: "prices", problems: true });
+      expect(store().live).toEqual({ status: "idle" });
+      void store().runLive();
+      take("live").resolve(packetAnswer("all answered"));
+      await settle();
+      expect(planStateOf(store().plan)?.problems).toBeUndefined();
+    });
+
+    it("keeps the order on screen when the one shop asked gives only an error", async () => {
+      await openModel(PROJECT_A, 1);
+      void store().runLive({ vendor: "DigiKey" });
+      take("live").resolve(partial("observed_catalog", down));
+      await settle();
+      expect(planName()).toBe("alpha r1");
+      expect(store().live).toEqual({
+        status: "failed",
+        vendor: "DigiKey",
+        error: "Supplier unavailable (HTTP 503).",
+      });
+    });
+
+    it.each([
+      ["prices some lines", "live_store_price", down],
+      ["refuses the design", "quote_required", { status: "fail", errors: ["Too thin"] }],
+    ])("shows the answer when the shop asked %s", async (_, freshness, preflight) => {
+      await openModel(PROJECT_A, 1);
+      void store().runLive({ vendor: "DigiKey" });
+      take("live").resolve(partial(freshness, preflight));
+      await settle();
+      expect(planName()).toBe("partial");
+      expect(store().live).toEqual({ status: "idle" });
+    });
+  });
+
+  it("keeps the order and its save when no supplier could be asked", async () => {
+    await openModel(PROJECT_A, 1);
+    for (const code of ["signed-out", "unauthorized", "offline", "not-configured"]) {
+      void store().runLive();
+      take("live").resolve({ ok: false, status: 401, body: { error: "No", code } });
+      await settle();
+      expect(store().live).toEqual({ status: "failed", error: "No", vendor: null, refusal: code });
+      expect(planName()).toBe("alpha r1");
+      void store().exportPacket();
+      take("export").resolve(ok({ available: true, relativeDir: "orders/a", dir: "/a" }));
+      await settle();
+      expect(store().exported.status).toBe("saved");
+    }
   });
 
   it("shares one refresh between overlapping focus events", async () => {
@@ -698,6 +856,119 @@ describe("useInkProcurementStore background refreshes", () => {
 
     expect(pending("/api/ink/buy/plan")).toHaveLength(0);
     expect(store().bom).toEqual({ status: "idle" });
+  });
+});
+
+describe("useInkProcurementStore across Ink accounts", () => {
+  const yes = () => vi.fn(async () => true);
+  const failure: InkJsonAnswer = { ok: false, status: 502, body: { error: "Supplier timed out" } };
+
+  it.each([
+    ["signs out", null],
+    ["switches to another account", "B"],
+  ])("forgets every consent, but not the local order, when A %s", async (_, next) => {
+    account.signInAs("A");
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ confirmUpload: yes() });
+    await settle();
+    take("live").resolve(failure);
+    await settle();
+    void store().runLive({ vendor: "OSH Cut", consent: { key: "files:OSH Cut", ask: yes() } });
+    await settle();
+    take("live").resolve(failure);
+    await settle();
+    expect(store()).toMatchObject({ liveAgreed: true, sendsAgreed: ["files:OSH Cut"] });
+    // A token refresh is not another account.
+    account.signInAs("A");
+    expect(store().liveAgreed).toBe(true);
+
+    account.signInAs(next);
+    expect(store()).toMatchObject({
+      liveAgreed: false,
+      sendsAgreed: [],
+      live: { status: "idle" },
+    });
+    expect(planName()).toBe("alpha r1");
+    expect(bomReportOf(store().bom)?.assembly_name).toBe("alpha r1");
+    expect(requests).toHaveLength(0);
+
+    const no = vi.fn(async () => false);
+    await store().runLive({ confirmUpload: no });
+    await store().runLive({ vendor: "OSH Cut", consent: { key: "files:OSH Cut", ask: no } });
+    expect(no).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("never lets A's open prompt agree for B, or block B's own", async () => {
+    account.signInAs("A");
+    await openModel(PROJECT_A, 1);
+    const answers: Array<(agreed: boolean) => void> = [];
+    const ask = vi.fn(() => new Promise<boolean>((resolve) => answers.push(resolve)));
+    void store().runLive({ confirmUpload: ask });
+    account.signInAs("B");
+    void store().runLive({ confirmUpload: ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+
+    answers[0]!(true);
+    await settle();
+    expect(store()).toMatchObject({ liveAgreed: false, live: { status: "idle" } });
+    expect(requests).toHaveLength(0);
+    // A's late answer leaves B's prompt the only one.
+    void store().runLive({ confirmUpload: ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+
+    answers[1]!(true);
+    await settle();
+    expect(pending("/api/ink/buy/plan")).toHaveLength(1);
+  });
+
+  it("sends nothing when the account changes while its token is being read", async () => {
+    account.signInAs("A");
+    await openModel(PROJECT_A, 1);
+    let token = (_: Record<string, string>) => {};
+    account.headers = () => new Promise((resolve) => (token = resolve));
+    void store().runLive({ confirmUpload: yes() });
+    await settle();
+    account.signInAs("B");
+    token({});
+    await settle();
+    expect(requests).toHaveLength(0);
+    expect(store()).toMatchObject({ liveAgreed: false, live: { status: "idle" } });
+  });
+
+  it("ignores A's late quote while the local order still saves, reloads and shows signed out", async () => {
+    account.signInAs("A");
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ vendor: "OSH Cut" });
+    await settle();
+    void store().exportPacket("vendor-files");
+    account.signInAs(null);
+    take("live").resolve(packetAnswer("A's private cart"));
+    take("export").resolve(ok({ available: true, relativeDir: "orders/a", dir: "/a" }));
+    await settle();
+    expect(planName()).toBe("alpha r1");
+    expect(store()).toMatchObject({ live: { status: "idle" }, exported: { status: "saved" } });
+
+    void store().refreshShop();
+    take("shop").resolve(shopAnswer("New stock"));
+    take("bom").resolve(bomAnswer("new stock"));
+    await settle();
+    take("plan").resolve(packetAnswer("new stock"));
+    await settle();
+    expect(planName()).toBe("new stock");
+  });
+
+  it("asks again after signing in, and keeps the retry", async () => {
+    await openModel(PROJECT_A, 1);
+    void store().runLive({ confirmUpload: yes() });
+    await settle();
+    take("live").resolve({ ok: false, status: 401, body: { error: "No", code: "signed-out" } });
+    await settle();
+    account.signInAs("B");
+    expect(store()).toMatchObject({ liveAgreed: false, live: { refusal: "signed-out" } });
+    const no = vi.fn(async () => false);
+    await store().runLive({ confirmUpload: no });
+    expect(no).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -780,7 +1051,7 @@ describe("useInkProcurementStore across edits to the open model", () => {
       partsOutdated: false,
       bom: { status: "loading", previous: null },
     });
-    const refresh = store().refreshShop({ keysChanged: true });
+    const refresh = store().refreshShop();
     expect(pending("/api/ink/shop-profile")).toHaveLength(1);
     expect(pending("/api/ink/bom")).toHaveLength(0);
     expect(pending("/api/ink/buy/plan")).toHaveLength(0);

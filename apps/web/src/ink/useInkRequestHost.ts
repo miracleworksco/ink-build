@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import type { EnvironmentId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { useEnvironmentHttpBaseUrl } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { expectsPrimaryEnvironment } from "../state/shell";
 import { isInkStaticOrigin } from "./inkApi";
 
 const sameOrigin = Atom.make<EnvironmentId | null>(null);
@@ -12,9 +13,9 @@ const sameOrigin = Atom.make<EnvironmentId | null>(null);
 export function useInkRequestHost(
   environmentId: EnvironmentId | null | undefined,
 ): EnvironmentId | null | undefined {
-  const desktopLocal = !environmentId && isInkStaticOrigin();
-  const localEnvironmentId = useAtomValue(desktopLocal ? localEnvironmentIdAtom : sameOrigin);
+  const staticClient = !environmentId && (isInkStaticOrigin() || !expectsPrimaryEnvironment());
+  const localEnvironmentId = useAtomValue(staticClient ? localEnvironmentIdAtom : sameOrigin);
   const baseUrl = useEnvironmentHttpBaseUrl(localEnvironmentId);
-  if (!desktopLocal) return environmentId ?? null;
+  if (!staticClient) return environmentId ?? null;
   return baseUrl ? localEnvironmentId : undefined;
 }

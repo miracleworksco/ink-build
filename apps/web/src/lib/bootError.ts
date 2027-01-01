@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { INK_BUILD_REPOSITORY_URL } from "@t3tools/shared/inkBuildRepository";
 
 import { INK_APP_NAME } from "../ink/features";

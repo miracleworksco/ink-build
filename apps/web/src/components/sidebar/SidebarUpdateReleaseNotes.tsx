@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
@@ -11,7 +11,8 @@ import {
 } from "../desktopUpdate.logic";
 import { Button } from "../ui/button";
 import type { MessageResolver } from "../../i18n/messages";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { cn } from "../../lib/utils";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
@@ -28,7 +29,7 @@ function keyReleaseNoteItems(items: ReadonlyArray<string>) {
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
 function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
-  if (!day) return formatRelativeTimeLabel(releasedAt, undefined, resolve);
+  if (!day) return formatRelativeTimeLabel(releasedAt, resolve);
   const now = new Date();
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const days = Math.round(
@@ -92,35 +93,42 @@ function updateCardHeader(
     : { title: resolve(msg("Update ready to download")), buttonLabel: update };
 }
 
-export function SidebarUpdateReleaseNotes({
-  shell,
-  state,
-  action,
-  summary,
-  disabled,
-  onAction,
-}: {
-  readonly shell: DesktopUpdateShell | undefined;
-  readonly state: DesktopUpdateState;
-  readonly action: DesktopUpdateButtonAction;
-  readonly summary: string | null;
-  readonly disabled: boolean;
-  readonly onAction: () => void;
-}) {
+export function SidebarUpdateReleaseNotes(
+  props: {
+    readonly shell: DesktopUpdateShell | undefined;
+    readonly state: DesktopUpdateState;
+  } & (
+    | { readonly embedded: true }
+    | {
+        readonly embedded?: false;
+        readonly action: DesktopUpdateButtonAction;
+        readonly summary: string | null;
+        readonly disabled: boolean;
+        readonly onAction: () => void;
+      }
+  ),
+) {
+  const { shell, state, embedded } = props;
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
-  const { title, scope, buttonLabel } = updateCardHeader(state, action, summary, m);
+  const header = embedded ? null : updateCardHeader(state, props.action, props.summary, m);
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
 
   return (
-    <div className="flex max-h-[calc(var(--available-height)-0.5rem)] min-h-0 w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col text-left text-pretty">
+    <div
+      className={cn(
+        "flex min-h-0 flex-col text-left text-pretty",
+        !embedded &&
+          "max-h-[calc(var(--available-height)-0.5rem)] w-fit max-w-[min(24rem,calc(100vw-2rem))]",
+      )}
+    >
       <div className="flex shrink-0 items-center justify-between gap-3 px-1 py-1">
         <div className="min-w-0 wrap-anywhere">
-          <div className="text-sm leading-5 font-medium">{title}</div>
-          {scope && <div className="mt-0.5 text-xs leading-4">{scope}</div>}
+          {header && <div className="text-sm leading-5 font-medium">{header.title}</div>}
+          {header?.scope && <div className="mt-0.5 text-xs leading-4">{header.scope}</div>}
           <div className="mt-0.5 text-xs leading-4 text-muted-foreground tabular-nums">
             <bdi dir="ltr">
               {state.currentVersion}
@@ -129,13 +137,18 @@ export function SidebarUpdateReleaseNotes({
             {releasedAt ? ` · ${formatReleaseAge(releasedAt, m)}` : null}
           </div>
         </div>
-        {buttonLabel && (
-          <Button size="sm" disabled={disabled} onClick={onAction}>
-            {buttonLabel}
+        {!embedded && header?.buttonLabel && (
+          <Button size="sm" disabled={props.disabled} onClick={props.onAction}>
+            {header.buttonLabel}
           </Button>
         )}
       </div>
-      <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto p-1 empty:hidden">
+      <div
+        className={cn(
+          "pb-1 empty:hidden",
+          !embedded && "min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1",
+        )}
+      >
         {state.releaseNotes.map((releaseNote, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);

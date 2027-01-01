@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
 import { BoxIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
@@ -53,11 +53,7 @@ import {
 import { InkCanvasMenu } from "./viewer/InkCanvasMenu";
 import { InkModeHud } from "./viewer/InkModeHud";
 import { partTrips, revealPlacements, type PartTrip } from "./viewer/partTrips";
-import {
-  syncPartOverrides,
-  useInkAvailableStudiesSync,
-  useInkOverlayPush,
-} from "./viewer/overlayController";
+import { syncPartOverrides, useInkOverlayPush } from "./viewer/overlayController";
 import { useInkJointsController } from "./viewer/useInkJointsController";
 import { useInkParamsController } from "./viewer/useInkParamsController";
 import { useInkMotionController } from "./viewer/useInkMotionController";
@@ -276,12 +272,14 @@ export function usePartInspection(
       const { viewport, resumeTrip } = beginInspection();
       if (!viewport || holdViewForMarks()) return resumeTrip;
       const { player } = viewport;
-      const found = resolvePart(player, query);
+      const found = resolvePart(player, query, "placement");
       // With nothing to show, a detail that was showing a part flies home.
       if (!found) return resumeTrip();
       const paths = player.getInstancePaths();
       const inspected = { name, paths: found.instances.flatMap((index) => paths[index] ?? []) };
-      const away = visitPart(refs, viewport, inspected.paths, () => focus(found.candidate));
+      const away = visitPart(refs, viewport, inspected.paths, () =>
+        focus(found.candidate, "placement"),
+      );
       const show = (next: typeof inspected | null) => {
         useInkViewerStore.setState({ inspected: next });
         syncPartOverrides(refs);
@@ -464,12 +462,6 @@ function InkStageWorldActive({
     sceneRevision,
   );
   useInkOverlayPush(refs, sceneRevision);
-  useInkAvailableStudiesSync(
-    activeTarget,
-    engineFileAbs,
-    engineBundleRevision,
-    scopedEngineState?.studies,
-  );
 
   const resolvedTarget = useInkViewerStore((state) => state.resolvedTarget);
   const poseFile = engineFileAbs || scopedEngineState?.file;

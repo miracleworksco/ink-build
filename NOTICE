@@ -14,11 +14,16 @@ These materials include dependencies, fonts, SDKs and third-party code
 modified by patches/.
 
 The MIT terms cover the source code in this repository. Prebuilt Ink Build
-desktop installers also bundle Miracle Works' proprietary plugins and the
-Ink Parts catalog. Those are not MIT licensed and are not in this repository.
-The Ink terms (https://inkbuild.com/terms) cover them, along with the catalog
-notices installed at ink/catalog/ in the app's resources. Third-party models
-in the catalog keep their own licenses.
+desktop installers also bundle the unified Ink runtime binary (from
+https://github.com/miracleworksco/ink) and the Ink Parts catalog, which are
+not in this repository. The bundled unified Ink runtime combines Ink's
+MIT-licensed crates with its Apache-2.0 STEP support (ink-step and SolidCore,
+a Rust port of the SMLib and SM_API components of NVIDIA USD BRep); its MIT,
+Apache-2.0, NOTICE and attribution files are installed at ink/LICENSE and
+ink/plugins/step/ in the app's resources. The Ink Parts catalog is separately
+licensed and is not MIT licensed: the Ink terms (https://inkbuild.com/terms)
+and the catalog notices installed at ink/catalog/ in the app's resources cover
+it. Third-party models in the catalog keep their own licenses.
 
 Product names and logos identify their respective owners' products and
 do not imply endorsement. See docs/TRADEMARKS.md.

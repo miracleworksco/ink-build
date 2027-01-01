@@ -17,13 +17,9 @@
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
   "2059a8793ee447f2": "Esta versão do Ink Build não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
+  "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
-  "d9ad6b96f92f2b07": [
-    "Version ",
-    ["version"],
-    ". Ink Build tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "d9ad6b96f92f2b07": ["Version ", ["version"], ". Ink Build tries again in the background. Logs: ", ["logDir"]],
   "ab32036ce9a8a9f6": "Ink Build could not start",
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "34e082dba8daceb8": "Ink Build will use the Windows backend for this launch and retry WSL the next time the app starts.",
@@ -35,26 +31,8 @@
     ["flag"],
     "` em cada comando. Depois, reabra o Ink Build. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "f704e1b07c289fb2": [
-    "O serviço em segundo plano do Ink Build está usando este Ink Build home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Pare-o com `",
-    ["command"],
-    "` e reabra o Ink Build. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "61aa968a2c26db08": [
-    "O serviço em segundo plano do Ink Build está usando este Ink Build home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    "). Pare-o com `",
-    ["command"],
-    "` e reabra o Ink Build. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
+  "f704e1b07c289fb2": ["O serviço em segundo plano do Ink Build está usando este Ink Build home (PID ", ["pid"], ", porta ", ["port"], ", versão ", ["version"], "). Pare-o com `", ["command"], "` e reabra o Ink Build. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
+  "61aa968a2c26db08": ["O serviço em segundo plano do Ink Build está usando este Ink Build home (PID ", ["pid"], ", porta ", ["port"], "). Pare-o com `", ["command"], "` e reabra o Ink Build. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
   "4fd5fea09876e5f4": [
     "Another Ink Build server (for example `t3 serve`, or one started over SSH) is using this data directory (PID ",
     ["pid"],
@@ -71,6 +49,9 @@
     ["port"],
     "). If an Ink Build app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "98f22d2462790e6b": "Desativar o ambiente local?",
+  "a824b780281c8216": "O serviço em segundo plano já está em execução, então o Ink Build não pode iniciar o próprio servidor. O serviço continua em execução, e você pode se conectar a ele em Configurações → Ambientes.",
+  "ef38662af2745542": "Desativar e abrir",
   "8d0e24a49eef1cd1": "Verifique o servidor de desenvolvimento e tente novamente.",
   "84da4a267b180590": "Compile o app web nesta pasta. A janela recarrega quando o index.html aparecer.",
   "248cca9d2ff58753": "Frontend personalizado indisponível",
@@ -107,10 +88,7 @@
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
   "50f30c68d9047924": [["origin"], " quer saber sua localização"],
-  "d2531b5fc19c58b3": [
-    ["origin"],
-    " quer ver textos e imagens copiados para a área de transferência"
-  ],
+  "d2531b5fc19c58b3": [["origin"], " quer ver textos e imagens copiados para a área de transferência"],
   "d0811b431bbd7780": "Allow Ink Build in System Settings › Privacy & Security, then restart Ink Build.",
   "3dc72d36f773ee32": "Sair",
   "21da1557b49dac2b": "Permanecer",
@@ -140,17 +118,7 @@
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Falha ao verificar atualizações",
   "fd5639b545281ae6": "Não foi possível verificar atualizações.",
-  "e370358afa225f8f": [
-    "Esta build ",
-    ["build"],
-    " não consegue se atualizar sozinha pelo canal ",
-    ["saved"],
-    ". Volte o canal de atualização para ",
-    ["build"],
-    " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["Esta build ", ["build"], " não consegue se atualizar sozinha pelo canal ", ["saved"], ". Volte o canal de atualização para ", ["build"], " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ", ["saved"], "."],
   "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
@@ -162,6 +130,7 @@
   "ed6261c81e85b1be": "Ocultar outros",
   "683ee862a8f20cb3": "Mostrar tudo",
   "3b81d07d6c446645": ["Sair do ", ["appName"]],
+  "e7526290d42a763c": ["Abrir ", ["appName"]],
   "0d91c5bf1f88e860": "Arquivo",
   "3d4f5cfdfbc1ee83": "Fechar ferramentas do desenvolvedor",
   "2fc9e196cf9b50a6": "Fechar janela",

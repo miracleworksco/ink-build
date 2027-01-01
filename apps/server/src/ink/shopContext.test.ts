@@ -9,7 +9,7 @@ import {
   type ShopFacts,
 } from "./shopContext.ts";
 
-const none: ShopFacts = { region: "any", printers: [], checklist: null, vendors: [] };
+const none: ShopFacts = { region: "any", printers: [], checklist: null };
 
 const x1c = printerView({ id: "a", name: "Left bench", model: "X1C" }, { state: "idle" }, true);
 const p1s = printerView(
@@ -32,10 +32,9 @@ describe("formatShopContextLine", () => {
       region: "us",
       printers: [x1c, p1s],
       checklist: { ready: 4, ordered: 3, total: 12 },
-      vendors: ["Fabworks"],
     });
     expect(line).toBe(
-      "Shop: US | Printers: X1C idle 256mm, P1S printing 64% 18m left 256mm | Checklist: 4/12 ready, 3 ordered | Vendor keys: Fabworks",
+      "Shop: US | Printers: X1C idle 256mm, P1S printing 64% 18m left 256mm | Checklist: 4/12 ready, 3 ordered",
     );
     expect(roughTokens(line)).toBeLessThan(SHOP_CONTEXT_MAX_TOKENS);
   });
@@ -80,7 +79,6 @@ describe("formatShopContextLine", () => {
       region: "asia",
       printers: busy,
       checklist: { ready: 2000, ordered: 2000, total: 2000 },
-      vendors: ["Fabworks", "DigiKey", "Mouser", "Craftcloud"],
     });
     expect(roughTokens(line)).toBeLessThanOrEqual(SHOP_CONTEXT_MAX_TOKENS);
     expect(line).toContain("more");

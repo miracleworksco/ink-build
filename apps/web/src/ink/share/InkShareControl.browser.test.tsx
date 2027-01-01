@@ -29,6 +29,12 @@ async function signInTestAccount() {
 }
 
 function mountVisibleScene(): AsyncDisposable {
+  const network = globalThis.fetch.bind(globalThis);
+  const config = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    input === "/api/ink/cloud/sync"
+      ? Promise.resolve(Response.json({ managed: false, configured: false }))
+      : network(input, init),
+  );
   useInkViewerStore.setState({
     open: true,
     sceneVisible: true,
@@ -45,6 +51,7 @@ function mountVisibleScene(): AsyncDisposable {
   });
   return {
     async [Symbol.asyncDispose]() {
+      config[Symbol.dispose]();
       await account.signOut();
       useInkViewerStore.setState({
         open: false,

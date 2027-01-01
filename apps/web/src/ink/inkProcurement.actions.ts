@@ -4,7 +4,7 @@ import { m } from "../i18n/messages";
 import { packSizeProblem, packOf, packsToOrder, toOrder } from "./inkProcurement.money";
 import { stockNumber } from "./inkProcurement.facts";
 import type { OrderGroup } from "./inkProcurement.logic";
-import { cartLinkOf, quotesLive, refused } from "./inkProcurement.quote";
+import { cartLinkOf, estimatesOnly, quotesLive, refused } from "./inkProcurement.quote";
 import type {
   BuyItem,
   HandoffAction,
@@ -92,7 +92,9 @@ function handoffLink(handoff: ProcurementHandoff): VendorAction | null {
       return pad.copyText ? { id: "copy-pad", label: m(msg("Copy list")), ...pad } : null;
     }
     case "upload_bundle":
-      return quotesLive(handoff) ? null : { id: "download-files", label: m(msg("Download files")) };
+      return quotesLive(handoff) && !estimatesOnly(handoff)
+        ? null
+        : { id: "download-files", label: m(msg("Download files")) };
     case "open_links":
       return action.links.length > 0
         ? { id: "copy-list", label: m(msg("Copy list")), copyText: linksText(action) }

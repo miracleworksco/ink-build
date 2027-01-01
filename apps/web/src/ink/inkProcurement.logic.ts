@@ -44,6 +44,7 @@ import {
   toOrder,
 } from "./inkProcurement.money";
 import {
+  estimatesOnly,
   groupQuoteOf,
   handoffTotal,
   pricedAsOneCart,
@@ -167,6 +168,10 @@ export interface OrderView {
   readonly priceProvenanceDetail: string | null;
   /** A live check uploads custom part files to outside shops, so it asks first. */
   readonly sendsPartFiles: boolean;
+  /** The shop a live check asks for a budget estimate, which takes dimensions but no files. */
+  readonly estimateVendor: string | null;
+  /** The order has store lines, whose prices and stock a live check can look up. */
+  readonly checksStores: boolean;
   readonly empty: boolean;
 }
 
@@ -653,9 +658,7 @@ function summarizePriceProvenance(
   if (quotes > 0) {
     return {
       label: m(msg("Custom parts need quotes")),
-      detail: m(
-        msg("Custom-fabricated parts are priced after uploading CAD files to a fabrication shop."),
-      ),
+      detail: m(msg("Custom-fabricated parts have no price until a fabrication shop quotes them.")),
     };
   }
   return { label: null, detail: null };
@@ -674,6 +677,7 @@ export function buildOrderView(
 ): OrderView {
   let adjustedPlan = false;
   let sendsPartFiles = false;
+  let estimateVendor: string | null = null;
 
   const drafts = new Map<string, GroupDraft>();
   const draftFor = (vendor: string | null): GroupDraft => {
@@ -711,7 +715,10 @@ export function buildOrderView(
         const line = lineFromHandoffItem(item, handoff, index, vendor, known, customFab, revision);
         draft.lines.push(line);
       });
-      if (customFab && quotesLive(handoff)) sendsPartFiles = true;
+      if (customFab && quotesLive(handoff)) {
+        if (estimatesOnly(handoff)) estimateVendor = vendor;
+        else sendsPartFiles = true;
+      }
       if (vendor !== null) draft.handoffs.push(handoff);
       if (customFab) draft.customFab = true;
       else if (!blocked) draft.unpricedCount += handoff.pricing.unpriced_items;
@@ -845,6 +852,7 @@ export function buildOrderView(
           group.lines.some(
             (line) =>
               line.quote ||
+              line.source === "unclassified" ||
               line.priceTerms ||
               (line.cost !== null && (line.currency ?? "USD") !== currency) ||
               (line.category === "buy" && line.cost === null && !line.inCartQuote),
@@ -854,6 +862,8 @@ export function buildOrderView(
     priceProvenance: provenance.label,
     priceProvenanceDetail: provenance.detail,
     sendsPartFiles,
+    estimateVendor,
+    checksStores: packet?.handoffs.some((handoff) => handoff.items.length > 0) ?? false,
     empty: all.length === 0,
   };
 }

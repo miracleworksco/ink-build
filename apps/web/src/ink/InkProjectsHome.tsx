@@ -1,15 +1,25 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
-import { FolderOpenIcon, LayoutGridIcon, LinkIcon, PlusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderOpenIcon,
+  LayoutGridIcon,
+  LinkIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
+import { expectsPrimaryEnvironment } from "../state/shell";
 import { revealInFileExplorerLabel } from "../components/preview/fileExplorerLabel";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
 import { InkSearch } from "./InkSearch";
 import { InkBuildWordmark } from "./InkLogo";
@@ -46,6 +56,7 @@ import {
   ThumbnailFrame,
 } from "./InkHomeCards";
 import { NewProjectDialog, type NewProjectSource } from "./InkHomeProjectDialogs";
+import { InkOpenCloudDialog } from "./InkOpenCloudDialog";
 import { askToOpenInkProject } from "./share/inkOpenProject";
 import { ProjectFolderBar, projectFolderProps, useProjectFolders } from "./InkProjectFolders";
 import { projectKeyOf } from "./useActiveInkProject";
@@ -57,7 +68,9 @@ import {
   useInkDiscoveredProjects,
   useInkHomeDefaults,
   useInkHomeLocalEnvironmentId,
+  useInkHomeMachines,
   useInkHomeRequestHost,
+  useInkHomeSelection,
   useInkProjectOpener,
   useInkProjectSummaries,
   useInkStarterExamples,
@@ -131,6 +144,40 @@ function InkHomeTopBar() {
  * followed by unopened examples in the same grid. Opening a card makes that project active everywhere.
  */
 export function InkProjectsHome() {
+  const localEnvironmentId = useInkHomeLocalEnvironmentId();
+  const machines = useInkHomeMachines();
+  const { selectedHost, selectHost } = useInkHomeSelection();
+  // Never silently choose a different machine on a disconnect. Only a remote-only
+  // client with a single known destination has an unambiguous first choice.
+  const remoteOnly = !localEnvironmentId && !expectsPrimaryEnvironment();
+  const host =
+    selectedHost ?? (remoteOnly && machines.length === 1 ? machines[0]!.environmentId : null);
+  // Paths, partially completed copies, folder edits and open dialogs belong to one machine.
+  return (
+    <InkHomeGallery
+      key={host ?? ""}
+      host={host}
+      selectHost={selectHost}
+      machines={machines}
+      localEnvironmentId={localEnvironmentId}
+      remoteOnly={remoteOnly}
+    />
+  );
+}
+
+function InkHomeGallery({
+  host,
+  selectHost,
+  localEnvironmentId,
+  machines,
+  remoteOnly,
+}: {
+  readonly host: EnvironmentId | null;
+  readonly selectHost: (id: EnvironmentId | null) => void;
+  readonly localEnvironmentId: EnvironmentId | null;
+  readonly machines: ReturnType<typeof useInkHomeMachines>;
+  readonly remoteOnly: boolean;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const contentArea = workspaceAreaProps("home", 1, gt({ context: "the home screen" })`Home`);
@@ -142,38 +189,43 @@ export function InkProjectsHome() {
     "updated_at",
   );
   const archivedProjects = allProjects.filter((project) => project.archivedAt != null);
-  const localEnvironmentId = useInkHomeLocalEnvironmentId();
+  const machineId = host ?? localEnvironmentId;
+  const destination = machines.find((machine) => machine.environmentId === machineId);
+  const showMachines =
+    host !== null || machines.some((machine) => machine.environmentId !== localEnvironmentId);
+  const destinationLabel =
+    destination?.label ??
+    (host !== null ? gt`Disconnected` : remoteOnly ? gt`Choose a machine` : gt`This computer`);
+  const requestHost = useInkHomeRequestHost(host);
   const localRequestHost = useInkHomeRequestHost(null);
   /** The host Home asks about a project: null for this computer's own server. */
   const hostOf = (project: EnvironmentProject) =>
     project.environmentId === localEnvironmentId ? null : project.environmentId;
-  const localArchivedProjects = archivedProjects.filter((project) => hostOf(project) === null);
-  // Active projects and local archived aliases (for symlink deduplication against discovered).
+  const archivedHere = archivedProjects.filter((project) => hostOf(project) === host);
+  // Only aliases on the machine being scanned can hide discovered folders there.
   const summariesOn = useInkProjectSummaries(
-    [...activeProjects, ...localArchivedProjects].map((project) => ({
+    [...activeProjects, ...archivedHere].map((project) => ({
       environmentId: hostOf(project),
       root: project.workspaceRoot,
       archived: project.archivedAt != null,
     })),
   );
-  const localSummaries = summariesOn(null);
-  const discovered = useInkDiscoveredProjects();
-  const defaults = useInkHomeDefaults();
+  const discovered = useInkDiscoveredProjects(host);
+  const defaults = useInkHomeDefaults(host);
   const {
     examples: starters,
     viewerMissing,
     failed: startersFailed,
     retry: retryStarters,
-  } = useInkStarterExamples();
-  const { openProject, openFolder, canOpenFolder } = useInkProjectOpener();
+  } = useInkStarterExamples(host);
+  const { openProject, openFolder, canOpenFolder } = useInkProjectOpener(host);
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
   const serverConfigs = useServerConfigs();
-  const operableEnvironmentIds = useEnvironmentsWithScope(
-    activeProjects,
-    AuthOrchestrationOperateScope,
-  );
+  const operableEnvironmentIds = useEnvironmentsWithScope(machines, AuthOrchestrationOperateScope);
+  const folderEditors = useEnvironmentsWithScope(machines, AuthSettingsWriteScope);
+  const canEditFolders = !!destination?.connected && folderEditors.has(destination.environmentId);
   /** Read-only connections can't archive, and older hosts drop archive (`projectOrganization`). */
   const canRemoveFromHome = (project: EnvironmentProject) =>
     operableEnvironmentIds.has(project.environmentId) &&
@@ -204,9 +256,8 @@ export function InkProjectsHome() {
       .finally(() => setOpeningKey(null));
   };
 
-  const copyFolderPath = async (root: string, host: EnvironmentId | null) => {
-    // Home's `~` is this computer's; another host's paths stay whole.
-    const label = host === null ? abbreviateHome(root, defaults?.homeDir) : root;
+  const copyFolderPath = async (root: string, owner: EnvironmentId | null) => {
+    const label = owner === host ? abbreviateHome(root, defaults?.homeDir) : root;
     // The shared writer falls back to the copy command where the async API is missing, as on a
     // remote client reached over plain http.
     const copied = await writeTextToClipboard(root).catch(() => false);
@@ -288,8 +339,8 @@ export function InkProjectsHome() {
 
   const projects = mergeHomeProjects({
     registered: activeProjects.map((project) => {
-      const host = hostOf(project);
-      const summary = summariesOn(host)[project.workspaceRoot] ?? null;
+      const owner = hostOf(project);
+      const summary = summariesOn(owner)[project.workspaceRoot] ?? null;
       return {
         key: projectKeyOf(project),
         project,
@@ -297,15 +348,14 @@ export function InkProjectsHome() {
         title: project.title,
         summary,
         activityMs: projectActivityMs(summary, threadTimes(project)),
-        local: host === null,
+        onScannedHost: owner === host,
       };
     }),
-    // Discovered folders are this computer's, so only its own archived projects hide them.
     discovered,
-    archivedRoots: localArchivedProjects.map((project) => project.workspaceRoot),
-    summariesByRoot: localSummaries,
+    archivedRoots: archivedHere.map((project) => project.workspaceRoot),
+    summariesByRoot: summariesOn(host),
   });
-  const folders = useProjectFolders(localRequestHost);
+  const folders = useProjectFolders(canEditFolders ? requestHost : undefined);
   const isEntryFile = (entry: InkStarterExample) =>
     isSamePath(entry.modelPath, joinPath(entry.dirPath, entry.id + ".ink"));
   // Match the shipped entry files, never a loose example with a similar title.
@@ -353,7 +403,12 @@ export function InkProjectsHome() {
     return source ? [{ ...source, ...design }] : [];
   });
   const starterView = featured.length > 0 && (showStarters ?? projects.length === 0);
-  const examples = starterView ? featured : unopenedExamples(starters ?? [], projects);
+  const examples = starterView
+    ? featured
+    : unopenedExamples(
+        starters ?? [],
+        projects.filter((item) => item.kind !== "registered" || item.onScannedHost),
+      );
   const gallery = [
     ...(starterView ? [] : projects),
     ...examples.map((source) => {
@@ -381,18 +436,20 @@ export function InkProjectsHome() {
   const bigGallery = gallery.length >= HOME_FIND_MIN_PROJECTS;
   // An active filter stays on screen until cleared, even if the gallery shrinks below the bar.
   const showFind = !starterView && (bigGallery || query.length > 0);
+  const here = gallery.filter((item) => item.kind !== "registered" || item.onScannedHost);
   const filtered =
-    !starterView && folders.active
-      ? gallery.filter((item) => folders.folderFor(item.root)?.id === folders.active)
+    !starterView && canEditFolders && folders.active
+      ? here.filter((item) => folders.folderFor(item.root)?.id === folders.active)
       : gallery;
   const shownProjects = showFind ? findHomeProjects(filtered, query) : filtered;
 
   // Cached cards can paint before the connection needed to register a copy is ready.
-  const canCopyStarter = localRequestHost !== undefined && canOpenFolder;
+  const canCreate = requestHost !== undefined && canOpenFolder;
   const openItem = (item: (typeof gallery)[number]) =>
     run(item.key, async () => {
       if (item.kind === "registered")
         return openProject(item.project, item.summary?.primaryModelPath);
+      if (!canCreate) throw new Error(gt`Check the connection and project access on this machine.`);
       if (item.kind === "discovered")
         return openFolder({
           path: item.root,
@@ -401,15 +458,14 @@ export function InkProjectsHome() {
         });
       // Every example opens as the user's own copy: one inside the installed app would be
       // lost to the next update, and on macOS an edit there breaks the app's signature.
-      if (localRequestHost === undefined)
-        throw new Error(gt`Ink Build isn’t connected to this computer yet.`);
       setShowStarters(starterView);
       const copy =
         pendingCopies.current.get(item.root) ??
         (await copyExampleToProject({
           exampleId: item.example.id,
           name: item.title,
-          requestHost: localRequestHost,
+          environmentId: host,
+          requestHost,
         }));
       pendingCopies.current.set(item.root, copy);
       await openFolder(copy);
@@ -482,11 +538,53 @@ export function InkProjectsHome() {
                   <FolderOpenIcon />
                   <T>Open folder…</T>
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => askToOpenInkProject("paste")}>
-                  <LinkIcon />
-                  <T>Open link…</T>
-                </Button>
-                <Button size="sm" onClick={() => setNewProject({ kind: "blank" })}>
+                {host === null && !remoteOnly && (
+                  <Button size="sm" variant="outline" onClick={() => askToOpenInkProject("paste")}>
+                    <LinkIcon />
+                    <T>Open link…</T>
+                  </Button>
+                )}
+                {canCreate && (
+                  <InkOpenCloudDialog
+                    key={requestHost}
+                    environmentId={host}
+                    requestHost={requestHost}
+                    machine={showMachines ? destinationLabel : undefined}
+                    disabled={openingKey !== null}
+                    onOpen={openFolder}
+                  />
+                )}
+                {showMachines && (
+                  <Menu>
+                    <MenuTrigger
+                      disabled={openingKey !== null || folders.saving}
+                      aria-label={gt`New projects on ${{ machine: destinationLabel }}`}
+                      render={<Button size="sm" variant="outline" />}
+                    >
+                      <span className="max-w-44 truncate">{destinationLabel}</span>
+                      <ChevronDownIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      {machines.map(({ environmentId, label, connected }) => (
+                        <MenuItem
+                          key={environmentId}
+                          disabled={!connected || !operableEnvironmentIds.has(environmentId)}
+                          onClick={() =>
+                            selectHost(environmentId === localEnvironmentId ? null : environmentId)
+                          }
+                        >
+                          {label}
+                          {environmentId === machineId && <CheckIcon className="ml-auto" />}
+                        </MenuItem>
+                      ))}
+                    </MenuPopup>
+                  </Menu>
+                )}
+                <Button
+                  size="sm"
+                  disabled={!canOpenFolder}
+                  onClick={() => setNewProject({ kind: "blank" })}
+                >
                   <PlusIcon />
                   <T>New project</T>
                 </Button>
@@ -499,7 +597,22 @@ export function InkProjectsHome() {
                   <T>Choose a design to open your own editable copy.</T>
                 </p>
               ) : (
-                <ProjectFolderBar controls={folders} projects={gallery} />
+                canEditFolders && (
+                  <ProjectFolderBar
+                    controls={folders}
+                    projects={here}
+                    totalCount={gallery.length}
+                  />
+                )
+              )}
+              {(host !== null || remoteOnly) && !canOpenFolder && (
+                <p role="status" className="mb-4 text-sm text-muted-foreground">
+                  {machineId
+                    ? gt`Check the connection and project access on this machine.`
+                    : machines.length
+                      ? gt`Choose where to create your projects.`
+                      : gt`Connect a machine in Settings to open projects.`}
+                </p>
               )}
               {startersFailed && (
                 <div
@@ -515,7 +628,10 @@ export function InkProjectsHome() {
                   <GetInkForStarters />
                 </div>
               ) : null}
-              {gallery.length === 0 && startersFailed ? null : gallery.length === 0 &&
+              {gallery.length === 0 &&
+              (startersFailed ||
+                (requestHost === undefined &&
+                  (host !== null || remoteOnly))) ? null : gallery.length === 0 &&
                 starters === null ? (
                 <div aria-hidden className={GRID_CLASS}>
                   {[0, 1, 2].map((index) => (
@@ -551,20 +667,32 @@ export function InkProjectsHome() {
                   }
                 >
                   {shownProjects.map((item, index) => {
-                    const host = item.kind === "registered" ? hostOf(item.project) : null;
+                    const owner = item.kind === "registered" ? hostOf(item.project) : host;
+                    const ownerId = owner ?? localEnvironmentId;
+                    const config = ownerId ? serverConfigs.get(ownerId) : undefined;
+                    const machine = machines.find((entry) => entry.environmentId === ownerId);
                     return (
                       <li key={item.key} className="min-w-0">
                         <ProjectCard
-                          folderProps={projectFolderProps(folders, item.root)}
+                          folderProps={
+                            owner === host && canEditFolders
+                              ? projectFolderProps(folders, item.root)
+                              : undefined
+                          }
                           title={item.title}
-                          environmentId={host}
+                          environmentId={owner}
+                          machine={showMachines ? machine?.label : undefined}
                           preview={item.kind === "example" ? item.preview : undefined}
                           starterView={starterView}
                           markStarter={
                             !starterView && item.kind === "example" && Boolean(item.starterId)
                           }
                           example={item.kind === "example" ? item.example : null}
-                          onCopyExample={(example) => setNewProject({ kind: "example", example })}
+                          onCopyExample={
+                            canCreate
+                              ? (example) => setNewProject({ kind: "example", example })
+                              : undefined
+                          }
                           summary={item.summary}
                           activityMs={item.activityMs}
                           nowMs={nowMs}
@@ -572,12 +700,18 @@ export function InkProjectsHome() {
                           priority={index < 6 ? "high" : undefined}
                           revealLabel={revealLabel}
                           onOpen={
-                            item.kind === "example" && !canCopyStarter
+                            item.kind !== "registered" && !canCreate
                               ? undefined
                               : () => openItem(item)
                           }
-                          onReveal={() => revealFolder(item.root, host)}
-                          onCopyPath={() => void copyFolderPath(item.root, host)}
+                          onReveal={
+                            machine?.connected &&
+                            operableEnvironmentIds.has(machine.environmentId) &&
+                            config?.availableEditors?.includes("file-manager")
+                              ? () => revealFolder(item.root, owner)
+                              : undefined
+                          }
+                          onCopyPath={() => void copyFolderPath(item.root, owner)}
                           onRemove={
                             item.kind === "registered" && canRemoveFromHome(item.project)
                               ? () => void removeFromHome(item.project)
@@ -603,6 +737,9 @@ export function InkProjectsHome() {
       </div>
       <NewProjectDialog
         source={newProject}
+        environmentId={host}
+        machine={showMachines ? destinationLabel : undefined}
+        canOpen={canOpenFolder}
         onClose={() => setNewProject(null)}
         onOpen={openFolder}
       />

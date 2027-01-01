@@ -21,6 +21,7 @@ interface RecordedRegistration {
   readonly copies: Array<{ readonly source: string; readonly destination: string }>;
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
   readonly renames: Array<{ readonly from: string; readonly to: string }>;
+  readonly links: Array<{ readonly target: string; readonly path: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -127,6 +128,10 @@ const layerHandler = (
                 ? (input.existingHandler ?? CURRENT_HANDLER)
                 : (input.existingEntry ?? ""),
             ),
+          symlink: (target, path) =>
+            Effect.sync(() => {
+              recorded.links.push({ target, path });
+            }),
           rename: (from, to) =>
             Effect.sync(() => {
               recorded.renames.push({ from, to });
@@ -197,6 +202,7 @@ const emptyRecording = (): RecordedRegistration => ({
   copies: [],
   icons: [],
   renames: [],
+  links: [],
 });
 
 describe("DesktopLinuxUrlHandler", () => {
@@ -236,10 +242,7 @@ describe("DesktopLinuxUrlHandler", () => {
           "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
         );
         assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
-        assert.include(
-          recorded.files[0]?.content,
-          "MimeType=x-scheme-handler/inkbuild;x-scheme-handler/t3code;",
-        );
+        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/inkbuild;");
         assert.notInclude(recorded.files[0]?.content, "NoDisplay=true");
         assert.deepEqual(recorded.commands, [
           {
@@ -248,31 +251,22 @@ describe("DesktopLinuxUrlHandler", () => {
           },
           {
             command: "xdg-mime",
-            args: [
-              "default",
-              "com.t3tools.T3Code.desktop",
-              "x-scheme-handler/inkbuild",
-              "x-scheme-handler/t3code",
-            ],
+            args: ["default", "com.t3tools.T3Code.desktop", "x-scheme-handler/inkbuild"],
           },
         ]);
       });
     },
   );
 
-  it.effect("uses both development schemes without claiming production links", () => {
+  it.effect("registers only the Ink Build development scheme", () => {
     const recorded = emptyRecording();
     return Effect.gen(function* () {
       yield* runRegister(recorded, { environment: { isDevelopment: true } });
-      assert.include(
-        recorded.files[0]?.content,
-        "MimeType=x-scheme-handler/inkbuild-dev;x-scheme-handler/t3code-dev;",
-      );
+      assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/inkbuild-dev;");
       assert.deepEqual(recorded.commands.at(-1)?.args, [
         "default",
         "com.t3tools.T3Code.desktop",
         "x-scheme-handler/inkbuild-dev",
-        "x-scheme-handler/t3code-dev",
       ]);
     });
   });
@@ -317,6 +311,30 @@ describe("DesktopLinuxUrlHandler", () => {
         }),
       );
     });
+  });
+
+  it.effect("registers a .deb install in a path with spaces so generic xdg-open finds it", () => {
+    const recorded = emptyRecording();
+    const execPath = process.execPath;
+
+    return Effect.gen(function* () {
+      process.execPath = "/opt/Ink Build/ink-build";
+      yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
+
+      // xdg-open's generic path takes the first Exec word without unquoting it.
+      const entry = recorded.files.find(({ path }) => path.endsWith(".desktop"))?.content ?? "";
+      const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
+      assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
+      assert.notEqual(command, "/opt/Ink");
+      assert.equal(recorded.links[0]?.target, process.execPath);
+      assert.deepEqual(recorded.renames, [{ from: recorded.links[0]?.path, to: command }]);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+        }),
+      ),
+    );
   });
 
   it.effect("never fails startup when registration cannot complete", () => {

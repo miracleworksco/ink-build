@@ -125,7 +125,12 @@ export interface VendorGroup {
   readonly items: readonly BuyItem[];
 }
 
-export interface PrintPart extends ModeledPart {
+interface FabricatedPart extends ModeledPart {
+  /** Older reports omit this. A null choice means this line has no fabrication target. */
+  readonly cad?: { readonly target: string; readonly dxf_axis?: string } | null;
+}
+
+export interface PrintPart extends FabricatedPart {
   readonly material: string;
   readonly material_inferred: boolean;
   readonly est_filament_mass_g?: number;
@@ -136,7 +141,7 @@ export interface PrintPart extends ModeledPart {
   readonly classification_reason: string;
 }
 
-export interface MachinedPart extends ModeledPart, PartMass {
+export interface MachinedPart extends FabricatedPart, PartMass {
   readonly material_note?: string;
   readonly process: FabProcess;
   readonly process_inferred?: boolean;

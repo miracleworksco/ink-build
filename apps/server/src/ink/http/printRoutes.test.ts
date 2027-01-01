@@ -4,9 +4,12 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { createTempDirTracker, writeTestFile } from "../testHelpers.ts";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { createTempDirTracker, writeExecutableScript, writeTestFile } from "../testHelpers.ts";
 import type { RunCli } from "../inkUtil.ts";
+import { unifiedHelp } from "../printers.testkit.ts";
 import { makePrintRoutes } from "./printRoutes.ts";
 import type { EngineHandle, InkHttpDeps } from "./shared.ts";
 
@@ -23,8 +26,10 @@ function setup(authenticated = true, passed = true) {
   const model = writeTestFile(project, "a ; b.ink", "(body cube (shape (box 1 1 1)))");
   const state = { project, fileAbs: model, bundleRevision: 5, instanceId: "first", target: "" };
   const params = { instanceId: "first", revision: 5, model, ...selected };
+  const inkCli = NodePath.join(homeDir, "ink.exe");
+  writeExecutableScript(inkCli, unifiedHelp);
   const engine = {
-    status: () => ({ project, inkCli: "ink", engineInstance: 2 }),
+    status: () => ({ project, inkCli, engineInstance: 2 }),
     proxyRequest: () =>
       Effect.succeed({
         engineInstance: 2,

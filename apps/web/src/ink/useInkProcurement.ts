@@ -1,11 +1,13 @@
 import { secondTick } from "@t3tools/client-runtime/clock";
 import { useEffect } from "react";
 import { msg } from "gt-react";
+import { inkAccount } from "../cloud/inkAccount";
 import { m } from "../i18n/messages";
 import { create } from "zustand";
 
 import {
   formatInkError,
+  getInkCloudHeadersForHost,
   inkAnswerError,
   inkApiTarget,
   inkJsonRequest,
@@ -20,6 +22,7 @@ import {
   decodeShopSummary,
   type ShopSummary,
 } from "./inkProcurement.decode";
+import { answeredLive, needsCredentials } from "./inkProcurement.quote";
 import type {
   BomReport,
   ExportResponse,
@@ -39,10 +42,13 @@ export interface PlanState {
   readonly planId?: string;
   readonly packet: OrderPacket;
   /**
+   * `catalog`: planned on this machine; no supplier was contacted.
    * `prices` and `quotes`: the whole order was checked live, with or without part uploads.
    * `vendor`: one or more vendors were asked live on their own; the rest are catalog prices.
    */
   readonly mode: "catalog" | "prices" | "quotes" | "vendor";
+  /** A whole-order check came back with a supplier error or a failed check; each shop says which. */
+  readonly problems?: true;
 }
 
 /**
@@ -53,7 +59,34 @@ export interface PlanState {
 export type LiveState =
   | { readonly status: "idle" }
   | { readonly status: "running"; readonly vendor: string | null }
-  | { readonly status: "failed"; readonly error: string; readonly vendor: string | null };
+  | {
+      readonly status: "failed";
+      readonly error: string;
+      readonly vendor: string | null;
+      /** Why no supplier was asked. The order on screen is as good as before, so it can be saved. */
+      readonly refusal?: LiveRefusal;
+    };
+
+const LIVE_REFUSALS = [
+  /** This client has no Ink account and the host has no key of its own. */
+  "signed-out",
+  /** Ink Cloud turned the account away. */
+  "unauthorized",
+  /** The host runs with `INK_OFFLINE`. */
+  "offline",
+  /** Ink Cloud is off on the host, or an operator manages it. */
+  "not-configured",
+  /** The request never left this client. */
+  "not-sent",
+] as const;
+type LiveRefusal = (typeof LIVE_REFUSALS)[number];
+
+const refusalOf = (answer: InkJsonAnswer) =>
+  LIVE_REFUSALS.find((refusal) => !answer.ok && refusal === answer.body?.code);
+
+/** A failed whole-order check leaves every price behind, unless no supplier was asked. */
+export const livePricesStale = (live: LiveState) =>
+  live.status === "failed" && live.vendor === null && !live.refusal;
 
 type ExportPurpose = "vendor-files" | "order";
 
@@ -94,6 +127,8 @@ interface InkProcurementStore {
   readonly setSearch: (search: InkProcurementStore["search"]) => void;
   /** The buyer agreed to send this model revision to outside shops for quotes. */
   readonly liveAgreed: boolean;
+  /** Smaller sends the buyer agreed to for this model revision, by `LiveConsent.key`. */
+  readonly sendsAgreed: readonly string[];
   readonly setLayout: (layout: InkOrderLayout) => void;
   readonly setPartKey: (key: string | null) => void;
   readonly setTarget: (target: InkApiTarget | null) => void;
@@ -111,25 +146,36 @@ interface InkProcurementStore {
   readonly retireRevision: (options: { readonly keepParts: boolean }) => void;
   readonly loadBom: () => Promise<void>;
   readonly loadShop: (reason?: "revision" | "refresh") => Promise<void>;
+  /** Re-reads the Shop Profile and the order it shapes (on-hand stock, in-house capabilities). */
+  readonly refreshShop: () => Promise<void>;
   /**
-   * Re-reads the Shop Profile and the order it shapes (on-hand stock, in-house capabilities).
-   * `keysChanged`: a vendor key was saved or removed, so every live price, cart and refusal on
-   * screen is stale too and the order is planned again from the catalog.
+   * Consent, live checks, prices and private carts belong to the account that asked. Drops them all
+   * when the account changes, and plans the order again only if it held live prices.
    */
-  readonly refreshShop: (options?: { readonly keysChanged?: boolean }) => Promise<void>;
+  readonly dropLivePrices: () => void;
   /** Retries whatever failed to load (the BOM, then the plan) for the model still open. */
   readonly retryLoad: () => Promise<void>;
   readonly loadPlan: (options?: { readonly refresh?: boolean }) => Promise<void>;
   /**
    * With `vendor`, asks only that vendor live (a quote and a draft cart) and keeps other vendors'
-   * earlier live quotes. Without it, prices the whole order live, asking first when that uploads.
+   * earlier live quotes. Without it, prices the whole order live. `confirmUpload` asks before that
+   * uploads part files; `consent` asks before anything smaller is sent. `estimateVendor` adds that
+   * one shop's estimate to a whole-order check without uploads.
    */
   readonly runLive: (options?: {
     readonly vendor?: string;
     readonly confirmUpload?: () => Promise<boolean>;
+    readonly consent?: LiveConsent;
+    readonly estimateVendor?: string;
     readonly refresh?: boolean;
   }) => Promise<void>;
   readonly exportPacket: (purpose?: ExportPurpose) => Promise<void>;
+}
+
+/** One thing a live check would send, asked about once per model revision. */
+export interface LiveConsent {
+  readonly key: string;
+  readonly ask: () => Promise<boolean>;
 }
 
 function unavailableOf(answer: InkJsonAnswer): ProcurementUnavailable | null {
@@ -141,6 +187,7 @@ function unavailableOf(answer: InkJsonAnswer): ProcurementUnavailable | null {
 /** A model revision's order state before anything has loaded for it. */
 const FRESH_ORDER = {
   liveAgreed: false,
+  sendsAgreed: [],
   plan: { status: "idle" },
   live: { status: "idle" },
   exported: { status: "idle" },
@@ -153,6 +200,8 @@ let shopSeq = 0;
 let shopIdentity: string | undefined;
 /** Bumped whenever the project or model revision changes; work from an older scope is dropped. */
 let orderScope = 0;
+/** Bumped whenever the Ink account changes; its consent and live checks are dropped. */
+let accountScope = 0;
 /** Counts each time the parts became outdated, so one already being fetched cannot clear that. */
 let outdatedMark = 0;
 
@@ -177,7 +226,8 @@ function shownModel(): Record<string, unknown> {
 }
 
 export const useInkProcurementStore = create<InkProcurementStore>((set, get) => {
-  let confirmingScope: number | null = null;
+  /** Whether the consent prompt on screen still belongs to this order and account. */
+  let confirming: (() => boolean) | null = null;
   let initialProfile: Promise<void> | null = null;
   // A model conflict can beat the viewer update. Retire the entire packet, including private
   // cart links, and prevent a concurrent catalog read or save from restoring it.
@@ -199,12 +249,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     if (plan.status === "idle" && live.status === "idle" && !liveAgreed) return;
     orderScope++;
     planSeq++;
-    set({
-      plan: { status: "idle" },
-      live: { status: "idle" },
-      liveAgreed: false,
-      exported: { status: "idle" },
-    });
+    set(FRESH_ORDER);
   };
   /**
    * No model revision to order from: drops any in-flight or shown parts and fetches nothing, since
@@ -365,7 +410,8 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
           "/api/ink/bom?bench=1&volume=1",
           undefined,
           get().target,
-          { timeoutMs: 150_000 },
+          // Allow the server its five minutes for a cold list plus connection time.
+          { timeoutMs: 5 * 60_000 + 30_000 },
         );
         if (seq !== bomSeq) return;
         const unavailable = unavailableOf(answer);
@@ -455,9 +501,23 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       }
     },
 
-    refreshShop: (options = {}) => {
-      // The shop profile carries no keys, so its change check cannot see a key change.
-      if (options.keysChanged) retireOrder();
+    dropLivePrices: () => {
+      const { plan, live, revision } = get();
+      accountScope++;
+      set({
+        liveAgreed: false,
+        sendsAgreed: [],
+        // Signing in answers this refusal, so its retry stays.
+        live: live.status === "failed" && live.refusal === "signed-out" ? live : { status: "idle" },
+      });
+      const shown = planStateOf(plan);
+      // A catalog plan was made on this machine and needs no account.
+      if (!shown || shown.mode === "catalog") return;
+      retireOrder();
+      if (revision !== null) void get().loadPlan();
+    },
+
+    refreshShop: () => {
       const { revision, target } = get();
       const scope = orderScope;
       if (refreshing?.scope === scope) {
@@ -520,7 +580,6 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
           "/api/ink/buy/plan",
           {
             live: false,
-            liveCatalog: true,
             refresh: options.refresh === true,
           },
           get().target,
@@ -550,19 +609,31 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
     },
 
     runLive: async (options = {}) => {
-      if (get().live.status === "running" || confirmingScope === orderScope) return;
+      if (get().live.status === "running" || confirming?.()) return;
       const vendor = options.vendor ?? null;
       const scope = orderScope;
+      const account = accountScope;
+      const isCurrent = () => scope === orderScope && account === accountScope;
       // Read before asking: the buyer agrees to send the model they are looking at.
       const model = shownModel();
-      if (!vendor && options.confirmUpload && !get().liveAgreed) {
-        confirmingScope = scope;
+      const uploads = !vendor && options.confirmUpload !== undefined;
+      const { consent } = options;
+      const ask = uploads
+        ? get().liveAgreed
+          ? null
+          : options.confirmUpload
+        : consent && !get().sendsAgreed.includes(consent.key)
+          ? consent.ask
+          : null;
+      if (ask) {
+        confirming = isCurrent;
         try {
-          if (!(await options.confirmUpload()) || scope !== orderScope) return;
+          if (!(await ask()) || !isCurrent()) return;
         } finally {
-          if (confirmingScope === scope) confirmingScope = null;
+          if (confirming === isCurrent) confirming = null;
         }
-        set({ liveAgreed: true });
+        if (uploads) set({ liveAgreed: true });
+        else if (consent) set({ sendsAgreed: [...get().sendsAgreed, consent.key] });
       }
       const { exported, liveAgreed } = get();
       const shown = planStateOf(get().plan);
@@ -572,7 +643,15 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
         live: { status: "running", vendor },
         ...(clearExport ? { exported: { status: "idle" } } : {}),
       });
+      let sent = false;
       try {
+        const { target } = get();
+        const signedIn = inkAccount !== null && inkAccount.getState()._tag !== "SignedOut";
+        const headers = signedIn ? await getInkCloudHeadersForHost(target) : {};
+        // The buyer agreed to send the order that was on screen, not the one that replaced it,
+        // and only as the account they were signed in to.
+        if (!isCurrent()) return;
+        sent = true;
         const answer = await inkJsonRequest(
           "/api/ink/buy/plan",
           // A vendor's own Get quote is the buyer's go-ahead for that vendor alone. A buy-only
@@ -586,28 +665,63 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
                 ...(shown?.planId ? { basePlanId: shown.planId } : {}),
                 ...model,
               }
-            : liveAgreed
-              ? { live: true, refresh: options.refresh === true, ...model }
-              : { liveCatalog: true, refresh: true },
-          get().target,
-          { timeoutMs: 360_000 },
+            : options.estimateVendor
+              ? // Naming the shop keeps this from uploading files, even if a part is rerouted.
+                {
+                  live: true,
+                  liveVendor: options.estimateVendor,
+                  liveCatalog: true,
+                  refresh: true,
+                  ...model,
+                }
+              : liveAgreed
+                ? { live: true, refresh: options.refresh === true, ...model }
+                : { liveCatalog: true, refresh: true, ...model },
+          target,
+          { headers, timeoutMs: 360_000 },
         );
-        // A newer project or revision already reset `live`, and may have a run of its own going.
-        if (scope !== orderScope || retirePlan(answer)) return;
+        // A newer project, revision or account already reset `live`, and may have its own run going.
+        if (!isCurrent() || retirePlan(answer)) return;
         const clearCompletedExport =
           get().exported.status !== "saving" ? { exported: { status: "idle" } as const } : {};
         const packet = answer.ok ? decodeOrderPacket(answer.body?.packet) : null;
         if (!packet) {
           const unavailable = unavailableOf(answer);
           const error = unavailable ? unavailable.hint : inkAnswerError(answer);
+          const refusal = refusalOf(answer);
+          return set({
+            live: { status: "failed", error, vendor, ...(refusal ? { refusal } : {}) },
+            ...clearCompletedExport,
+          });
+        }
+        // An `ink` that never used the account answers with the same catalog prices.
+        if (
+          [...packet.handoffs, ...(packet.custom_fabrication ?? [])].some(
+            (handoff) => handoff.vendor === vendor && needsCredentials(handoff),
+          )
+        ) {
+          const error = m(msg`${{ vendor: vendor ?? "" }} didn’t return live prices.`);
           return set({ live: { status: "failed", error, vendor }, ...clearCompletedExport });
+        }
+        // The shop asked gave an error and no price. Keep the order on screen, which may hold an
+        // earlier quote. A design it refused is an answer, and shows in its section.
+        if (vendor && answer.body?.passed === false) {
+          const own = [...packet.handoffs, ...(packet.custom_fabrication ?? [])].filter(
+            (handoff) => handoff.vendor === vendor,
+          );
+          if (!own.some(answeredLive)) {
+            const error =
+              own.flatMap((handoff) => handoff.preflight.warnings ?? [])[0] ??
+              m(msg`${{ vendor }} didn’t return live prices.`);
+            return set({ live: { status: "failed", error, vendor }, ...clearCompletedExport });
+          }
         }
         // A manual price check supersedes background results. Only the upload-enabled
         // request can establish that fabrication shops have been asked for quotes. An `ink`
         // without single-vendor quotes asks every vendor, which is a whole-order check.
         const wholeOrder = !vendor || answer.body?.liveScope === "order";
         const mode: PlanState["mode"] = wholeOrder
-          ? vendor || liveAgreed
+          ? vendor || (liveAgreed && !options.estimateVendor)
             ? "quotes"
             : "prices"
           : shown?.mode === "quotes"
@@ -621,16 +735,22 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
               ...(typeof answer.body?.planId === "string" ? { planId: answer.body.planId } : {}),
               packet,
               mode,
+              ...(!vendor && answer.body?.passed === false ? { problems: true as const } : {}),
             },
           },
           live: { status: "idle" },
         });
       } catch (error) {
-        if (scope === orderScope) {
+        if (isCurrent()) {
           const clearCompletedExport =
             get().exported.status !== "saving" ? { exported: { status: "idle" } as const } : {};
           set({
-            live: { status: "failed", error: formatInkError(error), vendor },
+            live: {
+              status: "failed",
+              error: formatInkError(error),
+              vendor,
+              ...(sent ? {} : { refusal: "not-sent" as const }),
+            },
             ...clearCompletedExport,
           });
         }
@@ -647,7 +767,7 @@ export const useInkProcurementStore = create<InkProcurementStore>((set, get) => 
       if (
         !planId ||
         (live.status === "running" && (purpose === "order" || live.vendor === null)) ||
-        (purpose === "order" && live.status === "failed" && live.vendor === null)
+        (purpose === "order" && livePricesStale(live))
       )
         return set({
           exported: {
@@ -802,6 +922,22 @@ useInkViewerStore.subscribe((next, previous) => {
       after?.build?.state !== "empty";
     useInkProcurementStore.getState().retireRevision({ keepParts });
   }
+});
+
+/** Null when signed out, undefined until the stored session has loaded. */
+const accountUser = () => {
+  const state = inkAccount?.getState();
+  if (state?._tag === "Loading") return undefined;
+  return state?._tag === "SignedIn" ? state.identity.userId : null;
+};
+let pricedAs = accountUser();
+inkAccount?.subscribe(() => {
+  const user = accountUser();
+  // Token refreshes notify too, and keep the same user.
+  if (user === undefined || user === pricedAs) return;
+  const changed = pricedAs !== undefined;
+  pricedAs = user;
+  if (changed) useInkProcurementStore.getState().dropLivePrices();
 });
 
 const PROCUREMENT_SYNC: InkRevisionSync = {

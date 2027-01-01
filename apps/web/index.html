@@ -767,7 +767,7 @@
 
       const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
-      if (readMigrationProgress) {
+      if (readMigrationProgress && migrationPanel) {
         const updateMigrationProgress = async () => {
           if (!migrationPanel.isConnected) return;
           let progress;
@@ -777,11 +777,16 @@
             // A failed progress read should not prevent the app from opening.
           }
           if (!migrationPanel.isConnected) return;
+          const connecting = migrationPanel.dataset.connecting;
+          const waiting = performance.now();
+          const seconds = Math.floor(waiting / 1000);
           const text = progress
             ? `Finishing update · Step ${progress.current} of ${progress.total}`
-            : "";
+            : connecting && waiting >= 5000
+              ? `${connecting} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+              : "";
           if (migrationPanel.textContent !== text) migrationPanel.textContent = text;
-          migrationPanel.hidden = !progress;
+          migrationPanel.hidden = !text;
           setTimeout(updateMigrationProgress, 1000);
         };
         void updateMigrationProgress();

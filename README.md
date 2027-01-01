@@ -21,14 +21,18 @@ Use your own provider account. The provider bills you directly. For Claude Code,
 Grok Build is optional. To use it with a desktop download, review the [Cursor terms](https://cursor.com/terms-of-service), install the SDK on the server machine and restart Ink Build.
 
 ```sh
-npm install --prefix "$HOME/.ink-build/cursor" --ignore-scripts --no-audit --no-fund @cursor/sdk@1.5.5
+npm install --prefix "$HOME/.ink-build/cursor" --ignore-scripts --no-audit --no-fund @cursor/sdk@1.7.0
 ```
 
 Existing conversations stay available. If an older interrupted turn cannot resume, send a new message in the same conversation. Finish shell commands within the turn. The stock SDK stops them at the end of a turn.
 
+## Multiple provider accounts
+
+Keep work and personal accounts separate in **Settings → Providers**. Use **Add provider** to create a separate instance for each login. Give each Codex instance its own **Account folder** and each Claude Code instance its own **Config folder**. Select the account you want to use for a conversation. Ink Build won't switch accounts automatically when you hit a limit.
+
 ## Build from source
 
-Install Git, Node.js 26.14.0, pnpm 12.26.0 and [Vite+](https://viteplus.dev). Linux desktop builds also need a C compiler, pkg-config and libsecret headers (`libsecret-1-dev` on Ubuntu).
+Install Git, Node.js 26.15.1, pnpm 12.26.0 and [Vite+](https://viteplus.dev). Linux desktop builds also need a C compiler, pkg-config and libsecret headers (`libsecret-1-dev` on Ubuntu).
 
 ```sh
 git clone https://github.com/miracleworksco/ink-build
@@ -45,6 +49,6 @@ Open the pairing link in Chrome or Edge with WebGPU enabled. Keep the link priva
 
 Miracle Works maintains Ink Build as an independent fork of [T3 Code](docs/UPSTREAM.md). The source code in this repository is available under the [MIT License](LICENSE).
 
-The prebuilt desktop installers are a separate distribution. They combine this MIT-licensed source with Miracle Works' proprietary plugins and the Ink Parts catalog, which are not MIT licensed and are not in this repository. The [Ink terms](https://inkbuild.com/terms) and the catalog's own license notices cover those. An app you build from this source contains neither.
+The prebuilt desktop installers are a separate distribution. They bundle this MIT-licensed source with the open-source unified [Ink](https://github.com/miracleworksco/ink) runtime (MIT, plus Apache-2.0 for STEP support — see `ink/LICENSE` and `ink/plugins/step/` in the app's resources) and the Ink Parts catalog, which is not in this repository and is not MIT licensed. The [Ink terms](https://inkbuild.com/terms) and the catalog's own license notices (installed at `ink/catalog/` in the app's resources) cover the catalog; third-party models in the catalog keep their own licenses. An app you build from this source contains neither bundle.
 
 See [NOTICE](NOTICE) for credits and [Trademarks](docs/TRADEMARKS.md) for brand usage.

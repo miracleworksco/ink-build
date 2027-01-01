@@ -8,7 +8,8 @@ import * as NodeStream from "node:stream";
 import * as NodeTimers from "node:timers";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { modelSlug, openStoredFile, type StoredServeFile } from "../exportFiles.ts";
 import {
   defaultInkCatalogDirs,
@@ -21,7 +22,7 @@ import {
   type RunCli,
 } from "../inkUtil.ts";
 import { isEngineBuildHealthy, modelCliEnv } from "../requirements.ts";
-import { projectInput } from "../slicerBridge.ts";
+import { projectInput, resolvePrint } from "../slicerBridge.ts";
 import { serveStoredFile } from "./overlaysAndExport.ts";
 import {
   jsonError,
@@ -295,12 +296,17 @@ export function makePrintRoutes(
         imports: slice.imports,
       });
     }
-    const cli = ctx.inkCli;
-    if (!cli) return problem("Install Ink with print support to check or slice this model.", 503);
+    const print = yield* attempt(() => resolvePrint(ctx.inkCli));
+    const cli = print.file;
+    if (!cli)
+      return problem(
+        print.problem ?? "Install Ink with print support to check or slice this model.",
+        503,
+      );
     if (typeof machine !== "string" || !machines.has(machine))
       return problem("Choose a machine profile.");
     const operation = action === "fit-part" ? "fit" : action === "slice-part" ? "slice" : action;
-    const args = ["print", operation, input, "--machine", machine];
+    const args = [...(operation === "fit" ? print.fit : print.slice), input, "--machine", machine];
     const target = part || ctx.target;
     if (target) args.push("--target=" + target);
     const execute = (signal: AbortSignal) =>
@@ -344,6 +350,7 @@ export function makePrintRoutes(
           material,
           "--intent",
           intent,
+          "--verify",
           "--no-arcs",
           "--json",
           plate ? "--gcode-3mf" : "--gcode",

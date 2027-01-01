@@ -9,6 +9,7 @@ it("makes the downloads page the primary action for a manual update", async () =
       status: "manual",
       enabled: false,
       channel: "latest",
+      channelLocked: true,
       availableVersion: "1.2.3",
     }),
     onUpdateState: () => () => {},
@@ -35,6 +36,7 @@ it("makes the downloads page the primary action for a manual update", async () =
     .toHaveClass("bg-primary");
   expect(screen.getByRole("button", { name: "Check for Updates" }).query()).toBeNull();
   const track = screen.getByRole("combobox", { name: "Update track" }).element();
+  expect(track).toBeDisabled();
   const scroll = track.closest("[data-settings-page-scroll]")!;
   expect(scroll.scrollTop).toBe(0);
   expect(track.getBoundingClientRect().bottom).toBeLessThan(scroll.getBoundingClientRect().bottom);

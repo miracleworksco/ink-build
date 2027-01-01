@@ -3,12 +3,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { renderShopMarkdown } from "@t3tools/provider-core/server/inkShopProfile";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -16,12 +17,12 @@ import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import { checklist, readChecklistStates, writeChecklistParts } from "./checklist.ts";
 import type { InkHttpDeps } from "./http/shared.ts";
 import type { Report } from "./printBridge.ts";
+import { unifiedHelp } from "./printers.testkit.ts";
 import { makePrinterHub, makePrinterRoutes } from "./printersRoutes.ts";
 import { savePrivate } from "./printersStore.ts";
 import { InkShopToolkit, layer as shopToolsLayer, selectChecklistParts } from "./shopAgentTools.ts";
 import { inkShopAppContext, registerShopRuntime } from "./shopContext.ts";
 import { createTempDirTracker, fakeBridge } from "./testHelpers.ts";
-import type { VendorSecrets } from "./vendorSecrets.ts";
 
 const threadId = ThreadId.make("thread:shop");
 // liveThreadShell's project.
@@ -45,7 +46,6 @@ const PRINTERS = [
     accessCode: "Ab12Cd34",
   },
 ];
-const SECRET = "sk-live-fab-0123456789-WXYZ";
 
 const { makeTempDir: temp, cleanup } = createTempDirTracker("ink-shop-tools-");
 
@@ -99,7 +99,6 @@ interface World {
   readonly unregister: () => void;
 }
 let world: World;
-let previousSlicer: string | undefined;
 
 beforeEach(() => {
   const base = temp();
@@ -128,11 +127,12 @@ beforeEach(() => {
         '<config><plate><metadata key="prediction" value="3900"/><metadata key="weight" value="41.27"/></plate></config>',
     }),
   );
-  const slicer = NodePath.join(tools, "ink-slicer");
+  const slicer = NodePath.join(tools, "ink");
   NodeFS.writeFileSync(
     slicer,
     [
-      "#!/bin/sh",
+      unifiedHelp,
+      '[ "$1" = print ] && [ "$2" = slice ] || exit 2',
       'out=""; prev=""',
       'for a in "$@"; do case "$prev" in --gcode|--gcode-3mf) out="$a";; esac; prev="$a"; done',
       `cp '${pkg}' "$out"`,
@@ -140,8 +140,6 @@ beforeEach(() => {
     ].join("\n"),
     { mode: 0o700 },
   );
-  previousSlicer = process.env.INK_SLICER_BIN;
-  process.env.INK_SLICER_BIN = slicer;
 
   const connects: string[] = [];
   const reports: Record<string, Report> = {
@@ -160,23 +158,10 @@ beforeEach(() => {
     connects.push(id);
     return reports[id] ?? { state: "offline" };
   });
-  const hub = makePrinterHub(base, base, bridge);
-  const vendorSecrets: VendorSecrets = {
-    status: () => [
-      { vendor: "fabworks", configured: true, last4: "WXYZ", fromEnvironment: false },
-      { vendor: "digikey", configured: false, last4: null, fromEnvironment: false },
-      { vendor: "mouser", configured: false, last4: null, fromEnvironment: true },
-      { vendor: "craftcloud", configured: false, last4: null, fromEnvironment: false },
-    ],
-    env: () => ({ FABWORKS_API_KEY: SECRET }),
-    version: () => 1,
-    save: () => Effect.void,
-    remove: () => Effect.void,
-  };
+  const hub = makePrinterHub(base, base, bridge, undefined, () => slicer);
   const unregister = registerShopRuntime({
     baseDir: base,
     printers: hub,
-    vendorSecrets,
     resolveProjectRoot: (id) => Effect.succeed(id === projectId ? root : null),
   });
   world = { base, root, sent: bridge.acted, connects, reports, hub, unregister };
@@ -185,8 +170,6 @@ beforeEach(() => {
 afterEach(() => {
   world.unregister();
   world.hub.dispose();
-  if (previousSlicer === undefined) delete process.env.INK_SLICER_BIN;
-  else process.env.INK_SLICER_BIN = previousSlicer;
   cleanup();
 });
 
@@ -220,18 +203,16 @@ const call = (name: keyof typeof InkShopToolkit.tools, params: object) =>
   });
 
 const leaks = (text: string) =>
-  PRINTERS.flatMap((p) => [p.host, p.serial, p.accessCode])
-    .concat([SECRET, "WXYZ", "FABWORKS_API_KEY"])
-    .filter((secret) => text.includes(secret));
+  PRINTERS.flatMap((p) => [p.host, p.serial, p.accessCode]).filter((secret) =>
+    text.includes(secret),
+  );
 
 it.effect("printer and shop answers never include LAN addresses, serials, codes or keys", () =>
   Effect.gen(function* () {
     // A turn's shop line never connects to printers itself; it shows no state it has not heard.
     const quiet = yield* inkShopAppContext(projectId, world.root);
     expect(world.connects).toEqual([]);
-    expect(quiet[0]?.text).toBe(
-      "Shop: US | Printers: X1C 256mm, X2D 256x256x260mm | Vendor keys: Fabworks, Mouser",
-    );
+    expect(quiet[0]?.text).toBe("Shop: US | Printers: X1C 256mm, X2D 256x256x260mm");
     const printers = yield* call("ink_list_printers", {});
     const one = yield* call("ink_list_printers", { printerId: "printer-x1c" });
     const shop = yield* call("ink_shop_capabilities", {});
@@ -258,15 +239,19 @@ it.effect("printer and shop answers never include LAN addresses, serials, codes 
       profile: "Garage",
       capabilities: ["3d-printer", "laser"],
       sourcingRegion: "us",
-      vendors: { keyConnected: ["Fabworks", "Mouser"] },
+      vendors: {
+        liveWithInkAccount: {
+          quotes: ["OSH Cut", "Fabworks", "Slant 3D"],
+          estimates: ["SSG MFG"],
+          stockAndPrices: ["DigiKey", "Mouser", "AndyMark", "WestCoast Products"],
+          preflight: ["OSH Cut", "Fabworks", "Slant 3D", "SSG MFG", "SendCutSend"],
+        },
+      },
     });
-    expect((shop.result as { vendors: { noKeyNeeded: string[] } }).vendors.noKeyNeeded).toContain(
-      "OSH Cut",
-    );
     expect(context).toEqual([
       {
         key: "ink_shop",
-        text: "Shop: US | Printers: X1C printing 64% 18m left 256mm, X2D idle 256x256x260mm | Vendor keys: Fabworks, Mouser",
+        text: "Shop: US | Printers: X1C printing 64% 18m left 256mm, X2D idle 256x256x260mm",
       },
     ]);
   }).pipe(Effect.provide(layerTools)),

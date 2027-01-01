@@ -12,6 +12,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import { z } from "zod";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { gitCommand, NO_GIT } from "./gitCommand.ts";
@@ -33,6 +34,31 @@ import {
 export const MAX_PROJECT_FILES = 1000;
 export const MAX_PROJECT_BYTES = 12 * 1024 * 1024;
 
+export const projectLimits = z.object({
+  bytes: z.int().positive().max(MAX_PROJECT_BYTES),
+  files: z.int().positive().max(MAX_PROJECT_FILES),
+});
+export type ProjectLimits = z.infer<typeof projectLimits>;
+
+// Ink Cloud measures JSON.stringify(files) in UTF-8. Count as we read so an oversized
+// folder never has to fit in memory. The surrounding request and storage quota are separate.
+export class ProjectSize {
+  files = 0;
+  bytes = 2; // braces
+
+  add(path: string, text: string) {
+    this.bytes += ++this.files === 1 ? 1 : 2; // colon and any preceding comma
+    this.bytes += Buffer.byteLength(JSON.stringify(path)) + Buffer.byteLength(JSON.stringify(text));
+  }
+
+  problem(limits: ProjectLimits = { files: MAX_PROJECT_FILES, bytes: MAX_PROJECT_BYTES }) {
+    if (this.files > limits.files)
+      return `An Ink Cloud project can have at most ${limits.files} files.`;
+    const size = limits.bytes % (1 << 20) ? `${limits.bytes} bytes` : `${limits.bytes >> 20} MB`;
+    return this.bytes > limits.bytes ? `An Ink Cloud project can hold at most ${size}.` : null;
+  }
+}
+
 const GIT_TIMEOUT_MS = 20_000;
 
 /** Windows opens a device for these, whatever extension follows. */
@@ -45,7 +71,7 @@ const OBEYED_FILE =
   /^(?:agents(?:\.override)?|agent|skill|claude(?:\.local)?|gemini)\.md$|^(?:opencode|t3)\.json$|\.ink-plugin\.json$/;
 
 /** One key for every spelling that the loosest disk treats as one file. */
-const foldPath = (path: string) =>
+export const foldPath = (path: string) =>
   path
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .normalize("NFC")
@@ -67,13 +93,14 @@ export function refusedPath(path: string): RefusedPath | null {
   const plain =
     path.isWellFormed() &&
     Buffer.byteLength(path) <= 1024 &&
-    seen.every((segment) => segment !== "") &&
+    seen.every(
+      (segment) => segment !== "" && !WINDOWS_DEVICE.test(segment.split(".", 1)[0]!.trimEnd()),
+    ) &&
     segments.every(
       (segment) =>
         // Windows drops a trailing dot or space.
         !/[. ]$/.test(segment) &&
         !/[\x00-\x1f\x7f<>:"|?*\\\ufffd]/.test(segment) &&
-        !WINDOWS_DEVICE.test(segment.split(".", 1)[0]!.trimEnd()) &&
         Buffer.byteLength(segment) <= 255,
     );
   if (!plain) return "name";
@@ -81,7 +108,7 @@ export function refusedPath(path: string): RefusedPath | null {
 }
 
 /** Claims paths one by one; false for one that would land on, inside or around an earlier file. */
-function pathClaims() {
+export function pathClaims() {
   const files = new Set<string>();
   const folders = new Set<string>();
   return (path: string): boolean => {
@@ -103,7 +130,7 @@ export function releaseFilesProblem(files: Readonly<Record<string, string>>): st
   if (entries.length > MAX_PROJECT_FILES)
     return `This release has ${entries.length} files, and Ink Build opens at most ${MAX_PROJECT_FILES}.`;
   const claim = pathClaims();
-  let bytes = 0;
+  const size = new ProjectSize();
   for (const [path, text] of entries) {
     const shown = JSON.stringify(path.slice(0, 120));
     const refused = refusedPath(path);
@@ -113,11 +140,9 @@ export function releaseFilesProblem(files: Readonly<Record<string, string>>): st
         : `This release has a file that isn’t part of a design: ${shown}. Ink Build doesn’t open those.`;
     if (!claim(path))
       return `This release has two files that would overwrite each other: ${shown} is one.`;
-    bytes += Buffer.byteLength(text);
+    size.add(path, text);
   }
-  return bytes > MAX_PROJECT_BYTES
-    ? `This release is over ${MAX_PROJECT_BYTES >> 20} MB, the most Ink Build opens.`
-    : null;
+  return size.problem();
 }
 
 const runGit = Effect.fn("ink.publishedFiles.git")(function* (
@@ -164,14 +189,14 @@ export type LeftOutReason =
   | "same-name";
 
 export interface ProjectFiles {
+  readonly size: ProjectSize;
   readonly files: ReadonlyMap<string, string>;
   readonly leftOut: ReadonlyArray<{ readonly path: string; readonly reason: LeftOutReason }>;
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-function readProjectText(file: string): string | null {
-  const bytes = NodeFS.readFileSync(file);
+export function decodeProjectText(bytes: Buffer): string | null {
   if (bytes.includes(0)) return null;
   try {
     return utf8.decode(bytes);
@@ -215,7 +240,7 @@ export const selectProjectFiles = Effect.fn("ink.publishedFiles.select")(functio
   const files = new Map<string, string>();
   const leftOut: Array<{ path: string; reason: LeftOutReason }> = [];
   const claim = pathClaims();
-  let bytes = 0;
+  const size = new ProjectSize();
 
   for (const path of paths) {
     const leave = (reason: LeftOutReason) => leftOut.push({ path, reason });
@@ -249,7 +274,7 @@ export const selectProjectFiles = Effect.fn("ink.publishedFiles.select")(functio
       leave("too-large");
       continue;
     }
-    const text = readProjectText(file);
+    const text = decodeProjectText(NodeFS.readFileSync(file));
     if (text === null) {
       leave("not-text");
       continue;
@@ -259,13 +284,13 @@ export const selectProjectFiles = Effect.fn("ink.publishedFiles.select")(functio
       continue;
     }
     files.set(path, text);
-    bytes += Buffer.byteLength(text);
-    if (files.size > MAX_PROJECT_FILES || bytes > MAX_PROJECT_BYTES) return "too-large" as const;
+    size.add(path, text);
+    if (size.problem()) return "too-large" as const;
   }
   for (const path of split(ignored)) {
     if (path !== ORIGIN_FILE && path !== ".ink/") leftOut.push({ path, reason: "ignored" });
   }
-  return { files, leftOut } satisfies ProjectFiles;
+  return { files, leftOut, size } satisfies ProjectFiles;
 });
 
 /**

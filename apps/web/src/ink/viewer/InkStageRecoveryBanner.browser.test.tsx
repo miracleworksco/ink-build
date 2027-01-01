@@ -196,6 +196,14 @@ describe("Ink Build viewer recovery banner", () => {
     expect(onRetryError).toHaveBeenCalledOnce();
   });
 
+  it("leaves the viewer quiet before the first engine request", async () => {
+    await using view = await render(
+      <EngineBanner status={{ available: false, bootState: "idle" }} startingForMs={30_000} />,
+    );
+    expect(view.getByText(/Starting Ink engine/).query()).toBeNull();
+    expect(view.getByRole("button", { name: "Retry" }).query()).toBeNull();
+  });
+
   it("shows a normal engine start calmly, with no Retry that would restart it", async () => {
     await using view = await render(
       <EngineBanner status={{ available: false, bootState: "starting" }} startingForMs={3_500} />,

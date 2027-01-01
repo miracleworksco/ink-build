@@ -3,7 +3,7 @@ import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
   it.each(["t3code"])("returns to %s Welcome and the selected settings instance", (scheme) => {
-    expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
+    expect(providerAuthReturnUrl(`${scheme}://app/#/welcome?code=secret#agents:machine-id`)).toBe(
       `${scheme}://app/welcome#agents:machine-id`,
     );
     expect(
@@ -17,6 +17,8 @@ describe("provider auth return destinations", () => {
   });
   it.each([
     "t3code://attacker/welcome",
+    "t3code://app/#//attacker/welcome",
+    "t3code://user@app/#/welcome",
     "t3code://app/welcome/../evil",
     "https://attacker.example/welcome",
     // The upstream hosted app is not Ink Build's; only app.ink.build may receive a return.

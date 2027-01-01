@@ -1,6 +1,8 @@
+import { formatStudyDescriptors, type InkStudyDescriptor } from "@t3tools/shared/inkStudies";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { InkEngineStateSummary } from "./viewer/types";
 import type {
   Colormap,
   ScalarVolume,
@@ -31,11 +33,11 @@ export interface InkOverlaySummary {
   readonly witnesses?: readonly WitnessOverlay[];
 }
 
-/** A study or flow the loaded model declares (imports included), as `/api/ink/overlays/available` lists it. */
-export interface InkStudyDescriptor {
-  readonly name: string;
-  readonly kind: "thermal" | "stress" | "flow" | "sim";
-  readonly label: string;
+export type { InkStudyDescriptor };
+
+/** Read studies from the same project-scoped scene as the overlays, including after an edit. */
+export function modelStudies(state: InkEngineStateSummary | null) {
+  return state?.fileAbs?.endsWith(".ink") ? formatStudyDescriptors(state.studies) : [];
 }
 
 export type InkFlowField = "velocity" | "pressure";
@@ -421,7 +423,7 @@ function flowFieldLabel(
 }
 
 function studyLabel(study: InkStudyDescriptor, resolve: MessageResolver): string {
-  // The server labels a lone study of a kind by the kind alone ("Thermal"); that one we translate.
+  // We label a lone study of a kind by the kind alone ("Thermal"); that one we translate.
   if (study.kind === "thermal" && (!study.label || study.label === "Thermal")) {
     return resolve(KIND_LABELS.thermal);
   }

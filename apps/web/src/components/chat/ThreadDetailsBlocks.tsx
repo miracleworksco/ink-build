@@ -44,7 +44,6 @@ function sameIdsAsBefore(ids: string[]) {
 export function ThreadDetailsBlocks(props: {
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
-  readonly density: "full" | "compact" | "essential";
   /** Fixed content above the movable blocks, divided from them like any other section. */
   readonly leading?: ReactNode;
 }) {
@@ -149,7 +148,7 @@ export function ThreadDetailsBlocks(props: {
           {props.leading ? (
             <div
               data-thread-details-unit
-              className="not-has-[[data-thread-details-block]:not(:empty)]:hidden"
+              className="not-has-[[data-thread-details-block]>*]:hidden"
             >
               <div data-thread-details-block>{props.leading}</div>
             </div>
@@ -182,10 +181,10 @@ export function ThreadDetailsBlocks(props: {
                 }
                 data-thread-details-unit
                 // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
+                // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
                 className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
-                  (group !== "versionControl" || props.density === "full") &&
-                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
+                  "not-has-[[data-thread-details-block]>*]:hidden",
+                  "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
                 )}
               >
                 {group === null ? (

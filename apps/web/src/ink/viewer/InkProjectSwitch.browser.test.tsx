@@ -1,5 +1,5 @@
 import { useInkSectionCutStore } from "../inkSectionCut";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -1149,6 +1149,32 @@ describe("Ink Build viewer project sessions", () => {
     });
   });
 
+  it("retires a refused pick across a rebuild without clearing the engine's newer pick", async () => {
+    using _engine = freshEngine();
+    await using _screen = await render(stage(LIMESTONE));
+    const paths = ["root/arm", "root/base"];
+    await openLimestoneScene((viewport) => fakeScenes(viewport, { 4: paths, 5: paths }));
+    const store = useInkViewerStore.getState;
+    const conflict = { ok: false, status: 409, body: {} };
+    const delayed = Promise.withResolvers<typeof conflict>();
+    engine.selectReply = () => delayed.promise;
+    store().actions.pickPart({ path: "root/arm", instance: 0, point: [1, 2, 3] }, false);
+    useInkViewerStore.setState({ isolated: true });
+    emitState(lastStream(), {
+      ...LIMESTONE_BUILT,
+      bundleRevision: 5,
+      selection: { part: "root/base" },
+    });
+    await vi.waitFor(() => expect(engine.bundles).toHaveLength(2));
+    engine.bundles[1]!.resolve(5);
+    await vi.waitFor(() => expect(store().selectedPart?.point).toBeNull());
+    delayed.resolve(conflict);
+    await vi.waitFor(() => expect(store().selectedPart).toBeNull());
+    expect(store().isolated).toBe(false);
+    expect(store().engineState?.selection?.part).toBe("root/base");
+    expect(posted("/api/ink/select")).toHaveLength(1);
+  });
+
   it("retires a refused pick without undoing a newer pick on the same part", async () => {
     using _engine = freshEngine();
     await using _screen = await render(stage(LIMESTONE));
@@ -1314,6 +1340,7 @@ describe("Ink Build viewer project sessions", () => {
     await vi.waitFor(() => expect(canvasShown()).toBe(true));
     expect(limestoneViewport!.load).toHaveBeenCalledTimes(1);
     expect(useInkViewerStore.getState().sceneVisible).toBe(true);
+    expect(posted("/api/ink/overlays/available")).toHaveLength(0);
 
     // Home: the whole Limestone session goes, not just its picture.
     await screen.rerender(stage(null));
@@ -2171,9 +2198,15 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     emitState(lastStream(), { ...recovered, sceneForFile: false, older: false, bundleRevision: 0 });
     await screen.getByRole("button", { name: "Model unavailable" }).click();
     await screen.getByRole("button", { name: "Dismiss error" }).click();
-    emitState(lastStream(), recovered);
+    await expect.element(screen.getByRole("button", { name: "Model unavailable" })).toBeVisible();
+    // An interrupted first build can leave a partial preview with no earlier good version.
+    emitState(lastStream(), { ...recovered, older: false });
     await vi.waitFor(() => expect(engine.bundles).toHaveLength(1));
     engine.bundles[0]!.resolve(recovered.bundleRevision!);
+    await expect
+      .element(screen.getByRole("button", { name: "Couldn't build Limestone" }))
+      .toBeVisible();
+    emitState(lastStream(), recovered);
     const label = screen.getByRole("button", { name: "Saved drawing · view only" });
     await label.click();
     await expect
@@ -2648,12 +2681,12 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
   it("drops a measurement whose part an edit moved, keeping the rest of the inspection", async () => {
     using _engine = freshEngine();
     await using _screen = await render(stage(LIMESTONE));
-    // Revision 5 moves root/c 3 mm along x under the same path; revision 6 moves only root/b.
+    // Revision 5 moves root/c 3 mm along x without changing its path or index.
     await openLimestoneScene((viewport) =>
       fakeScenes(
         viewport,
         { 4: ["root/arm", "root/b", "root/c"], 5: ["root/arm", "root/b", "root/c"] },
-        { 5: { "root/c": 3 } },
+        { 4: { "root/c": 12 }, 5: { "root/c": 15 } },
       ),
     );
     const viewport = engine.viewports[0]!;
@@ -2661,6 +2694,8 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
       [0, 0, 0],
       [12, 0, 0],
     ];
+    const { actions } = useInkViewerStore.getState();
+    actions.pickPart({ path: "root/c", instance: 2, point: points[1]! }, false);
     useInkViewerStore.setState({
       measuring: true,
       measurePoints: points,
@@ -2678,6 +2713,9 @@ describe("Ink Build viewer playback and overlays through live changes", () => {
     expect(state.measurePoints).toEqual([]);
     expect(state.measureAnchors).toEqual([]);
     expect(state.hidden).toEqual([1]);
+    // A later Shift-click would measure from the old point even with Measure off.
+    expect(state.selectedParts).toEqual([{ part: "root/c", instance: 2, point: null }]);
+    expect(state.selectedPart).toEqual(state.selectedParts[0]);
     expect(page.getByText("12 mm", { exact: true }).query()).toBeNull();
   });
 
@@ -4315,7 +4353,7 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     expect(document.querySelector("[data-ink-engine-starting]")).toBeNull();
   });
 
-  it("keeps build dismissal across building frames, clears it on another failed model, and drops stale overlay results", async () => {
+  it("keeps failed edits marked across rebuilds and drops stale overlay results", async () => {
     using _engine = freshEngine();
     const pendingOverlayReplies: Array<
       (reply: { ok: boolean; status: number; body: Record<string, unknown> }) => void
@@ -4379,12 +4417,20 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     expect(document.querySelector("[data-ink-stage-error='overlay']")).toBeNull();
     expect(useInkViewerStore.getState().busyOverlayKey).toBeNull();
 
-    // Dismiss a build error on model A: a transient building frame keeps it quiet, while a
-    // different model path with the same name/detail shows, and returning to failed model A shows A again.
-    emitState(lastStream(), {
+    // A new failed edit takes precedence over an earlier Verify error on the same drawing.
+    useInkViewerStore.getState().actions.selectOverlay({ kind: "verify" });
+    await vi.waitFor(() => expect(pendingOverlayReplies).toHaveLength(3));
+    pendingOverlayReplies[2]!({ ok: false, status: 500, body: { error: "Earlier failure" } });
+    await expect.element(screen.getByText("Earlier failure")).toBeVisible();
+
+    // Hide the diagnostic, but keep the last good picture marked until the model builds.
+    const broken: InkEngineStateSummary = {
       ...LIMESTONE_BUILT,
+      sceneForFile: true,
+      older: false,
       build: { state: "failed", message: "bad syntax" },
-    });
+    };
+    emitState(lastStream(), broken);
     const details = screen.getByRole("button", { name: "Showing last good version" });
     await expect.element(details).toBeVisible();
     expect(canvasShown()).toBe(true);
@@ -4396,14 +4442,21 @@ describe("Ink Build viewer camera and GPU recovery", () => {
     await expect.element(screen.getByText("Couldn't build Limestone")).toBeVisible();
     await screen.getByRole("button", { name: "Dismiss error" }).click();
     expect(document.querySelector("[data-ink-stage-error='build']")).toBeNull();
+    await expect.element(details).toBeVisible();
 
     emitState(lastStream(), { ...LIMESTONE_BUILT, build: { state: "building" } });
-    emitState(lastStream(), {
-      ...LIMESTONE_BUILT,
-      build: { state: "failed", message: "bad syntax" },
-    });
+    emitState(lastStream(), broken);
     await screen.rerender(stage(LIMESTONE));
     expect(document.querySelector("[data-ink-stage-error='build']")).toBeNull();
+    await expect.element(details).toBeVisible();
+
+    useInkViewerStore.getState().actions.selectOverlay({ kind: "verify" });
+    await vi.waitFor(() => expect(pendingOverlayReplies).toHaveLength(4));
+    pendingOverlayReplies[3]!({ ok: false, status: 500, body: { error: "Verify stopped" } });
+    await expect.element(screen.getByText("Verify stopped")).toBeVisible();
+    await expect.element(details).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Dismiss error" }).click();
+    await expect.element(details).toBeVisible();
 
     // The engine still reports the last built model's name. The file names the one that failed.
     emitState(lastStream(), {
@@ -4418,14 +4471,14 @@ describe("Ink Build viewer camera and GPU recovery", () => {
       .toBeVisible();
 
     // Returning to failed model A replaces model B's banner instead of staying stuck on B.
-    emitState(lastStream(), {
-      ...LIMESTONE_BUILT,
-      build: { state: "failed", message: "bad syntax" },
-    });
+    emitState(lastStream(), broken);
     await screen
       .getByRole("button", { name: /Showing last good version|Model unavailable/ })
       .click();
     await expect.element(screen.getByText("Couldn't build Limestone")).toBeVisible();
+    emitState(lastStream(), LIMESTONE_BUILT);
+    await expect.element(screen.getByText("Couldn't build Limestone")).not.toBeInTheDocument();
+    await expect.element(details).not.toBeInTheDocument();
   });
 });
 

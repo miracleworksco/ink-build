@@ -1,13 +1,11 @@
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "~/ink/updatePolicy";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import {
-  type DesktopUpdateChannel,
-  type EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
-  type ProviderDriverKind,
-  type ServerConfig,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
@@ -22,7 +20,7 @@ import {
 import {
   countUpdatedProviders,
   type ProviderUpdateRunOutcome,
-} from "../ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine {
@@ -82,17 +80,16 @@ export interface SkippedMachine {
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
 const UPDATE_ON_THAT_MACHINE = msg("update Ink Build on that machine");
 
-/** The registry can know a release this app's own check has not found yet. Only a newer release on
- * the app's track raises the version servers move to. */
+/** Only a newer npm release on the bundled T3 track can raise the server target. */
 export function resolveFleetTargetVersion(
-  appTarget: string,
+  bundledVersion: string,
   registryVersion: string | null,
 ): string {
   return registryVersion !== null &&
-    cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
-    compareSemverVersions(registryVersion, appTarget) > 0
+    cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(bundledVersion) &&
+    compareSemverVersions(registryVersion, bundledVersion) > 0
     ? registryVersion
-    : appTarget;
+    : bundledVersion;
 }
 
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
@@ -100,8 +97,9 @@ export function resolveFleetTargetVersion(
  * release before it restarts, so no registry precheck runs here. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
-  targetVersion: string,
+  cliVersion: string,
   resolve: MessageResolver = mSource,
+  bundledVersion = cliVersion,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
@@ -111,6 +109,9 @@ export function collectServerUpdateTargets(
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
+    const selfUpdate = config === null ? null : resolveServerSelfUpdateCapability(config);
+    // npm can advance independently of the server shipped in the desktop installer.
+    const targetVersion = selfUpdate === "desktop-managed" ? bundledVersion : cliVersion;
     if (
       config !== null &&
       resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
@@ -124,7 +125,6 @@ export function collectServerUpdateTargets(
       skip(unavailable ?? resolve(msg("not connected")));
       continue;
     }
-    const selfUpdate = resolveServerSelfUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
       selfUpdate === "desktop-managed" ? undefined : targetVersion,

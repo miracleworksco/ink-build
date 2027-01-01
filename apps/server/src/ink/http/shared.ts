@@ -3,11 +3,13 @@ import {
   AuthOrchestrationOperateScope,
   sessionGrantsScope,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fabricationTarget } from "@t3tools/shared/inkFabrication";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import type * as AssetSigner from "../../assets/AssetSigner.ts";
 import type * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
@@ -22,13 +24,19 @@ import {
 import { resolveBenchPath } from "../benchStore.ts";
 import type { ExportBridge } from "../export.ts";
 import type * as InkEngineService from "../InkEngineService.ts";
-import { resolveInkCloudAuth, resolveInkCloudConfig, type InkCloudConfig } from "../inkCloud.ts";
+import {
+  hasManagedProjectSync,
+  resolveInkCloudAuth,
+  resolveInkCloudConfig,
+  type InkCloudConfig,
+} from "../inkCloud.ts";
 import { inkSourceIdentity, isRecord, type RunCli } from "../inkUtil.ts";
 import type { InkCloudHttpOptions } from "./cloudRoutes.ts";
 import type { InkShareHttpOptions } from "./shareRoutes.ts";
 import type { JointsLoader } from "../joints.ts";
 import { readOverlayScene, type OverlayBridge, type OverlayContext } from "../overlays.ts";
 import {
+  isThumbnailTarget,
   readEngineModel,
   type BridgeAnswer,
   type ProcurementBridge,
@@ -55,6 +63,8 @@ export interface InkHttpOptions {
   readonly cloud?: InkCloudHttpOptions;
   readonly share?: InkShareHttpOptions;
   readonly publish?: InkCloudRequestOptions;
+  readonly procurement?: InkCloudRequestOptions;
+  readonly sync?: InkCloudRequestOptions;
 }
 
 /** Everything the route modules need, resolved once when the HTTP layer is built. */
@@ -111,6 +121,9 @@ export interface InkCloudRequestOptions {
 
 /** The caller's Ink Cloud credential and config; a per-request sign-in implies an Ink account. */
 export function resolveRequestCloud(request: Request, options: InkCloudRequestOptions) {
+  if (hasManagedProjectSync(options.env)) {
+    return { cloudAuth: { token: null, source: "none" as const }, cloud: null };
+  }
   const cloudAuth = resolveInkCloudAuth(request, options.env);
   const cloud = options.resolveCloud
     ? options.resolveCloud()
@@ -336,16 +349,11 @@ export const signCustomPartThumbnailsInPayload = Effect.fn("ink.http.signCustomP
         typeof rec.image_url !== "string"
       ) {
         const target = rec.id.startsWith("custom:")
-          ? rec.id.slice("custom:".length).trim()
+          ? fabricationTarget(rec)
           : Array.isArray(rec.instance_paths)
-            ? rec.instance_paths.find(
-                (path): path is string =>
-                  typeof path === "string" &&
-                  /^[A-Za-z0-9._:/][A-Za-z0-9._:/ -]{0,159}$/.test(path) &&
-                  !path.includes(".."),
-              )
+            ? rec.instance_paths.find(isThumbnailTarget)
             : undefined;
-        if (target) {
+        if (isThumbnailTarget(target)) {
           const signed = yield* signTarget(target);
           if (signed) rec.thumbnail_url = signed;
         }

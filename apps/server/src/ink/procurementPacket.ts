@@ -59,15 +59,13 @@ export interface PlanRequest {
   /** Echoed back only: it never narrows the plan, which always covers every vendor. */
   readonly vendor: string | null;
   /**
-   * With `live`, asks only this vendor live (`ink buy plan --live-vendor`); every other vendor keeps
-   * catalog prices. An `ink` without the flag is asked for the whole order only when
-   * `wholeOrderFallback` says no other shop would receive part files.
+   * With `live`, contacts only this vendor (`ink buy plan --live-vendor`); every other vendor keeps
+   * its catalog prices.
+   * With `liveCatalog` too, stores are asked for prices and stock as well.
    */
   readonly liveVendor?: string | null;
   /** A `liveVendor` was sent but is not a vendor name; the request is refused, never widened. */
   readonly liveVendorInvalid?: true;
-  /** Set by the server, never by a client. */
-  readonly wholeOrderFallback?: boolean;
   /** The plan on screen, whose live quotes from other vendors a single-vendor answer keeps. */
   readonly basePlanId?: string;
   /** Only a `live` plan needs it; null when the client named no file or no revision. */
@@ -152,11 +150,17 @@ export function bomArgs(ctx: PacketModel, query: BomQuery): string[] {
   ];
 }
 
+/**
+ * Sent with every live request. Only an `ink buy` that reaches suppliers through Ink Cloud knows it.
+ * Earlier ones contact shops directly, report the same version, and exit 2 on an unknown option
+ * before they read the model or open a connection. So the run itself is the check.
+ */
+const VIA_INK_CLOUD = "--via-ink-cloud";
+
 function planArgs(ctx: PacketModel, req: PlanRequest, useBomStdin: boolean): string[] {
-  // One vendor live keeps the rest at the live catalog prices the order already shows.
   const liveFlag = req.live
     ? req.liveVendor
-      ? ["--live-catalog", `--live-vendor=${req.liveVendor}`]
+      ? [...(req.liveCatalog ? ["--live-catalog"] : []), `--live-vendor=${req.liveVendor}`]
       : ["--live"]
     : req.liveCatalog
       ? ["--live-catalog"]
@@ -168,6 +172,7 @@ function planArgs(ctx: PacketModel, req: PlanRequest, useBomStdin: boolean): str
     ...(useBomStdin ? ["--bom", "-"] : [ctx.fileAbs]),
     "--json",
     ...benchArgs(ctx, req.bench),
+    ...(liveFlag.length ? [VIA_INK_CLOUD] : []),
     ...liveFlag,
     ...refreshFlag,
   ];
@@ -182,7 +187,7 @@ function exportArgs(ctx: PacketModel, outDir: string, live: boolean): string[] {
     outDir,
     "--json",
     ...benchArgs(ctx, true),
-    ...(live ? ["--live"] : []),
+    ...(live ? [VIA_INK_CLOUD, "--live"] : []),
   ];
 }
 
@@ -190,43 +195,22 @@ function isOrderPacket(value: Record<string, unknown>): boolean {
   return Array.isArray(value.handoffs) && typeof value.summary === "object";
 }
 
-/** `ink buy` exits 2 on a usage error and names the option it did not know. */
-function rejectsLiveVendor(run: CliRun, envelope: Record<string, unknown> | null): boolean {
-  if (run.code !== 2) return false;
-  const said = `${typeof envelope?.error === "string" ? envelope.error : ""}\n${run.stdout}\n${run.stderr}`;
-  return /(unknown|unrecognized|unexpected)[^\n]*--live-vendor/i.test(said);
+/** The answer when this `ink buy` predates Ink Cloud suppliers and so refused to run live. */
+function refusedAsOutdated(
+  run: CliRun,
+  envelope: Record<string, unknown> | null,
+): BridgeAnswer | null {
+  if (run.code !== 2) return null;
+  const said = `${typeof envelope?.error === "string" ? envelope.error : ""}\n${run.stderr}`;
+  if (!/unknown option[^\n]*--via-ink-cloud/.test(said)) return null;
+  return bridgeFailure(
+    409,
+    "Update Ink to get live prices and quotes. This version can still prepare an offline order.",
+  );
 }
 
 type Handoff = Record<string, unknown>;
 
-const LIVE_WORKFLOWS = ["live_quote", "automated_quote", "draft_cart", "automatic_quote"];
-const LIVE_ADAPTERS = ["oshcut_mcp", "slant3d_mcp", "fabworks_mcp", "ssgmfg_mcp"];
-
-/** A custom-fab handoff a whole-order live run would upload part files for (the web's `quotesLive`). */
-function uploadsLive(handoff: Handoff): boolean {
-  const preflight = record(handoff.preflight);
-  const workflow = handoff.workflow_kind ?? handoff.workflow;
-  if (
-    handoff.credentials_required === true ||
-    preflight.credentials_required === true ||
-    handoff.readiness === "credentials_required" ||
-    workflow === "credentials_required" ||
-    (Array.isArray(handoff.holds) && handoff.holds.includes("credentials_required"))
-  )
-    return false;
-  if (typeof workflow === "string" && workflow && workflow !== "cart_link")
-    return LIVE_WORKFLOWS.includes(workflow);
-  return typeof handoff.adapter === "string" && LIVE_ADAPTERS.includes(handoff.adapter);
-}
-
-/** True when the plan on screen sends part files to `vendor` and to no other shop. */
-export function onlyShopForUploads(packet: Record<string, unknown>, vendor: string): boolean {
-  const asked = vendor.trim().toLowerCase();
-  const uploads = (Array.isArray(packet.custom_fabrication) ? packet.custom_fabrication : [])
-    .map(record)
-    .filter(uploadsLive);
-  return uploads.length > 0 && uploads.every((handoff) => vendorKey(handoff) === asked);
-}
 const HANDOFF_LISTS = ["handoffs", "custom_fabrication"] as const;
 const SUMMARY_COUNTS = [
   "live_priced_usd",
@@ -235,6 +219,7 @@ const SUMMARY_COUNTS = [
   "quote_required_handoffs",
   "budgetary_handoffs",
   "unpriced_lines",
+  "out_of_stock_lines",
   "preflight_failures",
   "preflight_warnings",
 ] as const;
@@ -245,19 +230,36 @@ const vendorKey = (handoff: Handoff) =>
 const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 const finiteCost = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-const isUsd = (value: unknown) => typeof value === "string" && value.toUpperCase() === "USD";
+const currencyOf = (value: unknown) =>
+  typeof value === "string" ? value.trim().toUpperCase() : "";
+const roundMoney = (value: number) => Math.round(value * 100) / 100;
 
-/** A vendor's own answer to a live ask: a priced quote, or a draft cart it built. */
+/** A vendor's own answer to a live ask: a quote, its store prices, or a draft cart it built. */
 function quotedLive(handoff: Handoff, list: (typeof HANDOFF_LISTS)[number]): boolean {
-  if (record(handoff.pricing).freshness === "live_quote") return true;
+  const { freshness } = record(handoff.pricing);
+  if (freshness === "live_quote" || freshness === "live_store_price") return true;
   const kind = record(handoff.handoff).kind;
   return (
     list === "custom_fabrication" && (kind === "open_cart_url" || kind === "open_checkout_url")
   );
 }
 
+const partIds = (handoffs: readonly Handoff[]) =>
+  JSON.stringify(
+    handoffs
+      .flatMap(({ items }) => (Array.isArray(items) ? items.map((item) => record(item).id) : []))
+      .toSorted(),
+  );
+
+interface SummaryShare {
+  readonly counts: Record<SummaryCount, number>;
+  /** Live and catalog prices in other currencies, by code. */
+  readonly nonUsd: Record<string, number>;
+}
+
 /** What one handoff adds to the packet summary, as `ink buy`'s `summarize_packet` counts it. */
-function summaryShare(handoff: Handoff): Record<SummaryCount, number> {
+function summaryShare(handoff: Handoff): SummaryShare {
+  const nonUsd: Record<string, number> = {};
   const share = Object.fromEntries(SUMMARY_COUNTS.map((key) => [key, 0])) as Record<
     SummaryCount,
     number
@@ -270,8 +272,15 @@ function summaryShare(handoff: Handoff): Record<SummaryCount, number> {
         : freshness === "budgetary_estimate"
           ? "budgetary_estimate_usd"
           : null;
+  const add = (currency: string, freshness: unknown, cost: number) => {
+    const key = bucket(freshness);
+    if (!key) return;
+    if (currency === "USD") share[key] += cost;
+    else if (key !== "budgetary_estimate_usd") nonUsd[currency] = (nonUsd[currency] ?? 0) + cost;
+  };
   const pricing = record(handoff.pricing);
   const items = Array.isArray(handoff.items) ? handoff.items.map(record) : [];
+  share.out_of_stock_lines = items.filter((item) => item.in_stock === false).length;
   if (
     pricing.freshness === "budgetary_estimate" ||
     items.some((item) => item.price_freshness === "budgetary_estimate")
@@ -281,26 +290,119 @@ function summaryShare(handoff: Handoff): Record<SummaryCount, number> {
   let countedItems = false;
   for (const item of items) {
     const cost = finiteCost(item.order_cost);
-    if (cost === null || !isUsd(item.currency)) continue;
+    const currency = currencyOf(item.currency);
+    if (cost === null || !currency) continue;
     countedItems = true;
-    const key = bucket(item.price_freshness);
-    if (key) share[key] += cost;
+    add(currency, item.price_freshness, cost);
   }
-  const total = finiteCost(pricing.order_total);
-  const key = bucket(pricing.freshness);
-  if (!countedItems && isUsd(pricing.currency) && total !== null && key) share[key] += total;
+  if (!countedItems) {
+    const total = finiteCost(pricing.order_total);
+    const currency = currencyOf(pricing.currency);
+    if (total !== null && currency) add(currency, pricing.freshness, total);
+    else
+      for (const [code, amount] of Object.entries(record(pricing.non_usd_subtotals))) {
+        const cost = finiteCost(amount);
+        if (cost !== null) add(currencyOf(code), pricing.freshness, cost);
+      }
+  }
   const unpriced = pricing.unpriced_items;
   share.unpriced_lines = typeof unpriced === "number" && Number.isFinite(unpriced) ? unpriced : 0;
   const status = record(handoff.preflight).status;
   if (status === "fail") share.preflight_failures = 1;
   if (status === "warn") share.preflight_warnings = 1;
-  return share;
+  return { counts: share, nonUsd };
+}
+
+/** Recounts `fresh`'s summary for the merged handoffs, by the rules `ink buy plan` uses. */
+function mergeSummary(
+  fresh: Record<string, unknown>,
+  merged: Record<string, unknown>,
+  kept: readonly Handoff[],
+  dropped: readonly Handoff[],
+): Record<string, unknown> {
+  // These describe the order line by line, and only `ink buy` can work them out again. All are
+  // optional in the packet, so leave them out instead of saving another order's answer.
+  const {
+    sourcing_readiness: _readiness,
+    category_breakdown: _categories,
+    custom_fab_estimate: _estimate,
+    fab_batch_discounts: _discounts,
+    ...summary
+  } = fresh;
+  const added = kept.map(summaryShare);
+  const removed = dropped.map(summaryShare);
+  for (const key of SUMMARY_COUNTS) {
+    if (typeof summary[key] !== "number") continue;
+    const sum = (shares: readonly SummaryShare[]) =>
+      shares.reduce((total, share) => total + share.counts[key], 0);
+    summary[key] = Math.max(0, roundMoney(summary[key] + sum(added) - sum(removed)));
+  }
+
+  const nonUsd = new Map<string, number>();
+  const count = (amounts: Record<string, unknown>, sign: 1 | -1) => {
+    for (const [code, amount] of Object.entries(amounts))
+      nonUsd.set(code, (nonUsd.get(code) ?? 0) + sign * (finiteCost(amount) ?? 0));
+  };
+  count(record(fresh.non_usd_subtotals), 1);
+  for (const share of added) count(share.nonUsd, 1);
+  for (const share of removed) count(share.nonUsd, -1);
+  const subtotals = [...nonUsd]
+    .map(([code, amount]) => [code, roundMoney(amount)] as const)
+    .filter(([, amount]) => amount > 0);
+  if (subtotals.length) summary.non_usd_subtotals = Object.fromEntries(subtotals);
+  else delete summary.non_usd_subtotals;
+
+  const [stores, shops] = HANDOFF_LISTS.map((list) =>
+    Array.isArray(merged[list]) ? merged[list].map(record) : [],
+  ) as [Handoff[], Handoff[]];
+  const handoffs = [...stores, ...shops];
+  if (typeof summary.vendor_handoffs === "number") summary.vendor_handoffs = stores.length;
+  if (typeof summary.custom_fab_handoffs === "number") summary.custom_fab_handoffs = shops.length;
+  if (isRecord(summary.rung_counts)) {
+    const rungs: Record<string, number> = {};
+    for (const { rung } of handoffs) rungs[String(rung)] = (rungs[String(rung)] ?? 0) + 1;
+    summary.rung_counts = rungs;
+  }
+
+  // An older `ink` may not report a count. Nothing it leaves out can make an order ready.
+  const none = (key: string) => summary[key] === 0;
+  const nothingIn = (value: unknown) => !Array.isArray(value) || value.length === 0;
+  if (typeof summary.pricing_complete === "boolean") {
+    summary.pricing_complete =
+      none("unclassified_parts") &&
+      none("unpriced_lines") &&
+      none("quote_required_handoffs") &&
+      none("budgetary_handoffs") &&
+      nothingIn(summary.not_laid);
+  }
+  if (typeof summary.ready_to_order === "boolean") {
+    summary.ready_to_order =
+      // Holds, missing part numbers and unlaid wires come from the design, not from who was asked.
+      summary.order_complete === true &&
+      // An offcut too short for its cut blocks an order, and only shows here as a stock warning.
+      (summary.ready_to_order || nothingIn(summary.stock_warnings)) &&
+      none("sheet_lines_to_review") &&
+      none("preflight_failures") &&
+      none("out_of_stock_lines") &&
+      handoffs.every((h) => {
+        const preflight = record(h.preflight);
+        return (
+          preflight.credentials_required === false &&
+          preflight.missing_export === false &&
+          h.partial_coverage === false
+        );
+      });
+  }
+  if (typeof summary.ready_to_procure === "boolean") {
+    summary.ready_to_procure = summary.ready_to_order === true && summary.pricing_complete === true;
+  }
+  return summary;
 }
 
 /**
  * A single-vendor live answer prices only that vendor live. Every other vendor that the plan on
- * screen already had a live quote or draft cart from keeps it, unless this answer quoted it too
- * (an older `ink` prices the whole order). The summary moves by exactly the swapped handoffs.
+ * screen already had a live answer from keeps it, unless this answer quoted it too or gives it
+ * other parts, which would order some twice or not at all. The summary is recounted to match.
  */
 export function keepEarlierLiveQuotes(
   base: Record<string, unknown>,
@@ -321,7 +423,8 @@ export function keepEarlierLiveQuotes(
       const earlier = own(baseList);
       if (
         own(freshList).some((h) => quotedLive(h, list)) ||
-        !earlier.some((h) => quotedLive(h, list))
+        !earlier.some((h) => quotedLive(h, list)) ||
+        partIds(earlier) !== partIds(own(freshList))
       )
         continue;
       keep.add(vendor);
@@ -345,53 +448,26 @@ export function keepEarlierLiveQuotes(
     merged[list] = next;
   }
   if (!kept.length || !isRecord(fresh.summary)) return merged;
-  const summary: Record<string, unknown> = { ...fresh.summary };
-  for (const key of SUMMARY_COUNTS) {
-    if (typeof summary[key] !== "number") continue;
-    const delta =
-      kept.reduce((sum, h) => sum + summaryShare(h)[key], 0) -
-      dropped.reduce((sum, h) => sum + summaryShare(h)[key], 0);
-    summary[key] = Math.max(0, Math.round(((summary[key] as number) + delta) * 100) / 100);
-  }
-  const count = (key: string) => (typeof summary[key] === "number" ? summary[key] : 0);
-  if (typeof summary.pricing_complete === "boolean") {
-    summary.pricing_complete =
-      count("unclassified_parts") === 0 &&
-      count("unpriced_lines") === 0 &&
-      count("quote_required_handoffs") === 0 &&
-      count("budgetary_handoffs") === 0;
-  }
-  // Its other conditions were worked out for the fresh handoffs, so it only ever narrows here.
-  if (typeof summary.ready_to_order === "boolean") {
-    summary.ready_to_order = summary.ready_to_order && count("preflight_failures") === 0;
-  }
-  if (typeof summary.ready_to_procure === "boolean") {
-    summary.ready_to_procure =
-      summary.ready_to_procure &&
-      summary.pricing_complete !== false &&
-      count("preflight_failures") === 0;
-  }
-  merged.summary = summary;
+  merged.summary = mergeSummary(fresh.summary, merged, kept, dropped);
+  // Its suggestions compare prices from the handoffs just replaced.
+  delete merged.optimization;
   return merged;
 }
 
-/** Vendor keys saved in Ink Build (`vendorSecrets.ts`), as `ink buy` reads them. */
-export interface VendorCredentialEnv {
-  readonly env: () => Readonly<Record<string, string>>;
-  readonly version: () => number;
+/** Match Ink's POSIX shell_word when writing instructions for a person. */
+export function shellWord(path: string) {
+  return /^[a-zA-Z0-9_@%+=:,./-]+$/.test(path) ? path : "'" + path.replaceAll("'", "'\\''") + "'";
 }
 
-/**
- * Hands saved vendor keys to every `ink buy` run and to nothing else. A saved key replaces the
- * same variable from the server's environment; vendors without one keep whatever the shell set.
- */
-export function withVendorCredentials(runCli: RunCli, credentials: VendorCredentialEnv): RunCli {
-  return (cli, args, options) => {
-    if (args[0] !== "buy") return runCli(cli, args, options);
-    const saved = credentials.env();
-    if (Object.keys(saved).length === 0) return runCli(cli, args, options);
-    return runCli(cli, args, { ...options, env: { ...(options.env ?? process.env), ...saved } });
-  };
+/** Restore both the source field and its POSIX shell word in Ink's instructions.
+ * The private file is deleted after pricing. Only replace its literal name, never run the text. */
+function restoreModelPath(text: string, copy: string, source: string, json: boolean) {
+  const encode = (value: string) => (json ? JSON.stringify(value).slice(1, -1) : value);
+  const word = (path: string) => encode(shellWord(path));
+  const instructions = text.replaceAll(" " + word(copy) + " ", () => " " + word(source) + " ");
+  return json
+    ? instructions.replaceAll(JSON.stringify(copy), () => JSON.stringify(source))
+    : instructions.replaceAll(copy, () => source);
 }
 
 /** One `ink buy plan` run, answered with the order packet it prints. */
@@ -408,34 +484,22 @@ export async function runBuyPlan(
   req: PlanRequest,
   timeoutMs: number,
 ): Promise<BridgeAnswer> {
-  const runPlan = (request: PlanRequest) =>
-    runCli(job.cli, planArgs(job, request, job.bomJson !== undefined), {
-      cwd: request.live ? NodePath.dirname(job.fileAbs) : job.cwd,
-      env: job.env,
-      timeoutMs,
-      ...(job.bomJson !== undefined ? { stdin: job.bomJson } : {}),
-    });
-  let run = await runPlan(req);
-  let envelope = parseJsonEnvelope(run.stdout);
-  // An `ink` from before `--live-vendor` refuses the flag as a usage error. Ask every vendor
-  // live only when the buyer's click could not send part files anywhere else.
-  const scope = req.liveVendor && rejectsLiveVendor(run, envelope) ? "order" : null;
-  if (scope && !req.wholeOrderFallback) {
-    return bridgeFailure(
-      409,
-      `This version of ink can't ask ${req.liveVendor} alone, and asking every shop would send part files to others too. Use Check live prices in the order menu.`,
-    );
-  }
-  if (scope) {
-    run = await runPlan({ ...req, liveVendor: null });
-    envelope = parseJsonEnvelope(run.stdout);
-  }
+  const run = await runCli(job.cli, planArgs(job, req, job.bomJson !== undefined), {
+    cwd: req.live ? NodePath.dirname(job.fileAbs) : job.cwd,
+    env: job.env,
+    timeoutMs,
+    ...(job.bomJson !== undefined ? { stdin: job.bomJson } : {}),
+  });
+  const envelope = parseJsonEnvelope(
+    req.live && req.confirmed
+      ? restoreModelPath(run.stdout, job.fileAbs, req.confirmed.fileAbs, true)
+      : run.stdout,
+  );
+  const outdated = refusedAsOutdated(run, envelope);
+  if (outdated) return outdated;
   // `ink buy` exits 1 with a full packet when a vendor preflight fails; that is still an answer.
   if (!envelope || (run.code !== 0 && run.code !== 1) || !isOrderPacket(envelope)) {
     return bridgeFailure(502, describeRunFailure("ink buy", run, envelope));
-  }
-  if (req.live && req.confirmed && envelope.source_file === job.fileAbs) {
-    envelope.source_file = req.confirmed.fileAbs;
   }
   return {
     status: 200,
@@ -448,7 +512,7 @@ export async function runBuyPlan(
       passed: envelope.passed !== false,
       ...(req.vendor ? { vendor: req.vendor } : {}),
       ...(req.live && req.liveVendor
-        ? { liveVendor: req.liveVendor, liveScope: scope ?? "vendor" }
+        ? { liveVendor: req.liveVendor, liveScope: req.liveCatalog ? "order" : "vendor" }
         : {}),
       packet: stripEnvelope(envelope),
     },
@@ -466,10 +530,7 @@ async function restorePacketSource(
     const path = NodePath.join(outDir, "order-packet." + ext);
     if (files[ext] !== path) continue;
     const original = await NodeFSP.readFile(path, "utf8");
-    const contents =
-      ext === "json"
-        ? original.replaceAll(JSON.stringify(copy), () => JSON.stringify(source))
-        : original.replaceAll(copy, () => source);
+    const contents = restoreModelPath(original, copy, source, ext === "json");
     if (contents !== original) writeFileAtomic(path, contents, { mode: 0o600 });
   }
 }
@@ -500,12 +561,13 @@ export function makeOrderPacketWriter(runCli: RunCli) {
     },
     timeoutMs: number,
     withLiveInputs?: (work: LiveWork) => Promise<BridgeAnswer>,
+    run: RunCli = runCli,
   ): Promise<BridgeAnswer> => {
     const stem = job.modelName || NodePath.basename(job.fileAbs, NodePath.extname(job.fileAbs));
     const relativeDir = NodePath.join("orders", slugifyAssembly(stem));
     const outDir = NodePath.join(job.cwd, relativeDir);
     const write: LiveWork = async (fileAbs, env) => {
-      const run = await runCli(
+      const result = await run(
         job.cli,
         exportArgs({ ...job, fileAbs }, outDir, Boolean(withLiveInputs)),
         {
@@ -514,10 +576,12 @@ export function makeOrderPacketWriter(runCli: RunCli) {
           timeoutMs,
         },
       );
-      const envelope = parseJsonEnvelope(run.stdout);
+      const envelope = parseJsonEnvelope(result.stdout);
+      const outdated = refusedAsOutdated(result, envelope);
+      if (outdated) return outdated;
       const files = envelope?.files;
-      if (!envelope || (run.code !== 0 && run.code !== 1) || !isRecord(files)) {
-        return bridgeFailure(502, describeRunFailure("ink buy export", run, envelope));
+      if (!envelope || (result.code !== 0 && result.code !== 1) || !isRecord(files)) {
+        return bridgeFailure(502, describeRunFailure("ink buy export", result, envelope));
       }
       if (withLiveInputs) await restorePacketSource(outDir, files, fileAbs, job.fileAbs);
       return {

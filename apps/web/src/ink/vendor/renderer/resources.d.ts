@@ -337,6 +337,8 @@ export declare abstract class RendererResources {
     /** Maximum internal render pixels that fit every storage buffer within device limits. */
     protected maxRenderPixels(): number;
     protected ensureFrameBuffers(pixels: number): void;
+    /** Frame storage, after the previous picture has supplied any guesses the next one needs. */
+    protected allocatePixels(alloc: number, peak: number): void;
     /**
      * The two words that end `fmem` (lit/formula_walk.wgsl `f_direct_bin`): how many formulas its group bytes
      * tell, 0 till their groups' shaders march (`directBin`: the interpreter's one shader is offered every box),
@@ -360,7 +362,7 @@ export declare abstract class RendererResources {
     /** The first `bytes` of `buf` (MAP_READ), once the GPU is done with them. */
     protected mapWords(buf: GPUBuffer, bytes: number): Promise<Uint32Array>;
     protected bindPass(p: Pass): void;
-    protected rebindAll(): void;
+    protected rebindAll(keepHistory?: boolean): void;
     /** Where the tables' trees, instance records and looks begin. */
     protected useTables(tables: {
         roots: [number, number];

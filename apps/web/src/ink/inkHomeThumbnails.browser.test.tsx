@@ -22,9 +22,9 @@ async function seedStoredRender(version: number, etag: string) {
     request.onerror = () => reject(request.error);
   });
   const transaction = db.transaction("renders", "readwrite");
-  transaction
-    .objectStore("renders")
-    .put({ blob: new Blob([PNG], { type: "image/png" }), version, etag, savedAt: 1 }, `\0${MODEL}`);
+  const record = { blob: new Blob([PNG], { type: "image/png" }), version, etag, savedAt: 1 };
+  transaction.objectStore("renders").put({ ...record, format: 2 }, `\0${MODEL}`);
+  transaction.objectStore("renders").put(record, `\0${MODEL}.legacy`);
   await new Promise<void>((resolve) => (transaction.oncomplete = () => resolve()));
   db.close();
 }
@@ -33,6 +33,11 @@ it("paints the stored render on the first frame, then refreshes without ever goi
   await seedStoredRender(1, '"old"');
   // Startup renders nothing until Home's route has loaded, so its gate must leave the cache in memory.
   await HomeRoute.options.beforeLoad?.({} as never);
+  // A render saved before project catalogs took precedence still paints, but needs confirmation.
+  expect(useThumbnailStore.getState().entries[`\0${MODEL}.legacy`]).toMatchObject({
+    current: false,
+    url: expect.stringMatching(/^blob:/),
+  });
 
   let freshAnswers = 0;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

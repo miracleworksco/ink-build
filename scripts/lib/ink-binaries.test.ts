@@ -9,11 +9,11 @@ import { afterEach, assert, describe, it } from "@effect/vitest";
 
 import {
   buildInkBinaryEnv,
+  copyInkNotices,
   copyInkSkill,
   extractAndStageInkArchive,
-  INK_ALL_BINARIES,
-  INK_UNIFIED_BINARIES,
-  INK_UNIFIED_BUILTINS,
+  hasStepFeature,
+  INK_UNIFIED_LICENSE_NOTICES,
   type InkPrebuiltTarget,
   isUnifiedInkManifest,
   readInkManifest,
@@ -61,7 +61,7 @@ function makeUnifiedSource(binDir: string, ext: string, withLeftovers = true): v
   write(NodePath.join(binDir, `ink${ext}`), "unified-ink");
   write(
     NodePath.join(binDir, "manifest.json"),
-    JSON.stringify({ tag: "dev-latest", unified: true, commit: "abc123" }),
+    JSON.stringify({ tag: "test", unified: true, commit: "abc123" }),
   );
   if (!withLeftovers) return;
   for (const base of LEGACY_ONLY) write(NodePath.join(binDir, `${base}${ext}`), `stale-${base}`);
@@ -72,10 +72,11 @@ function makeUnifiedSource(binDir: string, ext: string, withLeftovers = true): v
 }
 
 function makeLegacySource(binDir: string, ext: string): void {
-  for (const base of INK_ALL_BINARIES) write(NodePath.join(binDir, `${base}${ext}`), `bin-${base}`);
+  for (const base of ["ink", ...LEGACY_ONLY])
+    write(NodePath.join(binDir, `${base}${ext}`), `bin-${base}`);
   const pluginsDir = NodePath.join(binDir, "plugins");
   for (const name of ["step", "bom", "buy"]) writePlugin(pluginsDir, name, `../ink-${name}${ext}`);
-  write(NodePath.join(binDir, "manifest.json"), JSON.stringify({ tag: "dev-latest" }));
+  write(NodePath.join(binDir, "manifest.json"), JSON.stringify({ tag: "test" }));
 }
 
 function packArchive(
@@ -84,7 +85,7 @@ function packArchive(
   isWindows: boolean,
   fill: (binDir: string) => void,
 ): { archivePath: string; checksumPath: string } {
-  const stem = `ink-binaries-dev-latest-${target}`;
+  const stem = `ink-binaries-test-${target}`;
   const contentRoot = NodePath.join(root, `content-${target}`);
   fill(NodePath.join(contentRoot, stem, "bin"));
   const archivePath = NodePath.join(root, `${stem}.${isWindows ? "zip" : "tar.gz"}`);
@@ -116,11 +117,6 @@ describe("unified manifest helpers", () => {
     for (const value of [null, undefined, {}, { unified: "true" }, { unified: 1 }, "x", []]) {
       assert.isFalse(isUnifiedInkManifest(value));
     }
-    assert.deepEqual([...INK_UNIFIED_BINARIES], ["ink"]);
-    assert.deepEqual(
-      [...INK_UNIFIED_BUILTINS],
-      ["engine", "verify", "bom", "buy", "draw", "step", "parts"],
-    );
   });
 
   it("readInkManifest prefers bin/manifest.json, falls back to manifest.json, and tolerates junk", () => {
@@ -147,8 +143,6 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
       sourceDir: src,
       destBinDir,
       isWindows,
-      target,
-      requireAllPlugins: true,
     });
 
     assert.isTrue(staged.unified);
@@ -161,7 +155,7 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
     );
     assert.equal(written.unified, true);
     assert.equal(written.commit, "abc123");
-    assert.deepEqual(written.builtins, [...INK_UNIFIED_BUILTINS]);
+    assert.isUndefined(written.builtins);
 
     const verification = verifyStagedInkBundle({ inkDir, isWindows });
     assert.isTrue(verification.ok, JSON.stringify(verification));
@@ -170,21 +164,58 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
     assert.deepEqual([...verification.pluginManifests], []);
   });
 
-  it("keeps genuinely external plugin manifests and validates them", () => {
+  it("filters by shipped commands, preserving mixed and same-name external plugins", () => {
+    const root = makeTempRoot();
+    const sourceDir = NodePath.join(root, "src");
+    const destBinDir = NodePath.join(root, "dest", "bin");
+    makeUnifiedSource(sourceDir, ext, false);
+    const builtins = ["capabilities", "inspect", "magnetics", "print", "slicer", "future"];
+    write(NodePath.join(sourceDir, "manifest.json"), JSON.stringify({ unified: true, builtins }));
+    const plugins = NodePath.join(sourceDir, "plugins");
+    write(NodePath.join(plugins, `tools${ext}`), "external");
+    for (const [file, commands] of Object.entries({
+      stale: [...builtins, "bench", "print-check", "print-server", "print-bridge"],
+      "ink-print": ["print", "custom"],
+      other: ["extra"],
+    })) {
+      write(
+        NodePath.join(plugins, `${file}.ink-plugin.json`),
+        JSON.stringify({
+          name: "print",
+          commands: commands.map((name) => ({ name })),
+          executable: `tools${ext}`,
+        }),
+      );
+    }
+    stageInkBinariesFromLocalDir({ sourceDir, destBinDir, isWindows });
+    assert.deepEqual(readInkManifest(destBinDir)?.builtins, builtins);
+    assert.deepEqual(binEntries(NodePath.join(destBinDir, "plugins")), [
+      "ink-print.ink-plugin.json",
+      "other.ink-plugin.json",
+      `tools${ext}`,
+    ]);
+  });
+
+  it("keeps external plugin manifests and their executables", () => {
     const root = makeTempRoot();
     const srcBin = NodePath.join(root, "src", "bin");
     makeUnifiedSource(srcBin, ext);
     write(NodePath.join(srcBin, `ink-kicad${ext}`), "external");
-    writePlugin(NodePath.join(srcBin, "plugins"), "kicad", `../ink${ext}`);
+    if (!isWindows) NodeFS.chmodSync(NodePath.join(srcBin, "ink-kicad"), 0o755);
+    writePlugin(NodePath.join(srcBin, "plugins"), "kicad", `../ink-kicad${ext}`);
     const inkDir = NodePath.join(root, "resources", "ink");
 
     const staged = stageInkBinariesFromLocalDir({
       sourceDir: NodePath.join(root, "src"),
       destBinDir: NodePath.join(inkDir, "bin"),
       isWindows,
-      target,
     });
     assert.isNotNull(staged.stagedPluginsDir);
+    if (!isWindows) assertExecutable(NodePath.join(inkDir, "bin", "ink-kicad"));
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(inkDir, "bin", `ink-kicad${ext}`), "utf8"),
+      "external",
+    );
     assert.deepEqual(NodeFS.readdirSync(NodePath.join(inkDir, "bin", "plugins")), [
       "ink-kicad.ink-plugin.json",
     ]);
@@ -199,7 +230,7 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
     const { archivePath, checksumPath } = packArchive(root, target, isWindows, (binDir) => {
       write(
         NodePath.join(binDir, "..", "manifest.json"),
-        JSON.stringify({ unified: true, tag: "dev-latest" }),
+        JSON.stringify({ unified: true, tag: "test" }),
       );
       write(NodePath.join(binDir, `ink${ext}`), "unified-ink");
       for (const alias of aliases) {
@@ -217,12 +248,11 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
       checksumPath,
       target,
       destBinDir,
-      requireAllPlugins: true,
       silent: true,
     });
     assert.isTrue(staged.unified);
     assert.deepEqual(staged.stagedBinaries, [`ink${ext}`]);
-    const bins = resolveBinPaths(destBinDir, isWindows, "dev-latest");
+    const bins = resolveBinPaths(destBinDir, isWindows, "test");
     assert.isNotNull(bins);
     const env = buildInkBinaryEnv(bins, {});
     assert.equal(env.INK_BIN, NodePath.join(destBinDir, `ink${ext}`));
@@ -262,6 +292,80 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
     );
   });
 
+  it("stages unified +step MIT and STEP Apache/SolidCore notices from an archive and rejects missing ones", () => {
+    const root = makeTempRoot();
+    const notices = {
+      LICENSE: "MIT License\n",
+      "plugins/step/LICENSE": "Apache License 2.0\n",
+      "plugins/step/NOTICE": "solidcore notice\n",
+      "plugins/step/ATTRIBUTION.md": "# Attribution\n",
+    };
+    const { archivePath, checksumPath } = packArchive(root, target, isWindows, (binDir) => {
+      const archiveRoot = NodePath.dirname(binDir);
+      write(
+        NodePath.join(archiveRoot, "manifest.json"),
+        JSON.stringify({
+          unified: true,
+          tag: "test",
+          resources: { notices: Object.keys(notices).sort() },
+          binaries: [{ name: "ink", features: ["step"] }],
+        }),
+      );
+      write(NodePath.join(binDir, `ink${ext}`), "unified-ink");
+      for (const [rel, body] of Object.entries(notices)) {
+        write(NodePath.join(archiveRoot, ...rel.split("/")), body);
+      }
+    });
+
+    const inkDir = NodePath.join(root, "resources", "ink");
+    const staged = extractAndStageInkArchive({
+      archivePath,
+      checksumPath,
+      target,
+      destBinDir: NodePath.join(inkDir, "bin"),
+      silent: true,
+    });
+    assert.isTrue(hasStepFeature(staged.manifest));
+    assert.deepEqual([...staged.stagedNotices], [...INK_UNIFIED_LICENSE_NOTICES].sort());
+    for (const [rel, body] of Object.entries(notices)) {
+      assert.equal(NodeFS.readFileSync(NodePath.join(inkDir, ...rel.split("/")), "utf8"), body);
+    }
+    assert.isTrue(verifyStagedInkBundle({ inkDir, isWindows, expectNotices: true }).ok);
+
+    // Deleting a STEP notice fails verification even without explicit expectNotices because manifest declares resources.notices.
+    NodeFS.rmSync(NodePath.join(inkDir, "plugins", "step", "NOTICE"));
+    const missingNotice = verifyStagedInkBundle({ inkDir, isWindows });
+    assert.isFalse(missingNotice.ok);
+    assert.include([...missingNotice.missingFiles], "plugins/step/NOTICE");
+
+    // An archive declaring resources.notices without the actual file fails during staging.
+    const broken = packArchive(NodePath.join(root, "broken"), target, isWindows, (binDir) => {
+      const archiveRoot = NodePath.dirname(binDir);
+      write(
+        NodePath.join(archiveRoot, "manifest.json"),
+        JSON.stringify({
+          unified: true,
+          tag: "test",
+          resources: { notices: [...INK_UNIFIED_LICENSE_NOTICES] },
+          binaries: [{ name: "ink", features: ["step"] }],
+        }),
+      );
+      write(NodePath.join(binDir, `ink${ext}`), "unified-ink");
+      write(NodePath.join(archiveRoot, "LICENSE"), "MIT\n");
+    });
+    assert.throws(
+      () =>
+        extractAndStageInkArchive({
+          archivePath: broken.archivePath,
+          checksumPath: broken.checksumPath,
+          target,
+          destBinDir: NodePath.join(root, "broken-dest", "ink", "bin"),
+          silent: true,
+        }),
+      /Missing required Ink runtime license notice.*plugins\/step\/ATTRIBUTION\.md/,
+    );
+  });
+
   it("rejects stray duplicate legacy binaries next to a unified ink", () => {
     const root = makeTempRoot();
     const inkDir = NodePath.join(root, "ink");
@@ -283,14 +387,12 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
 
   it("re-staging a unified bundle over a legacy one removes every stale binary and plugin", () => {
     const root = makeTempRoot();
-    const legacySrc = NodePath.join(root, "legacy");
     const unifiedSrc = NodePath.join(root, "unified");
-    makeLegacySource(legacySrc, ext);
     makeUnifiedSource(unifiedSrc, ext);
     const inkDir = NodePath.join(root, "resources", "ink");
     const destBinDir = NodePath.join(inkDir, "bin");
 
-    stageInkBinariesFromLocalDir({ sourceDir: legacySrc, destBinDir, isWindows, target });
+    makeLegacySource(destBinDir, ext);
     assert.isTrue(NodeFS.existsSync(NodePath.join(destBinDir, `ink-engine${ext}`)));
     // A stray other-platform leftover must also be swept.
     write(NodePath.join(destBinDir, isWindows ? "ink-bom" : "ink-bom.exe"), "other-os");
@@ -299,147 +401,44 @@ describe.each(TARGETS)("unified Ink bundle ($target)", ({ target, isWindows, ext
       sourceDir: unifiedSrc,
       destBinDir,
       isWindows,
-      target,
     });
     assert.isTrue(staged.unified);
     assert.deepEqual(binEntries(destBinDir), [`ink${ext}`, "manifest.json"].sort());
     assert.isTrue(verifyStagedInkBundle({ inkDir, isWindows }).ok);
   });
 
-  it("forces unified staging with unified: true even without a manifest flag", () => {
+  it("rejects legacy directories, archives and staged bundles even with every old binary", () => {
     const root = makeTempRoot();
-    const src = NodePath.join(root, "src");
-    write(NodePath.join(src, `ink${ext}`), "ink");
-    const destBinDir = NodePath.join(root, "resources", "ink", "bin");
-    const staged = stageInkBinariesFromLocalDir({
-      sourceDir: src,
-      destBinDir,
-      isWindows,
-      target,
-      unified: true,
-    });
-    assert.isTrue(staged.unified);
-    assert.equal(staged.manifest.unified, true);
-    assert.isTrue(verifyStagedInkBundle({ inkDir: NodePath.dirname(destBinDir), isWindows }).ok);
-  });
-});
-
-describe.each(TARGETS)("legacy 5-binary Ink bundle ($target)", ({ target, isWindows, ext }) => {
-  it("stages all 5 binaries + plugin manifests from a local dir and verifies", () => {
-    const root = makeTempRoot();
-    makeLegacySource(NodePath.join(root, "src"), ext);
-    const inkDir = NodePath.join(root, "resources", "ink");
-    const destBinDir = NodePath.join(inkDir, "bin");
-    const staged = stageInkBinariesFromLocalDir({
-      sourceDir: NodePath.join(root, "src"),
-      destBinDir,
-      isWindows,
-      target,
-      requireAllPlugins: true,
-    });
-    assert.isFalse(staged.unified);
-    assert.deepEqual(
-      [...staged.stagedBinaries],
-      INK_ALL_BINARIES.map((b) => `${b}${ext}`),
-    );
-    assert.equal(staged.stagedPluginsDir, NodePath.join(destBinDir, "plugins"));
-    if (!isWindows)
-      for (const b of INK_ALL_BINARIES) assertExecutable(NodePath.join(destBinDir, b));
-    const verification = verifyStagedInkBundle({ inkDir, isWindows });
-    assert.isTrue(verification.ok, JSON.stringify(verification));
-    assert.isFalse(verification.unified);
-    assert.equal(verification.pluginManifests.length, 3);
-    assert.deepEqual([...verification.duplicateBinaries], []);
-  });
-
-  it("extracts a legacy archive with SHA-256 verification", () => {
-    const root = makeTempRoot();
-    const { archivePath, checksumPath } = packArchive(root, target, isWindows, (binDir) =>
-      makeLegacySource(binDir, ext),
-    );
-    const inkDir = NodePath.join(root, "resources", "ink");
-    const staged = extractAndStageInkArchive({
-      archivePath,
-      checksumPath,
-      target,
-      destBinDir: NodePath.join(inkDir, "bin"),
-      requireAllPlugins: true,
-      silent: true,
-    });
-    assert.isFalse(staged.unified);
-    assert.equal(staged.stagedBinaries.length, 5);
-    assert.isTrue(verifyStagedInkBundle({ inkDir, isWindows }).ok);
-  });
-
-  it("fails loudly when ink-engine is missing and the manifest is not unified", () => {
-    const root = makeTempRoot();
-    const src = NodePath.join(root, "src");
-    makeLegacySource(src, ext);
-    NodeFS.rmSync(NodePath.join(src, `ink-engine${ext}`));
+    const binDir = NodePath.join(root, "bin");
+    makeLegacySource(binDir, ext);
+    const destBinDir = NodePath.join(root, "dest");
+    const stage = () => stageInkBinariesFromLocalDir({ sourceDir: root, destBinDir, isWindows });
+    assert.throws(stage, /unified Ink runtime/);
+    write(NodePath.join(binDir, "manifest.json"), '{"unified":false}');
+    assert.throws(stage, /unified Ink runtime/);
+    const check = verifyStagedInkBundle({ inkDir: root, isWindows });
+    assert.isFalse(check.ok);
+    assert.isTrue(check.invalidManifests.some((p) => p.includes("unified Ink runtime")));
+    const archive = packArchive(root, target, isWindows, (dir) => makeLegacySource(dir, ext));
     assert.throws(
-      () =>
-        stageInkBinariesFromLocalDir({
-          sourceDir: src,
-          destBinDir: NodePath.join(root, "dest"),
-          isWindows,
-          target,
-        }),
-      new RegExp(`Missing required Ink binary .*ink-engine${ext.replace(".", "\\.")}`),
+      () => extractAndStageInkArchive({ ...archive, target, destBinDir }),
+      /unified Ink runtime/,
     );
-    // A manifest saying `unified: false` is still legacy.
-    write(NodePath.join(src, "manifest.json"), JSON.stringify({ unified: false }));
-    assert.throws(
-      () =>
-        stageInkBinariesFromLocalDir({
-          sourceDir: src,
-          destBinDir: NodePath.join(root, "dest2"),
-          isWindows,
-          target,
-        }),
-      /ink-engine/,
-    );
+    assert.isFalse(NodeFS.existsSync(destBinDir));
   });
 
-  it("requires plugins/ and flags plugin manifests whose executable does not resolve", () => {
-    const root = makeTempRoot();
-    makeLegacySource(NodePath.join(root, "src"), ext);
-    const inkDir = NodePath.join(root, "resources", "ink");
-    stageInkBinariesFromLocalDir({
-      sourceDir: NodePath.join(root, "src"),
-      destBinDir: NodePath.join(inkDir, "bin"),
-      isWindows,
-      target,
-    });
-    const pluginsDir = NodePath.join(inkDir, "bin", "plugins");
-    writePlugin(pluginsDir, "step", "../ink-missing");
-    const bad = verifyStagedInkBundle({ inkDir, isWindows });
-    assert.isFalse(bad.ok);
-    assert.isTrue(bad.invalidManifests.some((p) => p.includes("does not resolve")));
-
-    NodeFS.rmSync(pluginsDir, { recursive: true });
-    const noPlugins = verifyStagedInkBundle({ inkDir, isWindows });
-    assert.isFalse(noPlugins.ok);
-    assert.include([...noPlugins.missingFiles], "bin/plugins");
-  });
-});
-
-describe("legacy Windows plugin manifests", () => {
-  it("rejects a Windows plugin executable without .exe", () => {
-    const root = makeTempRoot();
-    makeLegacySource(NodePath.join(root, "src"), ".exe");
-    const inkDir = NodePath.join(root, "resources", "ink");
-    stageInkBinariesFromLocalDir({
-      sourceDir: NodePath.join(root, "src"),
-      destBinDir: NodePath.join(inkDir, "bin"),
-      isWindows: true,
-      target: "windows-x86_64",
-    });
-    // Point at a real file that lacks .exe.
-    write(NodePath.join(inkDir, "bin", "ink-step"), "not-exe");
-    writePlugin(NodePath.join(inkDir, "bin", "plugins"), "step", "../ink-step");
-    const verification = verifyStagedInkBundle({ inkDir, isWindows: true });
-    assert.isFalse(verification.ok);
-    assert.isTrue(verification.invalidManifests.some((p) => p.includes("must end with .exe")));
+  it("rejects unresolved external plugin executables and wrong Windows extensions", () => {
+    const inkDir = makeTempRoot();
+    const binDir = NodePath.join(inkDir, "bin");
+    makeUnifiedSource(binDir, ext, false);
+    const plugins = NodePath.join(binDir, "plugins");
+    writePlugin(plugins, "hw", "../missing");
+    const verify = () => verifyStagedInkBundle({ inkDir, isWindows });
+    assert.isTrue(verify().invalidManifests.some((p) => p.includes("does not resolve")));
+    if (isWindows) {
+      write(NodePath.join(binDir, "missing"), "not-exe");
+      assert.isTrue(verify().invalidManifests.some((p) => p.includes("must end with .exe")));
+    }
   });
 });
 
@@ -507,5 +506,33 @@ describe("copyInkSkill", () => {
   it("returns null when no regular SKILL.md exists", () => {
     const root = makeTempRoot();
     assert.isNull(copyInkSkill(root, NodePath.join(root, "dest")));
+  });
+});
+
+describe("copyInkNotices", () => {
+  it("copies MIT and STEP notices from a monorepo root or catalog dir and rejects missing STEP notices", () => {
+    const root = makeTempRoot();
+    const repo = NodePath.join(root, "miracleworks");
+    write(NodePath.join(repo, "ink", "kernel", "LICENSE"), "MIT License\n");
+    write(NodePath.join(repo, "tools", "release", "ink", "plugins", "step", "LICENSE"), "Apache\n");
+    write(
+      NodePath.join(repo, "tools", "release", "ink", "plugins", "step", "NOTICE"),
+      "SolidCore\n",
+    );
+    write(
+      NodePath.join(repo, "tools", "release", "ink", "plugins", "step", "ATTRIBUTION.md"),
+      "Attribution\n",
+    );
+    const dest = NodePath.join(root, "dest", "ink");
+    const staged = copyInkNotices(NodePath.join(repo, "ink", "catalog"), dest);
+    assert.deepEqual([...staged], [...INK_UNIFIED_LICENSE_NOTICES].sort());
+    assert.equal(NodeFS.readFileSync(NodePath.join(dest, "LICENSE"), "utf8"), "MIT License\n");
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(dest, "plugins", "step", "NOTICE"), "utf8"),
+      "SolidCore\n",
+    );
+
+    NodeFS.rmSync(NodePath.join(repo, "tools", "release", "ink", "plugins", "step", "NOTICE"));
+    assert.throws(() => copyInkNotices(repo, NodePath.join(root, "dest2", "ink")), /NOTICE/);
   });
 });

@@ -23,6 +23,15 @@ vi.mock("../hooks/useCopyToClipboard", async (importOriginal) => ({
   writeTextToClipboard: clipboard.write,
 }));
 
+const signIn = vi.hoisted(() => vi.fn());
+vi.mock("../components/account/useInkSignIn", () => ({
+  useInkSignIn: () => ({ startingSignIn: false, signIn }),
+}));
+vi.mock("../cloud/publicConfig", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../cloud/publicConfig")>()),
+  hasInkAccountConfig: () => true,
+}));
+
 const GROUP: OrderGroup = {
   key: "buy:McMaster-Carr",
   vendor: "McMaster-Carr",
@@ -145,6 +154,22 @@ it("shows a save that follows a failed price check", async () => {
   expect(screen.container.textContent).not.toContain("Price check failed");
 });
 
+it("offers a sign-in when a live check needs one, and never when it would not help", async () => {
+  using _state = orderStatusState();
+  const refused = { status: "failed", error: "Your sign-in expired.", vendor: null } as const;
+  useInkProcurementStore.setState({ live: { ...refused, refusal: "signed-out" } });
+  await using screen = await render(<OrderStatus onLive={() => undefined} />);
+  const button = screen.getByRole("button", { name: "Sign in" });
+  await button.click();
+  expect(signIn).toHaveBeenCalledOnce();
+  useInkProcurementStore.setState({ live: { ...refused, refusal: "unauthorized" } });
+  await expect.element(screen.getByText("Your sign-in expired.")).toBeVisible();
+  await expect.element(button).toBeVisible();
+  useInkProcurementStore.setState({ live: { ...refused, refusal: "offline" } });
+  await expect.element(screen.getByText(/Ink is offline/)).toBeVisible();
+  expect(button.query()).toBeNull();
+});
+
 it("explains a failed whole-order price check and packet save inline", async () => {
   using _state = orderStatusState();
   useInkProcurementStore.setState({
@@ -259,7 +284,7 @@ it("offers the refresh, not a save that cannot work, after the whole-order check
   const onLive = vi.fn();
   await using screen = await render(
     <>
-      <OrderMenu canAct onLive={onLive} />
+      <OrderMenu canAct canAskLive onLive={onLive} />
       <OrderStatus onLive={onLive} />
     </>,
   );

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Isolated temporary userdata and executable fixtures.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { makePrinterHub, makePrinterRoutes } from "./printersRoutes.ts";
 import type { InkHttpDeps } from "./http/shared.ts";
 import * as NodeFS from "node:fs";
@@ -19,8 +19,15 @@ import {
 } from "./printBridge.ts";
 import { models, parsePrinter, makeStore, rtspCameraModels } from "./printersStore.ts";
 import { checklist } from "./checklist.ts";
-import { createTempDirTracker, FAKE_PEM, fakeBridge, selfSigned } from "./testHelpers.ts";
-import { projectInput, detectSlicers } from "./slicerBridge.ts";
+import {
+  createTempDirTracker,
+  FAKE_PEM,
+  fakeBridge,
+  selfSigned,
+  writeExecutableScript,
+} from "./testHelpers.ts";
+import { standaloneHelp, unifiedHelp } from "./printers.testkit.ts";
+import { projectInput, detectSlicers, resolvePrint } from "./slicerBridge.ts";
 
 const { makeTempDir: temp, cleanup } = createTempDirTracker("printers-test-");
 afterEach(cleanup);
@@ -159,6 +166,7 @@ it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     NodeFS.writeFileSync(
       bin,
       `#!/bin/sh
+${standaloneHelp}
 if [ "$1" = fit ]; then
   echo '{"sources":"current"}'
 else
@@ -169,8 +177,17 @@ fi`,
       { mode: 0o755 },
     );
     NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
-    vi.stubEnv("INK_SLICER_BIN", bin);
-    const hub = makePrinterHub(dir, dir);
+    const oldInk = NodePath.join(dir, "ink");
+    writeExecutableScript(
+      oldInk,
+      `#!/bin/sh
+if [ "$1" = --help ]; then printf 'Commands:\\n  mesh  Export mesh\\n'; exit 0; fi
+echo "unknown command 'capabilities'" >&2
+exit 1`,
+    );
+    vi.stubEnv("PATH", dir);
+    vi.stubEnv("INK_SLICER_BIN", undefined);
+    const hub = makePrinterHub(dir, dir, undefined, undefined, () => oldInk);
     try {
       await expect(hub.dryRun(dir, "part.ink", { model: "A1" }, "pla")).rejects.toThrow(/changed/);
     } finally {
@@ -183,9 +200,13 @@ fi`,
 it("cancels an in-flight local slicer when the printer hub closes", async () => {
   const dir = temp();
   const bin = NodePath.join(dir, "ink-slicer");
-  NodeFS.writeFileSync(bin, '#!/bin/sh\nfor output do :; done\necho gcode > "$output"\n', {
-    mode: 0o755,
-  });
+  NodeFS.writeFileSync(
+    bin,
+    `#!/bin/sh\n${standaloneHelp}\nfor output do :; done\necho gcode > "$output"\n`,
+    {
+      mode: 0o755,
+    },
+  );
   NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
   vi.stubEnv("INK_SLICER_BIN", bin);
   const hub = makePrinterHub(dir, dir);
@@ -206,9 +227,13 @@ it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     const dir = temp();
     const bin = NodePath.join(dir, "ink-slicer");
     const pidFile = NodePath.join(dir, "worker.pid");
-    NodeFS.writeFileSync(bin, `#!/bin/sh\nsleep 300 &\necho $! > "${pidFile}"\nwait\n`, {
-      mode: 0o755,
-    });
+    NodeFS.writeFileSync(
+      bin,
+      `#!/bin/sh\n${standaloneHelp}\nsleep 300 &\necho $! > "${pidFile}"\nwait\n`,
+      {
+        mode: 0o755,
+      },
+    );
     NodeFS.writeFileSync(NodePath.join(dir, "part.ink"), "(box 1 1 1)");
     vi.stubEnv("INK_SLICER_BIN", bin);
     const hub = makePrinterHub(dir, dir);
@@ -240,13 +265,55 @@ it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   },
 );
 
-it("detects executable slicers and confines inputs to the project", () => {
+it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "falls back from a kernel-only Ink and rechecks replaced binaries",
+  async () => {
+    const dir = temp();
+    const env = { PATH: dir };
+    const ink = NodePath.join(dir, "ink");
+    const legacy = NodePath.join(dir, "ink-slicer");
+    const calls = NodePath.join(dir, "calls");
+    writeExecutableScript(
+      ink,
+      `#!/bin/sh
+echo "$*" >> "${calls}"
+echo '{"ok":true,"schema_version":1,"manifest_digest":"old","binary_version":"1","commands":["mesh"]}'`,
+    );
+    writeExecutableScript(
+      legacy,
+      `#!/bin/sh
+echo "$*" >> "${calls}"
+${standaloneHelp}`,
+    );
+    expect((await detectSlicers(env)).ink).toBe(legacy);
+    expect(await resolvePrint(ink, env)).toMatchObject({ file: legacy, slice: [], fit: ["fit"] });
+    expect(NodeFS.readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+      "capabilities --json",
+      "--help",
+    ]);
+    writeExecutableScript(legacy);
+    expect((await detectSlicers(env)).ink).toBeNull();
+    NodeFS.unlinkSync(legacy);
+    expect((await detectSlicers(env)).ink).toBeNull();
+    writeExecutableScript(ink, unifiedHelp.replace("print.fit", "other"));
+    expect((await detectSlicers(env)).ink).toBeNull();
+    writeExecutableScript(ink, unifiedHelp);
+    expect((await detectSlicers(env)).ink).toBe(ink);
+    writeExecutableScript(legacy);
+    const broken = await resolvePrint(ink, { ...env, INK_SLICER_BIN: legacy });
+    expect(broken.file).toBeNull();
+    expect(broken.problem).toContain("INK_SLICER_BIN");
+  },
+);
+
+it("detects executable slicers and confines inputs to the project", async () => {
   const dir = temp();
   const other = temp();
-  expect(detectSlicers({ PATH: dir }).ink).toBeNull();
-  for (const name of ["ink-slicer", "orca-slicer", "part.ink"])
+  expect((await detectSlicers({ PATH: dir })).ink).toBeNull();
+  for (const name of ["orca-slicer", "part.ink"])
     NodeFS.writeFileSync(NodePath.join(dir, name), "", { mode: 0o700 });
-  expect(detectSlicers({ PATH: dir })).toEqual({
+  writeExecutableScript(NodePath.join(dir, "ink-slicer"), `#!/bin/sh\n${standaloneHelp}`);
+  expect(await detectSlicers({ PATH: dir })).toEqual({
     ink: NodePath.join(dir, "ink-slicer"),
     studio: NodePath.join(dir, "orca-slicer"),
     problems: { ink: null, studio: null },
@@ -255,50 +322,88 @@ it("detects executable slicers and confines inputs to the project", () => {
   expect(() => projectInput(other, NodePath.join(dir, "part.ink"))).toThrow();
 });
 
-it("finds slicers where Windows and macOS install them", () => {
+it("keeps the viewer's Ink ahead of PATH and uses the same command for slice and fit", async () => {
+  const dir = temp();
+  const viewer = NodePath.join(temp(), "ink.exe");
+  const legacy = NodePath.join(dir, "ink-slicer.exe");
+  const ink = NodePath.join(dir, "ink.exe");
+  for (const file of [viewer, ink]) writeExecutableScript(file, unifiedHelp);
+  writeExecutableScript(legacy, `#!/bin/sh\n${standaloneHelp}`);
+  const env = { Path: dir, INK_BIN: ink };
+  expect(await resolvePrint(viewer, env, "win32")).toMatchObject({
+    file: viewer,
+    slice: ["print", "slice"],
+    fit: ["print", "fit"],
+  });
+  expect((await resolvePrint(null, { Path: dir }, "win32")).file).toBe(ink);
+  expect(await resolvePrint(viewer, { ...env, INK_SLICER_BIN: legacy }, "win32")).toMatchObject({
+    file: legacy,
+    slice: [],
+    fit: ["fit"],
+  });
+  const broken = await resolvePrint(
+    viewer,
+    { ...env, INK_SLICER_BIN: legacy + ".missing" },
+    "win32",
+  );
+  expect(broken.file).toBeNull();
+  expect(broken.problem).toContain("INK_SLICER_BIN");
+});
+
+it("finds slicers where Windows and macOS install them", async () => {
   // Windows: `.exe` names on a quoted, `Path`-cased PATH, then Program Files.
   const bin = temp();
   NodeFS.writeFileSync(NodePath.join(bin, "bambu-studio.exe"), "");
-  NodeFS.writeFileSync(NodePath.join(bin, "ink-slicer.exe"), "");
-  expect(detectSlicers({ Path: `"${bin}";${temp()}` }, "win32")).toEqual({
-    ink: NodePath.join(bin, "ink-slicer.exe"),
+  writeExecutableScript(NodePath.join(bin, "ink.exe"), unifiedHelp);
+  expect(await detectSlicers({ Path: `"${bin}";${temp()}` }, "win32")).toEqual({
+    ink: NodePath.join(bin, "ink.exe"),
     studio: NodePath.join(bin, "bambu-studio.exe"),
     problems: { ink: null, studio: null },
   });
   // Node will not spawn a .cmd or .bat shim without a shell, so one earlier on PATH is passed over.
   const shims = temp();
+  NodeFS.writeFileSync(NodePath.join(shims, "ink-slicer.cmd"), "");
+  NodeFS.writeFileSync(NodePath.join(shims, "ink.cmd"), "");
+  expect((await detectSlicers({ PATH: `${shims};${bin}` }, "win32")).ink).toBe(
+    NodePath.join(bin, "ink.exe"),
+  );
   NodeFS.writeFileSync(NodePath.join(shims, "bambu-studio.cmd"), "");
   NodeFS.writeFileSync(NodePath.join(shims, "orca-slicer.bat"), "");
-  expect(detectSlicers({ PATH: `${shims};${bin}` }, "win32").studio).toBe(
+  expect((await detectSlicers({ PATH: `${shims};${bin}` }, "win32")).studio).toBe(
     NodePath.join(bin, "bambu-studio.exe"),
   );
-  expect(detectSlicers({ PATH: shims }, "win32").studio).toBeNull();
+  expect((await detectSlicers({ PATH: shims }, "win32")).studio).toBeNull();
   const programFiles = temp();
   NodeFS.mkdirSync(NodePath.join(programFiles, "OrcaSlicer"));
   NodeFS.writeFileSync(NodePath.join(programFiles, "OrcaSlicer", "orca-slicer.exe"), "");
-  expect(detectSlicers({ PATH: temp(), ProgramFiles: programFiles }, "win32").studio).toBe(
+  expect((await detectSlicers({ PATH: temp(), ProgramFiles: programFiles }, "win32")).studio).toBe(
     NodePath.join(programFiles, "OrcaSlicer", "orca-slicer.exe"),
   );
   // An explicit INK_STUDIO_BIN wins, and gains its `.exe` on Windows.
   const custom = temp();
   NodeFS.writeFileSync(NodePath.join(custom, "studio.exe"), "");
   expect(
-    detectSlicers({ PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio") }, "win32").studio,
+    (await detectSlicers({ PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio") }, "win32"))
+      .studio,
   ).toBe(NodePath.join(custom, "studio.exe"));
   // One that cannot run is reported, never swapped for the slicer on PATH.
-  const broken = detectSlicers(
+  const broken = await detectSlicers(
     { PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "missing") },
     "win32",
   );
   expect(broken.studio).toBeNull();
-  expect(broken.ink).toBe(NodePath.join(bin, "ink-slicer.exe"));
+  expect(broken.ink).toBe(NodePath.join(bin, "ink.exe"));
   expect(broken.problems.studio).toMatch(
     /^INK_STUDIO_BIN is set to .*missing.*Fix it or unset it[.]$/,
   );
   NodeFS.writeFileSync(NodePath.join(custom, "studio.cmd"), "");
   expect(
-    detectSlicers({ PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio.cmd") }, "win32")
-      .problems.studio,
+    (
+      await detectSlicers(
+        { PATH: bin, INK_STUDIO_BIN: NodePath.join(custom, "studio.cmd") },
+        "win32",
+      )
+    ).problems.studio,
   ).toContain("(it must be an .exe)");
 
   // macOS: the app bundle's binary, outside PATH.
@@ -306,14 +411,14 @@ it("finds slicers where Windows and macOS install them", () => {
   const app = NodePath.join(home, "Applications", "BambuStudio.app", "Contents", "MacOS");
   NodeFS.mkdirSync(app, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(app, "BambuStudio"), "", { mode: 0o700 });
-  expect(detectSlicers({ PATH: temp(), HOME: home }, "darwin").studio).toBe(
+  expect((await detectSlicers({ PATH: temp(), HOME: home }, "darwin")).studio).toBe(
     NodePath.join(app, "BambuStudio"),
   );
   // A file that can't run is not a slicer on macOS or Linux.
   NodeFS.chmodSync(NodePath.join(app, "BambuStudio"), 0o600);
   // (Only where no real slicer can sit in /Applications.)
   if (HostProcess.Platform.defaultValue() === "linux")
-    expect(detectSlicers({ PATH: temp(), HOME: home }, "darwin").studio).toBeNull();
+    expect((await detectSlicers({ PATH: temp(), HOME: home }, "darwin")).studio).toBeNull();
 });
 
 it("finds ffmpeg on PATH, and an RTSP camera without it says so", async () => {
@@ -401,7 +506,7 @@ it("refuses an RTSP camera without ffmpeg in plain words, before any stream star
   }
 });
 
-it.runIf(Boolean(process.env.INK_SLICER_BIN && process.env.INK_SOURCE))(
+it.runIf(Boolean((process.env.INK_BIN || process.env.INK_SLICER_BIN) && process.env.INK_SOURCE))(
   "packages the real SDF example for X2D",
   async () => {
     const { slice } = await import("./slicerBridge.ts");

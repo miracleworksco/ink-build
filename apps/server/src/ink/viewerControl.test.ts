@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  type InkViewerControlEvent,
-  type InkViewerControlResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  InkViewerControlEvent,
+  InkViewerControlResult,
+} from "@t3tools/contracts/inkViewerControl";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

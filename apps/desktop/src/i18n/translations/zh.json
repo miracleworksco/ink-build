@@ -17,13 +17,9 @@
   "36376190a4b2e0fa": "退出",
   "8ac85f6f6b935f15": "服务器没有输出任何内容。",
   "2059a8793ee447f2": "此版本的 Ink Build 不支持该数据库的迁移历史记录。请使用上次向此数据库写入数据的版本，或安装兼容的更新。",
+  "7ac6c5e098aabe51": "wslpath 等待 WSL 响应超时。",
   "4b99117c06a10209": ["版本 ", ["version"], "。日志：", ["logDir"]],
-  "d9ad6b96f92f2b07": [
-    "Version ",
-    ["version"],
-    ". Ink Build tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "d9ad6b96f92f2b07": ["Version ", ["version"], ". Ink Build tries again in the background. Logs: ", ["logDir"]],
   "ab32036ce9a8a9f6": "Ink Build could not start",
   "4f12f349194f1c68": "WSL 后端仍不可用",
   "34e082dba8daceb8": "Ink Build will use the Windows backend for this launch and retry WSL the next time the app starts.",
@@ -35,26 +31,8 @@
     ["flag"],
     "`。然后重新打开 Ink Build。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。"
   ],
-  "f704e1b07c289fb2": [
-    "Ink Build 后台服务正在使用此 T3 主目录（PID ",
-    ["pid"],
-    "，端口 ",
-    ["port"],
-    "，版本 ",
-    ["version"],
-    "）。请使用 `",
-    ["command"],
-    "` 停止它，然后重新打开 Ink Build。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
-  ],
-  "61aa968a2c26db08": [
-    "Ink Build 后台服务正在使用此 T3 主目录（PID ",
-    ["pid"],
-    "，端口 ",
-    ["port"],
-    "）。请使用 `",
-    ["command"],
-    "` 停止它，然后重新打开 Ink Build。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
-  ],
+  "f704e1b07c289fb2": ["Ink Build 后台服务正在使用此 T3 主目录（PID ", ["pid"], "，端口 ", ["port"], "，版本 ", ["version"], "）。请使用 `", ["command"], "` 停止它，然后重新打开 Ink Build。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"],
+  "61aa968a2c26db08": ["Ink Build 后台服务正在使用此 T3 主目录（PID ", ["pid"], "，端口 ", ["port"], "）。请使用 `", ["command"], "` 停止它，然后重新打开 Ink Build。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"],
   "4fd5fea09876e5f4": [
     "Another Ink Build server (for example `t3 serve`, or one started over SSH) is using this data directory (PID ",
     ["pid"],
@@ -71,6 +49,9 @@
     ["port"],
     "). If an Ink Build app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "98f22d2462790e6b": "关闭本地环境？",
+  "a824b780281c8216": "后台服务已在运行，因此 Ink Build 无法启动自己的服务器。服务会继续运行，你可以在“设置 → 环境”中连接到它。",
+  "ef38662af2745542": "关闭并打开",
   "8d0e24a49eef1cd1": "请检查开发服务器，然后重试。",
   "84da4a267b180590": "将 Web 应用构建到此文件夹。出现 index.html 后窗口会重新加载。",
   "248cca9d2ff58753": "自定义前端不可用",
@@ -137,17 +118,7 @@
   "2a756fa33474e953": "重启",
   "ff98238d55935e08": "检查更新失败",
   "fd5639b545281ae6": "无法检查更新。",
-  "e370358afa225f8f": [
-    "此 ",
-    ["build"],
-    " 构建无法自行从 ",
-    ["saved"],
-    " 通道更新。请将更新通道切回 ",
-    ["build"],
-    "，或使用“更新通道”旁的“查看”重新尝试切换到 ",
-    ["saved"],
-    "。"
-  ],
+  "e370358afa225f8f": ["此 ", ["build"], " 构建无法自行从 ", ["saved"], " 通道更新。请将更新通道切回 ", ["build"], "，或使用“更新通道”旁的“查看”重新尝试切换到 ", ["saved"], "。"],
   "1f5f812f6dfbddce": "发生未知错误，请稍后重试。",
   "21f3082feec7a4a3": "更新不可用",
   "f50c240922fc42a6": "目前无法自动更新。",
@@ -159,6 +130,7 @@
   "ed6261c81e85b1be": "隐藏其他",
   "683ee862a8f20cb3": "全部显示",
   "3b81d07d6c446645": ["退出 ", ["appName"]],
+  "e7526290d42a763c": ["打开 ", ["appName"]],
   "0d91c5bf1f88e860": "文件",
   "3d4f5cfdfbc1ee83": "关闭开发者工具",
   "2fc9e196cf9b50a6": "关闭窗口",

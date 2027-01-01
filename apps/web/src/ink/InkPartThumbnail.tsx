@@ -1,9 +1,12 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { cancelDetachedImage } from "../components/media/cancelDetachedImage";
+import { useStableCallback } from "../hooks/useStableCallback";
+import { observeIntersection } from "../lib/observeIntersection";
 import { cn } from "../lib/utils";
 import { resolveInkAssetUrl } from "./inkApi";
 import { PART_GLYPH_PATH, PART_GLYPH_SIZE, type PartKind } from "./inkPartThumbnailArt";
-import { useInkProcurementStore } from "./useInkProcurement";
+import { planStateOf, useInkProcurementStore } from "./useInkProcurement";
 
 /** Bounds both session memories below, so a long session browsing catalogs can't grow them forever. */
 const MAX_REMEMBERED_PICTURES = 500;
@@ -13,6 +16,71 @@ export const INK_PICTURE_RETRY_MS = 15_000;
 
 /** Pictures already decoded this session, so switching layouts or opening detail skips the fade. */
 const loadedPictures = new Set<string>();
+
+// The server draws two parts at once. Sending the whole list ahead of it can tie
+// up every HTTP/1 connection, even for an edit or a new parts list.
+const waiting = new Set<() => void>();
+let drawing = 0;
+
+function drawNext() {
+  const next = waiting.values().next().value;
+  if (!next || drawing >= 2) return;
+  waiting.delete(next);
+  drawing += 1;
+  next();
+}
+
+/** Queue only visible pictures. Let started renders finish on scroll, but stop on edit or exit. */
+function useRowRender(pending: string | null) {
+  const [requested, setRequested] = useState<string | null>(null);
+  const tile = useRef<HTMLSpanElement>(null);
+  const started = useRef(false);
+  const packet = useInkProcurementStore((store) =>
+    pending ? planStateOf(store.plan)?.packet : undefined,
+  );
+  const release = useStableCallback(() => {
+    if (!started.current) return;
+    started.current = false;
+    drawing -= 1;
+    setRequested(null);
+    drawNext();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shared render slot belongs to the picture, even across pricing updates.
+  useEffect(() => {
+    if (pending) return release;
+  }, [pending, release]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a visible row can acquire a render slot.
+  useEffect(() => {
+    const node = tile.current;
+    if (!node || !pending) return;
+    const start = () => {
+      started.current = true;
+      setRequested(pending);
+    };
+    const enter = () => {
+      if (started.current) return;
+      waiting.add(start);
+      drawNext();
+    };
+    if (typeof IntersectionObserver === "undefined") enter();
+    // A new order moves vendors with warnings to the top. Recheck the first
+    // intersection after that move, then let ordinary scrolling finish active work.
+    let first = packet !== undefined;
+    const stop = observeIntersection(node, (entry) => {
+      if (entry.isIntersecting) enter();
+      else {
+        waiting.delete(start);
+        if (first) release();
+      }
+      first = false;
+    });
+    return () => {
+      stop();
+      waiting.delete(start);
+    };
+  }, [pending, packet, release]);
+  return { tile, ready: pending === null || requested === pending };
+}
 
 /** Adds `url` as the newest entry, dropping the oldest once the set is full. */
 function remember(pictures: Set<string>, url: string) {
@@ -99,6 +167,8 @@ export function usePartPicture(src: string | null | undefined, width?: number) {
       remember(loadedPictures, url);
       setLoadedUrl(url);
     }
+    // Each Ink render loads the whole design, so a row that has gone must not keep its place in line.
+    return src?.startsWith("/api/ink/") ? cancelDetachedImage(node) : undefined;
   };
 
   return {
@@ -142,15 +212,25 @@ export function InkPartThumbnail({
   kind,
   src,
   className,
+  inList,
 }: {
   readonly kind: PartKind;
   readonly src?: string | null;
   readonly className?: string;
+  readonly inList?: boolean;
 }) {
-  const { imgRef, url, loaded, onLoad, onError } = usePartPicture(src, 96);
+  const { imgRef, url: picture, loaded, onLoad, onError } = usePartPicture(src, 96);
+  const outdated = useInkProcurementStore((store) => store.partsOutdated);
+  // A decoded picture can be reused immediately, even in a detail opened on a retired list.
+  const pending = !loaded && src?.startsWith("/api/ink/") ? picture : null;
+  const paused = pending !== null && outdated;
+  const queued = inList && !paused ? pending : null;
+  const { tile, ready } = useRowRender(queued);
+  const url = ready && !paused ? picture : null;
   const showPicture = url !== null && loaded;
   return (
     <span
+      ref={tile}
       aria-hidden
       className={cn(
         "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg ring-1 ring-inset ring-black/5 dark:ring-white/10",
@@ -163,10 +243,12 @@ export function InkPartThumbnail({
       {!showPicture ? <PartGlyph kind={kind} /> : null}
       {url ? (
         <img
+          key={url}
           ref={imgRef}
           src={url}
           alt=""
-          loading="lazy"
+          // We already checked visibility. A second lazy-load check after scrolling can strand the slot.
+          loading={queued && typeof IntersectionObserver !== "undefined" ? "eager" : "lazy"}
           decoding="async"
           draggable={false}
           className={cn(

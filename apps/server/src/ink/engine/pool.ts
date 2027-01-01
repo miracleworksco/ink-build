@@ -18,13 +18,13 @@ const IDLE_REAP_SCAN_INTERVAL_MS = 60 * 1000;
 
 /**
  * Creates a multi-project `ink-engine` pool keyed by canonical project root.
- * - Default project engine starts eagerly on boot (matching single-engine behavior).
+ * - The server can prewarm the default project. Desktop leaves it idle until requested.
  * - Additional projects lazy-spawn on first request and are reaped once idle with zero SSE
  *   listeners and zero active jobs.
  */
 export function createInkEnginePool(options: InkEnginePoolOptions): {
   readonly service: InkEngineServiceShape;
-  readonly defaultStartup: Promise<void> | null;
+  readonly startupFor: (projectRoot: string) => Promise<void> | null;
   readonly startDefault: () => Promise<void>;
   readonly dispose: () => void;
 } {
@@ -122,9 +122,7 @@ export function createInkEnginePool(options: InkEnginePoolOptions): {
 
   return {
     service,
-    get defaultStartup() {
-      return defaultSlot.startPromise;
-    },
+    startupFor: (projectRoot) => slots.get(canonicalizePath(projectRoot))?.startPromise ?? null,
     startDefault: () => startSlot(runtime, defaultSlot),
     dispose,
   };

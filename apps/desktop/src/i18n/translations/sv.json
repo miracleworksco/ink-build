@@ -6,11 +6,7 @@
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
-  "be924a534cb8ecc5": [
-    "Version ",
-    ["version"],
-    " är tillgänglig. Den kan innehålla en korrigering."
-  ],
+  "be924a534cb8ecc5": ["Version ", ["version"], " är tillgänglig. Den kan innehålla en korrigering."],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
   "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
   "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."],
@@ -21,13 +17,9 @@
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
   "2059a8793ee447f2": "Den här versionen av Ink Build stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
-  "d9ad6b96f92f2b07": [
-    "Version ",
-    ["version"],
-    ". Ink Build tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "d9ad6b96f92f2b07": ["Version ", ["version"], ". Ink Build tries again in the background. Logs: ", ["logDir"]],
   "ab32036ce9a8a9f6": "Ink Build could not start",
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "34e082dba8daceb8": "Ink Build will use the Windows backend for this launch and retry WSL the next time the app starts.",
@@ -39,26 +31,8 @@
     ["flag"],
     "` till varje kommando. Öppna sedan Ink Build igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "f704e1b07c289fb2": [
-    "Ink Builds bakgrundstjänst använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna Ink Build igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
-  "61aa968a2c26db08": [
-    "Ink Builds bakgrundstjänst använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna Ink Build igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
+  "f704e1b07c289fb2": ["Ink Builds bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den med `", ["command"], "` och öppna Ink Build igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
+  "61aa968a2c26db08": ["Ink Builds bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den med `", ["command"], "` och öppna Ink Build igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
   "4fd5fea09876e5f4": [
     "Another Ink Build server (for example `t3 serve`, or one started over SSH) is using this data directory (PID ",
     ["pid"],
@@ -75,6 +49,9 @@
     ["port"],
     "). If an Ink Build app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ink Build. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "98f22d2462790e6b": "Stänga av den lokala miljön?",
+  "a824b780281c8216": "Bakgrundstjänsten körs redan, så Ink Build kan inte starta sin egen server. Tjänsten fortsätter köras och du kan ansluta till den under Inställningar → Miljöer.",
+  "ef38662af2745542": "Stäng av och öppna",
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",
   "248cca9d2ff58753": "Eget gränssnitt är inte tillgängligt",
@@ -141,17 +118,7 @@
   "2a756fa33474e953": "Starta om",
   "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
-  "e370358afa225f8f": [
-    "Den här ",
-    ["build"],
-    "-versionen kan inte uppdatera sig själv från spåret ",
-    ["saved"],
-    ". Byt tillbaka uppdateringsspåret till ",
-    ["build"],
-    ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ",
-    ["saved"],
-    " igen."
-  ],
+  "e370358afa225f8f": ["Den här ", ["build"], "-versionen kan inte uppdatera sig själv från spåret ", ["saved"], ". Byt tillbaka uppdateringsspåret till ", ["build"], ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ", ["saved"], " igen."],
   "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
@@ -163,6 +130,7 @@
   "ed6261c81e85b1be": "Göm andra",
   "683ee862a8f20cb3": "Visa alla",
   "3b81d07d6c446645": ["Avsluta ", ["appName"]],
+  "e7526290d42a763c": ["Öppna ", ["appName"]],
   "0d91c5bf1f88e860": "Arkiv",
   "3d4f5cfdfbc1ee83": "Stäng utvecklarverktyg",
   "2fc9e196cf9b50a6": "Stäng fönster",

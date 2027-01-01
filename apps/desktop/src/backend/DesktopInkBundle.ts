@@ -8,12 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 export interface BundledInkLayout {
   readonly inkRoot: string;
   readonly binDir: string;
-  readonly inkEngineBin: string;
   readonly inkBin: string;
-  readonly inkStepBin: string;
-  readonly inkBomBin: string;
-  readonly inkBuyBin: string;
-  readonly pluginsDir: string;
   readonly catalogDir: string;
   readonly skillPath: string;
 }
@@ -29,12 +24,7 @@ export function resolveBundledInkLayout(
   return {
     inkRoot,
     binDir,
-    inkEngineBin: pathApi.join(binDir, `ink-engine${exeExt}`),
     inkBin: pathApi.join(binDir, `ink${exeExt}`),
-    inkStepBin: pathApi.join(binDir, `ink-step${exeExt}`),
-    inkBomBin: pathApi.join(binDir, `ink-bom${exeExt}`),
-    inkBuyBin: pathApi.join(binDir, `ink-buy${exeExt}`),
-    pluginsDir: pathApi.join(binDir, "plugins"),
     catalogDir: pathApi.join(inkRoot, "catalog"),
     skillPath: pathApi.join(inkRoot, "skills", "ink", "SKILL.md"),
   };
@@ -51,26 +41,6 @@ const isExistingDirectory = (fileSystem: FileSystem.FileSystem, candidate: strin
     Effect.map((stat) => stat.type === "Directory"),
     Effect.orElseSucceed(() => false),
   );
-
-const BUILTIN_MECHANICAL_PLUGIN_NAMES = new Set([
-  "verify",
-  "bom",
-  "buy",
-  "draw",
-  "drawing",
-  "drawings",
-  "step",
-  "parts",
-]);
-
-/** True when a `plugins/` manifest filename is a standalone build of a unified `ink` built-in. */
-function isBuiltinMechanicalManifest(filename: string): boolean {
-  const stem = filename
-    .toLowerCase()
-    .replace(/\.ink-plugin\.json$/, "")
-    .replace(/^ink-/, "");
-  return BUILTIN_MECHANICAL_PLUGIN_NAMES.has(stem);
-}
 
 /** True when a `bin/manifest.json` body declares the unified single `ink` binary. */
 export function isUnifiedManifestJson(raw: string): boolean {
@@ -91,22 +61,6 @@ const readIsUnifiedBundle = (fileSystem: FileSystem.FileSystem, manifestPath: st
     Effect.orElseSucceed(() => false),
   );
 
-/** External (non-built-in) plugin manifests staged in a unified bundle's `plugins/` dir. */
-const listExternalPluginManifests = (
-  fileSystem: FileSystem.FileSystem,
-  pathApi: typeof NodePath.posix,
-  pluginsDir: string,
-) =>
-  fileSystem.readDirectory(pluginsDir).pipe(
-    Effect.orElseSucceed((): string[] => []),
-    Effect.map((entries) =>
-      entries
-        .filter((name) => name.endsWith(".ink-plugin.json") && !isBuiltinMechanicalManifest(name))
-        .toSorted()
-        .map((name) => pathApi.join(pluginsDir, name)),
-    ),
-  );
-
 export interface ResolveBundledInkEnvInput {
   readonly isPackaged: boolean;
   readonly isDevelopment: boolean;
@@ -116,10 +70,10 @@ export interface ResolveBundledInkEnvInput {
 }
 
 /**
- * Resolves bundled native Ink binary, plugin manifest, catalog, and skill environment
+ * Resolves bundled native Ink binary, catalog, and skill environment
  * overrides from Electron's `process.resourcesPath` when running as a packaged app.
  *
- * Returns an empty patch in development mode or when no `resources/ink/` bundle is present,
+ * Returns an empty patch in development mode or when no unified `resources/ink/` bundle is present,
  * leaving dev-mode discovery untouched.
  */
 export const resolveBundledInkEnv = Effect.fn("desktop.inkBundle.resolveBundledInkEnv")(function* (
@@ -132,78 +86,40 @@ export const resolveBundledInkEnv = Effect.fn("desktop.inkBundle.resolveBundledI
   const fileSystem = yield* FileSystem.FileSystem;
   const pathApi = input.platform === "win32" ? NodePath.win32 : NodePath.posix;
   const layout = resolveBundledInkLayout(input.resourcesPath, input.platform);
-  const [hasEngine, hasInk, hasBom, hasPluginsDir, hasCatalogDir, hasSkillFile] = yield* Effect.all(
+  const [hasInk, unified, hasCatalogDir, hasSkillFile] = yield* Effect.all(
     [
-      isExistingFile(fileSystem, layout.inkEngineBin),
       isExistingFile(fileSystem, layout.inkBin),
-      isExistingFile(fileSystem, layout.inkBomBin),
-      isExistingDirectory(fileSystem, layout.pluginsDir),
+      readIsUnifiedBundle(fileSystem, pathApi.join(layout.binDir, "manifest.json")),
       isExistingDirectory(fileSystem, layout.catalogDir),
       isExistingFile(fileSystem, layout.skillPath),
     ],
     { concurrency: "unbounded" },
   );
-
-  const isUnifiedBundle =
-    hasInk &&
-    (yield* readIsUnifiedBundle(fileSystem, pathApi.join(layout.binDir, "manifest.json")));
+  if (!hasInk || !unified) return {};
 
   const patch: Record<string, string | undefined> = {};
-
-  if (isUnifiedBundle) {
-    // One `ink` binary serves `ink engine` and every mechanical built-in; the server derives the
-    // engine launch from INK_BIN + manifest.json, so never point at stale split binaries.
-    if (!input.baseEnv.INK_BIN?.trim()) {
-      patch.INK_BIN = layout.inkBin;
-    }
-    const externalManifests = hasPluginsDir
-      ? yield* listExternalPluginManifests(fileSystem, pathApi, layout.pluginsDir)
-      : [];
-    if (externalManifests.length > 0) {
-      patch.INK_PLUGINS = externalManifests.reduceRight<string | undefined>(
-        (merged, manifest) => mergePathValues(manifest, merged, input.platform),
-        input.baseEnv.INK_PLUGINS,
-      );
-    }
-  } else {
-    if (hasEngine && !input.baseEnv.INK_ENGINE_BIN?.trim()) {
-      patch.INK_ENGINE_BIN = layout.inkEngineBin;
-    }
-    if (hasInk && !input.baseEnv.INK_BIN?.trim()) {
-      patch.INK_BIN = layout.inkBin;
-    }
-    if (hasBom && !input.baseEnv.INK_BOM_BIN?.trim()) {
-      patch.INK_BOM_BIN = layout.inkBomBin;
-    }
-  }
-  if (hasPluginsDir && !isUnifiedBundle) {
-    patch.INK_PLUGINS = mergePathValues(
-      layout.pluginsDir,
-      input.baseEnv.INK_PLUGINS,
-      input.platform,
-    );
-  }
+  if (!input.baseEnv.INK_BIN?.trim()) patch.INK_BIN = layout.inkBin;
+  // The server discovers sibling plugins from the selected Ink. INK_PLUGINS is
+  // reserved for explicit overrides, which take precedence over discovery.
   if (hasCatalogDir) {
     patch.INK_PATH = mergePathValues(layout.catalogDir, input.baseEnv.INK_PATH, input.platform);
   }
   if (hasSkillFile && !input.baseEnv.INK_SKILL_PATH?.trim()) {
     patch.INK_SKILL_PATH = layout.skillPath;
   }
-  if (hasEngine || hasInk) {
-    const existingPath =
-      input.baseEnv.PATH ??
-      (input.platform === "win32" ? (input.baseEnv.Path ?? input.baseEnv.path) : undefined);
-    const mergedPath = mergePathValues(layout.binDir, existingPath, input.platform);
-    if (mergedPath !== undefined) {
-      if (input.platform === "win32") {
-        for (const key of Object.keys(input.baseEnv)) {
-          if (key.toLowerCase() === "path" && key !== "PATH") {
-            patch[key] = undefined;
-          }
+  const existingPath =
+    input.baseEnv.PATH ??
+    (input.platform === "win32" ? (input.baseEnv.Path ?? input.baseEnv.path) : undefined);
+  const mergedPath = mergePathValues(layout.binDir, existingPath, input.platform);
+  if (mergedPath !== undefined) {
+    if (input.platform === "win32") {
+      for (const key of Object.keys(input.baseEnv)) {
+        if (key.toLowerCase() === "path" && key !== "PATH") {
+          patch[key] = undefined;
         }
       }
-      patch.PATH = mergedPath;
     }
+    patch.PATH = mergedPath;
   }
 
   return patch;

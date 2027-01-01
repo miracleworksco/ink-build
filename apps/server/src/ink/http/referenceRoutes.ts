@@ -2,9 +2,10 @@
 /** `/api/ink/reference` routes: lists and streams blueprints a project keeps in `reference/` or `tdp/`. */
 import * as NodePath from "node:path";
 
-import { AuthFilesystemReadScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { openStoredFile } from "../exportFiles.ts";
 import { isDir } from "../inkUtil.ts";

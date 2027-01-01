@@ -256,8 +256,7 @@
     > svg {
       animation:
         var(--arrival),
-        ink-bob calc(4s + var(--beat) * 130ms) ease-in-out calc(var(--beat) * -530ms) infinite
-          alternate;
+        ink-bob calc(4s + var(--beat) * 130ms) ease-in-out calc(var(--beat) * -530ms) 2 alternate;
     }
   }
   :is([data-onboarding-stage], [data-ink-crew="download"]) [data-actor] [data-eyes],
@@ -265,11 +264,11 @@
     transform-box: fill-box;
     transform-origin: center;
     transition: translate 150ms ease-out;
-    animation: workshop-blink 12s calc(var(--beat, 0) * -870ms) infinite;
+    animation: workshop-blink 12s calc(var(--beat, 0) * -870ms);
   }
   [data-onboarding-stage]:not([data-ink-opening]) [data-signing-nib] {
     transform-origin: 70px 119px;
-    animation: ink-nib-rock 4s ease-in-out infinite alternate;
+    animation: ink-nib-rock 4s ease-in-out 2 alternate;
   }
 }
 @keyframes ink-nib-rock {
@@ -295,9 +294,6 @@
   }
 }
 @keyframes ink-bob {
-  from {
-    transform: translateY(-1%) rotate(-0.6deg);
-  }
   to {
     transform: translateY(1%) rotate(0.6deg);
   }

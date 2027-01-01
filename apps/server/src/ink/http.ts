@@ -1,14 +1,13 @@
 /** Ink HTTP layer; route modules live in `./http/` (`projectScope.ts` serves `/api/ink/p/:projectId/*`). */
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -26,7 +25,7 @@ import { makeProjectFolderRoutes } from "./http/projectFolders.ts";
 import { makePublishHandlers, makePublishRoutes } from "./http/publishRoutes.ts";
 import { makeReferenceRoutes } from "./http/referenceRoutes.ts";
 import { makeShareHandlers, makeShareRoutes } from "./http/shareRoutes.ts";
-import { makeVendorCredentialRoutes } from "./http/vendorCredentials.ts";
+import { makeSyncRoutes } from "./http/syncRoutes.ts";
 import type { InkHttpDeps, InkHttpOptions } from "./http/shared.ts";
 import * as InkEngineService from "./InkEngineService.ts";
 import { runInkCli } from "./inkUtil.ts";
@@ -36,7 +35,6 @@ import { makeProcurementBridge } from "./procurement.ts";
 import { makeRequirementsBridge } from "./requirements.ts";
 import { homeDirectory } from "./projectsHome.ts";
 import { makeModelThumbnails } from "./modelThumbnail.ts";
-import { makeVendorSecrets } from "./vendorSecrets.ts";
 import { registerShopRuntime } from "./shopContext.ts";
 
 export function makeInkHttpLayer(options: InkHttpOptions = {}) {
@@ -51,10 +49,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const config = yield* ServerConfig.ServerConfig;
       const processRunner = yield* ProcessRunner.ProcessRunner;
-      const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
-      const vendorSecrets = Option.isSome(secretStore)
-        ? yield* makeVendorSecrets(secretStore.value)
-        : null;
 
       const resolveProjectRoot = (projectId: string): Effect.Effect<string | null> => {
         if (options.resolveProjectRoot) {
@@ -90,7 +84,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         homeDir: resolvedHomeDir,
         procurement: makeProcurementBridge(runInkCli, Date.now, {
           baseDir: config.baseDir,
-          ...(vendorSecrets ? { vendorCredentials: vendorSecrets } : {}),
         }),
         exporter: makeExportBridge(),
         overlayBridge: makeOverlayBridge(),
@@ -108,7 +101,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
       const unregisterShop = registerShopRuntime({
         baseDir: config.baseDir,
         printers: printers.hub,
-        vendorSecrets,
         resolveProjectRoot,
       });
       yield* Effect.addFinalizer(() =>
@@ -119,13 +111,15 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         }),
       );
       const engineHandlers = makeEngineHandlers(deps);
-      const overlayExportHandlers = makeOverlayExportHandlers(deps);
+      const overlayExportHandlers = makeOverlayExportHandlers(deps, options.procurement);
       const shareHandlers = makeShareHandlers(deps, options.share);
       const publishHandlers = makePublishHandlers(deps, options.publish);
+      const sync = yield* makeSyncRoutes(deps, options.sync);
 
       return Layer.mergeAll(
         printers.layer,
         print.layer,
+        sync.layer,
         HttpRouter.add(
           "*",
           "/api/ink/p/*",
@@ -136,6 +130,7 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
             print.handle,
             shareHandlers,
             publishHandlers,
+            sync.project,
           ),
         ),
         makeProjectRoutes(deps),
@@ -146,7 +141,6 @@ export function makeInkHttpLayer(options: InkHttpOptions = {}) {
         makeCloudRoutes(deps, options.cloud),
         makeShareRoutes(deps, shareHandlers),
         makePublishRoutes(deps, publishHandlers),
-        makeVendorCredentialRoutes(deps, vendorSecrets),
       );
     }),
   );

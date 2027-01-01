@@ -20,6 +20,7 @@ import {
   writeFileAtomic,
   type RunCli,
 } from "./inkUtil.ts";
+import { modelCliEnv } from "./requirements.ts";
 
 const deflateAsync = NodeUtil.promisify(NodeZlib.deflate);
 
@@ -30,13 +31,15 @@ const deflateAsync = NodeUtil.promisify(NodeZlib.deflate);
  * nothing. Each model also remembers its last good render, shown while an edit re-renders.
  */
 
-/** Bump when the framing below changes so stale disk entries are ignored. */
-const FRAME_VERSION = 4;
+/** Bump when framing or part lookup changes. Older renders can still serve as stale previews. */
+const FRAME_VERSION = 5;
 const RENDER_SIZE = 640;
 /** Long: it gives way to all else (`background`), and frc-limestone takes an idle M4 82 s of two threads. */
 const RENDER_TIMEOUT_MS = 10 * 60_000;
 /** Home polls unfinished cards every second. Allow for slow requests and brief navigation. */
 const HOME_IDLE_MS = 5_000;
+/** Queued cards have no progress to preserve. Allow two polls of skew when a slot opens. */
+const QUEUE_POLL_SKEW_MS = 2_000;
 const MAX_MEMORY_ENTRIES = 96;
 const MAX_LATEST_MEMORY_ENTRIES = 1024;
 /** A failed render is retried after this long, or as soon as the file changes. */
@@ -442,7 +445,6 @@ export interface ModelThumbnails {
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 interface QueuedRender {
-  readonly key: string;
   readonly start: () => void;
   readonly cancel: () => void;
 }
@@ -466,24 +468,29 @@ export function makeModelThumbnails(options: {
   const failures = new Map<string, number>();
   const inFlight = new Map<
     string,
-    { work: Promise<Uint8Array | null>; controller: AbortController; awaited: boolean }
+    {
+      file: string;
+      work: Promise<Uint8Array | null>;
+      controller: AbortController;
+      expires: number;
+    }
   >();
 
-  const queue: QueuedRender[] = [];
-  const queuedByKey = new Map<string, QueuedRender>();
+  const queue = new Map<string, QueuedRender>();
   let active = 0;
   let disposed = false;
 
-  const identify = (modelPath: string) => {
+  const identify = (modelPath: string, inkCli: string | null = null) => {
     const file = validateInkModelPath(modelPath, NodePath.dirname(modelPath));
-    const fingerprint = file ? inkSourceFingerprint(file) : null;
-    if (!file || !fingerprint) return null;
+    if (!file) return null;
+    const env = modelCliEnv(file, inkCli ?? undefined, process.env);
+    const fingerprint = inkSourceFingerprint(file, inkCli ? { env, inkCli } : { env });
+    if (!fingerprint) return null;
     return {
       file,
+      env,
       canonicalFile: canonicalizePath(file),
       key: sha256(`${FRAME_VERSION}\0content\0${fingerprint.content}`),
-      // Renders cached before content keys; adopted on first sight so upgrading re-renders nothing.
-      legacyKey: sha256(`${FRAME_VERSION}\0${fingerprint.identity}`),
     };
   };
   type Model = NonNullable<ReturnType<typeof identify>>;
@@ -520,11 +527,7 @@ export function makeModelThumbnails(options: {
   };
 
   const cached = (model: Model): Uint8Array | null => {
-    let png = cache.get(model.key);
-    if (!png) {
-      png = cache.get(model.legacyKey);
-      if (png) cache.set(model.key, png);
-    }
+    const png = cache.get(model.key);
     if (png) rememberLatest(model.file, model.canonicalFile, model.key);
     return png;
   };
@@ -540,26 +543,39 @@ export function makeModelThumbnails(options: {
     return retryAt !== undefined && now() < retryAt;
   };
 
-  // Cold renders can take minutes. Once the last Projects page stops polling,
-  // don't spend the rest of a session rendering cards nobody can see.
-  let idle: NodeJS.Timeout | undefined;
-  const stopUnattended = () => {
-    idle = undefined;
-    for (const job of inFlight.values()) {
-      if (!job.awaited) job.controller.abort();
-    }
+  const cancel = (key: string, controller: AbortController) => {
+    controller.abort();
+    queue.get(key)?.cancel();
+    queue.delete(key);
   };
-  const homeActive = () => {
-    if (idle) return idle.refresh();
+
+  // A poll extends only its own image, even while queued.
+  let idle: NodeJS.Timeout | undefined;
+  const checkIdle = (delay: number) => {
     // oxlint-disable-next-line effecttsgo/global-timers -- One timer shared across polls, cleared on disposal.
-    idle = setTimeout(stopUnattended, HOME_IDLE_MS).unref();
+    idle = setTimeout(() => {
+      idle = undefined;
+      const time = performance.now();
+      let next = Infinity;
+      for (const [key, job] of inFlight) {
+        if (job.expires <= time) cancel(key, job.controller);
+        else next = Math.min(next, job.expires);
+      }
+      if (next < Infinity) checkIdle(next - time);
+    }, delay).unref();
   };
 
   const drainScheduler = () => {
-    while (active < maxConcurrent) {
-      const next = queue.shift();
-      if (!next) break;
-      queuedByKey.delete(next.key);
+    for (const [key, next] of queue) {
+      if (active >= maxConcurrent) break;
+      // On leaving Home, the last polls arrive at different times. Don't start
+      // another nearly expired card just because the first process has exited.
+      const job = inFlight.get(key);
+      if (job && job.expires <= performance.now() + QUEUE_POLL_SKEW_MS) {
+        cancel(key, job.controller);
+        continue;
+      }
+      queue.delete(key);
       active += 1;
       next.start();
     }
@@ -570,8 +586,7 @@ export function makeModelThumbnails(options: {
     work: () => Promise<Uint8Array | null>,
   ): Promise<Uint8Array | null> =>
     new Promise<Uint8Array | null>((resolve) => {
-      const entry: QueuedRender = {
-        key,
+      queue.set(key, {
         start: () => {
           void work()
             .then(resolve, () => resolve(null))
@@ -581,20 +596,21 @@ export function makeModelThumbnails(options: {
             });
         },
         cancel: () => resolve(null),
-      };
-      queuedByKey.set(key, entry);
-      queue.push(entry);
+      });
       drainScheduler();
     });
 
   const startRender = (model: Model, inkCli: string, awaited = false) => {
     if (disposed) return Promise.resolve(null);
     const { file, key } = model;
+    // A direct caller still needs the answer after the last Home page leaves.
+    const expires = awaited ? Infinity : performance.now() + HOME_IDLE_MS;
     const pending = inFlight.get(key);
     if (pending) {
-      if (awaited) pending.awaited = true;
+      pending.expires = Math.max(pending.expires, expires);
       return pending.work;
     }
+    if (!awaited && !idle) checkIdle(HOME_IDLE_MS);
     const controller = new AbortController();
     const { signal } = controller;
     const work = scheduleRender(key, async (): Promise<Uint8Array | null> => {
@@ -625,17 +641,22 @@ export function makeModelThumbnails(options: {
               cwd: NodePath.dirname(file),
               timeoutMs: RENDER_TIMEOUT_MS,
               signal,
-              env: buildInkBackgroundSubprocessEnv(),
+              env: buildInkBackgroundSubprocessEnv(model.env),
               background: true,
             },
           );
-        let run = await render("--load-pose");
-        // Older CLIs reject the option before loading. Never repeat a failed or cancelled load.
-        if (run.code === 1 && !run.timedOut && !signal.aborted) {
+        // Home only needs a still image. It never displays the mesh report.
+        const flags = ["--load-pose", "--picture-only"];
+        let run = await render(...flags);
+        // Older CLIs reject an option before loading. Never repeat a failed or cancelled load.
+        while (run.code === 1 && !run.timedOut && !signal.aborted) {
           const error = parseJsonEnvelope(run.stdout)?.error;
-          if (isRecord(error) && error.message === "unknown option --load-pose for 'render'") {
-            run = await render();
-          }
+          const unknown = flags.findIndex(
+            (flag) => isRecord(error) && error.message === `unknown option ${flag} for 'render'`,
+          );
+          if (unknown < 0) break;
+          flags.splice(unknown, 1);
+          run = await render(...flags);
         }
         if (signal.aborted) return null;
         const rendered = run.code === 0 ? NodeFS.readFileSync(outPath) : null;
@@ -647,7 +668,7 @@ export function makeModelThumbnails(options: {
         const framed = await frameThumbnailPng(new Uint8Array(rendered));
         // A queued or slow renderer may have read a different edit. Do not
         // cache those bytes under the old key or roll back the latest preview.
-        const current = identify(file);
+        const current = identify(file, inkCli);
         if (current?.key !== key) return null;
         failures.delete(key);
         cache.set(key, framed);
@@ -661,20 +682,22 @@ export function makeModelThumbnails(options: {
         NodeFS.rmSync(outPath, { force: true });
       }
     }).finally(() => inFlight.delete(key));
-    inFlight.set(key, { work, controller, awaited });
+    inFlight.set(key, { file, work, controller, expires });
     return work;
   };
 
   const lookup = (modelPath: string, inkCli: string | null): ThumbnailLookup => {
-    const model = identify(modelPath);
+    const model = identify(modelPath, inkCli);
     if (!model) return { state: "unavailable" };
+    // A missing CLI can change the key just because its bundled catalog is unavailable.
+    for (const [key, job] of inFlight) {
+      if (inkCli && job.expires < Infinity && job.file === model.file && key !== model.key)
+        cancel(key, job.controller);
+    }
     const png = cached(model);
     if (png) return { state: "ready", png, etag: `"${model.key}"` };
     const rendering = !disposed && inkCli !== null && !recentlyFailed(model.key);
-    if (rendering) {
-      homeActive();
-      void startRender(model, inkCli);
-    }
+    if (rendering) void startRender(model, inkCli);
     const last = previous(model);
     if (last) return { state: "stale", png: last.png, etag: `"${last.key}"`, rendering };
     return rendering ? { state: "rendering" } : { state: "unavailable" };
@@ -701,16 +724,15 @@ export function makeModelThumbnails(options: {
   const dispose = () => {
     disposed = true;
     clearTimeout(idle);
-    stopUnattended();
-    for (const entry of queuedByKey.values()) entry.cancel();
-    queuedByKey.clear();
-    queue.length = 0;
+    for (const [key, job] of inFlight) {
+      if (job.expires < Infinity || queue.has(key)) cancel(key, job.controller);
+    }
   };
 
   return {
     lookup,
     render: async (modelPath, inkCli) => {
-      const model = identify(modelPath);
+      const model = identify(modelPath, inkCli);
       if (!model) return null;
       // A direct request can race the exit of a cancelled speculative render.
       const pending = inFlight.get(model.key);

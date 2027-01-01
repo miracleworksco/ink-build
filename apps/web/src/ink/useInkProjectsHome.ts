@@ -3,7 +3,8 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect, useState } from "react";
@@ -21,20 +22,22 @@ import {
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
-import { useEnvironment } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironment, useEnvironments } from "../state/environments";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
+import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   enqueueInkHomeSwitch,
-  getInkCloudHeaders,
+  getInkCloudHeadersForHost,
   inkApiTarget,
   inkJsonRequest,
   type InkApiTarget,
 } from "./inkApi";
-import { useInkRequestHost as useInkHomeRequestHost } from "./useInkRequestHost";
+import { useInkRequestHost } from "./useInkRequestHost";
+import { syncRequest, type CloudFolder, type CloudPreview } from "./projectSyncApi";
 import { isRecord } from "./inkUtil";
 import { resolveBotActivity, resolveBotRoster } from "./botRoster.logic";
 import { EMPTY_PROJECT_BOT_ROSTER, useBotRosterStore } from "./botRosterStore";
@@ -69,6 +72,8 @@ interface InkHomeSnapshot {
 /** Home's lists per environment: each host has its own folders, examples and home directory. */
 interface InkHomeStore {
   readonly environments: Readonly<Record<string, InkHomeSnapshot>>;
+  /** Leave a chosen machine selected across navigation, even while it is reconnecting. */
+  readonly selectedHost?: EnvironmentId | null;
 }
 
 const EMPTY_HOME: InkHomeSnapshot = {
@@ -129,7 +134,7 @@ const useInkHomeStore = create<InkHomeStore>(readHomeSnapshot);
 
 /** Reloads the in-memory Home store from localStorage so tests can isolate snapshots cleanly. */
 export function resetInkHomeStoreForTests(): void {
-  useInkHomeStore.setState(readHomeSnapshot());
+  useInkHomeStore.setState(readHomeSnapshot(), true);
 }
 
 function updateHome(key: string, update: (snapshot: InkHomeSnapshot) => Partial<InkHomeSnapshot>) {
@@ -221,15 +226,60 @@ export function useInkHomeLocalEnvironmentId(): EnvironmentId | null {
   return useAtomValue(localEnvironmentIdAtom);
 }
 
-export { useInkHomeRequestHost };
+export function useInkHomeRequestHost(environmentId?: EnvironmentId | null) {
+  const connected = useConnectedEnvironmentIds();
+  const target = useInkRequestHost(environmentId);
+  return environmentId && !connected.includes(environmentId) ? undefined : target;
+}
+
+export function useInkHomeSelection() {
+  const selectedHost = useInkHomeStore((store) => store.selectedHost);
+  return {
+    selectedHost,
+    selectHost: (host: EnvironmentId | null) => useInkHomeStore.setState({ selectedHost: host }),
+  };
+}
+
+export function useInkHomeMachines() {
+  return useEnvironments().environments.map(({ environmentId, label, connection }) => ({
+    environmentId,
+    label,
+    connected: connection.phase === "connected",
+  }));
+}
+
+/** Ask only the selected Ink Build host whether it offers sync. Listing private projects is opt-in. */
+export function useInkHomeCloud(requestHost: EnvironmentId | null) {
+  const [access, setAccess] = useState<"managed" | "account" | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read this host's local configuration without sending a cloud credential
+  useEffect(() => {
+    const controller = new AbortController();
+    void syncRequest<{ configured: boolean; managed: boolean }>(
+      inkApiTarget(requestHost),
+      "/api/ink/cloud/sync",
+      undefined,
+      controller.signal,
+    )
+      .then(({ configured, managed }) => {
+        if (configured && !controller.signal.aborted) setAccess(managed ? "managed" : "account");
+      })
+      .catch(() => undefined); // Older and offline hosts still open local folders.
+    return () => controller.abort();
+  }, [requestHost]);
+  return access;
+}
 
 /**
  * Summaries for these folders, each asked of its own host whenever the set changes. Two hosts can
  * hold the same path, so read a host's summaries with the returned `summariesOn(environmentId)`.
  */
-export function useInkProjectSummaries(folders: readonly InkHomeFolder[]) {
+export function useInkProjectSummaries(allFolders: readonly InkHomeFolder[]) {
   const environments = useInkHomeStore((store) => store.environments);
   const localRequestHost = useInkHomeRequestHost(null);
+  const connected = useConnectedEnvironmentIds();
+  const folders = allFolders.filter(
+    ({ environmentId }) => !environmentId || connected.includes(environmentId),
+  );
   // Ignore changes in display order, but refresh a restored card even if its folder
   // stayed in the list as an archived alias. Preserve priority above the server's cap.
   const key = JSON.stringify(
@@ -468,14 +518,16 @@ function unsentFirstMessage(project: EnvironmentProject): DraftId | null {
  * Opening projects from Home: make the project active for the sidebar and ink-engine, then land
  * on its primary bot (or a fresh one).
  */
-export function useInkProjectOpener() {
+export function useInkProjectOpener(host: EnvironmentId | null = null) {
   const router = useRouter();
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const rosters = useBotRosterStore((store) => store.rosters);
   const setActiveProject = useBotRosterStore((store) => store.setActiveProject);
   const handleNewThread = useNewThreadHandler();
-  const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
+  const localId = useInkHomeLocalEnvironmentId();
+  const destination = useEnvironment(host ?? localId);
+  const canOperate = useEnvironmentScope(host ?? localId, AuthOrchestrationOperateScope);
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
@@ -519,13 +571,13 @@ export function useInkProjectOpener() {
     if (opened === null) throw new Error(m(msg("Couldn’t start a bot in that project.")));
   };
 
-  const canOpenFolder = localEnvironment?.connection.phase === "connected";
-  /** Opens a folder on this computer, adding it as a project first when T3 does not know it. */
+  const canOpenFolder = destination?.connection.phase === "connected" && canOperate;
+  /** A path only has meaning on the machine that answered the folder request. */
   const openFolder = async ({ path, title, model }: InkFolderRequest) => {
     if (!canOpenFolder) {
-      throw new Error(m(msg("Ink Build isn’t connected to this computer yet.")));
+      throw new Error(m(msg("Check the connection and project access on this machine.")));
     }
-    const environmentId = localEnvironment.environmentId;
+    const environmentId = destination.environmentId;
     const existing = findProjectByPath(
       readProjects().filter((project) => project.environmentId === environmentId),
       path,
@@ -561,38 +613,64 @@ export function useInkProjectOpener() {
   return { openProject, openFolder, canOpenFolder };
 }
 
-/** Create and open both run on this computer. Its desktop transport ID isn't its Home cache key. */
+/** The local desktop transport has an ID, even though its Home cache key is null. */
+type HomeDestination = {
+  readonly environmentId?: EnvironmentId | null;
+  readonly requestHost: EnvironmentId | null;
+};
+
+/** Only a completed download or a folder already linked on this host belongs in Home. */
+export async function openCloudProject(
+  { environmentId, requestHost }: HomeDestination,
+  body: {
+    readonly installationId: string;
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly expectedSave: number;
+    readonly release?: number;
+    readonly confirm?: string;
+  },
+  signal: AbortSignal,
+) {
+  const result = await syncRequest<CloudPreview | CloudFolder>(
+    inkApiTarget(requestHost),
+    "/api/ink/home/open-cloud",
+    body,
+    signal,
+  );
+  signal.throwIfAborted();
+  if ("path" in result) void refreshDiscoveredProjects(undefined, environmentId, requestHost);
+  return result;
+}
+
 async function createHomeProject<T>(
   url: string,
-  {
-    requestHost,
-    ...body
-  }: {
-    readonly requestHost: EnvironmentId | null;
-  } & Record<string, unknown>,
+  { environmentId = null, requestHost, ...body }: HomeDestination & Record<string, unknown>,
   headers?: Record<string, string>,
 ): Promise<T> {
   const result = await requestJson(url, body, inkApiTarget(requestHost), undefined, headers);
-  void refreshDiscoveredProjects(undefined, null, requestHost);
+  void refreshDiscoveredProjects(undefined, environmentId, requestHost);
   return result as unknown as T;
 }
 
 /** `POST /api/ink/home/create-project`: the new folder's path and display name. */
-export function createProjectFolder(input: {
-  readonly name: string;
-  readonly parentDir?: string;
-  readonly requestHost: EnvironmentId | null;
-}): Promise<{ readonly path: string; readonly name: string }> {
+export function createProjectFolder(
+  input: HomeDestination & {
+    readonly name: string;
+    readonly parentDir?: string;
+  },
+): Promise<{ readonly path: string; readonly name: string }> {
   return createHomeProject("/api/ink/home/create-project", input);
 }
 
 /** `POST /api/ink/home/copy-example`: the copy's folder, display name and entry model. */
-export async function copyExampleToProject(input: {
-  readonly exampleId: string;
-  readonly name: string;
-  readonly parentDir?: string;
-  readonly requestHost: EnvironmentId | null;
-}): Promise<InkFolderRequest> {
+export async function copyExampleToProject(
+  input: HomeDestination & {
+    readonly exampleId: string;
+    readonly name: string;
+    readonly parentDir?: string;
+  },
+): Promise<InkFolderRequest> {
   const { path, name, primaryModelPath } = await createHomeProject<{
     path: string;
     name: string;
@@ -614,7 +692,11 @@ export async function downloadPublishedProject(input: {
     name: string;
     primaryModelPath: string;
     underGit: boolean;
-  }>("/api/ink/home/open-published", input, await getInkCloudHeaders());
+  }>(
+    "/api/ink/home/open-published",
+    input,
+    await getInkCloudHeadersForHost(inkApiTarget(input.requestHost)),
+  );
   return { path, title: name, model: primaryModelPath, underGit };
 }
 

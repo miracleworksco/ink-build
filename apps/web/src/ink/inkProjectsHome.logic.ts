@@ -29,8 +29,8 @@ export interface RegisteredHomeProjectInput<TProject> {
   readonly title: string;
   readonly summary: InkProjectSummary | null;
   readonly activityMs: number | null;
-  /** False for a project on another host: a folder there can't stand in for one on this computer. */
-  readonly local?: boolean;
+  /** A folder on another machine can't stand in for one on the machine being scanned. */
+  readonly onScannedHost?: boolean;
 }
 
 export type MergedHomeProject<TProject> =
@@ -446,7 +446,7 @@ export function mergeHomeProjects<TProject>(input: {
   input.registered.forEach((entry, index) => {
     // Ink Build's own source folders are never design projects; real empty projects still show.
     if (entry.summary?.inkBuildSource) return;
-    if (entry.local !== false) markPath(entry.root, entry.summary?.canonicalRoot);
+    if (entry.onScannedHost !== false) markPath(entry.root, entry.summary?.canonicalRoot);
     combined.push({
       item: { kind: "registered", ...entry },
       order: index,

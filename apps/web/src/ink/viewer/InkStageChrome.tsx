@@ -12,7 +12,7 @@ import { INK_UI_FEATURES } from "../features";
 import { IDLE_REQUIREMENTS, isInkBuildReady } from "../inkEvidence.logic";
 import type { InkModelDetailsSections } from "../InkModelCard";
 import { motionSpan } from "../inkMotion.logic";
-import { activeOverlayIds } from "../inkOverlays.logic";
+import { activeOverlayIds, modelStudies } from "../inkOverlays.logic";
 import {
   engineStateBelongsToProject,
   hasRenderableScene,
@@ -20,7 +20,6 @@ import {
 } from "../inkProjectsHome.logic";
 import { useInkExportSync } from "../useInkExport";
 import { useInkProcurementSync } from "../useInkProcurement";
-import { useInkModelStudies } from "./overlayController";
 import { engineModelName } from "./stageActions";
 import { NO_OVERLAYS } from "./types";
 import {
@@ -239,7 +238,6 @@ export function useInkThreadDetailsSection(projectRoot: string | null): InkThrea
   const storedRequirements = useInkViewerStore((state) => state.requirements);
   const previewingValues = useInkViewerStore(selectParamsPreviewing);
   const manualJointPoseActive = useInkViewerStore(selectManualJointsActive);
-  const studies = useInkModelStudies(scopedEngineState?.fileAbs ?? null);
   const revision = !openingModelPath ? scopedEngineState?.bundleRevision : null;
   const buildReady = isInkBuildReady(scopedEngineState);
   useInkProcurementSync(INK_UI_FEATURES.procurement && buildReady ? revision : null, activeTarget);
@@ -249,6 +247,7 @@ export function useInkThreadDetailsSection(projectRoot: string | null): InkThrea
     buildReady && !openingModelPath ? motionSpan(scopedEngineState, projectRoot) : null;
   // Until the engine acknowledges an open, even a ready answer belongs to the previous scene.
   const evidence = openingModelPath ? null : scopedEngineState;
+  const studies = modelStudies(evidence);
   const checks = evidence?.checks ?? [];
   const checksState = openingModelPath ? "pending" : evidence?.checksState;
   const modelBuilding =

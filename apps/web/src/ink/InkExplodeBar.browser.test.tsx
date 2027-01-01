@@ -2,7 +2,7 @@ import type {
   InkViewerControlCommand,
   InkViewerControlEvent,
   InkViewerControlReply,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/inkViewerControl";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

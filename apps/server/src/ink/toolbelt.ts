@@ -10,12 +10,11 @@ import {
   readActiveShopProfile,
   type BuilderAltitude,
 } from "./benchStore.ts";
+import { isBuiltinPluginManifest, reservedInkCommands } from "./inkCommands.ts";
 import type { InkRuntimeMode } from "./engine/types.ts";
 import {
-  BUILTIN_MECHANICAL_CAPABILITIES,
   canonicalizePath,
   computeInkWorkerRayonThreads,
-  isBuiltinMechanicalPluginName,
   isDir,
   isFile,
   isInkCliBinaryName,
@@ -183,43 +182,7 @@ function candidateInkRoots(...seeds: (string | null)[]): string[] {
   return roots;
 }
 
-// Commands reserved by the unified CLI, including its tool aliases. A plugin may also
-// offer commands of its own, so the manifest's name alone isn't enough to decide.
-const UNIFIED_COMMANDS = new Set<string>([
-  ...BUILTIN_MECHANICAL_CAPABILITIES,
-  "flow",
-  "topology",
-  "solve",
-  "effort",
-  "share",
-  "engine",
-  "print-bridge",
-  "print-server",
-  "bench",
-  "drawing",
-  "check",
-  "eval",
-  "bounds",
-  "mass",
-  "slice",
-  "mesh",
-  "components",
-  "interfere",
-  "require",
-  "ray",
-  "distance",
-  "render",
-  "print-check",
-  "spec",
-  "std",
-  "shop",
-  "plugins",
-  "doctor",
-  "mcp",
-  "help",
-]);
-
-function readPluginManifestInfo(manifestPath: string, builtins: readonly string[]) {
+function readPluginManifestInfo(manifestPath: string, reserved: ReadonlySet<string>) {
   try {
     const raw = NodeFS.readFileSync(manifestPath, "utf8");
     const parsed: unknown = JSON.parse(raw);
@@ -228,21 +191,17 @@ function readPluginManifestInfo(manifestPath: string, builtins: readonly string[
       typeof parsed.name === "string" && parsed.name.trim().length > 0
         ? parsed.name.trim()
         : NodePath.basename(manifestPath);
+    // An older installation can have the same version as the checkout. Don't
+    // put it ahead of a compatible copy in the CLI and MCP search path.
+    if (name === "electronics" && parsed.supplier_protocol !== "ink-account-v1") return null;
     const executable =
       typeof parsed.executable === "string" && parsed.executable.trim().length > 0
         ? parsed.executable.trim()
         : null;
-    const builtIn =
-      Array.isArray(parsed.commands) && parsed.commands.length > 0
-        ? parsed.commands.every(
-            (command) =>
-              isRecord(command) &&
-              typeof command.name === "string" &&
-              (UNIFIED_COMMANDS.has(command.name) || builtins.includes(command.name)),
-          )
-        : isBuiltinMechanicalPluginName(name) ||
-          isBuiltinMechanicalPluginName(NodePath.basename(manifestPath));
-    return { name, executable, builtIn };
+    const commands =
+      Array.isArray(parsed.commands) && parsed.commands.length ? parsed.commands : null;
+    const builtIn = isBuiltinPluginManifest(parsed, NodePath.basename(manifestPath), reserved);
+    return { executable, builtIn, legacyName: commands ? null : name.toLowerCase() };
   } catch {
     return null;
   }
@@ -337,23 +296,24 @@ export function resolveInkToolbeltEnv(input: InkToolbeltResolutionInput): InkToo
 
   // INK_PLUGINS (explicit -> exe sibling plugins -> ~/.ink/plugins -> graduated checkout plugins)
   const pluginManifests: string[] = [];
-  const seenPluginNames = new Set<string>();
+  // Ink resolves ownership per command. Distinct manifests may share a name.
   const seenManifestPaths = new Set<string>();
+  const reserved = reservedInkCommands(bundle?.builtins);
+  const legacyNames = new Set<string>();
   const addManifest = (manifestPath: string, trustWithoutExecCheck = false) => {
     const resolved = NodePath.resolve(manifestPath);
     const pathKey = platform === "win32" ? resolved.toLowerCase() : resolved;
     if (seenManifestPaths.has(pathKey) || !isFile(resolved)) return;
-    const info = readPluginManifestInfo(resolved, bundle?.builtins ?? []);
+    const info = readPluginManifestInfo(resolved, reserved);
     if (!info) return;
-    const nameKey = info.name.toLowerCase();
-    if (seenPluginNames.has(nameKey)) return;
     if (!trustWithoutExecCheck) {
       if (runtimeMode === "unified" && info.builtIn) return;
+      if (info.legacyName && legacyNames.has(info.legacyName)) return;
       // Ink resolves even a bare executable beside its manifest, never on PATH.
       if (!resolveExecutablePath(info.executable, platform, NodePath.dirname(resolved))) return;
     }
     seenManifestPaths.add(pathKey);
-    seenPluginNames.add(nameKey);
+    if (info.legacyName) legacyNames.add(info.legacyName);
     pluginManifests.push(resolved);
   };
 
@@ -443,7 +403,8 @@ export function applyInkToolbeltToProcessEnv(
   if (toolbelt.path) target.PATH = toolbelt.path;
   if (toolbelt.inkBin && !target.INK_BIN?.trim()) target.INK_BIN = toolbelt.inkBin;
   if (toolbelt.inkPath && !target.INK_PATH?.trim()) target.INK_PATH = toolbelt.inkPath;
-  if (toolbelt.inkPlugins && !target.INK_PLUGINS?.trim()) target.INK_PLUGINS = toolbelt.inkPlugins;
+  if (toolbelt.inkPlugins) target.INK_PLUGINS = toolbelt.inkPlugins;
+  else delete target.INK_PLUGINS;
   if (toolbelt.skillPath && !target.INK_SKILL_PATH?.trim()) {
     target.INK_SKILL_PATH = toolbelt.skillPath;
   }
@@ -456,11 +417,20 @@ export function applyInkToolbeltToProcessEnv(
  * during discovery is not a user override when that happens. */
 export function makeInkToolbeltRefresh(target: NodeJS.ProcessEnv = process.env) {
   let inferredSkill: string | null = null;
+  // Re-scan the original directories on refresh, without promoting auto-discovered
+  // manifests from an earlier binary to explicit overrides.
+  let explicitPlugins = target.INK_PLUGINS;
+  let exportedPlugins = explicitPlugins;
   return (input: Omit<InkToolbeltResolutionInput, "env">) => {
     if (inferredSkill && target.INK_SKILL_PATH === inferredSkill) delete target.INK_SKILL_PATH;
-    const resolved = resolveInkToolbeltEnv({ ...input, env: target });
+    if (target.INK_PLUGINS !== exportedPlugins) explicitPlugins = target.INK_PLUGINS;
+    const resolved = resolveInkToolbeltEnv({
+      ...input,
+      env: { ...target, INK_PLUGINS: explicitPlugins },
+    });
     inferredSkill = target.INK_SKILL_PATH?.trim() ? null : resolved.skillPath;
     applyInkToolbeltToProcessEnv(resolved, target);
+    exportedPlugins = target.INK_PLUGINS;
     return resolved;
   };
 }

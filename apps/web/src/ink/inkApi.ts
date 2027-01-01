@@ -2,10 +2,10 @@ import {
   prepareEnvironmentFetch,
   type PreparedEnvironmentFetch,
 } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import type { HttpMethod } from "effect/http";
-import { AtomRegistry } from "effect/reactivity";
+import type * as HttpMethod from "effect/http/HttpMethod";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-react";
 
 import { inkAccount } from "../cloud/inkAccount";
@@ -50,13 +50,46 @@ export interface InkJsonAnswer {
 
 const INK_CLOUD_TOKEN_HEADER = "x-ink-cloud-token";
 
-/** Returns `x-ink-cloud-token` when signed in to an Ink account, or `{}` when signed out. */
+/** Only call after the target has been identified as a personal Ink Build host. */
 export async function getInkCloudHeaders(
   account: Pick<NonNullable<typeof inkAccount>, "getAccessToken"> | null = inkAccount,
 ): Promise<Record<string, string>> {
   // A transient refresh failure must not silently switch to the host's API key.
   const token = (await account?.getAccessToken())?.trim();
   return token ? { [INK_CLOUD_TOKEN_HEADER]: token } : {};
+}
+
+/** The same client can switch between personal and operator-managed environments. */
+export async function getInkCloudHeadersForHost(
+  target: InkApiTarget | null | undefined,
+  signal?: AbortSignal,
+): Promise<Record<string, string>> {
+  if (!inkAccount || inkAccount.getState()._tag === "SignedOut") return {};
+  const options = { timeoutMs: 10_000, ...(signal && { signal }) };
+  const config = await inkJsonRequest("/api/ink/cloud/sync", undefined, target, options);
+  if (config.body?.managed === true) return {};
+  if (config.ok && config.body?.managed === false && typeof config.body.configured === "boolean")
+    return getInkCloudHeaders();
+
+  // A server predating project sync serves a 404 or the app shell here. Verify
+  // its existing Cloud route without credentials before trusting that fallback.
+  if (config.status === 404 || (config.status === 200 && !config.body)) {
+    const legacy = await inkJsonRequest("/api/ink/cloud/status", undefined, target, options);
+    if (legacy.ok && legacy.body?.configured === false && legacy.body.status === "not-configured")
+      return {};
+    if (
+      legacy.ok &&
+      legacy.body?.configured === true &&
+      legacy.body.managed === undefined &&
+      typeof legacy.body.endpoint === "string" &&
+      legacy.body.endpoint.length > 0 &&
+      ((legacy.body.authSource === "none" && legacy.body.status === "signed-out") ||
+        legacy.body.authSource === "api-key")
+    )
+      return getInkCloudHeaders();
+  }
+  // Never retry an uncertain account operation as the host's API key.
+  throw new Error(inkAnswerError(config));
 }
 
 /** One JSON round trip to Ink Build's server; never throws for an HTTP error status. */
@@ -228,6 +261,13 @@ export async function inkFetch(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
+  // A redirect can otherwise forward the custom account header to a different host.
+  if (
+    path === "/api/ink/cloud/sync" ||
+    path === "/api/ink/cloud/status" ||
+    (init.headers && new Headers(init.headers).has(INK_CLOUD_TOKEN_HEADER))
+  )
+    init = { ...init, redirect: "error" };
   const scopedPath = scopeInkApiPath(path, target?.projectId);
   const environmentId = target?.environmentId ?? null;
   if (!environmentId) {

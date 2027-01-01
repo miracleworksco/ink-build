@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Engine handles reference the spawned ink-engine child process type.
 import type * as NodeChildProcess from "node:child_process";
 
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -39,7 +39,7 @@ export interface InkEngineEndpoint {
   readonly instanceId?: string;
 }
 
-export type InkEngineBootState = "starting" | "ready" | "failed" | "unavailable";
+export type InkEngineBootState = "idle" | "starting" | "ready" | "failed" | "unavailable";
 
 /** `unified`: one `ink` binary serving `ink engine ...`; `separate`: legacy `ink-engine` + plugins. */
 export type InkRuntimeMode = "unified" | "separate";

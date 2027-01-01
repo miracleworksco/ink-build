@@ -5,7 +5,8 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest, type HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ProcessRunner from "../../processRunner.ts";
 import { INK_CLOUD_TOKEN_HEADER } from "../inkCloud.ts";
@@ -38,7 +39,7 @@ interface Stored {
 }
 
 /** The part of SPEC 5's API these routes use, in memory. A token is its account's name. */
-function fakeCloud() {
+function fakeCloud(limits?: unknown) {
   const projects = new Map<string, Stored>();
   const usernames = new Map([
     ["charlie", "charlie"],
@@ -87,6 +88,7 @@ function fakeCloud() {
     if (token === "expired") return answer(401, { error: "bad token" });
     const me = token ? usernames.get(token) : undefined;
     const meJson = () => ({
+      limits,
       username: (token && usernames.get(token)) ?? null,
       canPublish: true,
       privateProjects: { used: 0, limit: 0 },
@@ -251,6 +253,36 @@ const live = (name: string, test: () => Effect.Effect<void, never, ProcessRunner
   it.live(name, () => test().pipe(Effect.provide(inkTestProcessRunnerLayer)));
 
 describe("publishing", () => {
+  live("measures publication as the cloud's UTF-8 JSON files object", () =>
+    Effect.gen(function* () {
+      const root = makeProject();
+      const path = "部品.txt";
+      const text = '⚙️\n"\\';
+      write(root, path, text);
+      const files = Object.fromEntries(
+        ["README.md", "gantry.ink", path].map((p) => [
+          p,
+          NodeFS.readFileSync(NodePath.join(root, p), "utf8"),
+        ]),
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(files));
+      const limits = { bytes, files: 3 };
+      const cloud = fakeCloud(limits);
+      const app = yield* inkBuild(cloud);
+      const shown = yield* app.preview(root);
+      expect(shown.status).toBe(200);
+      expect((yield* app.publish(root, first(shown.body.digest))).status).toBe(200);
+      expect(cloud.seen.at(-1)?.body?.files).toEqual(files);
+      limits.bytes--;
+      expect((yield* app.preview(root)).status).toBe(413);
+      limits.bytes++;
+      limits.files--;
+      expect((yield* app.preview(root)).status).toBe(413);
+      limits.bytes = 13 << 20;
+      expect((yield* app.preview(root)).status).toBe(502);
+    }),
+  );
+
   live("sends the files shown, remembers the project, then adds a release to it", () =>
     Effect.gen(function* () {
       const cloud = fakeCloud();

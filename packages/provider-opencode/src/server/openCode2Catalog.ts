@@ -6,14 +6,21 @@ import { openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
+// A settled catalog needs two reads inside the probe's 5 second budget, so this must stay short.
+const DEFAULT_MODEL_TIMEOUT = "1 second";
 
 const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
 
 const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
-  client.provider.list(locationOf(directory)).pipe(
-    Effect.timeout(PROVIDER_NAME_TIMEOUT),
-    Effect.map((list) => list.data),
+  client.provider.list(locationOf(directory)).pipe(Effect.map((list) => list.data));
+
+/** OpenCode's own pick (configured default, else its fallback); optional, so it cannot stall models. */
+const readDefaultModel = (client: OpenCodeClient, directory: string | undefined) =>
+  client.model.default(locationOf(directory)).pipe(
+    Effect.map((result) => result.data),
+    Effect.timeout(DEFAULT_MODEL_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
   );
 
 const readCatalog = <E>(
@@ -24,12 +31,28 @@ const readCatalog = <E>(
   Effect.all(
     {
       // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
-      models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
+      models: client.model.list(locationOf(directory)).pipe(
+        Effect.flatMap(({ data }) => {
+          // OpenCode 2.7 lists its built-ins before activating even the first
+          // plugin. Those models can disappear once the location's policies
+          // load. An empty result tells the existing loader to retry.
+          if (!data.length || data.some((model) => model.providerID !== "opencode")) {
+            return Effect.succeed(data);
+          }
+          return client.plugin.list(locationOf(directory)).pipe(
+            Effect.map((list) => (list.data.length === 0 ? [] : data)),
+            Effect.timeout(PROVIDER_NAME_TIMEOUT),
+            // Older servers do not expose the plugin inventory.
+            Effect.orElseSucceed(() => data),
+          );
+        }),
+      ),
       providers,
+      defaultModel: readDefaultModel(client, directory),
     },
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(({ models, providers }) => {
+    Effect.map(({ models, providers, defaultModel }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
       return models.map((model) => {
         const providerName = providerNames.get(model.providerID);
@@ -44,6 +67,9 @@ const readCatalog = <E>(
           released: model.time.released,
           deprecated: model.status === "deprecated",
           ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
+          ...(model.providerID === defaultModel?.providerID && model.id === defaultModel.id
+            ? { isDefault: true }
+            : {}),
         };
       });
     }),
@@ -62,10 +88,16 @@ export const loadOpenCode2Catalog = (client: OpenCodeClient, directory: string |
   readCatalog(
     client,
     directory,
-    listProviders(client, directory).pipe(Effect.orElseSucceed(() => [])),
+    listProviders(client, directory).pipe(
+      Effect.timeout(PROVIDER_NAME_TIMEOUT),
+      Effect.orElseSucceed(() => []),
+    ),
   );
 
-/** Missing provider names would relabel every model, so a read nothing settles needs them. */
+/**
+ * Missing provider names would relabel every model, so a read nothing settles needs them. A cold
+ * location can take longer than the name timeout, so they share the caller's bound with the models.
+ */
 export const loadOpenCode2DirectoryCatalog = Effect.fn(
   "OpenCodeRuntime.loadOpenCode2DirectoryCatalog",
 )((client: OpenCodeClient, directory: string | undefined) =>
